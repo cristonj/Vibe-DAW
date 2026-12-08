@@ -11,7 +11,7 @@ import { getSampleMeta } from '../../samples/library';
 import { audioClipRate, repeatNotes } from '../../model/edit';
 import { PHONE, uiZoom, usePeaks, useMediaQuery } from '../hooks';
 import { Dropdown } from './Dropdown';
-import { AnnotationLane } from './Annotations';
+import { AnnotationLane, TrackNoteMarkers } from './Annotations';
 import { attachChatReference } from '../chatReferences';
 import { MessageSquarePlus } from '../icons';
 import { saveSelectedClips } from './SavePreset';
@@ -658,6 +658,7 @@ export function Arrangement() {
                     <span className="only-touch">{t.kind === 'audio' ? 'Tap + next to a sound in the browser to add it' : 'Tap New clip to draw a pattern'}</span>
                   </div>
                 )}
+                <TrackNoteMarkers project={project} track={t} zoom={zoom} />
                 {selection.range?.trackIds.includes(t.id) && <div className="selection-region" style={{ left: selection.range.start * zoom, width: (selection.range.end - selection.range.start) * zoom }} />}
                 {t.clips.map((c) => (
                   <ClipView

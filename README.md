@@ -38,7 +38,13 @@ Install [Google Antigravity](https://antigravity.google/) and sign in, then on t
 
 ```bash
 curl -O https://vibedaw.org/vibe-bridge.mjs && node vibe-bridge.mjs
-# Windows PowerShell: curl.exe -O https://vibedaw.org/vibe-bridge.mjs; node vibe-bridge.mjs
+```
+
+On Windows (cmd or PowerShell), run the two lines separately:
+
+```bat
+curl.exe -O https://vibedaw.org/vibe-bridge.mjs
+node vibe-bridge.mjs
 ```
 
 Open the studio link it prints. The bridge runs `agy acp` (the [Agent Client Protocol](https://agentclientprotocol.com)) and hands it Vibe's tools as an MCP server, so the Producer, its ears and its session players all run on your plan. Settings shows the plan's 5-hour and weekly limits, messages you send mid-run steer the turn in place, and studio sessions stay out of your Antigravity history. It listens only on `127.0.0.1`, needs a pairing token, and blocks every Antigravity tool except Vibe's own. Source: [`public/vibe-bridge.mjs`](public/vibe-bridge.mjs).

@@ -10,6 +10,7 @@ import { useDaw } from '../../state/store';
 import { Markdown } from '../Markdown';
 import { Dropdown } from './Dropdown';
 import { PlanLimits } from './PlanLimits';
+import { ChatHistory } from './ChatHistory';
 import { shuffledSuggestions } from '../../agent/suggestions';
 import { useLibrary } from '../../samples/library';
 import { usePresets } from '../../state/presetLibrary';
@@ -83,7 +84,7 @@ const Item = memo(function Item({ item }: { item: ChatItem }) {
     case 'user':
       return (
         <div className="msg-user">
-          <button className="btn icon restore" title="Restore the project to before this message" onClick={() => revertTo(item.checkpoint)}><RotateCcw size={13} /></button>
+          {item.checkpoint && <button className="btn icon restore" title="Restore the project to before this message" onClick={() => revertTo(item.checkpoint!)}><RotateCcw size={13} /></button>}
           {item.focus && <span className="focus">On {item.focus}</span>}
           {item.steering && <span className="focus">{item.steering === 'queued' ? 'Steering queued' : item.steering === 'applied' ? 'Steering applied' : 'Steering not applied (run stopped)'}</span>}
           {item.voice && <VoiceNote url={item.voice.url} seconds={item.voice.seconds} />}
@@ -115,7 +116,7 @@ const Item = memo(function Item({ item }: { item: ChatItem }) {
           <ul>{item.lines.slice(0, 14).map((l, i) => <li key={i}>{l}</li>)}{item.lines.length > 14 && <li>…and {item.lines.length - 14} more</li>}</ul>
           {item.state === 'pending' && (
             <div className="actions">
-              <button className="btn solid" onClick={() => revertTo(item.checkpoint, item.id)}><RotateCcw size={14} /> Undo all</button>
+              <button className="btn solid" disabled={!item.checkpoint} onClick={() => item.checkpoint && revertTo(item.checkpoint, item.id)}><RotateCcw size={14} /> Undo all</button>
               <button className="btn primary" onClick={() => keepChanges(item.id)}><Check size={14} /> Keep</button>
             </div>
           )}
@@ -254,6 +255,7 @@ export function AgentPanel({ open, focusSignal, onClose }: { open: boolean; focu
           <button className={mode === 'agent' ? 'on' : ''} disabled={running} onClick={() => useAgent.getState().setMode('agent')} role="radio" aria-checked={mode === 'agent'} title="The agent edits your project">Agent</button>
           <button className={mode === 'ask' ? 'on' : ''} disabled={running} onClick={() => useAgent.getState().setMode('ask')} role="radio" aria-checked={mode === 'ask'} title="Read-only: questions and feedback">Ask</button>
         </div>
+        <ChatHistory onOpened={() => { useChatReferences.setState({ pending: [] }); setText(''); setAttachments([]); setRecentReferences([]); discardDraft(); stick.current = true; }} />
         <button className="btn icon" title="New chat" disabled={running} onClick={() => { useAgent.getState().clear(); useChatReferences.setState({ pending: [] }); setText(''); setAttachments([]); setRecentReferences([]); discardDraft(); }}><Plus size={15} /></button>
         <button className="btn icon drawer-close" onClick={onClose} aria-label="Close Producer panel"><X size={16} /></button>
       </div>

@@ -5,6 +5,7 @@ import type { Project } from '../model/types';
 import { beatToBar, findClip } from '../model/project';
 import { getProject, useDaw } from '../state/store';
 import { useSettings, aiAvailable } from '../state/settings';
+import { readThread, saveThread, storeItems, threadTitle } from './threads';
 import { streamGenerate, explainError, type Content, type Part } from './llm';
 import { describeProject, describeClipNotes, describeSelection } from './context';
 import type { EditSelection } from '../model/selection';
@@ -28,11 +29,12 @@ import * as bridge from './bridge';
 const MAX_TURNS = 48;
 
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string; checkpoint: Project; focus?: string; steering?: 'queued' | 'applied' | 'cancelled'; voice?: { url: string; seconds: number } }
+  /** Saved chats reopened from history have no checkpoint (no project snapshot). */
+  | { kind: 'user'; id: string; text: string; checkpoint?: Project; focus?: string; steering?: 'queued' | 'applied' | 'cancelled'; voice?: { url: string; seconds: number } }
   | { kind: 'assistant'; id: string; text: string; thinking: string; streaming: boolean }
   | { kind: 'tool'; id: string; name: string; args: Record<string, unknown>; status: 'running' | 'done' | 'error'; summary: string; heard?: string; sampleIds?: string[]; clipIds?: string[]; parent?: string; role?: string }
   | { kind: 'plan'; id: string; steps: PlanStep[] }
-  | { kind: 'changes'; id: string; lines: string[]; checkpoint: Project; state: 'pending' | 'kept' | 'reverted' }
+  | { kind: 'changes'; id: string; lines: string[]; checkpoint?: Project; state: 'pending' | 'kept' | 'reverted' }
   | { kind: 'error'; id: string; text: string }
   /** Something the user should know that is not a failure. */
   | { kind: 'notice'; id: string; text: string };
@@ -49,8 +51,12 @@ interface AgentState {
   context: { chars: number; compactions: number; used?: number; size?: number };
   /** The bridge conversation for this chat, keyed by its tool set. */
   bridge: { session: string; key: string } | null;
+  /** The saved chat this conversation continues, once it has been saved. */
+  thread: { id: string; createdAt: number } | null;
   setMode: (m: AgentMode) => void;
   clear: () => void;
+  /** Reopen a saved chat of this project (the current one is saved first). */
+  openThread: (id: string) => Promise<boolean>;
 }
 
 export const useAgent = create<AgentState>((set, get) => ({
@@ -64,15 +70,52 @@ export const useAgent = create<AgentState>((set, get) => ({
   steering: [],
   context: { chars: 0, compactions: 0 },
   bridge: null,
+  thread: null,
   setMode: (mode) => set({ mode }),
   clear: () => {
+    persistChat();
     get().abort?.abort();
     const chat = get().bridge;
     if (chat) bridge.closeBridgeSession(chat.session);
     useDaw.getState().endTransaction();
-    set({ items: [], history: [], tokens: { input: 0, output: 0 }, steering: [], context: { chars: 0, compactions: 0 }, running: false, abort: null, status: '', bridge: null });
+    set({ items: [], history: [], tokens: { input: 0, output: 0 }, steering: [], context: { chars: 0, compactions: 0 }, running: false, abort: null, status: '', bridge: null, thread: null });
+  },
+  openThread: async (id) => {
+    if (get().running) return false;
+    const record = await readThread(id);
+    if (!record || record.meta.projectId !== getProject().id || get().running) return false;
+    get().clear();
+    // A fresh bridge session is primed from these items by chatRecap().
+    set({ items: record.items as ChatItem[], history: record.history, tokens: record.tokens, thread: { id: record.meta.id, createdAt: record.meta.createdAt } });
+    return true;
   },
 }));
+
+// ---------------------------------------------------------------- saved chats
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+/** Save the current chat to this project's history (immediately; see the debounce below). */
+function persistChat() {
+  clearTimeout(saveTimer);
+  const s = useAgent.getState();
+  const turns = s.items.filter((i) => i.kind === 'user').length;
+  if (!turns) return;
+  const now = Date.now();
+  const thread = s.thread ?? { id: `t${now.toString(36)}${Math.random().toString(36).slice(2, 7)}`, createdAt: now };
+  if (!s.thread) useAgent.setState({ thread });
+  void saveThread({
+    meta: { id: thread.id, projectId: getProject().id, title: threadTitle(s.items), createdAt: thread.createdAt, updatedAt: now, turns },
+    items: storeItems(s.items),
+    history: s.history,
+    tokens: s.tokens,
+  });
+}
+// Save shortly after the transcript settles: when a run ends, or after Keep / Undo all.
+useAgent.subscribe((s, prev) => {
+  if (s.running || (s.items === prev.items && s.history === prev.history && s.running === prev.running)) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(persistChat, 800);
+});
 
 let seq = 0;
 const nid = () => `i${Date.now().toString(36)}${(seq++).toString(36)}`;

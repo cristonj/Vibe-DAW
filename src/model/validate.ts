@@ -119,6 +119,10 @@ export function validateProject(value: unknown): Project {
       number(a.start, 'annotation.start', 0, 1e7); number(a.length, 'annotation.length', Number.MIN_VALUE, 1e7);
       if (!['user', 'producer'].includes(String(a.author))) fail('annotation.author');
       if (a.trackId !== undefined) string(a.trackId, 'annotation.trackId');
+      if (a.trackIds !== undefined) {
+        if (!Array.isArray(a.trackIds) || a.trackIds.length > 256) fail('annotation.trackIds');
+        for (const t of a.trackIds as unknown[]) string(t, 'annotation.trackIds');
+      }
       if (a.resolved !== undefined) boolean(a.resolved, 'annotation.resolved');
       if (a.aiPending !== undefined) boolean(a.aiPending, 'annotation.aiPending');
     }

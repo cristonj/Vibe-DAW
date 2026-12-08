@@ -3,7 +3,7 @@ import { useDaw } from '../state/store';
 import { useLibrary } from '../samples/library';
 import { usePresets, presetPayload } from '../state/presetLibrary';
 import { describeProject, describeSelection } from '../agent/context';
-import { annotationText } from '../model/annotations';
+import { annotationText, annotationTrackIds } from '../model/annotations';
 import { cloneDeep } from '../model/project';
 import { effectName } from '../model/customEffect';
 import type { EditSelection } from '../model/selection';
@@ -24,7 +24,7 @@ export function chatReferenceCatalog(): Array<Omit<ChatReference, 'text'> & { te
     for (const e of t.effects) add(`effect:${e.id}`, `${effectName(e)} · ${t.name}`, 'Effect', () => JSON.stringify({ trackId: t.id, ...e }));
   }
   for (const e of p.master.effects) add(`effect:${e.id}`, `${effectName(e)} · Master`, 'Effect', () => JSON.stringify({ trackId: 'master', ...e }));
-  for (const a of p.annotations ?? []) add(`annotation:${a.id}`, a.text.slice(0, 80), a.kind === 'lyric' ? 'Lyrics' : 'Note', () => annotationText(p, a), { clipIds: [], range: { start: a.start, end: a.start + a.length, trackIds: a.trackId ? [a.trackId] : p.tracks.map((t) => t.id) } });
+  for (const a of p.annotations ?? []) add(`annotation:${a.id}`, a.text.slice(0, 80), a.kind === 'lyric' ? 'Lyrics' : 'Note', () => annotationText(p, a), { clipIds: [], range: { start: a.start, end: a.start + a.length, trackIds: annotationTrackIds(a).length ? annotationTrackIds(a) : p.tracks.map((t) => t.id) } });
   for (const s of p.sections) {
     const focus = { clipIds: [], range: { start: s.start, end: s.start + s.length, trackIds: p.tracks.map((t) => t.id) } };
     add(`section:${s.id}`, s.name, 'Section', () => JSON.stringify(s) + '\n' + describeSelection(p, focus).text, focus);
