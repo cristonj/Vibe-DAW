@@ -6,6 +6,7 @@ import { useDaw } from './store';
 import { useAuth, saveProjectToCloud, syncProjectSamples, listCloudProjects, loadCloudProject, deleteCloudProject, watchCloudProjects, cloudUpdatedAt, type CloudProjectChange } from '../cloud/cloud';
 import { startPrefsSync, trackLocalPrefChanges } from '../cloud/prefs';
 import { useAgent } from '../agent/agent';
+import { deleteProjectThreads } from '../agent/threads';
 
 // Local-first persistence. Every change autosaves to IndexedDB; when signed in,
 // projects sync both ways with Firestore and preferences follow the account.
@@ -187,6 +188,7 @@ export async function deleteProject(id: string) {
     await flushAutosave();
   }
   await removeLocal(id);
+  await deleteProjectThreads(id);
   try { await deleteCloudProject(id); } catch { /* not in cloud */ }
   await usePersist.getState().refresh();
 }

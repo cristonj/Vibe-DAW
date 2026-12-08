@@ -174,7 +174,10 @@ export interface Annotation {
   /** Song beats, independent of audio or vocal tracks. */
   start: number;
   length: number;
+  /** Legacy single-track association; read through annotationTrackIds(). */
   trackId?: string;
+  /** Tracks this cue applies to; empty or absent means the whole arrangement. */
+  trackIds?: string[];
   author: 'user' | 'producer';
   resolved?: boolean;
   aiPending?: boolean;

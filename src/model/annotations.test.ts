@@ -44,7 +44,7 @@ describe('timed annotations', () => {
     expect(saved.annotations?.[1].aiPending).toBeUndefined();
     const target = createProject(); insertPreset(target, saved, 'clip', { at: 20 });
     expect(target.annotations?.map((a) => a.start)).toEqual([20, 24]);
-    expect(target.annotations?.[1].trackId).toBe(target.tracks[0].id);
+    expect(target.annotations?.[1].trackIds).toEqual([target.tracks[0].id]);
     expect(new Set(target.annotations?.map((a) => a.id)).size).toBe(2);
     expect(capturePreset(p, 'template').annotations).toHaveLength(3);
   });

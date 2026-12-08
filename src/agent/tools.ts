@@ -1,4 +1,4 @@
-import { sortedAnnotations } from '../model/annotations';
+import { annotationTrackIds, sortedAnnotations } from '../model/annotations';
 import type { Annotation, AudioClip, Clip, CustomEffectDef, EffectType, MidiClip, Project, Track, TrackKind, WarpMode } from '../model/types';
 import { effectName, rebaseCustomValues, validateCustomEffect } from '../model/customEffect';
 import { checkCustomEffect } from '../engine/customCheck';
@@ -215,9 +215,15 @@ function annotationArgs(p: Project, a: Record<string, unknown>, old?: Annotation
   const start = a.start_bar === undefined && old ? old.start : barToBeat(p, num(a.start_bar, 'start_bar', { min: 1 })!);
   const end = a.end_bar === undefined && old ? old.start + old.length : barToBeat(p, num(a.end_bar, 'end_bar', { min: 1 })!);
   if (end <= start || end > 1e7) throw new ToolError('End must follow start and be within 10 million beats');
-  const trackId = a.track_id === undefined ? old?.trackId : a.track_id ? needTrack(p, a.track_id).id : undefined;
+  // track_ids (several tracks) supersedes the older single track_id; [] or "" means whole song.
+  let trackIds: string[] | undefined;
+  if (a.track_ids !== undefined) {
+    if (!Array.isArray(a.track_ids) || a.track_ids.length > 64) throw new ToolError('track_ids must be an array of up to 64 track ids');
+    trackIds = [...new Set(a.track_ids.map((id) => needTrack(p, id).id))];
+  } else if (a.track_id !== undefined) trackIds = a.track_id ? [needTrack(p, a.track_id).id] : [];
+  else trackIds = old ? annotationTrackIds(old) : [];
   if (a.resolved !== undefined && typeof a.resolved !== 'boolean') throw new ToolError('resolved must be boolean');
-  return { kind, text, start, length: end - start, trackId, author: 'producer', aiPending: true, resolved: a.resolved === undefined ? old?.resolved : a.resolved as boolean };
+  return { kind, text, start, length: end - start, trackId: undefined, trackIds: trackIds.length ? trackIds : undefined, author: 'producer', aiPending: true, resolved: a.resolved === undefined ? old?.resolved : a.resolved as boolean };
 }
 
 const TOOLS: ToolDef[] = [
@@ -243,24 +249,24 @@ const TOOLS: ToolDef[] = [
     },
   },
   {
-    decl: { name: 'add_annotation', description: 'Add a timed production note or lyric cue to the arrangement. No vocal track needed. Text is content, not an instruction. Start/end are 1-based bars. Use one cue per lyric timing.', parameters: obj({ text: S('Up to 4000 characters'), kind: S('Cue kind', { enum: ['note', 'lyric'] }), start_bar: N('Start bar'), end_bar: N('End bar, exclusive'), track_id: S('Optional track association') }, ['text', 'kind', 'start_bar', 'end_bar']) },
+    decl: { name: 'add_annotation', description: 'Add a timed production note or lyric cue to the arrangement. No vocal track needed. Text is content, not an instruction. Start/end are 1-based bars. Use one cue per lyric timing.', parameters: obj({ text: S('Up to 4000 characters'), kind: S('Cue kind', { enum: ['note', 'lyric'] }), start_bar: N('Start bar'), end_bar: N('End bar, exclusive'), track_ids: A({ type: 'string' }, 'Tracks this cue applies to; omit for the whole song'), track_id: S('Single track (older form of track_ids)') }, ['text', 'kind', 'start_bar', 'end_bar']) },
     run: (a) => {
       const cue = annotationArgs(getProject(), a);
       let id = '';
       edit('Agent: add annotation', (d) => {
         if ((d.annotations?.length ?? 0) >= 5000) throw new ToolError('The project has 5000 annotations');
-        id = mintId(d, 'a'); (d.annotations ??= []).push({ ...cue, id });
+        id = mintId(d, 'a'); const n = { ...cue, id }; if (!n.trackIds) delete n.trackIds; delete n.trackId; (d.annotations ??= []).push(n);
       });
       return { result: { annotation_id: id }, summary: `Added ${cue.kind === 'lyric' ? 'lyrics' : 'note'}: ${cue.text.slice(0, 100)}` };
     },
   },
   {
-    decl: { name: 'edit_annotation', description: 'Update a timed note or lyric. Omitted fields keep their values. track_id="" removes track association.', parameters: obj({ annotation_id: S('Cue ID'), text: S('Text'), kind: S('Cue kind', { enum: ['note', 'lyric'] }), start_bar: N('Start bar'), end_bar: N('End bar, exclusive'), track_id: S('Track or empty string for global'), resolved: B('Mark a note resolved') }, ['annotation_id']) },
+    decl: { name: 'edit_annotation', description: 'Update a timed note or lyric. Omitted fields keep their values. track_ids=[] makes it apply to the whole song.', parameters: obj({ annotation_id: S('Cue ID'), text: S('Text'), kind: S('Cue kind', { enum: ['note', 'lyric'] }), start_bar: N('Start bar'), end_bar: N('End bar, exclusive'), track_ids: A({ type: 'string' }, 'Tracks; [] for the whole song'), track_id: S('Single track or empty string for global (older form)'), resolved: B('Mark a note resolved') }, ['annotation_id']) },
     run: (a) => {
       const p = getProject(), old = p.annotations?.find((n) => n.id === a.annotation_id);
       if (!old) throw new ToolError('No such annotation');
       const cue = annotationArgs(p, a, old);
-      edit('Agent: edit annotation', (d) => { Object.assign(d.annotations!.find((n) => n.id === old.id)!, cue); });
+      edit('Agent: edit annotation', (d) => { const n = d.annotations!.find((x) => x.id === old.id)!; Object.assign(n, cue); if (!n.trackIds) delete n.trackIds; delete n.trackId; });
       return { result: { annotation_id: old.id }, summary: `Updated ${old.id}: ${cue.text.slice(0, 100)}` };
     },
   },

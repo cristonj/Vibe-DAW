@@ -1,4 +1,4 @@
-import { selectionAnnotations } from './annotations';
+import { annotationTrackIds, selectionAnnotations } from './annotations';
 import type { Effect, Project, Track } from './types';
 import type { EditSelection } from './selection';
 import { selectedNotes, selectionClips } from './selection';
@@ -101,7 +101,9 @@ export function insertPreset(project: Project, saved: Project, kind: Exclude<Pre
     trackIds.push(t.id);
   }
   if (kind === 'clip') for (const a of saved.annotations ?? []) {
-    const annotation = { ...cloneDeep(a), id: mintId(project, 'a'), start: a.start + at, trackId: a.trackId ? remap.get(a.trackId) : undefined };
+    const tracks = annotationTrackIds(a).map((id) => remap.get(id)).filter((id): id is string => !!id);
+    const annotation = { ...cloneDeep(a), id: mintId(project, 'a'), start: a.start + at, trackIds: tracks.length ? tracks : undefined };
+    delete annotation.trackId;
     delete annotation.aiPending;
     (project.annotations ??= []).push(annotation);
   }

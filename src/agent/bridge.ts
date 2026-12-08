@@ -17,9 +17,10 @@ type BridgeEvent =
   | { t: 'error'; error?: string; message?: string };
 
 // PowerShell aliases `curl` to Invoke-WebRequest, so Windows names curl.exe (built in since Windows 10).
+// Two lines because cmd.exe has no `;` and Windows PowerShell 5.1 has no `&&`; pasted, both run in turn.
 const windows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent);
 export const BRIDGE_COMMAND = windows
-  ? 'curl.exe -O https://vibedaw.org/vibe-bridge.mjs; node vibe-bridge.mjs'
+  ? 'curl.exe -O https://vibedaw.org/vibe-bridge.mjs\nnode vibe-bridge.mjs'
   : 'curl -O https://vibedaw.org/vibe-bridge.mjs && node vibe-bridge.mjs';
 
 function pairing(): { base: string; token: string } {
