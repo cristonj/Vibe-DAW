@@ -48,6 +48,15 @@ export function withProjectState(history: Content[], snapshot: string): Content[
   return out;
 }
 
+/** Attach per-turn context to the request only; it never enters stored history. */
+export function withTurnContext(contents: Content[], context: string): Content[] {
+  if (!context) return contents;
+  const part: Part = { text: context };
+  const last = contents[contents.length - 1];
+  if (last?.role === 'user') return [...contents.slice(0, -1), { ...last, parts: [...last.parts, part] }];
+  return [...contents, { role: 'user', parts: [part] }];
+}
+
 export function compactHistory(history: Content[], opts: { force?: boolean; summary?: string } = {}): { history: Content[]; chars: number; compacted: boolean } {
   const clean = history.map((c) => ({ ...c, parts: c.parts.flatMap((p): Part[] => {
     if (p.inlineData) return [{ text: '(Audio omitted; retain the listening findings.)' }];

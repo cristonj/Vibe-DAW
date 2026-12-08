@@ -1,5 +1,5 @@
 import {
-  Archive, AudioLines, Code, Bookmark, CircleStop, Download, Drum, Ear, Eye, FolderOpen, Gauge, Globe, Layers, Library, ListChecks, Music, Pencil, Piano, Play, Plus, Repeat, Scissors, Search, SlidersHorizontal, StickyNote, Trash,
+  Archive, AudioLines, Code, Bookmark, Users, CircleStop, Download, Drum, Ear, Eye, FolderOpen, Gauge, Globe, Layers, Library, ListChecks, Music, Pencil, Piano, Play, Plus, Repeat, Scissors, Search, SlidersHorizontal, StickyNote, Trash,
   type Icon,
 } from './icons';
 
@@ -13,5 +13,5 @@ export const TOOL_ICONS: Record<string, Icon> = {
   search_online_sounds: Globe, import_online_sound: Download, update_plan: ListChecks, manage_context: Archive,
   add_annotation: StickyNote, edit_annotation: Pencil, delete_annotation: Trash, list_annotations: StickyNote,
   get_custom_effect: Code, list_library: Library, load_library_item: FolderOpen, save_library_item: Bookmark,
-  get_producer_skill: Library,
+  get_producer_skill: Library, delegate: Users,
 };

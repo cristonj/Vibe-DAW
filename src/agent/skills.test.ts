@@ -40,3 +40,15 @@ it('does not load a drum procedure for no-drums ambient or a composition guide f
   expect(productionSkills('Make an ambient texture, no drums')).not.toContain('DRUMS AND BASS');
   expect(productionSkills('What is the current tempo?')).not.toContain('COMPOSE A PHRASE');
 });
+
+it.each([
+  ['amapiano groove with log drums', 'AFROBEATS'], ['punk rock riff', 'ROCK / PUNK'], ['bossa nova chords', 'JAZZ / LOUNGE'],
+  ['drum and bass roller', 'TECHNO / DNB'], ['epic cinematic swell', 'CINEMATIC'], ['catchy pop hook', 'POP:'],
+])('routes %s to its genre guide', (request, expected) => {
+  expect(productionSkills(request)).toContain(expected);
+});
+
+it('attaches the lyrics procedure for lyric requests and nothing for small talk', () => {
+  expect(productionSkills('write lyrics for the hook')).toContain('WRITE LYRICS');
+  expect(productionSkills('thanks!')).toBe('');
+});

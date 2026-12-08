@@ -14,8 +14,9 @@ export const PREF_SECTIONS: PrefSection[] = ['ai', 'appearance', 'keymap'];
 export interface StampedPref { data: string; updatedAt: number }
 export type PrefsDoc = Partial<Record<PrefSection, StampedPref>>;
 
-type DeviceOnly = 'latency';
-const DEVICE_ONLY: DeviceOnly[] = ['latency'];
+// The bridge pairing and the connection that uses it belong to this computer.
+type DeviceOnly = 'latency' | 'bridge' | 'connection';
+const DEVICE_ONLY: DeviceOnly[] = ['latency', 'bridge', 'connection'];
 
 /** Current local value of each section, as stable JSON. */
 export function readSections(): Record<PrefSection, string> {

@@ -42,6 +42,12 @@ DONE: requested change inside selection, other notes unchanged, no surprise arra
 3. Use design_sound for synthesized one-shots; it is not text-to-song generation. For a user-requested custom DSP plugin, read get_producer_skill(name="custom_effect") BEFORE writing code. Read existing plugin code with get_custom_effect before editing it.
 4. Fix validation errors before claiming success. Save to the reusable library only if the user asked to save it.
 DONE: target character, playable register, sensible envelope, safe levels, no unsupported parameters.`,
+  lyrics: `WRITE LYRICS AND VOCAL CUES
+1. Read the sections, tempo and existing annotations (list_annotations). Lyrics are timed annotations (kind=lyric), not audio; never invent a vocal recording or claim a vocal was sung.
+2. Fit the form: verses tell, hooks repeat a short singable line. Count syllables against the bar: at most about 2 syllables per beat at mid-tempo, fewer in a half-time hook. Leave breaths.
+3. One add_annotation per line or couplet at the bar where it is sung; end_bar where the next line starts. Keep the user's words when editing; change only what they asked.
+4. Leave melodic space in the arrangement under the vocal: thin the busiest part in that register rather than adding more.
+DONE: lines sit on real bars and sections, hook is short and repeatable, no invented recordings.`,
   custom_effect: `CUSTOM DSP PLUGIN
 Use built-ins unless the user wants custom DSP or they cannot achieve the target. Specify the intended effect and its controls; provide clear labels, units, musical ranges, unity gain and a Mix control for coloration. Tool validation test-runs code; repair returned errors rather than repeatedly submitting identical code. Never overwrite an existing plugin before reading its code. Only save persistently when requested.
 ${CUSTOM_EFFECT_API}`,
@@ -56,24 +62,48 @@ export const GENRE_SKILLS = {
   house: `HOUSE: often 120–128 BPM. Four-on-the-floor kick at 0,1,2,3 quarter-note beats, claps on 2/4, offbeat open hat. Bass and chord stabs should interact, not merely duplicate roots on every kick. Use short motifs and meaningful 8/16-bar development. Sidechain only the parts that need room; do not widen sub bass.`,
   lofi: `LO-FI / BOOM BAP: choose slow pulse (roughly 70–95 BPM), backbeat on 2/4, and coherent swing. Warm voiced harmony, a small melodic idea and bass that follows it. Ghost notes and velocity contrast matter more than random offsets. Dust/noise are optional textures, not a substitute for groove. Leave headroom and avoid drowning the hook in effects.`,
   soul: `R&B / NEO-SOUL: focus on voiced 7th/9th harmony, clear bass movement, syncopated but spacious rhythm and a singable motif. Move inner chord voices smoothly. Use fills as responses to the hook. Do not equate complexity with more simultaneous notes; preserve vocal space and choose percussion to match the requested feel.`,
+  pop: `POP: often 95–125 BPM. Everything serves a short, repeatable hook. Simple diatonic loops (4 chords) with a clear bass, drums that lift into the chorus (add hats/claps, open the hat, widen the pad) and drop out before it. Keep the verse sparser than the chorus; one ear-candy moment per section, not a stack.`,
+  rock: `ROCK / PUNK / INDIE: real-band feel. Kick/snare backbeat with crash on downbeats of sections; 8th-note hats or ride; occasional tom fill into a new section only. Guitars as power chords or riffs (root+fifth, octave 3), bass locks to kick and roots with passing notes. Punk: 160–200 BPM, driving 8ths, short sections. Avoid trap hats and 808s unless asked.`,
+  jazz: `JAZZ / LOUNGE: swing the 8ths (set swing) or play straight for bossa. ii–V–I movement with 7th/9th/13th voicings, rootless voicings in octave 3–4, walking bass in quarter notes with chromatic approaches, ride cymbal pattern with light hat on 2/4, brushed snare comping. Leave space for a solo instrument.`,
+  afro: `AFROBEATS / AMAPIANO / DANCEHALL: 100–115 BPM (afrobeats, amapiano), 90–100 (dancehall). Syncopated percussion carries the groove: shakers, rims, congas, off-beat claps. Kick on a sparse or 3-3-2 pattern; amapiano uses a log-drum bass (bass808 or design_sound) with slides and long gaps. Warm keys or plucks in short repeating figures; avoid busy hi-hat rolls.`,
+  electronic: `TECHNO / DNB / GARAGE / SYNTHWAVE: techno 125–135 four-on-the-floor with rolling 16th percussion and a hypnotic 1–2 bar motif evolving by filter/effects. Drum & bass 170–176 with a two-step breakbeat (kick 1 and the "and" of 3, snare 2 and 4) and a sub or reese bass. UK garage 130–135 with shuffled 2-step drums and chopped chords. Synthwave 80–118 with gated snare, arpeggiated bass, lush pads. Develop with 16/32-bar changes.`,
+  cinematic: `CINEMATIC / ORCHESTRAL: no beat unless asked. Build with layered sustained strings (octave 3–5), a low ostinato, slow harmonic rhythm with suspensions and modal mixture, swells via velocity and entrances. Percussion as impacts and toms at section hits. Plan a clear rise to a climax and a release.`,
   ambient: `AMBIENT: obey requests for no drums/beat. Let sustained harmony, register, slow entrances and texture carry development. Use a few complementary sounds, deliberately long envelopes and controlled low end. Avoid busy scale runs and uniform block-chord retriggers. Listen to a representative texture only when balance or artifacts need evaluation.`,
 } as const;
 
+
+const GENRE_ROUTES: Array<[RegExp, keyof typeof GENRE_SKILLS]> = [
+  [/\b(peep|emo|juice wrld)\b/i, 'emo'],
+  [/\bdrill\b/i, 'drill'],
+  [/\b(house|disco|nu[ -]?disco)\b/i, 'house'],
+  [/\b(lo[ -]?fi|boom bap|chillhop)\b/i, 'lofi'],
+  [/\b(neo[ -]?soul|r&b|rnb|soul)\b/i, 'soul'],
+  [/\b(techno|dnb|drum (and|&|n) bass|jungle|garage|2[ -]?step|synthwave|retrowave|trance|edm)\b/i, 'electronic'],
+  [/\b(afro|afrobeats?|amapiano|dancehall|reggaeton)\b/i, 'afro'],
+  [/\b(rock|punk|grunge|indie|metal)\b/i, 'rock'],
+  [/\b(jazz|bossa|swing|lounge|bebop)\b/i, 'jazz'],
+  [/\b(cinematic|orchestral|film score|epic|soundtrack)\b/i, 'cinematic'],
+  [/\b(pop|hyperpop|k-?pop)\b/i, 'pop'],
+  [/\bambient\b/i, 'ambient'],
+  [/\b(trap|rage|phonk)\b/i, 'trap'],
+];
+const NO_BEAT = /\b(no drums|no percussion|melody only|chords only|no beat)\b/i;
+const BEATLESS: ReadonlySet<string> = new Set(['ambient', 'cinematic']);
+
+/** Pick at most two procedures and one genre guide for this request. */
 export function productionSkills(request: string, selected = false): string {
   const tasks: ProducerSkill[] = [];
   if (selected) tasks.push('selection');
-  if (/\b(mix|master|muddy|harsh|quieter|louder|balance|masking|eq|compress)\b/i.test(request)) tasks.push('mix');
-  if (/\b(plugin|sound design|design a sound|custom effect|synthesiz)/i.test(request)) tasks.push('sound_design');
-  if (/\b(bass|808)\b/i.test(request) || (/\b(drums?|kick|snare|hats?|groove)\b/i.test(request) && !/\b(no drums|no percussion)\b/i.test(request))) tasks.push('rhythm');
-  if (/\b(arrange|arrangement|full song|full beat|bridge|verse|chorus|outro|transition)\b/i.test(request)) tasks.push('arrange');
-  if ((!tasks.length && /\b(make|write|create|build|compose|improve|beat|melody|chords?|loop|song|music)\b/i.test(request)) || (tasks.length && !selected && !tasks.includes('mix') && !tasks.includes('sound_design'))) tasks.push('compose');
-  const genre = /\b(peep|emo|juice wrld)\b/i.test(request) ? 'emo'
-    : /\bdrill\b/i.test(request) ? 'drill'
-    : /\bhouse\b/i.test(request) ? 'house'
-    : /\b(lo[ -]?fi|boom bap)\b/i.test(request) ? 'lofi'
-    : /\b(neo[ -]?soul|r&b|rnb)\b/i.test(request) ? 'soul'
-    : /\bambient\b/i.test(request) ? 'ambient'
-    : /\btrap\b/i.test(request) ? 'trap' : null;
-  if (genre && !selected && !tasks.includes('mix') && !tasks.includes('sound_design') && !tasks.includes('arrange') && !/\b(no drums|no percussion|melody only|chords only)\b/i.test(request) && genre !== 'ambient') tasks.push('rhythm');
-  return `<producer_skills>\n${[...new Set(tasks)].slice(0, 2).map((id) => PRODUCER_SKILLS[id]).join('\n\n')}${genre ? `\n\n${GENRE_SKILLS[genre]}` : ''}\n</producer_skills>`;
+  if (/\b(mix|master|muddy|harsh|quieter|louder|balance|masking|eq|compress|boomy|thin|punch(y|ier)?|clipping|levels?)\b/i.test(request)) tasks.push('mix');
+  if (/\b(plugin|sound design|design a sound|custom effect|synthesiz\w*|patch|timbre)\b/i.test(request)) tasks.push('sound_design');
+  if (/\b(lyrics?|vocal cues?|song words)\b/i.test(request)) tasks.push('lyrics');
+  if (/\b(bass|808)\b/i.test(request) || (/\b(drums?|kick|snare|hats?|groove)\b/i.test(request) && !NO_BEAT.test(request))) tasks.push('rhythm');
+  if (/\b(arrange|arrangement|full song|full beat|bridge|verse|chorus|outro|intro|transition|structure)\b/i.test(request)) tasks.push('arrange');
+  const focused = tasks.includes('mix') || tasks.includes('sound_design') || tasks.includes('lyrics');
+  if ((!tasks.length && /\b(make|write|create|build|compose|improve|beat|melody|chords?|loop|song|music|riff|hook)\b/i.test(request)) || (tasks.length && !selected && !focused)) tasks.push('compose');
+  const genre = GENRE_ROUTES.find(([re]) => re.test(request))?.[1] ?? null;
+  if (genre && !selected && !focused && !tasks.includes('arrange') && !NO_BEAT.test(request) && !BEATLESS.has(genre)) tasks.push('rhythm');
+  const chosen = [...new Set(tasks)].slice(0, 2);
+  if (!chosen.length && !genre) return '';
+  return `<producer_skills>\n${chosen.map((id) => PRODUCER_SKILLS[id]).join('\n\n')}${genre ? `\n\n${GENRE_SKILLS[genre]}` : ''}\n</producer_skills>`;
 }

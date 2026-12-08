@@ -3,7 +3,7 @@ import type { LlmRequest, LlmResult } from './llm';
 const mocks = vi.hoisted(() => ({ stream: vi.fn(), tool: vi.fn(), listening: false }));
 vi.mock('./llm', () => ({ streamGenerate: mocks.stream, explainError: (e: Error) => e.message }));
 vi.mock('./tools', () => ({ runTool: mocks.tool, toolDeclarations: () => mocks.listening ? [{ name: 'listen' }] : [] }));
-vi.mock('./prompts', () => ({ systemPrompt: () => 'Producer' }));
+vi.mock('./prompts', () => ({ systemPrompt: () => 'Producer', AGENT_HARNESS: '' }));
 vi.mock('../state/settings', () => ({ aiAvailable: () => ({ ok: true }), useSettings: { getState: () => ({ thinking: 'LOW' }) } }));
 import { keepChanges, revertTo, runAgent, steerAgent, stopAgent, useAgent } from './agent';
 import { useDaw } from '../state/store';
@@ -97,8 +97,8 @@ describe('live checklist', () => {
     expect(mocks.tool.mock.calls[1][2].plan).toEqual(initial);
     expect(mocks.tool.mock.calls[2][2].plan).toEqual(updated);
     const request = mocks.stream.mock.calls[2][0] as LlmRequest;
-    expect(request.system).toContain('1. [done] Build drums');
-    expect(request.system).toContain('2. [active] Balance bass');
+    expect(JSON.stringify(request.contents)).toContain('1. [done] Build drums');
+    expect(JSON.stringify(request.contents)).toContain('2. [active] Balance bass');
     expect(useAgent.getState().items.some((i) => i.kind === 'tool' && i.name === 'update_plan')).toBe(false);
     final.resolve(answer());
     await run;
@@ -176,9 +176,9 @@ describe('selection delivery to the producer', () => {
     mocks.stream.mockResolvedValueOnce({ content: { role: 'model', parts: [{ functionCall: { name: 'edit', args: {} } }] } }).mockResolvedValueOnce(answer());
     mocks.tool.mockResolvedValueOnce({ result: { ok: true }, summary: 'Edited the selected phrase' });
     await runAgent('Improve this intro phrase', { focusSelection: selection });
-    expect(mocks.stream.mock.calls[0][0].system).toContain('selected-hit:');
-    expect(mocks.stream.mock.calls[1][0].system).toContain('selected-hit:');
-    expect(mocks.stream.mock.calls[0][0].system).not.toContain('other-hit:');
+    expect(JSON.stringify(mocks.stream.mock.calls[0][0].contents)).toContain('selected-hit:');
+    expect(JSON.stringify(mocks.stream.mock.calls[1][0].contents)).toContain('selected-hit:');
+    expect(JSON.stringify(mocks.stream.mock.calls[0][0].contents)).not.toContain('other-hit:');
     expect(mocks.tool.mock.calls[0][2].selection).toEqual(selection);
   });
 });
@@ -204,7 +204,7 @@ describe('production review completion', () => {
     await runAgent('Make the pad quieter');
     expect(mocks.stream).toHaveBeenCalledTimes(4);
     expect(JSON.stringify(mocks.stream.mock.calls[2][0].contents)).toContain('Before finishing');
-    expect(mocks.stream.mock.calls[3][0].system).toContain('Current mix reviewed: 1–5');
+    expect(JSON.stringify(mocks.stream.mock.calls[3][0].contents)).toContain('Current mix reviewed: 1–5');
     expect(useAgent.getState().items.filter((item) => item.kind === 'error')).toEqual([]);
   });
 
@@ -214,7 +214,7 @@ describe('production review completion', () => {
     mocks.tool.mockImplementationOnce(editVolume);
     await runAgent('Make the pad quieter');
     expect(mocks.stream).toHaveBeenCalledTimes(2);
-    expect(mocks.stream.mock.calls[1][0].system).toContain('Listening is disabled');
+    expect(JSON.stringify(mocks.stream.mock.calls[1][0].contents)).toContain('Listening is disabled');
   });
 
   it('bounds final-review retries and reports missing verification honestly', async () => {
@@ -223,7 +223,7 @@ describe('production review completion', () => {
     mocks.tool.mockImplementationOnce(editVolume);
     await runAgent('Improve the mix');
     expect(mocks.stream).toHaveBeenCalledTimes(3);
-    expect(useAgent.getState().items.some((item) => item.kind === 'error' && item.text.includes('listening review'))).toBe(true);
+    expect(useAgent.getState().items.some((item) => item.kind === 'notice' && item.text.includes('not checked by ear'))).toBe(true);
     expect(useDaw.getState().transaction).toBeNull();
   });
 });

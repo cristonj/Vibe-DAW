@@ -53,6 +53,7 @@ export function App() {
   useEffect(() => {
     // The agent asks for a key the first time someone tries it, not on page load.
     const open = () => setSettings(true);
+    try { if (sessionStorage.getItem('vibe:show-settings')) { sessionStorage.removeItem('vibe:show-settings'); open(); } } catch { /* storage off */ }
     window.addEventListener('vibe:open-settings', open);
     return () => window.removeEventListener('vibe:open-settings', open);
   }, []);

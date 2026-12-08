@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { GLYPHS, WORDMARK, MARK, GRADIENT } from '../src/brand/glyphs.ts';
+import { animatedWordmark } from './lib/animated-wordmark.mjs';
 
 const PUBLIC = fileURLToPath(new URL('../public/', import.meta.url));
 const OUT = `${PUBLIC}brand/`;
@@ -49,6 +50,9 @@ const perLetter = WORDMARK.letters.map(({ name, x }) => wordGradient(`g-${name}`
 files['wordmark.svg'] = word((name) => `url(#g-${name})`, '#ffffff', perLetter);
 files['wordmark-light.svg'] = word((name) => `url(#g-${name})`, BLACK, perLetter);
 files['wordmark-mono.svg'] = word(() => INK, AGENT);
+// The README's moving logo.
+files['wordmark-animated.svg'] = animatedWordmark({ GLYPHS, WORDMARK, GRADIENT });
+files['wordmark-animated-light.svg'] = animatedWordmark({ GLYPHS, WORDMARK, GRADIENT }, { dot: BLACK });
 
 // Each letter on its own, with its slice of the gradient, so they line up again side by side.
 for (const { name, x } of WORDMARK.letters) {

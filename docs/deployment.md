@@ -2,6 +2,32 @@
 
 The public site is https://vibedaw.org. `/` is the landing page and `/studio` is the workstation. Netlify's existing SPA rewrite supports both. Link directly to `/studio` to reopen the last locally saved project.
 
+## Production setup (Firebase + Netlify)
+
+Firebase provides sign-in and cloud sync: projects, samples, your Gemini key, AI settings, theme and keyboard shortcuts follow your Google account across devices. If you opt into hosted AI (`VITE_HOSTED_AI=true`), chat and listening go through **Firebase AI Logic** on your project, and **App Check** keeps other sites from spending your quota.
+
+### 1. Firebase project
+
+1. Create a project in the [Firebase console](https://console.firebase.google.com) and add a **Web app**. Copy its config.
+2. **Authentication** → enable the **Google** provider. Add your Netlify domain under *Authorized domains*.
+3. **Firestore** → create a database. **Storage** → create the default bucket.
+4. **AI Logic** → get started with the **Gemini Developer API**. (Gemini 4 Neon and Carbon need the Blaze plan.)
+5. **App Check** → register the web app with **reCAPTCHA Enterprise**, copy the site key, and enforce App Check for AI Logic, Firestore, Storage, and Functions once it's working.
+6. Configure [automatic rules deployment via GitHub OIDC](#automatic-firebase-rules-deployments), or deploy locally:
+
+```bash
+npm install -g firebase-tools
+firebase login
+cp .firebaserc.example .firebaserc     # put your project id in it
+firebase deploy --only firestore:rules,storage
+```
+
+### 2. Netlify
+
+1. New site from this repo. `netlify.toml` already sets the build (`npm run build`, publish `dist`, SPA redirects, asset caching).
+2. Site settings → Environment variables: add every `VITE_FIREBASE_*` value and `VITE_RECAPTCHA_SITE_KEY`.
+3. **Do not set `VITE_GEMINI_API_KEY` on Netlify** - Vite inlines `VITE_*` values into the public bundle.
+
 ## Optional donations
 
 The landing page shows the project's Bitcoin and Monero addresses by default. To use your own, or to add more, set any of these **public receiving addresses** in Netlify's build environment, then rebuild:

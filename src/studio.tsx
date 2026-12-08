@@ -9,12 +9,26 @@ import { initCloud } from './cloud/cloud';
 import { switchPresetAccount } from './state/presetLibrary';
 import { startPresetSync } from './cloud/presetSync';
 import { applyTheme } from './state/theme';
+import { parseBridgePairing, useSettings } from './state/settings';
+
+/** Pair with Vibe Bridge from the link it prints (…/studio#bridge=7457:token), then drop the token from the URL. */
+function pairFromLink() {
+  const match = /[#&]bridge=([^&]+)/.exec(location.hash);
+  if (!match) return;
+  const pairing = parseBridgePairing(match[1]);
+  history.replaceState(null, '', location.pathname + location.search);
+  if (!pairing) return;
+  useSettings.getState().set({ bridge: pairing, connection: 'antigravity' });
+  // Show the connection status once the studio is up.
+  try { sessionStorage.setItem('vibe:show-settings', '1'); } catch { /* storage off */ }
+}
 
 let bootPromise: Promise<void> | null = null;
 function boot() { return bootPromise ??= initialize(); }
 
 async function initialize() {
   applyTheme();
+  pairFromLink();
   await initLibrary();
   await switchPresetAccount(null);
   const project = await loadInitialProject();
