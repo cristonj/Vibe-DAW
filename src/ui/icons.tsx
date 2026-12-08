@@ -129,3 +129,6 @@ export const ALL_ICONS = {
   Pencil, Piano, Play, Plus, Power, Redo2, Repeat, RotateCcw, Scissors, Search, Settings, Shuffle, SkipBack, SlidersHorizontal, Square, StickyNote,
   Trash, TriangleAlert, Undo2, Upload, Wrench, X, ZoomIn, ZoomOut,
 };
+
+// Collaboration
+export const Users = icon('Users', <><circle {...soft} cx="17" cy="8.5" r="3" /><path {...soft} d="M14.6 14.2c.8-.3 1.6-.4 2.4-.4 3 0 5 1.8 5 4.4 0 .9-.6 1.3-1.4 1.3h-3.2c0-2.2-1-4-2.8-5.3z" /><circle {...solid} cx="9" cy="8" r="3.6" /><path {...solid} d="M2 18.6c0-3.3 3-5.6 7-5.6s7 2.3 7 5.6c0 1-.7 1.4-1.6 1.4H3.6C2.7 20 2 19.6 2 18.6z" /></>);

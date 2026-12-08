@@ -4,10 +4,12 @@ import {
 } from '../icons';
 import { useAgent, runAgent, stopAgent, keepChanges, revertTo, type ChatItem } from '../../agent/agent';
 import { analyzeReference } from '../../agent/ears';
-import { useSettings, MODELS, aiAvailable } from '../../state/settings';
+import { aiAvailable, THINKING_LABELS } from '../../state/settings';
+import { useModelChoices } from '../modelChoices';
 import { useDaw } from '../../state/store';
 import { Markdown } from '../Markdown';
 import { Dropdown } from './Dropdown';
+import { PlanLimits } from './PlanLimits';
 import { shuffledSuggestions } from '../../agent/suggestions';
 import { useLibrary } from '../../samples/library';
 import { usePresets } from '../../state/presetLibrary';
@@ -34,10 +36,11 @@ function ToolRow({ item }: { item: Extract<ChatItem, { kind: 'tool' }> }) {
   const { select, openEditor } = useDaw.getState();
   return (
     <>
-      <div className={`tool-row ${item.status}`}>
+      <div className={`tool-row ${item.status}${item.parent ? ' sub' : ''}`}>
         <span className="ico"><Icon size={12} /></span>
         <div className="txt">
-          {item.summary || <span style={{ color: 'var(--faint)' }}>{item.name.replace(/_/g, ' ')}…</span>}
+          {item.role && <span className="tool-role">{item.role}</span>}
+          {item.summary || <span className="tool-pending">{item.name.replace(/_/g, ' ')}…</span>}
         </div>
         <div className="actions">
           {item.clipIds?.length ? (
@@ -120,6 +123,8 @@ const Item = memo(function Item({ item }: { item: ChatItem }) {
       );
     case 'error':
       return <div className="err">{item.text}</div>;
+    case 'notice':
+      return <div className="notice"><Ear size={12} /> {item.text}</div>;
   }
 });
 
@@ -130,7 +135,7 @@ export function AgentPanel({ open, focusSignal, onClose }: { open: boolean; focu
   const mode = useAgent((s) => s.mode);
   const tokens = useAgent((s) => s.tokens);
   const context = useAgent((s) => s.context);
-  const model = useSettings((s) => s.model);
+  const ai = useModelChoices();
   const [text, setText] = useState('');
   const [suggestions, setSuggestions] = useState(() => shuffledSuggestions('song'));
   useEffect(() => { setSuggestions(shuffledSuggestions(mode === 'ask' ? 'ask' : 'song')); }, [mode]);
@@ -327,9 +332,16 @@ export function AgentPanel({ open, focusSignal, onClose }: { open: boolean; focu
             <button className="btn icon" aria-label="Mention a project item" title="Attach tracks, clips, effects, sounds, notes and Producer reviews (@)" onClick={() => { const next = text + (text && !/\s$/.test(text) ? ' ' : '') + '@'; setText(next); setCaret(next.length); requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(next.length, next.length); }); }}><AtSign size={15} /></button>
             <button className="btn icon" title="Attach a reference track - the agent listens and matches its style" onClick={() => fileRef.current?.click()} disabled={analyzing}><Paperclip size={15} /></button>
             <input ref={fileRef} type="file" accept="audio/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void attach(f); e.target.value = ''; }} />
-            <Dropdown label="Model" className="model-selector" role="listbox" content={(close) => <>
-              {MODELS.map((m) => <button key={m.id} className="menu-item" role="option" aria-selected={model === m.id} onClick={() => { useSettings.getState().set({ model: m.id }); close(); }}><b>{m.name}{model === m.id && <Check size={13} />}</b><span>{m.blurb}</span></button>)}
-            </>}>{MODELS.find((m) => m.id === model)?.name}</Dropdown>
+            <Dropdown label="Model and thinking" className="model-selector" role="listbox" content={(close) => <>
+              {ai.agy && <><div className="menu-heading">Google AI plan · Antigravity</div><PlanLimits compact /></>}
+              {ai.models.map((m) => <button key={m.id} className="menu-item" role="option" aria-selected={ai.current?.id === m.id} onClick={() => { ai.setModel(m.id); close(); }}><b>{m.name}{ai.current?.id === m.id && <Check size={13} />}</b>{m.blurb && <span>{m.blurb}</span>}</button>)}
+              {ai.levels.length > 1 && <div className="menu-section">
+                <div className="menu-heading">Thinking</div>
+                <div className="seg thinking-seg" role="radiogroup" aria-label="Thinking level">
+                  {ai.levels.map((l) => <button key={l} role="radio" aria-checked={ai.thinking === l} className={ai.thinking === l ? 'on' : ''} onClick={() => ai.setThinking(l)}>{THINKING_LABELS[l]}</button>)}
+                </div>
+              </div>}
+            </>}>{ai.current?.name.replace(/^Gemini (4 )?/, '') ?? 'Model'}{ai.thinking && ai.levels.length > 1 && <span className="model-level">{THINKING_LABELS[ai.thinking]}</span>}</Dropdown>
             <div className="spacer" />
             {voiceSupported() && !recording && (
               <button
@@ -350,6 +362,7 @@ export function AgentPanel({ open, focusSignal, onClose }: { open: boolean; focu
         </div>
         <div className="agent-foot">
           <span className="hide-touch">Type @ to attach · Shift-drag + Ctrl+K to edit</span>
+          {context.size ? <span title="How much of the Antigravity context window this chat uses">{Math.round(((context.used ?? 0) / context.size) * 100)}% context</span> : null}
           {context.compactions > 0 && <span title="Older exchanges are summarized automatically. The agent can also manage its own working memory.">Memory compacted {context.compactions}×</span>}
           {tokens.input + tokens.output > 0 && <span>{Math.round((tokens.input + tokens.output) / 1000)}k tokens</span>}
         </div>

@@ -1,14 +1,17 @@
-import { useSettings, effectiveApiKey, type Thinking } from '../state/settings';
+import { useSettings, effectiveApiKey, clampThinking, modelInfo, type Thinking } from '../state/settings';
 import { getFirebaseApp } from '../cloud/firebase';
 import { hasAiConsent } from '../legal/acceptance';
+import { bridgeGenerate } from './bridge';
 
 function requireAiConsent() {
   if (!hasAiConsent()) throw new Error('Review the AI terms and data notice in Settings before using the agent.');
 }
 
-// Provider-neutral Gemini client. Two transports, one wire format:
-//  - 'apikey'   → @google/genai straight to the Gemini API (dev / bring-your-own-key)
-//  - 'firebase' → Firebase AI Logic (production: no key in the bundle, App Check enforced)
+// Provider-neutral Gemini client. Three transports, one wire format:
+//  - 'apikey'      → @google/genai straight to the Gemini API (dev / bring-your-own-key)
+//  - 'firebase'    → Firebase AI Logic (production: no key in the bundle, App Check enforced)
+//  - 'antigravity' → Vibe Bridge, the person's Google AI plan (text and audio only; the
+//                    agent loop itself talks to the bridge directly, see agent.ts)
 // Parts are passed through untouched so Gemini 3+ thought signatures survive the round trip.
 
 export interface Part {
@@ -91,7 +94,7 @@ function compact(parts: Part[]): Part[] {
 
 let genaiCache: { key: string; client: import('@google/genai').GoogleGenAI } | null = null;
 
-export async function getGenAI() {
+async function getGenAI() {
   requireAiConsent();
   const key = effectiveApiKey();
   if (!key) throw new Error('No Gemini API key. Add one in Settings.');
@@ -161,6 +164,25 @@ async function streamFirebase(req: LlmRequest, h: StreamHandlers): Promise<LlmRe
   return { content: { role: 'model', parts: compact(parts) }, usage, finishReason };
 }
 
+// ---------------------------------------------------------------- Vibe Bridge (Antigravity)
+
+async function streamBridge(req: LlmRequest, h: StreamHandlers): Promise<LlmResult> {
+  if (req.tools?.length) throw new Error('Tool calls through Vibe Bridge run in the agent loop.');
+  const audio: Array<{ mimeType: string; data: string; label: string }> = [];
+  const text: string[] = [];
+  for (const c of req.contents) for (const p of c.parts) {
+    if (p.inlineData?.mimeType.startsWith('audio/')) audio.push({ ...p.inlineData, label: `audio ${audio.length + 1}` });
+    else if (p.text && !p.thought) text.push(p.text);
+    else if (p.functionResponse) text.push(`${p.functionResponse.name} returned: ${JSON.stringify(p.functionResponse.response)}`);
+  }
+  if (req.json) text.push('Reply with JSON only: no prose and no code fences.');
+  const settings = useSettings.getState();
+  const out = await bridgeGenerate({ system: req.system, text: text.join('\n\n'), audio, model: req.model ?? settings.agyModel, thinking: req.thinking, signal: req.signal });
+  const reply = req.json ? out.text.replace(/^```(?:json)?\s*|\s*```$/g, '') : out.text;
+  h.onText?.(reply);
+  return { content: { role: 'model', parts: [{ text: reply }] }, usage: { input: out.usage?.inputTokens, output: out.usage?.outputTokens, thoughts: out.usage?.thoughtTokens }, finishReason: 'STOP' };
+}
+
 // ---------------------------------------------------------------- public
 
 type Override = (req: LlmRequest, h: StreamHandlers) => Promise<LlmResult>;
@@ -173,21 +195,25 @@ export function setLlmOverride(fn: Override | null) {
 export async function streamGenerate(req: LlmRequest, h: StreamHandlers = {}): Promise<LlmResult> {
   if (override) return override(req, h);
   requireAiConsent();
-  const connection = useSettings.getState().connection;
+  const { connection, model } = useSettings.getState();
+  if (connection === 'antigravity') return streamBridge(req, h);
+  // Ask only for a thinking level the model accepts (e.g. Gemini 4 has no "minimal").
+  const levels = modelInfo(req.model ?? model)?.levels;
+  const resolved: LlmRequest = req.thinking && levels ? { ...req, thinking: clampThinking(req.thinking, levels) } : req;
   const attempt = (r: LlmRequest) => (connection === 'firebase' ? streamFirebase(r, h) : streamDirect(r, h));
   try {
-    return await attempt(req);
+    return await attempt(resolved);
   } catch (e) {
     if (req.signal?.aborted) throw e;
     const msg = String((e as Error)?.message ?? e);
     // Some models don't accept every thinking level - retry with the model's default.
-    if (req.thinking && /thinking/i.test(msg) && /400|INVALID_ARGUMENT|not supported|invalid/i.test(msg)) {
-      return attempt({ ...req, thinking: undefined });
+    if (resolved.thinking && /thinking/i.test(msg) && /400|INVALID_ARGUMENT|not supported|invalid/i.test(msg)) {
+      return attempt({ ...resolved, thinking: undefined });
     }
     // One retry on transient overload / network errors.
     if (/429|503|500|overloaded|UNAVAILABLE|fetch failed|network/i.test(msg)) {
       await new Promise((r) => setTimeout(r, 2500));
-      return attempt(req);
+      return attempt(resolved);
     }
     throw e;
   }
@@ -203,7 +229,8 @@ export function explainError(e: unknown): string {
   const msg = String((e as Error)?.message ?? e);
   if (/API key not valid|API_KEY_INVALID|permission denied.*key/i.test(msg)) return 'That Gemini API key was rejected. Check it in Settings.';
   if (/429|quota|RESOURCE_EXHAUSTED/i.test(msg)) return 'Gemini rate limit hit. Wait a moment, or switch to a lighter model in Settings.';
-  if (/billing|Blaze/i.test(msg)) return 'This model needs a billing-enabled project (Firebase Blaze). Pick Gemini 3.8 Flash in Settings, or enable billing.';
+  if (/billing|Blaze/i.test(msg)) return 'This model needs a billing-enabled Google project. Pick Gemini 4 Hydrogen, enable billing, or use your Google AI plan through Vibe Bridge.';
+  if (/Vibe Bridge|Antigravity/i.test(msg)) return msg;
   if (/not found|404/i.test(msg) && /model/i.test(msg)) return 'That model isn’t available to your key or project. Pick another model in Settings.';
   if (/aborted|AbortError/i.test(msg)) return 'Stopped.';
   if (/App Check|app-check/i.test(msg)) return 'Firebase App Check blocked the request. Check your reCAPTCHA site key and App Check settings.';

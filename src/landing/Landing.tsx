@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type AnimationEvent, type CSSProperties, type PointerEvent } from 'react';
 import { LayeredWordmark } from '../brand/Wordmark';
-import { MusicTheoryIdentity } from './MusicTheoryIdentity';
 import { donationWallets } from './donations';
 import { CreatorProjects } from '@cristonj/project-footer';
 import '@cristonj/project-footer/styles.css';
@@ -215,21 +214,11 @@ export function Landing() {
 
       <section className="lp-end lp-wrap" id="support">
         <h2>Free and open source.</h2>
-        <p className="lp-key-note">The AI Producer uses your own Gemini API key.</p>
+        <p className="lp-key-note">The AI Producer runs on your own Gemini key or Google AI Pro plan.</p>
         <div className="lp-actions" data-lp-motion="running"><a className="lp-btn lp-cta" href="/studio"><span className="lp-cta-glow" aria-hidden /><span className="lp-cta-fill" aria-hidden /><span>Open the studio</span><Arrow /><span className="lp-sheen" aria-hidden /></a><a className="lp-btn ghost" href={REPO} target="_blank" rel="noreferrer">Star it on GitHub</a></div>
         <Support />
       </section>
 
-      <section className="lp-theory lp-wrap lp-reveal" aria-labelledby="lp-theory-title">
-        <div className="lp-theory-brand">
-          <MusicTheoryIdentity />
-          <picture className="lp-theory-screen"><source media="(max-width:720px)" srcSet="/related/musictheory-lesson-phone.webp" /><img className="lp-theory-shot" src="/related/musictheory-lesson.webp" width="1280" height="900" loading="lazy" decoding="async" alt="A real MusicTheory.Work lesson teaching C with a playable piano keyboard" /></picture>
-        </div>
-        <div className="lp-copy">
-          <h2 id="lp-theory-title">Learn music theory.</h2>
-          <a className="lp-btn ghost" href="https://musictheory.work/" target="_blank" rel="noopener noreferrer">Start learning <Arrow /></a>
-        </div>
-      </section>
 
     </main>
     <footer className="lp-legal lp-wrap" aria-label="Footer">

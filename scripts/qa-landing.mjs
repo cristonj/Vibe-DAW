@@ -27,17 +27,6 @@ try {
     assert(layout.frames.every(value=>value.border==='0px'&&value.shadow==='none'));
     assert.equal(await page.locator('.lp-copy p,.lp-facts,.lp-ticker').count(),0);
     if(width===390||width===1440) await page.screenshot({path:`.qa/vibe-centered-hero-${width}.png`});
-    const theory=page.locator('.lp-theory');
-    await theory.scrollIntoViewIfNeeded();
-    const location=await theory.evaluate(el=>{const root=document.querySelector('.landing');return(el.getBoundingClientRect().top+root.scrollTop)/root.scrollHeight;});
-    assert(location>.6&&location<.9,`MTW remains lower on page: ${location}`);
-    if(width===390||width===1440) {
-      const box=await theory.boundingBox();
-      if(box.height>844) await page.setViewportSize({width,height:Math.ceil(box.height)+80});
-      await theory.scrollIntoViewIfNeeded();
-      await theory.screenshot({path:`.qa/vibe-centered-mtw-${width}.png`});
-      await page.setViewportSize({width,height:width===1440?1100:844});
-    }
     await page.evaluate(()=>{const root=document.querySelector('.landing');root.style.scrollBehavior='auto';root.scrollTo({top:root.scrollHeight,behavior:'instant'});});
     const footer=page.locator('.lp-legal');
     await footer.scrollIntoViewIfNeeded();
@@ -46,7 +35,7 @@ try {
     const footerLinks=await footer.locator('a').evaluateAll(links=>links.map(el=>{const r=el.getBoundingClientRect();return {name:el.getAttribute('aria-label')??el.textContent,left:r.left,right:r.right,bottom:r.bottom};}));
     assert(footerLinks.every(r=>r.left>=0&&r.right<=width&&r.bottom<=(width===1440?1100:844)+1),`${width}px: all footer links fit: ${JSON.stringify(footerLinks)}`);
     if(width===390||width===1440) await page.screenshot({path:`.qa/vibe-centered-footer-${width}.png`});
-    console.log(`${width}px: centered content, logo, plain screenshots, footer links, and MTW placement passed.`);
+    console.log(`${width}px: centered content, logo, plain screenshots, and footer links passed.`);
   }
   await page.setViewportSize({width:1440,height:1100});
   await page.emulateMedia({reducedMotion:'no-preference'});
@@ -55,13 +44,6 @@ try {
   assert(await page.locator('.lp-wordmark .vibe-letter').evaluateAll(els=>els.some(el=>el.getAnimations().some(animation=>animation.playState==='running'))));
   assert(await page.locator('.lp-wordmark svg animateTransform, .lp-wordmark animateTransform').count()>0);
   await page.screenshot({path:'.qa/vibe-centered-hero-animated.png'});
-  await page.locator('.mtw-identity').scrollIntoViewIfNeeded();
-  await page.waitForFunction(()=>document.querySelector('.mtw-identity svg')?.dataset.identityState==='monogram');
-  await page.waitForTimeout(1400);
-  const mark=await page.locator('.mtw-identity path').first().getAttribute('d');
-  await page.waitForFunction(()=>document.querySelector('.mtw-identity svg')?.dataset.identityState==='wordmark');
-  await page.waitForTimeout(1600);
-  assert.notEqual(await page.locator('.mtw-identity path').first().getAttribute('d'),mark);
   assert.deepEqual(errors,[]);
-  console.log('Original Vibe animations, MTW morph, reduced motion, and runtime checks passed.');
+  console.log('Original Vibe animations, reduced motion, and runtime checks passed.');
 } finally {await browser.close();}

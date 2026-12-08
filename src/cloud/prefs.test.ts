@@ -50,7 +50,7 @@ describe('synced preference sanitizing', () => {
   it('keeps the API key and valid settings, drops junk', () => {
     const s = sanitizeSettings({ apiKey: 'AIza123', model: 'nope', thinking: 'HIGH', autoListen: false, listeningChannels: 7 });
     expect(s.apiKey).toBe('AIza123');
-    expect(s.model).toBe('gemini-3.8-flash');
+    expect(s.model).toBe('gemini-4-hydrogen');
     expect(s.thinking).toBe('HIGH');
     expect(s.autoListen).toBe(false);
     expect(s.listeningChannels).toBe('stereo');

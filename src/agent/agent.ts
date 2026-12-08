@@ -1,35 +1,41 @@
 import { create } from 'zustand';
-import {haptic} from '../native/native-haptics';
+import { haptic } from '../native/native-haptics';
 import { produce } from 'immer';
 import type { Project } from '../model/types';
-import { beatToBar } from '../model/project';
+import { beatToBar, findClip } from '../model/project';
 import { getProject, useDaw } from '../state/store';
 import { useSettings, aiAvailable } from '../state/settings';
 import { streamGenerate, explainError, type Content, type Part } from './llm';
 import { describeProject, describeClipNotes, describeSelection } from './context';
 import type { EditSelection } from '../model/selection';
-import { systemPrompt } from './prompts';
-import { runTool, toolDeclarations, type AgentMode, type PlanStep } from './tools';
+import { systemPrompt, AGENT_HARNESS } from './prompts';
+import { runTool, toolDeclarations, type AgentMode, type PlanStep, type ToolOutcome } from './tools';
 import { diffProjects } from './diff';
-import { findClip } from '../model/project';
-import { compactHistory, CONTEXT_BUDGET, historySize, summarizeHistory, withProjectState } from './history';
+import { compactHistory, CONTEXT_BUDGET, historySize, summarizeHistory, withProjectState, withTurnContext } from './history';
 import { arrayBufferToBase64 } from '../engine/wav';
 import { ProductionReview } from './productionReview';
 import { productionSkills } from './skills';
+import * as bridge from './bridge';
 
 // The agent loop: stream a turn, run whatever tools the model calls, feed results
 // back, repeat until it answers in plain text. All edits land in one undo step and
 // get a reviewable change summary - Cursor's accept/reject, for music.
+//
+// Two drivers share one harness (Run): Gemini (API key or Vibe cloud), where Vibe owns
+// the loop and history, and Vibe Bridge (Google AI plan via Antigravity), where the
+// bridge owns the loop and calls Vibe's tools back.
 
 const MAX_TURNS = 48;
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string; checkpoint: Project; focus?: string; steering?: 'queued' | 'applied' | 'cancelled'; voice?: { url: string; seconds: number } }
   | { kind: 'assistant'; id: string; text: string; thinking: string; streaming: boolean }
-  | { kind: 'tool'; id: string; name: string; args: Record<string, unknown>; status: 'running' | 'done' | 'error'; summary: string; heard?: string; sampleIds?: string[]; clipIds?: string[] }
+  | { kind: 'tool'; id: string; name: string; args: Record<string, unknown>; status: 'running' | 'done' | 'error'; summary: string; heard?: string; sampleIds?: string[]; clipIds?: string[]; parent?: string; role?: string }
   | { kind: 'plan'; id: string; steps: PlanStep[] }
   | { kind: 'changes'; id: string; lines: string[]; checkpoint: Project; state: 'pending' | 'kept' | 'reverted' }
-  | { kind: 'error'; id: string; text: string };
+  | { kind: 'error'; id: string; text: string }
+  /** Something the user should know that is not a failure. */
+  | { kind: 'notice'; id: string; text: string };
 
 interface AgentState {
   items: ChatItem[];
@@ -40,12 +46,14 @@ interface AgentState {
   abort: AbortController | null;
   tokens: { input: number; output: number };
   steering: Array<{ id: string; text: string; opts: RunOptions; voiceTag?: string }>;
-  context: { chars: number; compactions: number };
+  context: { chars: number; compactions: number; used?: number; size?: number };
+  /** The bridge conversation for this chat, keyed by its tool set. */
+  bridge: { session: string; key: string } | null;
   setMode: (m: AgentMode) => void;
   clear: () => void;
 }
 
-export const useAgent = create<AgentState>((set) => ({
+export const useAgent = create<AgentState>((set, get) => ({
   items: [],
   history: [],
   running: false,
@@ -55,11 +63,14 @@ export const useAgent = create<AgentState>((set) => ({
   tokens: { input: 0, output: 0 },
   steering: [],
   context: { chars: 0, compactions: 0 },
+  bridge: null,
   setMode: (mode) => set({ mode }),
   clear: () => {
-    useAgent.getState().abort?.abort();
+    get().abort?.abort();
+    const chat = get().bridge;
+    if (chat) bridge.closeBridgeSession(chat.session);
     useDaw.getState().endTransaction();
-    set({ items: [], history: [], tokens: { input: 0, output: 0 }, steering: [], context: { chars: 0, compactions: 0 }, running: false, abort: null, status: '' });
+    set({ items: [], history: [], tokens: { input: 0, output: 0 }, steering: [], context: { chars: 0, compactions: 0 }, running: false, abort: null, status: '', bridge: null });
   },
 }));
 
@@ -74,9 +85,8 @@ function patch(id: string, fn: (it: ChatItem) => ChatItem) {
   useAgent.setState((s) => ({ items: s.items.map((it) => (it.id === id ? fn(it) : it)) }));
 }
 
-function setStatus(status: string) {
-  useAgent.setState({ status });
-}
+const remove = (id: string) => useAgent.setState((s) => ({ items: s.items.filter((x) => x.id !== id) }));
+const setStatus = (status: string) => useAgent.setState({ status });
 
 export interface RunOptions {
   /** Restrict attention to these clips (inline Ctrl+K edits). */
@@ -98,7 +108,7 @@ const VOICE_TAG = /<voice_message id="([^"]+)">[\s\S]*?<\/voice_message>/g;
 function registerVoice(voice: NonNullable<RunOptions['voice']>): string {
   const id = `v${nid()}`;
   runVoices.set(id, { inlineData: { mimeType: 'audio/wav', data: arrayBufferToBase64(voice.wav) } });
-  return `<voice_message id="${id}">The user spoke this message (${Math.round(voice.seconds)} s recording attached just before this text). Listen to it: it is their request, in their own words and tone. The recording is already here; it is not a sample or track, so do not search for it or audition it with tools. If they hum or sing a tune, treat it as the melody or rhythm they want.</voice_message>`;
+  return `<voice_message id="${id}">The user spoke this message (${Math.round(voice.seconds)} s recording attached). Listen to it: it is their request, in their own words and tone. The recording is already here; it is not a sample or track, so do not search for it or audition it with tools. If they hum or sing a tune, treat it as the melody or rhythm they want.</voice_message>`;
 }
 
 // The tag id is bookkeeping only: the model never sees it, or it mistakes it for a sample
@@ -111,6 +121,11 @@ function withVoices(history: Content[]): Content[] {
     const parts = c.parts.map(hideVoiceIds);
     return { ...c, parts: audio.length ? [...audio, ...parts] : parts };
   });
+}
+
+/** Voice clips referenced by a text, for transports that take audio beside the prompt. */
+function voicesIn(text: string) {
+  return [...text.matchAll(VOICE_TAG)].map((m) => runVoices.get(m[1])?.inlineData).filter((a): a is NonNullable<Part['inlineData']> => !!a).map((a) => ({ ...a, label: 'voice message' }));
 }
 
 function retireVoices(history: Content[]): Content[] {
@@ -134,13 +149,15 @@ function focusContext(p: Project, clipIds: string[]): { text: string; label: str
   };
 }
 
+const focusFor = (p: Project, opts: RunOptions) => opts.focusSelection ? describeSelection(p, opts.focusSelection) : opts.focusClipIds?.length ? focusContext(p, opts.focusClipIds) : null;
+
 /** Follow-ups stay in this run and its undo transaction. */
 export function steerAgent(text: string, opts: RunOptions = {}): boolean {
   const s = useAgent.getState();
   if (!s.running || s.abort?.signal.aborted || (!text.trim() && !opts.voice)) return false;
   const id = nid();
   const p = getProject();
-  const focus = opts.focusSelection ? describeSelection(p, opts.focusSelection) : opts.focusClipIds?.length ? focusContext(p, opts.focusClipIds) : null;
+  const focus = focusFor(p, opts);
   const voiceTag = opts.voice ? registerVoice(opts.voice) : undefined;
   const voice = opts.voice ? { url: opts.voice.url, seconds: opts.voice.seconds } : undefined;
   useAgent.setState((state) => ({
@@ -149,6 +166,329 @@ export function steerAgent(text: string, opts: RunOptions = {}): boolean {
   }));
   return true;
 }
+
+// ---------------------------------------------------------------- the run harness
+
+const NO_LISTENING = /\b(don'?t|do not|no|skip|without)\s+(listen(ing)?|audio (review|check)|mix review)\b/i;
+
+/** State and services shared by both drivers for one user request. */
+class Run {
+  readonly abort = new AbortController();
+  readonly checkpoint = getProject();
+  readonly review = new ProductionReview(this.checkpoint);
+  readonly tools;
+  readonly canListen: boolean;
+  plan: PlanStep[] = [];
+  private planId: string | null = null;
+  private readonly baseGoal: string;
+  goal: string;
+  selection?: EditSelection;
+  requestedSummary?: string;
+  completed = false;
+  /** The user asked for no listening; never push a review on them. */
+  private noListening: boolean;
+
+  constructor(readonly mode: AgentMode, text: string, opts: RunOptions) {
+    this.tools = toolDeclarations(mode);
+    this.canListen = this.tools.some((tool) => tool.name === 'listen');
+    this.baseGoal = text.trim() ? text : 'The user asked by voice (see the voice message in the conversation).';
+    this.goal = this.baseGoal;
+    this.selection = opts.focusSelection;
+    this.noListening = NO_LISTENING.test(text);
+  }
+
+  active = () => useAgent.getState().abort === this.abort && getProject().id === this.checkpoint.id;
+  checkActive = () => { if (!this.active() || this.abort.signal.aborted) throw new DOMException('Aborted', 'AbortError'); };
+  hasSteering = () => useAgent.getState().steering.length > 0;
+
+  /** Collect queued steering as prompt text and mark it applied. */
+  takeSteering(): string[] {
+    const queued = useAgent.getState().steering;
+    if (!queued.length) return [];
+    const texts = queued.map((q) => [
+      q.text ? `Latest steering from the user: ${q.text}` : 'Latest steering from the user, by voice:',
+      q.voiceTag ?? '',
+      ...(q.opts.attachments ?? []),
+      focusFor(getProject(), q.opts)?.text ?? '',
+    ].filter(Boolean).join('\n'));
+    this.goal = `${this.baseGoal}\nSteering:\n${(this.goal.slice(this.baseGoal.length) + '\n' + queued.map((q) => q.text || '(voice message)').join('\n')).slice(-8000)}`;
+    for (const q of queued) if (q.opts.focusSelection) this.selection = q.opts.focusSelection;
+    const ids = new Set(queued.map((q) => q.id));
+    useAgent.setState((s) => ({ steering: [], items: s.items.map((i) => i.kind === 'user' && ids.has(i.id) ? { ...i, steering: 'applied' } : i) }));
+    return texts;
+  }
+
+  /** Context that changes every turn. Kept out of the system prompt so the prefix caches. */
+  turnContext(): string {
+    const project = getProject();
+    return [
+      this.selection ? describeSelection(project, this.selection).text : '',
+      productionSkills(this.goal, !!this.selection),
+      `<checklist_state>\n${this.plan.length ? this.plan.map((s, i) => `${i + 1}. [${s.status}] ${s.title}`).join('\n') : 'No checklist yet for this run.'}\n</checklist_state>`,
+      this.review.context(project, this.canListen),
+    ].filter(Boolean).join('\n\n');
+  }
+
+  /** Run one tool call with its chat row, plan card and listening bookkeeping. */
+  async execute(name: string, args: Record<string, unknown>, contextChars = 0): Promise<ToolOutcome> {
+    this.checkActive();
+    const tid = nid();
+    push({ kind: 'tool', id: tid, name, args, status: 'running', summary: '' });
+    setStatus(statusFor(name));
+    const before = getProject();
+    const out = await runTool(name, args, {
+      signal: this.abort.signal, goal: this.goal, plan: this.plan, selection: this.selection, mode: this.mode, onUsage: addTokens,
+      context: { chars: contextChars, budget: CONTEXT_BUDGET },
+      // Delegated sub-runs show their own tool rows under this one.
+      report: (child) => {
+        if (!this.active()) return;
+        if (child.status === 'running') push({ kind: 'tool', id: child.id, name: child.name, args: {}, status: 'running', summary: '', parent: tid, role: child.role });
+        else patch(child.id, (it) => (it.kind === 'tool' ? { ...it, status: child.status, summary: child.summary, heard: child.heard, clipIds: child.clipIds } : it));
+        if (child.status === 'running') setStatus(`${child.role}: ${statusFor(child.name).replace('…', '')}…`);
+      },
+    }, this.mode);
+    this.checkActive();
+    if (out.contextSummary !== undefined) this.requestedSummary = out.contextSummary;
+    const failed = 'error' in out.result;
+    if (name === 'listen' && !failed) this.review.record(before, args, out.result);
+    patch(tid, (it) => (it.kind === 'tool' ? { ...it, status: failed ? 'error' : 'done', summary: out.summary, heard: out.heard, sampleIds: out.sampleIds, clipIds: out.clipIds } : it));
+    if (out.plan && !failed) {
+      this.plan = out.plan;
+      if (this.planId) patch(this.planId, (it) => (it.kind === 'plan' ? { ...it, steps: out.plan! } : it));
+      else { this.planId = nid(); push({ kind: 'plan', id: this.planId, steps: out.plan }); }
+      // The plan card replaces the tool row.
+      remove(tid);
+    }
+    return out;
+  }
+
+  /** Once per run: ask for a full-mix check before finishing with unreviewed audio edits. */
+  completionReminder(): string | null {
+    if (this.noListening || NO_LISTENING.test(this.goal)) return null;
+    return this.mode === 'agent' ? this.review.completionReminder(getProject(), this.canListen) : null;
+  }
+
+  noteUnreviewed() {
+    if (this.mode === 'agent' && this.canListen && this.review.needsReview(getProject())) push({ kind: 'notice', id: nid(), text: 'The last edits were not checked by ear in the full mix. Ask the Producer to listen if you want a review.' });
+  }
+}
+
+/** A streaming assistant bubble; empty bubbles (tool-only turns) are dropped. */
+function bubble(run: Run) {
+  const id = nid();
+  let pushed = false;
+  const ensure = () => { if (!pushed) { pushed = true; push({ kind: 'assistant', id, text: '', thinking: '', streaming: true }); } };
+  return {
+    id,
+    text: (d: string) => { if (!run.active()) return; ensure(); patch(id, (it) => (it.kind === 'assistant' ? { ...it, text: it.text + d } : it)); },
+    thought: (d: string) => { if (!run.active()) return; ensure(); patch(id, (it) => (it.kind === 'assistant' ? { ...it, thinking: it.thinking + d } : it)); },
+    close: () => {
+      if (!pushed) return;
+      const item = useAgent.getState().items.find((x) => x.id === id);
+      if (item?.kind === 'assistant' && !item.text.trim() && !item.thinking.trim()) remove(id);
+      else patch(id, (it) => (it.kind === 'assistant' ? { ...it, streaming: false } : it));
+    },
+    drop: () => { if (pushed) remove(id); },
+  };
+}
+
+const addTokens = (input = 0, output = 0) => useAgent.setState((s) => ({ tokens: { input: s.tokens.input + input, output: s.tokens.output + output } }));
+
+// ---------------------------------------------------------------- Gemini driver
+
+async function geminiLoop(run: Run, userText: string) {
+  let history: Content[] = [...useAgent.getState().history, { role: 'user', parts: [{ text: userText }] }];
+  const system = systemPrompt(run.mode) + AGENT_HARNESS;
+  const settings = useSettings.getState();
+  let malformedRetried = false;
+  const appendUser = (parts: Part[]) => {
+    const last = history[history.length - 1];
+    history = last?.role === 'user' ? [...history.slice(0, -1), { ...last, parts: [...last.parts, ...parts] }] : [...history, { role: 'user', parts }];
+  };
+  try {
+    for (let turn = 0; turn < MAX_TURNS; turn++) {
+      run.checkActive();
+      const steering = run.takeSteering();
+      if (steering.length) appendUser(steering.map((text) => ({ text })));
+      const compacted = compactHistory(withProjectState(history, describeProject(getProject())), { force: run.requestedSummary !== undefined, summary: run.requestedSummary });
+      run.requestedSummary = undefined;
+      history = compacted.history;
+      useAgent.setState((s) => ({ context: { chars: compacted.chars, compactions: s.context.compactions + Number(compacted.compacted) } }));
+      setStatus(turn === 0 ? 'Thinking…' : 'Working…');
+      const b = bubble(run);
+      const res = await streamGenerate(
+        { system, contents: withTurnContext(withVoices(history), run.turnContext()), tools: run.tools, thinking: settings.thinking, signal: run.abort.signal },
+        { onText: b.text, onThought: b.thought },
+      );
+      run.checkActive();
+      b.close();
+      addTokens(res.usage?.input, res.usage?.output);
+      if (!res.content.parts.length) {
+        if (run.hasSteering()) continue;
+        if (res.finishReason === 'MALFORMED_FUNCTION_CALL' && !malformedRetried) {
+          // Nudge once instead of failing the whole run.
+          malformedRetried = true;
+          appendUser([{ text: 'Your last tool call was malformed. Call the tool again with valid JSON arguments that match its schema.' }]);
+          continue;
+        }
+        if (res.finishReason && res.finishReason !== 'STOP') throw new Error(`The model stopped early (${res.finishReason}).`);
+        break;
+      }
+      if (res.finishReason && res.finishReason !== 'STOP') throw new Error(`The model stopped early (${res.finishReason}). Continue to finish the work; the partial response was not treated as completion.`);
+      history = [...history, res.content];
+      const calls = res.content.parts.filter((p) => p.functionCall).map((p) => p.functionCall!);
+      if (!calls.length) {
+        if (run.hasSteering()) continue;
+        const reminder = run.completionReminder();
+        if (reminder) {
+          // Do not leave a premature "Done" bubble above the actual review.
+          b.drop();
+          history = [...history, { role: 'user', parts: [{ text: reminder }] }];
+          continue;
+        }
+        run.noteUnreviewed();
+        run.completed = true;
+        break;
+      }
+
+      const responses: Part[] = [];
+      for (const call of calls) {
+        run.checkActive();
+        const respond = (response: Record<string, unknown>) => responses.push({ functionResponse: { name: call.name, response, ...(call.id ? { id: call.id } : {}) } });
+        if (run.hasSteering()) { respond({ error: 'Skipped because the user supplied new steering. Re-plan before making more changes.' }); continue; }
+        const out = await run.execute(call.name, call.args ?? {}, historySize(history));
+        respond(out.result);
+      }
+      history = [...history, { role: 'user', parts: responses }];
+      if (turn === MAX_TURNS - 1) push({ kind: 'error', id: nid(), text: 'Stopped after many steps. Say “continue” to keep going.' });
+    }
+  } catch (e) {
+    // Close any dangling function calls so the next turn is valid.
+    const last = history[history.length - 1];
+    if (last?.role === 'model' && last.parts.some((p) => p.functionCall)) {
+      const aborted = run.abort.signal.aborted;
+      history = [...history, { role: 'user', parts: last.parts.filter((p) => p.functionCall).map((p) => ({ functionResponse: { name: p.functionCall!.name, response: { error: aborted ? 'Stopped by user' : 'Failed' }, ...(p.functionCall!.id ? { id: p.functionCall!.id } : {}) } })) }];
+    }
+    throw e;
+  } finally {
+    if (run.active()) {
+      // Bound persisted conversation memory when this run finishes or stops.
+      history = retireVoices(history);
+      try { history = compactHistory(history).history; } catch { history = [{ role: 'user', parts: [{ text: `<context_summary>\n${summarizeHistory(history)}\n</context_summary>` }] }]; }
+      useAgent.setState({ history });
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Vibe Bridge driver
+
+/** A short recap so a fresh bridge session keeps the thread of this chat. */
+function chatRecap(): string {
+  const lines = useAgent.getState().items.flatMap((i) => i.kind === 'user' ? [`User: ${i.text}`] : i.kind === 'assistant' && i.text ? [`You: ${i.text}`] : []);
+  const text = lines.slice(-12).join('\n').slice(-4000);
+  return text ? `<earlier_conversation>\n${text}\n</earlier_conversation>` : '';
+}
+
+/** Voice ids are Vibe-internal; the bridge gets the audio itself alongside the text. */
+const forBridge = (text: string) => ({ text: text.replace(/<voice_message id="[^"]+">/g, '<voice_message>'), audio: voicesIn(text) });
+
+async function bridgeLoop(run: Run, userText: string) {
+  const settings = useSettings.getState();
+  // agy manages its own context window, so Vibe's memory tool does not apply.
+  const tools = run.tools.filter((t) => t.name !== 'manage_context');
+  const key = `${run.mode}:${tools.map((t) => t.name).join(',')}`;
+  let recap = '';
+  /** This chat's Antigravity session, reopened when the mode changes or the bridge restarted. */
+  const sessionFor = async (fresh: boolean) => {
+    const current = useAgent.getState().bridge;
+    if (current?.key === key && !fresh) return current.session;
+    if (current) bridge.closeBridgeSession(current.session);
+    recap = chatRecap();
+    setStatus('Connecting to Antigravity…');
+    const next = { session: await bridge.openBridgeSession({ system: systemPrompt(run.mode), tools, model: settings.agyModel, thinking: settings.thinking }), key };
+    useAgent.setState({ bridge: next });
+    return next.session;
+  };
+  let session = await sessionFor(false);
+  const onAbort = () => bridge.cancelBridgeSession(session);
+  run.abort.signal.addEventListener('abort', onAbort);
+
+  // Messages sent while the model works join its turn at once (Antigravity 1.5+);
+  // whatever the bridge cannot fold in waits for the next turn.
+  const late: string[] = [];
+  let turnOpen = false;
+  let delivering = false;
+  const deliver = async () => {
+    if (delivering || !turnOpen || !run.hasSteering() || !bridge.useBridge.getState().steer) return;
+    delivering = true;
+    try {
+      const texts = run.takeSteering();
+      if (!(await bridge.steerBridgeSession(session, forBridge(texts.join('\n\n'))))) late.push(...texts);
+    } finally {
+      delivering = false;
+    }
+    if (run.hasSteering()) void deliver();
+  };
+  const unsubscribe = useAgent.subscribe((s, prev) => { if (s.steering !== prev.steering && s.steering.length) void deliver(); });
+
+  let prompt = userText;
+  let reopened = false;
+  try {
+    for (let turn = 0; turn < 8; turn++) {
+      run.checkActive();
+      setStatus('Thinking…');
+      let b = bubble(run);
+      const body = [recap, prompt].filter(Boolean).join('\n\n');
+      const { text, audio } = forBridge(`${body}\n\n${run.turnContext()}\n\n<project_state>\n${describeProject(getProject())}\n</project_state>`);
+      let done: Awaited<ReturnType<typeof bridge.promptBridge>>;
+      turnOpen = true;
+      try {
+        done = await bridge.promptBridge(session, { text, audio, model: settings.agyModel, thinking: settings.thinking, signal: run.abort.signal }, {
+          // Through the current bubble: a tool call starts a new one below its row.
+          onText: (d) => b.text(d),
+          onThought: (d) => b.thought(d),
+          onActivity: (d) => setStatus(`${d}…`),
+          onContext: (used, size) => useAgent.setState((s) => ({ context: { ...s.context, used, size } })),
+          onTool: async (name, args) => {
+            b.close();
+            b = bubble(run);
+            if (run.hasSteering() && !bridge.useBridge.getState().steer) return { error: 'Skipped because the user supplied new steering. Finish your turn now; the steering arrives next.' };
+            return (await run.execute(name, args)).result;
+          },
+        });
+      } catch (e) {
+        // The bridge restarted or closed an idle chat: reopen once with a recap and retry.
+        if ((e as { status?: number }).status !== 404 || reopened) throw e;
+        reopened = true;
+        b.drop();
+        session = await sessionFor(true);
+        turn--;
+        continue;
+      } finally {
+        turnOpen = false;
+      }
+      recap = '';
+      run.checkActive();
+      b.close();
+      addTokens(done.usage?.inputTokens, done.usage?.outputTokens);
+      if (done.stopReason === 'cancelled') throw new DOMException('Aborted', 'AbortError');
+      if (done.stopReason && !['end_turn', 'stop'].includes(done.stopReason)) throw new Error(`The model stopped early (${done.stopReason}).`);
+      const steering = [...late.splice(0), ...run.takeSteering()];
+      if (steering.length) { prompt = steering.join('\n\n'); continue; }
+      const reminder = run.completionReminder();
+      if (reminder) { prompt = reminder; continue; }
+      run.noteUnreviewed();
+      run.completed = true;
+      break;
+    }
+  } finally {
+    unsubscribe();
+    run.abort.signal.removeEventListener('abort', onAbort);
+    void bridge.refreshLimits();
+  }
+}
+
+// ---------------------------------------------------------------- entry points
 
 export async function runAgent(text: string, opts: RunOptions = {}) {
   const st = useAgent.getState();
@@ -160,181 +500,50 @@ export async function runAgent(text: string, opts: RunOptions = {}) {
     window.dispatchEvent(new Event('vibe:open-settings'));
     return;
   }
-  const mode = opts.mode ?? st.mode;
-  const abort = new AbortController();
-  const checkpoint = getProject();
-  const focus = opts.focusSelection ? describeSelection(checkpoint, opts.focusSelection) : opts.focusClipIds?.length ? focusContext(checkpoint, opts.focusClipIds) : null;
-  push({ kind: 'user', id: nid(), text: text.trim(), checkpoint, focus: focus?.label, voice: opts.voice ? { url: opts.voice.url, seconds: opts.voice.seconds } : undefined });
-  useAgent.setState({ running: true, abort, status: opts.voice ? 'Listening…' : 'Thinking…' });
-  const daw = useDaw.getState();
-  if (mode === 'agent') daw.beginTransaction(`Agent: ${(text.trim() || 'voice message').slice(0, 48)}`);
+  const run = new Run(opts.mode ?? st.mode, text, opts);
+  const focus = focusFor(run.checkpoint, opts);
+  push({ kind: 'user', id: nid(), text: text.trim(), checkpoint: run.checkpoint, focus: focus?.label, voice: opts.voice ? { url: opts.voice.url, seconds: opts.voice.seconds } : undefined });
+  useAgent.setState({ running: true, abort: run.abort, status: opts.voice ? 'Listening…' : 'Thinking…' });
+  if (run.mode === 'agent') useDaw.getState().beginTransaction(`Agent: ${(text.trim() || 'voice message').slice(0, 48)}`);
   runVoices.clear();
-  const voiceTag = opts.voice ? registerVoice(opts.voice) : '';
-
-  const userParts: Part[] = [{
-    text: [
-      text.trim(),
-      voiceTag,
-      ...(opts.attachments ?? []),
-      focus?.text ?? '',
-      `<project_state>\n${describeProject(checkpoint)}\n</project_state>`,
-    ].filter(Boolean).join('\n\n'),
-  }];
-  let history: Content[] = [...useAgent.getState().history, { role: 'user', parts: userParts }];
-  const settings = useSettings.getState();
-  const tools = toolDeclarations(mode);
-  const review = new ProductionReview(checkpoint);
-  const canListen = tools.some((tool) => tool.name === 'listen');
-  const system = systemPrompt(mode) + '\n\nUse manage_context to inspect the context budget or compact your working memory with a concise summary of goals, steering, decisions, useful sample/track ids, listening findings and unfinished work. Automatic compaction also runs when needed. Latest steering supersedes conflicting earlier instructions; skipped tool calls were not executed.';
-  let planId: string | null = null;
-  let plan: PlanStep[] = [];
-  let malformedRetried = false;
-  let completed = false;
-  const baseGoal = text.trim() ? text : 'The user asked by voice (see the voice message in the conversation).';
-  let goal = baseGoal;
-  let requestedSummary: string | undefined;
-  const active = () => useAgent.getState().abort === abort && getProject().id === checkpoint.id;
-  const checkActive = () => { if (!active() || abort.signal.aborted) throw new DOMException('Aborted', 'AbortError'); };
-  let activeSelection = opts.focusSelection;
-  const applySteering = () => {
-    const queued = useAgent.getState().steering;
-    if (!queued.length) return;
-    const parts: Part[] = queued.map((q) => ({ text: [
-      q.text ? `Latest steering from the user: ${q.text}` : 'Latest steering from the user, by voice:',
-      q.voiceTag ?? '',
-      ...(q.opts.attachments ?? []),
-      q.opts.focusSelection ? describeSelection(getProject(), q.opts.focusSelection).text : q.opts.focusClipIds?.length ? focusContext(getProject(), q.opts.focusClipIds).text : '',
-    ].filter(Boolean).join('\n') }));
-    const last = history[history.length - 1];
-    if (last?.role === 'user') history = [...history.slice(0, -1), { ...last, parts: [...last.parts, ...parts] }];
-    else history = [...history, { role: 'user', parts }];
-    goal = `${baseGoal}\nSteering:\n${(goal.slice(baseGoal.length) + '\n' + queued.map((q) => q.text || '(voice message)').join('\n')).slice(-8000)}`;
-    for (const q of queued) if (q.opts.focusSelection) activeSelection = q.opts.focusSelection;
-    const ids = new Set(queued.map((q) => q.id));
-    useAgent.setState((s) => ({ steering: [], items: s.items.map((i) => i.kind === 'user' && ids.has(i.id) ? { ...i, steering: 'applied' } : i) }));
-  };
+  const userText = [
+    text.trim(),
+    opts.voice ? registerVoice(opts.voice) : '',
+    ...(opts.attachments ?? []),
+    focus?.text ?? '',
+  ].filter(Boolean).join('\n\n');
 
   try {
-    for (let turn = 0; turn < MAX_TURNS; turn++) {
-      checkActive();
-      applySteering();
-      const compacted = compactHistory(withProjectState(history, describeProject(getProject())), { force: requestedSummary !== undefined, summary: requestedSummary });
-      requestedSummary = undefined;
-      history = compacted.history;
-      useAgent.setState((s) => ({ context: { chars: compacted.chars, compactions: s.context.compactions + Number(compacted.compacted) } }));
-      const aid = nid();
-      push({ kind: 'assistant', id: aid, text: '', thinking: '', streaming: true });
-      setStatus(turn === 0 ? 'Thinking…' : 'Working…');
-      const res = await streamGenerate(
-        // Keep the live checklist outside compacted history so progress is never
-        // lost when old tool exchanges are summarized.
-        { system: system + (activeSelection ? `\n\n${describeSelection(getProject(), activeSelection).text}` : '') + `\n\n${productionSkills(goal, !!activeSelection)}\n\n<checklist_state>\n${plan.length ? plan.map((s, i) => `${i + 1}. [${s.status}] ${s.title}`).join('\n') : 'No checklist yet for this run.'}\n</checklist_state>\n\n${review.context(getProject(), canListen)}`, contents: withVoices(history), tools, thinking: settings.thinking, signal: abort.signal },
-        {
-          onText: (d) => { if (active()) patch(aid, (it) => (it.kind === 'assistant' ? { ...it, text: it.text + d } : it)); },
-          onThought: (d) => { if (active()) patch(aid, (it) => (it.kind === 'assistant' ? { ...it, thinking: it.thinking + d } : it)); },
-        },
-      );
-      checkActive();
-      patch(aid, (it) => (it.kind === 'assistant' ? { ...it, streaming: false } : it));
-      useAgent.setState((s) => ({ tokens: { input: s.tokens.input + (res.usage?.input ?? 0), output: s.tokens.output + (res.usage?.output ?? 0) } }));
-      // Drop empty assistant bubbles (turns that were only tool calls).
-      const item = useAgent.getState().items.find((x) => x.id === aid);
-      if (item && item.kind === 'assistant' && !item.text.trim() && !item.thinking.trim()) {
-        useAgent.setState((s) => ({ items: s.items.filter((x) => x.id !== aid) }));
-      }
-      if (!res.content.parts.length) {
-        if (useAgent.getState().steering.length) continue;
-        if (res.finishReason === 'MALFORMED_FUNCTION_CALL' && !malformedRetried) {
-          // Nudge once instead of failing the whole run.
-          malformedRetried = true;
-          const nudge: Part = { text: 'Your last tool call was malformed. Call the tool again with valid JSON arguments that match its schema.' };
-          const last = history[history.length - 1];
-          history = last?.role === 'user' ? [...history.slice(0, -1), { ...last, parts: [...last.parts, nudge] }] : [...history, { role: 'user', parts: [nudge] }];
-          continue;
-        }
-        if (res.finishReason && res.finishReason !== 'STOP') throw new Error(`The model stopped early (${res.finishReason}).`);
-        break;
-      }
-      if (res.finishReason && res.finishReason !== 'STOP') throw new Error(`The model stopped early (${res.finishReason}). Continue to finish the work; the partial response was not treated as completion.`);
-      history = [...history, res.content];
-      const calls = res.content.parts.filter((p) => p.functionCall).map((p) => p.functionCall!);
-      if (!calls.length) {
-        if (useAgent.getState().steering.length) continue;
-        const reminder = mode === 'agent' ? review.completionReminder(getProject(), canListen) : null;
-        if (reminder) {
-          // Do not leave a premature "Done" bubble above the actual review.
-          useAgent.setState((s) => ({ items: s.items.filter((item) => item.id !== aid) }));
-          history = [...history, { role: 'user', parts: [{ text: reminder }] }];
-          continue;
-        }
-        if (mode === 'agent' && canListen && review.needsReview(getProject())) push({ kind: 'error', id: nid(), text: 'Audio edits were made, but a listening review of the current full mix was not completed.' });
-        completed = true;
-        break;
-      }
-
-      const responses: Part[] = [];
-      for (const call of calls) {
-        checkActive();
-        if (useAgent.getState().steering.length) {
-          responses.push({ functionResponse: { name: call.name, response: { error: 'Skipped because the user supplied new steering. Re-plan before making more changes.' }, ...(call.id ? { id: call.id } : {}) } });
-          continue;
-        }
-        const tid = nid();
-        push({ kind: 'tool', id: tid, name: call.name, args: call.args ?? {}, status: 'running', summary: '' });
-        setStatus(statusFor(call.name));
-        const beforeTool = getProject();
-        const out = await runTool(call.name, call.args ?? {}, { signal: abort.signal, goal, plan, selection: activeSelection, context: { chars: historySize(history), budget: CONTEXT_BUDGET } }, mode);
-        checkActive();
-        if (out.contextSummary !== undefined) requestedSummary = out.contextSummary;
-        const failed = 'error' in out.result;
-        if (call.name === 'listen' && !failed) review.record(beforeTool, call.args ?? {}, out.result);
-        patch(tid, (it) => (it.kind === 'tool' ? { ...it, status: failed ? 'error' : 'done', summary: out.summary, heard: out.heard, sampleIds: out.sampleIds, clipIds: out.clipIds } : it));
-        if (out.plan && !failed) {
-          plan = out.plan;
-          if (planId) patch(planId, (it) => (it.kind === 'plan' ? { ...it, steps: out.plan! } : it));
-          else { planId = nid(); push({ kind: 'plan', id: planId, steps: out.plan }); }
-          // The plan card replaces the tool row.
-          useAgent.setState((s) => ({ items: s.items.filter((x) => x.id !== tid) }));
-        }
-        responses.push({ functionResponse: { name: call.name, response: out.result, ...(call.id ? { id: call.id } : {}) } });
-      }
-      history = [...history, { role: 'user', parts: responses }];
-      if (turn === MAX_TURNS - 1) push({ kind: 'error', id: nid(), text: 'Stopped after many steps. Say “continue” to keep going.' });
-    }
+    if (useSettings.getState().connection === 'antigravity') await bridgeLoop(run, userText);
+    else await geminiLoop(run, userText);
   } catch (e) {
-    if (!active()) return;
-    const aborted = abort.signal.aborted || (e as Error)?.name === 'AbortError';
-    push({ kind: 'error', id: nid(), text: aborted ? 'Stopped.' : explainError(e) });
-    // Close any dangling function calls so the next turn is valid.
-    const last = history[history.length - 1];
-    if (last?.role === 'model' && last.parts.some((p) => p.functionCall)) {
-      history = [...history, { role: 'user', parts: last.parts.filter((p) => p.functionCall).map((p) => ({ functionResponse: { name: p.functionCall!.name, response: { error: aborted ? 'Stopped by user' : 'Failed' }, ...(p.functionCall!.id ? { id: p.functionCall!.id } : {}) } })) }];
+    if (run.active()) {
+      const aborted = run.abort.signal.aborted || (e as Error)?.name === 'AbortError';
+      push({ kind: 'error', id: nid(), text: aborted ? 'Stopped.' : explainError(e) });
     }
   } finally {
-    if (active()) {
-    if(completed && !abort.signal.aborted)haptic('message-complete');
-    // Also bound persisted conversation memory when this run finishes or stops.
-    history = retireVoices(history);
-    try { history = compactHistory(history).history; } catch { history = [{ role: 'user', parts: [{ text: `<context_summary>\n${summarizeHistory(history)}\n</context_summary>` }] }]; }
-    useAgent.setState((s) => ({
-      running: false,
-      abort: null,
-      status: '',
-      history,
-      steering: [],
-      items: s.items.map((it) => (it.kind === 'user' && it.steering === 'queued' ? { ...it, steering: 'cancelled' } : it.kind === 'tool' && it.status === 'running' ? { ...it, status: 'error', summary: it.summary || 'Interrupted' } : it.kind === 'assistant' && it.streaming ? { ...it, streaming: false } : it)),
-    }));
-    if (mode === 'agent') {
-      useDaw.getState().endTransaction();
-      const after = getProject();
-      const diff = diffProjects(checkpoint, after);
-      if (diff.lines.length) push({ kind: 'changes', id: nid(), lines: diff.lines, checkpoint, state: 'pending' });
-    }
-    }
+    if (run.active()) finish(run);
   }
 }
 
-function statusFor(tool: string): string {
+function finish(run: Run) {
+  if (run.completed && !run.abort.signal.aborted) haptic('message-complete');
+  runVoices.clear();
+  useAgent.setState((s) => ({
+    running: false,
+    abort: null,
+    status: '',
+    steering: [],
+    items: s.items.map((it) => (it.kind === 'user' && it.steering === 'queued' ? { ...it, steering: 'cancelled' } : it.kind === 'tool' && it.status === 'running' ? { ...it, status: 'error', summary: it.summary || 'Interrupted' } : it.kind === 'assistant' && it.streaming ? { ...it, streaming: false } : it)),
+  }));
+  if (run.mode === 'agent') {
+    useDaw.getState().endTransaction();
+    const diff = diffProjects(run.checkpoint, getProject());
+    if (diff.lines.length) push({ kind: 'changes', id: nid(), lines: diff.lines, checkpoint: run.checkpoint, state: 'pending' });
+  }
+}
+
+export function statusFor(tool: string): string {
   switch (tool) {
     case 'listen': return 'Listening to the mix…';
     case 'audition_samples': return 'Auditioning samples…';
@@ -343,6 +552,7 @@ function statusFor(tool: string): string {
     case 'write_drums': return 'Programming drums…';
     case 'write_notes': return 'Writing notes…';
     case 'search_samples': return 'Digging through samples…';
+    case 'delegate': return 'Briefing session players…';
     default: return 'Working…';
   }
 }

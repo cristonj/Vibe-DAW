@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Trash, Plus, Copy, Cloud, LogOut, RotateCcw } from '../icons';
-import { useSettings, MODELS, MAX_CUSTOM_INSTRUCTIONS, type Thinking } from '../../state/settings';
+import { useSettings, MAX_CUSTOM_INSTRUCTIONS, THINKING_LABELS, parseBridgePairing, type Connection } from '../../state/settings';
+import { useModelChoices } from '../modelChoices';
+import { BRIDGE_COMMAND, refreshBridge, useBridge } from '../../agent/bridge';
+import { PlanLimits } from './PlanLimits';
 import { firebaseConfigured, hostedAiEnabled } from '../../cloud/config';
 import { useAuth, signIn, signOut, deleteAccount } from '../../cloud/cloud';
 import {NativeHapticsControl} from './NativeHapticsControl';
@@ -55,6 +58,66 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+const CONNECTIONS: Array<{ id: Connection; name: string; blurb: string }> = [
+  { id: 'apikey', name: 'Your Gemini key', blurb: 'Calls Google directly from this browser. Free tier available.' },
+  { id: 'antigravity', name: 'Google AI Pro / Ultra', blurb: 'Uses your plan’s Antigravity limits through Vibe Bridge on this computer.' },
+  { id: 'firebase', name: 'Vibe cloud', blurb: 'Gemini through Firebase AI Logic. No key needed.' },
+];
+
+function ModelSettings() {
+  const choices = useModelChoices();
+  return <>
+    <label className="field">
+      <span>Model</span>
+      <select value={choices.current?.id} onChange={(e) => choices.setModel(e.target.value)}>
+        {choices.models.map((m) => <option key={m.id} value={m.id}>{m.name}{m.blurb ? ` - ${m.blurb}` : ''}</option>)}
+      </select>
+    </label>
+    {choices.levels.length > 1 && <div className="field">
+      <span>Thinking</span>
+      <div className="seg thinking-seg" role="radiogroup" aria-label="Thinking level">
+        {choices.levels.map((l) => <button key={l} role="radio" aria-checked={choices.thinking === l} className={choices.thinking === l ? 'on' : ''} onClick={() => choices.setThinking(l)}>{THINKING_LABELS[l]}</button>)}
+      </div>
+      <small>More thinking makes better musical decisions but answers slower{choices.agy ? ' and uses more of your plan' : ''}.</small>
+    </div>}
+  </>;
+}
+
+/** Pair with Vibe Bridge, the local helper that runs Antigravity with the person's Google plan. */
+function BridgeSettings() {
+  const pairing = useSettings((s) => s.bridge);
+  const { state, tier, error } = useBridge();
+  const [draft, setDraft] = useState('');
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { void refreshBridge(); }, [pairing]);
+  const pair = () => {
+    const parsed = parseBridgePairing(draft);
+    if (!parsed) { toast('That is not a Vibe Bridge token. Copy the line that looks like 7457:abc…', 'error'); return; }
+    useSettings.getState().set({ bridge: parsed });
+    setDraft('');
+  };
+  const copy = async () => { try { await navigator.clipboard.writeText(BRIDGE_COMMAND); setCopied(true); } catch { /* select manually */ } };
+  return <div className="bridge-card">
+    <div className="bridge-status" data-state={state}>
+      <i aria-hidden />
+      <b>{state === 'ready' ? `Connected${tier ? ` · ${tier}` : ''}` : state === 'checking' ? 'Checking Vibe Bridge…' : state === 'unpaired' ? 'Not paired' : state === 'offline' ? 'Vibe Bridge is not running' : 'Vibe Bridge needs attention'}</b>
+      {pairing && <button className="btn" onClick={() => void refreshBridge()}>Check again</button>}
+    </div>
+    {state === 'error' && <p className="bridge-error">{error}</p>}
+    {state === 'ready' && <PlanLimits />}
+    <ol className="bridge-steps">
+      <li>Install <a href="https://antigravity.google/" target="_blank" rel="noreferrer">Google Antigravity</a> and sign in with the Google account that has your AI Pro or Ultra plan.</li>
+      <li>Run Vibe Bridge on this computer (needs <a href="https://nodejs.org/" target="_blank" rel="noreferrer">Node.js</a> 20+):
+        <div className="bridge-cmd"><code>{BRIDGE_COMMAND}</code><button className="btn" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button></div>
+      </li>
+      <li>Open the link it prints, or paste its token here:
+        <div className="bridge-cmd"><input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') pair(); }} placeholder="7457:…" aria-label="Vibe Bridge token" autoComplete="off" spellCheck={false} /><button className="btn primary" onClick={pair} disabled={!draft.trim()}>Pair</button></div>
+      </li>
+    </ol>
+    <small>Vibe Bridge only listens on this computer and only accepts this studio. The Producer uses your plan’s limits; listening works too. {pairing && <button className="link" onClick={() => useSettings.getState().set({ bridge: '' })}>Unpair</button>}</small>
+  </div>;
+}
+
 function AiSettings() {
   const s = useSettings();
   const user = useAuth((x) => x.user);
@@ -64,49 +127,33 @@ function AiSettings() {
   useEffect(() => { setKey(s.apiKey); }, [s.apiKey]);
   return (
     <>
-      {hostedAiEnabled && (
-        <div className="field">
-          <span>Connection</span>
-          <div className="radio-cards">
-            <button className={`radio-card ${s.connection === 'firebase' ? 'on' : ''}`} onClick={() => s.set({ connection: 'firebase' })}>
-              <b>Vibe cloud</b>
-              <span>Gemini through Firebase AI Logic. No key needed.</span>
+      <div className="field">
+        <span>Connection</span>
+        <div className="radio-cards">
+          {CONNECTIONS.filter((c) => c.id !== 'firebase' || hostedAiEnabled).map((c) => (
+            <button key={c.id} className={`radio-card ${s.connection === c.id ? 'on' : ''}`} aria-pressed={s.connection === c.id} onClick={() => s.set({ connection: c.id })}>
+              <b>{c.name}</b>
+              <span>{c.blurb}</span>
             </button>
-            <button className={`radio-card ${s.connection === 'apikey' ? 'on' : ''}`} onClick={() => s.set({ connection: 'apikey' })}>
-              <b>Your Gemini key</b>
-              <span>Calls Google directly from this browser.</span>
-            </button>
-          </div>
+          ))}
         </div>
+      </div>
+      {s.connection === 'antigravity' ? <BridgeSettings /> : (
+        <label className="field">
+          <span>Gemini API key</span>
+          <input type="password" value={key} onChange={(e) => setKey(e.target.value)} onBlur={() => s.set({ apiKey: key.trim() })} placeholder="AIza…" autoComplete="off" spellCheck={false} />
+          <small>
+            Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>.
+            {user ? ' Saved in this browser and synced to your account so your other devices have it. Only sent to Google.' : ' Saved only in this browser and sent only to Google.'}
+          </small>
+        </label>
       )}
-      <label className="field">
-        <span>Gemini API key</span>
-        <input type="password" value={key} onChange={(e) => setKey(e.target.value)} onBlur={() => s.set({ apiKey: key.trim() })} placeholder="AIza…" autoComplete="off" spellCheck={false} />
-        <small>
-          Get a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>.
-          {user ? 'Saved in this browser and synced to your account so your other devices have it. Only sent to Google.' : 'Saved only in this browser and sent only to Google.'}
-        </small>
-      </label>
       <div className="ai-data-notice">
         <strong>Before using AI</strong>
         <p>Prompts, project details, instructions, and audio you attach or let the agent listen to go to Google. Voice messages include your recording. Unpaid Gemini requests may be reviewed by people and used to improve Google products. Avoid personal, confidential, or sensitive material.</p>
         <label className="toggle"><input type="checkbox" checked={aiConsent} onChange={event => { acknowledgeAi(event.target.checked); setAiConsent(hasAiConsent()); }} /><span>I am 18 or older, agree to Vibe's <a href="/terms/" target="_blank" rel="noopener noreferrer">Terms</a>, acknowledge its <a href="/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>, and will use Gemini for professional or business purposes in a <a href="https://ai.google.dev/gemini-api/docs/available-regions" target="_blank" rel="noopener noreferrer">supported region</a>. I understand the data notice and will use a billing-enabled Google project if I am in the EEA, UK, or Switzerland. <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer">Google's AI terms</a></span></label>
       </div>
-      <label className="field">
-        <span>Model</span>
-        <select value={s.model} onChange={(e) => s.set({ model: e.target.value as typeof s.model })}>
-          {MODELS.map((m) => <option key={m.id} value={m.id}>{m.name} - {m.blurb}</option>)}
-        </select>
-      </label>
-      <label className="field">
-        <span>Thinking</span>
-        <select value={s.thinking} onChange={(e) => s.set({ thinking: e.target.value as Thinking })}>
-          <option value="MINIMAL">Minimal - fastest</option>
-          <option value="LOW">Low</option>
-          <option value="MEDIUM">Medium - balanced</option>
-          <option value="HIGH">High - best musical decisions, slower</option>
-        </select>
-      </label>
+      <ModelSettings />
       <label className="field">
         <span>Custom instructions</span>
         <textarea rows={5} maxLength={MAX_CUSTOM_INSTRUCTIONS} value={s.customInstructions} onChange={(e) => s.set({ customInstructions: e.target.value })} placeholder="My usual style is warm, sparse neo-soul. Keep drums human. Explain your edits briefly." aria-label="Custom instructions" />

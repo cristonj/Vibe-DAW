@@ -21,11 +21,15 @@ import { usePresets } from '../state/presetLibrary';
 import { PRESET_KINDS, type PresetKind } from '../model/presets';
 import { selectedNotes, selectionClips, type EditSelection } from '../model/selection';
 import { PRODUCER_SKILLS, GENRE_SKILLS } from './skills';
+import { ROLE_NAMES } from './roles';
 
 // The agent's hands. Every tool validates its input, edits the project through the
 // same store the UI uses (so it's all undoable), and returns a compact result.
 
 export interface PlanStep { title: string; status: 'pending' | 'active' | 'done' }
+
+/** Progress of a tool call made inside a delegated sub-run. */
+export interface SubToolEvent { id: string; role: string; name: string; status: 'running' | 'done' | 'error'; summary: string; heard?: string; clipIds?: string[] }
 
 export interface ToolContext {
   signal: AbortSignal;
@@ -34,6 +38,11 @@ export interface ToolContext {
   context?: { chars: number; budget: number };
   plan?: readonly PlanStep[];
   selection?: EditSelection;
+  mode?: AgentMode;
+  /** Set for tools running inside a delegated sub-run (no further delegation). */
+  role?: string;
+  report?: (event: SubToolEvent) => void;
+  onUsage?: (input: number, output: number) => void;
 }
 
 export interface ToolOutcome {
@@ -1125,6 +1134,36 @@ Example half-time trap bar, ALL lanes steps_per_bar=16: kick "x......x..x.....",
     },
   },
   {
+    decl: {
+      name: 'delegate',
+      description: 'Brief session players who work in parallel, each with a fresh focused context and only the tools for their role. Use for multi-part builds (e.g. drummer + bassist + keys on separate tracks at once) or a read-only critic second opinion. Each task needs a self-contained brief: tempo/key/feel, bars, which track(s) to create or edit, the motif or chords to follow, and what to leave alone. Players must not edit the same track. Results report what each player did. Do not delegate a one-tool edit.',
+      parameters: obj({
+        tasks: A(obj({
+          role: S('Session player', { enum: Object.keys(ROLE_NAMES) }),
+          brief: S('Self-contained instructions for this player'),
+        }, ['role', 'brief']), 'One to four tasks; they run at the same time'),
+      }, ['tasks']),
+    },
+    run: async (a, ctx) => {
+      if (ctx.role) throw new ToolError('Session players cannot delegate.');
+      const tasks = Array.isArray(a.tasks) ? (a.tasks as Array<Record<string, unknown>>) : [];
+      if (!tasks.length || tasks.length > 4) throw new ToolError('Give one to four tasks');
+      for (const t of tasks) {
+        if (!Object.hasOwn(ROLE_NAMES, String(t.role))) throw new ToolError(`role must be one of ${Object.keys(ROLE_NAMES).join(', ')}`);
+        if (!String(t.brief ?? '').trim()) throw new ToolError('Each task needs a brief');
+        if (ctx.mode === 'ask' && t.role !== 'critic') throw new ToolError('Ask mode can only brief the critic.');
+      }
+      const { runDelegates } = await import('./delegate');
+      const reports = await runDelegates(tasks.map((t) => ({ role: String(t.role) as keyof typeof ROLE_NAMES, brief: String(t.brief).slice(0, 6000) })), ctx);
+      const clipIds = reports.flatMap((r) => r.clipIds);
+      return {
+        result: { reports: reports.map(({ role, report, tools, error }) => ({ role, report, tools, ...(error ? { error } : {}) })) },
+        summary: reports.map((r) => `${ROLE_NAMES[r.role]}: ${r.error ? 'failed' : `${r.tools.length} step${r.tools.length === 1 ? '' : 's'}`}`).join(' · '),
+        clipIds: clipIds.length ? clipIds : undefined,
+      };
+    },
+  },
+  {
     readOnly: true,
     decl: {
       name: 'update_plan',
@@ -1207,14 +1246,18 @@ function validateFxParams(type: EffectType, raw: unknown): Record<string, number
 
 export type AgentMode = 'agent' | 'ask';
 
+const ASK_ALLOWED = new Set(['delegate']);
+const ASK_BLOCKED = new Set(['play', 'stop']);
+const usableIn = (t: ToolDef, mode: AgentMode) => mode === 'agent' || (t.readOnly && !ASK_BLOCKED.has(t.decl.name)) || ASK_ALLOWED.has(t.decl.name);
+
 export function toolDeclarations(mode: AgentMode): ToolDeclaration[] {
-  return TOOLS.filter((t) => (mode === 'agent' || t.readOnly) && (!t.enabled || t.enabled()) && !(mode === 'ask' && (t.decl.name === 'play' || t.decl.name === 'stop'))).map((t) => t.decl);
+  return TOOLS.filter((t) => usableIn(t, mode) && (!t.enabled || t.enabled())).map((t) => t.decl);
 }
 
 export async function runTool(name: string, args: Record<string, unknown>, ctx: ToolContext, mode: AgentMode): Promise<ToolOutcome> {
   const def = TOOLS.find((t) => t.decl.name === name);
   if (!def) return { result: { error: `Unknown tool ${name}` }, summary: `Unknown tool ${name}` };
-  if (mode === 'ask' && !def.readOnly) return { result: { error: 'Ask mode is read-only. Describe the change instead, or ask the user to switch to Agent mode.' }, summary: `Blocked ${name} (ask mode)` };
+  if (!usableIn(def, mode)) return { result: { error: 'Ask mode is read-only. Describe the change instead, or ask the user to switch to Agent mode.' }, summary: `Blocked ${name} (ask mode)` };
   try {
     return await def.run(args ?? {}, ctx);
   } catch (e) {

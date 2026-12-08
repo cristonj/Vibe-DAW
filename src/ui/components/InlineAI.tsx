@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { useDaw } from '../../state/store';
-import { findClip } from '../../model/project';
+import { beatToBar, findClip } from '../../model/project';
 import { runAgent, useAgent } from '../../agent/agent';
 import { selectionClips, selectedNotes, type EditSelection } from '../../model/selection';
 import { shuffledSuggestions } from '../../agent/suggestions';
 import { Shuffle } from '../icons';
+import type { Project } from '../../model/types';
+
+/** A beat range as bars, the way producers count (end exclusive, so beats 32–48 in 4/4 are bars 9–12). */
+const barSpan = (p: Project, r: { start: number; end: number }) => {
+  const a = Math.round(beatToBar(p, r.start) * 100) / 100, b = Math.round((beatToBar(p, r.end) - 1) * 100) / 100;
+  return b <= a ? `bar ${a}` : `bars ${a}–${b}`;
+};
 
 // Ctrl+K: Cursor-style inline edit, scoped to the selected clips.
 
@@ -52,7 +59,7 @@ export function InlineAI() {
     <div className="overlay clear" style={{ background: 'rgba(0,0,0,0.35)', placeItems: 'start center' }} onPointerDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div className="inline-ai" role="dialog" aria-modal="true" aria-label="Edit with AI">
         <div className="ctx">
-          {selection?.range || selection?.notes?.length ? `${noteCount} selected notes${selection.range ? ` · beats ${selection.range.start}–${selection.range.end}` : ''} · ${found.length} clips` : found.length ? `Editing ${found.map((f) => `“${f.clip.name}” (${f.track.name})`).join(', ')}` : 'No clip selected - this will go to the agent for the whole song'}
+          {selection?.range || selection?.notes?.length ? `${noteCount} selected notes${selection.range ? ` · ${barSpan(project, selection.range)}` : ''} · ${found.length} clips` : found.length ? `Editing ${found.map((f) => `“${f.clip.name}” (${f.track.name})`).join(', ')}` : 'No clip selected - this will go to the agent for the whole song'}
         </div>
         <input
           ref={inputRef}
