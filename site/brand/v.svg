@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 86 107" data-box="6.58 6.58 68.84 80.7312" role="img" aria-label="V">
+  <defs>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" spreadMethod="reflect" x1="0" y1="0" x2="265" y2="0"><stop offset="0" stop-color="#a567ff"/><stop offset="0.5" stop-color="#ff3d93"/><stop offset="1" stop-color="#ffa119"/></linearGradient>
+    <linearGradient id="sheen" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="103"><stop offset="0" stop-color="#fff" stop-opacity="0.2"/><stop offset="0.48" stop-color="#fff" stop-opacity="0.04"/><stop offset="0.56" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.14"/></linearGradient>
+  </defs>
+  <path transform="translate(0 0.9212)" d="M6.58 6.58L41 86.39L75.42 6.58" fill="none" stroke-width="13.16" stroke-linecap="round" stroke-linejoin="miter" stroke="url(#ink)"/>
+  <path transform="translate(0 0.9212)" d="M6.58 6.58L41 86.39L75.42 6.58" fill="none" stroke-width="13.16" stroke-linecap="round" stroke-linejoin="miter" stroke="rgba(0,0,0,0.4)"/>
+  <path d="M6.58 6.58L41 86.39L75.42 6.58" fill="none" stroke-width="13.16" stroke-linecap="round" stroke-linejoin="miter" stroke="url(#ink)"/>
+  <path d="M6.58 6.58L41 86.39L75.42 6.58" fill="none" stroke-width="13.16" stroke-linecap="round" stroke-linejoin="miter" stroke="url(#sheen)"/>
+</svg>

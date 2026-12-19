@@ -31,3 +31,9 @@ mobile/credentials.json
 
 # App Store screenshot pipeline output (scripts/screenshots/)
 /screenshots
+/target/
+/site/downloads/
+/mobile/.orchard/
+/scripts/__pycache__/
+/dist-portal/
+/.netlify/

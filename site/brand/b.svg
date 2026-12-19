@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 74 107" data-box="7 7 56 88.98" role="img" aria-label="b">
+  <defs>
+    <linearGradient id="ink" gradientUnits="userSpaceOnUse" spreadMethod="reflect" x1="-117" y1="0" x2="148" y2="0"><stop offset="0" stop-color="#a567ff"/><stop offset="0.5" stop-color="#ff3d93"/><stop offset="1" stop-color="#ffa119"/></linearGradient>
+    <linearGradient id="sheen" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="103"><stop offset="0" stop-color="#fff" stop-opacity="0.2"/><stop offset="0.48" stop-color="#fff" stop-opacity="0.04"/><stop offset="0.56" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.14"/></linearGradient>
+  </defs>
+  <path transform="translate(0 0.98)" d="M7 7V67M7 67A28 28 0 1 1 63 67A28 28 0 1 1 7 67Z" fill="none" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" stroke="url(#ink)"/>
+  <path transform="translate(0 0.98)" d="M7 7V67M7 67A28 28 0 1 1 63 67A28 28 0 1 1 7 67Z" fill="none" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" stroke="rgba(0,0,0,0.4)"/>
+  <path d="M7 7V67M7 67A28 28 0 1 1 63 67A28 28 0 1 1 7 67Z" fill="none" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" stroke="url(#ink)"/>
+  <path d="M7 7V67M7 67A28 28 0 1 1 63 67A28 28 0 1 1 7 67Z" fill="none" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" stroke="url(#sheen)"/>
+</svg>
