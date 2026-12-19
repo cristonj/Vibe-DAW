@@ -1,5 +1,8 @@
 :root {color-scheme: dark; font-family: Inter, "Segoe UI", system-ui, sans-serif; color: #f7f6ff; background:#080913;}
 * {box-sizing:border-box}
+/* The glow may reach past a narrow screen without adding a sideways scroll. On body alone the
+   browser would apply this to the viewport, which can still scroll. */
+html,body {overflow-x:clip}
 body {margin:0}
 header,main,footer {width:min(1190px,92%); margin:auto}
 header,nav,.download {display:flex; align-items:center}
