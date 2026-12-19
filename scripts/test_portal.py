@@ -33,6 +33,11 @@ class PublicPortal(TestCase):
                 if not link.startswith(("https://", "mailto:", "/", "#")):
                     self.assertTrue((out / link).is_file(), link)
             self.assertEqual({f.name for f in (out / "connect").iterdir()}, set(portal.CONNECT))
+            connection = (out / "connect" / "index.html").read_text(encoding="utf-8")
+            self.assertIn('aria-describedby="windows-notice"', connection)
+            self.assertIn("without uploading local files", connection)
+            self.assertIn("Save to cloud", connection)
+            self.assertIn('href="mailto:jacksoncris44@gmail.com?subject=Delete%20my%20Vibe%20account"', connection)
             self.assertNotIn("connect.js", html)
             self.assertNotIn("firebase", html.lower())
             self.assertNotIn("AIza", (out / "connect" / "connect.js").read_text(encoding="utf-8"))

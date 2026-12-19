@@ -33,6 +33,8 @@ Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcu
 3. Use **Ctrl+S** to sync edits. On a second PC, connect the same account and choose **Refresh** to see the latest saves. If someone edited that copy first, save a separate copy or use **Save as** before reopening the newer version.
 4. **File → Save as** writes a local file and makes it the new save destination. Closing the browser tab stops the connection. For a shared PC, choose **Sign out** in Projects before leaving.
 
+If your browser stops responding, choose **File → Projects → Stop waiting** or use **Save as** to save locally. An upload already sent may still finish. Check the cloud copy before retrying.
+
 Cloud saves are explicit. Keep local backups. There is no live co-editing or automatic merge. The cloud limit is about 900 KB of project metadata, with larger recordings stored separately. Older or interrupted uploads may leave audio in the account.
 
 ## Moving from the web edition
