@@ -2,8 +2,16 @@
   "name": "vibe-portal",
   "private": true,
   "type": "module",
-  "description": "Preserve the existing account revocation function for previous installations",
+  "description": "Vibe portal and account revocation for previous installations",
+  "scripts": {
+    "footer": "node scripts/footer.mjs"
+  },
   "dependencies": {
     "jose": "6.2.13"
+  },
+  "devDependencies": {
+    "@cristonj/project-footer": "file:vendor/cristonj-project-footer-0.3.0.tgz",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

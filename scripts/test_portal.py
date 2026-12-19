@@ -16,7 +16,15 @@ class PublicPortal(TestCase):
             self.assertIn("Public download coming soon", html)
             self.assertNotIn("downloads/", html)
             self.assertNotRegex(html, r'<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)')
-            self.assertEqual(len(re.findall(r'<img src="footer/', html)), 3)
+            self.assertIn('<link rel="stylesheet" href="project-footer.css">', html)
+            footer = html.split("<footer>")[1].split("</footer>")[0]
+            self.assertEqual(re.findall(r'data-project="([^"]+)"', footer),
+                             ["vibe", "mtw", "chatrpe", "lacuna"])
+            self.assertIn('href="#top" aria-label="Vibe DAW"', footer)
+            self.assertIn('id="top"', html)
+            for label in ("All releases", "Privacy &amp; terms", "MIT license", "Shared Icons", "Support"):
+                self.assertIn(f">{label}</a>", footer)
+            self.assertNotIn("<script", footer)
             for link in re.findall(r'\s(?:href|src)="([^"]+)"', html):
                 if not link.startswith(("https://", "mailto:", "/", "#")):
                     self.assertTrue((out / link).is_file(), link)

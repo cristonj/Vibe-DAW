@@ -22,6 +22,8 @@ A request shares project details including note data, lyrics, mixer settings and
 
 ## Website
 
+Install the portal dependencies with `npm ci` using Node 22 or newer. Run `npm run footer` after changing the pinned [Project Footer](https://github.com/cristonj/project-footer) package or the links in `scripts/footer.mjs`. Both the markup and stylesheet are checked against the shared package on every build. The published page ships no React runtime.
+
 Run `python scripts/brand.py` after editing the logo components. Run `python -B scripts/test_portal.py` and `python -B scripts/portal.py` to stage the site in `dist-portal/`. This public build excludes local installers and source code for the native preview.
 
 ## Credits

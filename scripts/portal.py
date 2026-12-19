@@ -2,6 +2,7 @@
 from pathlib import Path
 import re
 from shutil import copyfile
+import subprocess
 
 import brand
 
@@ -9,10 +10,11 @@ OUTPUT = brand.SITE.parent / "dist-portal"
 RELEASES = "https://github.com/cristonj/Vibe-DAW/releases"
 PUBLIC = ("studio.png", "lyrics.png", "piano.png", "wordmark.svg", "mark.svg",
           "style.css", "sw.js", "brand/wordmark.js", "brand/wordmark.css",
-          "footer/lacuna.svg", "footer/musictheory.svg", "footer/chatrpe.svg")
+          "project-footer.css")
 
 
 def stage(site=brand.SITE, output=OUTPUT):
+    subprocess.run(["node", Path(__file__).with_name("footer.mjs"), "--check", site], check=True)
     page = (site / "index.html").read_text(encoding="utf-8")
     if brand.hero(site) not in page:
         raise ValueError("Run python scripts/brand.py to refresh the hero first")
