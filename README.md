@@ -2,7 +2,7 @@
 
 [Vibe](https://vibedaw.org/) is a desktop music studio for Windows. Arrange MIDI and audio, write lyrics and mix locally. The native app is in private preview. Public builds will appear on [Releases](https://github.com/cristonj/Vibe-DAW/releases) when available.
 
-![The Vibe desktop studio](site/studio.png)
+![The Afterglow demo in Vibe with a sample Producer conversation](site/studio.png)
 
 ## First session
 
@@ -13,6 +13,10 @@ If you have a Windows preview, open Vibe and press Space to play the demo. Choos
 Drag a note to change its pitch or timing. Drag the right edge to change its length. Move a ruler while the song plays to preview the destination, then release to seek.
 
 ![Chord progression and timing controls](site/piano.png)
+
+Select a drum clip to open the step grid. Click a cell to add or remove a hit.
+
+![Step grid with kick, snare and hi-hat patterns](site/drums.png)
 
 Click **Notes & lyrics** to pin a line to a bar and beat. Select its time to jump back to that section.
 
