@@ -1,0 +1,153 @@
+import { initializeApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, OAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
+import { doc, getDoc, getFirestore, serverTimestamp, setDoc, setLogLevel } from 'firebase/firestore/lite';
+import { parseLink, exchange, execute } from './channel.mjs';
+import { projectStore } from './store.mjs';
+import * as browser from './legacy.mjs';
+
+setLogLevel('silent');
+const link = parseLink(location.hash);
+history.replaceState(null, '', location.pathname);
+const el = id => document.getElementById(id);
+function screen(title, text) {
+  el('title').textContent = title;
+  el('status').textContent = text;
+}
+const warn = text => { el('warning').textContent = text; };
+let app, auth, controller;
+function busy(value) {
+  for (const button of document.querySelectorAll('form button')) button.disabled = value;
+}
+function message(error) {
+  switch (error?.code) {
+    case 'auth/popup-closed-by-user': return 'Sign-in canceled. Choose an account to try again.';
+    case 'auth/popup-blocked': return 'Allow sign-in popups for vibedaw.org, then try again.';
+    case 'auth/operation-not-allowed': return 'This sign-in method is unavailable. Try another linked account.';
+    case 'permission-denied':
+    case 'storage/unauthorized': return 'Vibe could not verify access. Check your account and reconnect.';
+    case 'auth/network-request-failed':
+    case 'unavailable': return 'Check your connection, then try again. Your local songs are safe.';
+    default: return error instanceof Error && !error.code && error.name === 'Error'
+      ? error.message.slice(0, 240) : 'Could not complete this request. Reconnect Vibe and try again.';
+  }
+}
+function finished(text) {
+  controller?.abort();
+  controller = undefined;
+  el('stop').hidden = el('pair').hidden = true;
+  el('logout').hidden = !auth?.currentUser;
+  el('home').hidden = false;
+  screen('Disconnected', text);
+}
+
+async function session(user) {
+  const uid = user?.uid ?? null;
+  const store = user ? projectStore(app, uid) : null;
+  const account = user?.email || user?.displayName || (user ? 'Vibe account' : 'This browser');
+  controller = new AbortController();
+  const signal = controller.signal;
+  const send = body => exchange(link, body, signal);
+  try {
+    const hello = await send({ type: 'hello', account, uid: uid ?? 'local-browser', localOnly: !user });
+    if (hello.type !== 'ready') throw new Error('No connection');
+    el('pair').hidden = true;
+    el('stop').hidden = false;
+    el('logout').hidden = !user;
+    screen('Return to Vibe', 'Keep this tab open while you use Projects. You can disconnect when you finish syncing.');
+    for (;;) {
+      const command = await send({ type: 'poll' });
+      if (uid && auth.currentUser?.uid !== uid) break;
+      if (command.type === 'wait') continue;
+      let response;
+      try {
+        if (command.type === 'signout') await signOut(auth);
+        if (['disconnect', 'signout'].includes(command.type)) break;
+        const result = await execute(command, store, browser, uid);
+        if (uid && auth.currentUser?.uid !== uid) break;
+        response = { type: 'result', ...result };
+      } catch (error) {
+        response = { type: 'error', message: message(error) };
+      }
+      await send(response);
+    }
+    await send({ type: 'bye' });
+    finished('Your project connection is closed. You can close this tab.');
+  } catch {
+    if (!signal.aborted) finished('Reconnect from File → Projects. If prompted, allow this page to connect to the app on this PC.');
+  }
+}
+async function connect(provider) {
+  if (!link) return;
+  warn('');
+  if (provider && !el('agree').checked) {
+    warn('Review the cloud terms and check the box before continuing.');
+    el('agree').focus();
+    return;
+  }
+  busy(true);
+  try {
+    let user;
+    if (provider) {
+      user = provider === 'resume' ? auth.currentUser : (await signInWithPopup(auth,
+        provider === 'apple' ? new OAuthProvider('apple.com') : new GoogleAuthProvider())).user;
+      if (!user) throw new Error('Choose an account to continue.');
+      const db = getFirestore(app);
+      const receipt = doc(db, 'users', user.uid, 'legal', 'current');
+      const prior = (await getDoc(receipt)).data();
+      const version = '2026-10-20';
+      if (!prior?.adult || prior.termsVersion !== version || prior.privacyVersion !== version) {
+        await setDoc(receipt, { termsVersion: version, privacyVersion: version, adult: true, acceptedAt: serverTimestamp() });
+      }
+      if (auth.currentUser?.uid !== user.uid) throw new Error('Your account changed. Reconnect from Vibe.');
+    }
+    await session(user);
+  } catch (error) {
+    warn(message(error));
+  } finally {
+    busy(false);
+  }
+}
+async function end(logout) {
+  if (logout && auth) {
+    try { await signOut(auth); } catch { warn('Could not sign out. Check your connection and try again.'); return; }
+  }
+  // Stop responding immediately, even if a cloud request is still finishing.
+  controller?.abort();
+  if (link) exchange(link, { type: 'bye' }, AbortSignal.timeout(18000)).catch(() => {});
+  finished(logout ? 'Signed out of Vibe. You can close this tab.' : 'You can close this tab. Any save in progress may still finish.');
+}
+el('stop').onclick = () => end(false);
+el('logout').onclick = () => end(true);
+
+async function start() {
+  if (!link) {
+    el('home').hidden = false;
+    return;
+  }
+  screen('Connect Vibe', 'Only continue if you opened Projects on this PC and the code in Vibe matches.');
+  el('code').textContent = link.code;
+  el('pair').hidden = false;
+  el('local').onclick = () => connect(null);
+  try {
+    const config = await (await fetch('config.json', { cache: 'no-store', redirect: 'error' })).json();
+    const { siteKey, ...options } = config;
+    if (options.projectId !== 'vibe-daw' || !options.apiKey || !options.appId || !options.storageBucket || !options.authDomain) throw new Error();
+    app = initializeApp(options);
+    if (siteKey) initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(siteKey), isTokenAutoRefreshEnabled: true });
+    auth = getAuth(app);
+    await auth.authStateReady();
+    if (controller) return;
+    if (auth.currentUser) {
+      el('resume').hidden = false;
+      el('resume').textContent = 'Continue as ' + (auth.currentUser.email || auth.currentUser.displayName || 'Vibe user');
+      el('google').classList.remove('primary');
+      el('logout').hidden = false;
+    }
+    el('cloud').hidden = false;
+    for (const id of ['resume', 'google', 'apple']) el(id).onclick = () => connect(id);
+  } catch {
+    if (!controller) warn('Cloud sign-in is unavailable. You can still recover projects saved in this browser.');
+  }
+}
+start();

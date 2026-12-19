@@ -8,6 +8,7 @@ import brand
 
 OUTPUT = brand.SITE.parent / "dist-portal"
 RELEASES = "https://github.com/cristonj/Vibe-DAW/releases"
+CONNECT = ("index.html", "config.json", "connect.js", "connect.css", "terms.html", "privacy.html")
 PUBLIC = ("studio.png", "mark.svg",
           "style.css", "sw.js", "brand/wordmark.js", "brand/wordmark.css",
           "project-footer.css")
@@ -30,6 +31,7 @@ def stage(site=brand.SITE, output=OUTPUT):
     page = page.replace("Download Vibe, a free open-source desktop DAW.",
                         "Explore Vibe, a music studio for Windows in private preview.")
     allowed = {"index.html", *PUBLIC, *brand.COMPONENTS}
+    allowed.update(f"connect/{asset}" for asset in CONNECT)
     if output.exists():
         extras = [p for p in output.rglob("*") if p.is_file() and p.relative_to(output).as_posix() not in allowed]
         if extras:
@@ -38,6 +40,7 @@ def stage(site=brand.SITE, output=OUTPUT):
         target = output / asset
         target.parent.mkdir(parents=True, exist_ok=True)
         copyfile(site / asset, target)
+    subprocess.run(["node", Path(__file__).with_name("connect.mjs"), output.resolve()], check=True)
     (output / "index.html").write_bytes(page.encode("utf-8"))
     print(f"Public preview ready in {output} · {len(allowed)} files")
 

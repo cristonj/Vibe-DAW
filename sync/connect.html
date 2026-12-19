@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Vibe · Projects</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="connect.css">
+  <script type="module" src="connect.js"></script>
+</head>
+<body>
+  <main>
+    <img src="/mark.svg" width="44" height="44" alt="Vibe">
+    <h1 id="title">Connect Vibe</h1>
+    <p id="status" role="status">Choose File → Projects in the Windows app to start a connection.</p>
+    <section id="pair" hidden>
+      <output id="code" aria-label="Connection code"></output>
+      <form id="login">
+        <div id="cloud" hidden>
+          <label><input type="checkbox" id="agree"><span>I’m 18 or older, agree to the <a href="terms.html" target="_blank" rel="noopener noreferrer">Terms</a> and acknowledge the <a href="privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a> for Vibe’s cloud service.</span></label>
+          <button class="primary" type="button" id="resume" hidden></button>
+          <button class="primary" type="button" id="google">Continue with Google</button>
+          <button type="button" id="apple">Continue with Apple</button>
+        </div>
+        <button type="button" id="local">Recover browser projects only</button>
+      </form>
+      <p class="note">Connecting lets the matching app list and open projects. Only songs you choose to save to the cloud are uploaded, including their audio. Producer chats, settings and sign-ins stay separate.</p>
+    </section>
+    <button type="button" id="stop" hidden>Disconnect</button>
+    <button type="button" id="logout" hidden>Sign out of Vibe</button>
+    <p id="warning" role="alert"></p>
+    <a id="home" href="/" hidden>Back to Vibe</a>
+  </main>
+</body>
+</html>

@@ -1,0 +1,19 @@
+* { box-sizing: border-box }
+:root { color-scheme: dark; font: 16px/1.52 "Segoe UI", system-ui, sans-serif; background: #090b13; color: #f6f8ff }
+body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: radial-gradient(ellipse at 50% -15%, #271c49, transparent 54%) }
+main { width: min(27rem, 100%); padding: 3rem 1.5rem }
+img { display: block }
+h1 { margin: 1.2rem 0 .6rem; line-height: 1.15; letter-spacing: -.035em; font-size: clamp(1.75rem, 5vw, 2.25rem) }
+p { color: #c8cee4; margin: .55rem 0 1.35rem }
+a { color: #ceb5ff; text-underline-offset: .22em }
+output { display: block; font: 600 2rem/1.25 Consolas, monospace; letter-spacing: .16em; color: #cba7ff; margin-bottom: 1.35rem }
+button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 3rem; margin-top: .65rem; padding: .5rem .8rem; background: #24293d; border: 1px solid #393f59; color: #f6f8ff; border-radius: .55rem; font: inherit; font-weight: 600; overflow-wrap: anywhere; cursor: pointer }
+.primary { background: #bc94ff; color: #100c1a; border-color: transparent }
+button:enabled:hover { filter: brightness(1.13) }
+button:disabled { opacity: .55; cursor: default }
+:focus-visible { outline: .15rem solid #53f3ce; outline-offset: .2rem }
+label { display: flex; align-items: flex-start; gap: .65rem; margin: 1.5rem 0; font-size: .9rem }
+input { margin: .18rem 0 0; width: 1.1rem; height: 1.1rem; flex: none; accent-color: #bc94ff }
+.note { margin-top: 1.4rem; font-size: .88rem; color: #aeb7d2 }
+#warning { color: #ffc068 }
+[hidden], p:empty { display: none }

@@ -32,6 +32,10 @@ class PublicPortal(TestCase):
             for link in re.findall(r'\s(?:href|src)="([^"]+)"', html):
                 if not link.startswith(("https://", "mailto:", "/", "#")):
                     self.assertTrue((out / link).is_file(), link)
+            self.assertEqual({f.name for f in (out / "connect").iterdir()}, set(portal.CONNECT))
+            self.assertNotIn("connect.js", html)
+            self.assertNotIn("firebase", html.lower())
+            self.assertNotIn("AIza", (out / "connect" / "connect.js").read_text(encoding="utf-8"))
             (out / "should-not-ship.exe").write_bytes(b"")
             with self.assertRaises(ValueError):
                 portal.stage(output=out)

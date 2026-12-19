@@ -8,6 +8,8 @@
 
 If you have a Windows preview, open Vibe and press Space to play the demo. Choose **File → New project** for a blank song. Drag in a WAV or MIDI file, edit notes in the piano roll and save your project as a `.vibe` file.
 
+Use **File → Control sounds…** to set click volume, turn dial ticks and switch clicks off or enable them during playback. They stay out of exports and audio sent to Producer.
+
 ### Edit the music
 
 Drag a note to change its pitch or timing. Drag the right edge to change its length. Move a ruler while the song plays to preview the destination, then release to seek.
@@ -22,13 +24,32 @@ Click **Notes & lyrics** to pin a line to a bar and beat. Select its time to jum
 
 ![Timed lyrics in the notes panel](site/lyrics.png)
 
+## Projects and sync
+
+Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. **Forget** removes a shortcut and leaves the file alone.
+
+1. Choose **Vibe cloud → Sign in with browser**. Match the code in Vibe with the one on `vibedaw.org`. Continue with your Google or Apple account. If the browser asks, allow the connection to Vibe on this PC. Keep the tab open while you sync.
+2. Select a song to open it, or choose **Save to cloud** to upload the current song and its audio. This selects the cloud copy as your save destination. The original local file stays where it was.
+3. Use **Ctrl+S** to sync edits. On a second PC, connect the same account and choose **Refresh** to see the latest saves. If someone edited that copy first, save a separate copy or use **Save as** before reopening the newer version.
+4. **File → Save as** writes a local file and makes it the new save destination. Closing the browser tab stops the connection. For a shared PC, choose **Sign out** in Projects before leaving.
+
+Cloud saves are explicit. Keep local backups. There is no live co-editing or automatic merge. The cloud limit is about 900 KB of project metadata, with larger recordings stored separately. Older or interrupted uploads may leave audio in the account.
+
 ## Moving from the web edition
 
-The browser editor is retired. Keep your exported projects, samples and stems. In Vibe for Windows, choose **File → Open** to import an exported web project as an unsaved copy. Save it under a new name. This does not migrate cloud or browser storage, and the desktop instruments and effects can sound different. Keep your original files.
+Use the same sign-in method and browser profile you used for the web studio. Keep that profile and its site data until you have verified your backups.
 
-If you have projects only in browser storage, preserve the browser profile and site data. For recovery help, account deletion or data requests, [contact support](mailto:jacksoncris44@gmail.com?subject=Vibe%20web%20account). Never email passwords or API keys.
+- **Vibe cloud** lists projects saved to your original account.
+- **Old browser projects** reads the local database in the browser that opened the connection. Choose **Recover browser projects only** for songs without an account. Sign in to see songs associated with your account.
+- **File → Open…** imports a portable `.vibe` file you already exported.
+
+Older songs open as unsaved copies. Save them under a new name or choose **Save to cloud** to create a separate desktop version. The original web project stays intact. Check the instruments, timing and effects. Look in **Notes & lyrics** for missing or unreadable recordings.
+
+For recovery help, account deletion or data requests, [contact support](mailto:jacksoncris44@gmail.com?subject=Vibe%20web%20account). Never email passwords or sign-in codes.
 
 ## Privacy and provider terms
+
+**Project sync is optional.** When you connect, Vibe’s browser page signs you in with Firebase and shares the account label and requested project data with the Windows app over a temporary connection on this PC. Sign-in credentials stay with the browser. Vibe only uploads a song when you select cloud saving. Cloud saves include notes, lyrics and audio. They exclude Producer chats, preferences and sign-ins. Recent file paths are stored locally in `~/.vibe/recent.json`. See the [cloud terms](https://vibedaw.org/connect/terms.html) and [privacy policy](https://vibedaw.org/connect/privacy.html).
 
 Editing, playback and rendering work offline. Producer is optional and uses the local [Codex](https://developers.openai.com/codex/cli/) or [Antigravity](https://antigravity.google/docs/cli/) client. Each client manages sign-in. Check which provider and plan you are using. Requests may use plan credits and are subject to [OpenAI's](https://openai.com/policies/terms-of-use/) or [Google's](https://antigravity.google/terms/) terms.
 
@@ -45,6 +66,8 @@ Antigravity keeps Vibe sessions under `~/.gemini/vibe-desktop`. To clear these l
 Install the portal dependencies with `npm ci` using Node 22 or newer. Run `npm run footer` after changing the pinned [Project Footer](https://github.com/cristonj/project-footer) package or the links in `scripts/footer.mjs`. Both the markup and stylesheet are checked against the shared package on every build. The published page ships no React runtime.
 
 Run `python scripts/brand.py` after editing the logo components. Run `python -B scripts/test_portal.py` and `python -B scripts/portal.py` to stage the site in `dist-portal/`. This public build excludes local installers and source code for the native preview.
+
+The separate project connection page uses the Firebase web client. Set the original VITE_FIREBASE_* web configuration and VITE_RECAPTCHA_SITE_KEY for the production build. Run `npm run test:sync` to check file handling, transfer and conflict protection on synthetic data.
 
 ## Credits
 

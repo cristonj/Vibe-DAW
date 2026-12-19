@@ -2,15 +2,18 @@
   "name": "vibe-portal",
   "private": true,
   "type": "module",
-  "description": "Vibe portal and account revocation for previous installations",
+  "description": "Vibe download portal, project sign-in and account support",
   "scripts": {
-    "footer": "node scripts/footer.mjs"
+    "footer": "node scripts/footer.mjs",
+    "test:sync": "node --test sync/*.test.mjs"
   },
   "dependencies": {
+    "firebase": "13.5.1",
     "jose": "6.2.13"
   },
   "devDependencies": {
     "@cristonj/project-footer": "file:vendor/cristonj-project-footer-0.3.0.tgz",
+    "esbuild": "0.28.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   }
