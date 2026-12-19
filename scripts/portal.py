@@ -8,7 +8,7 @@ import brand
 
 OUTPUT = brand.SITE.parent / "dist-portal"
 RELEASES = "https://github.com/cristonj/Vibe-DAW/releases"
-PUBLIC = ("studio.png", "lyrics.png", "piano.png", "wordmark.svg", "mark.svg",
+PUBLIC = ("studio.png", "mark.svg",
           "style.css", "sw.js", "brand/wordmark.js", "brand/wordmark.css",
           "project-footer.css")
 
@@ -21,15 +21,14 @@ def stage(site=brand.SITE, output=OUTPUT):
     # Only release publicly approved artifacts. Local installers never enter the hosting tree.
     page, count = re.subn(
         r'<a class="download" .*?</a>\s*<div class="detail">.*?</div>',
-        f'<a class="download" href="{RELEASES}">Follow Windows releases ↗</a>\n'
-        '      <div class="detail">Private preview <b>·</b> Public download coming soon</div>',
+        f'<a class="download" href="{RELEASES}">Follow releases '
+        '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></a>\n'
+        '      <div class="detail">Private preview</div>',
         page, flags=re.S)
     if count != 1 or 'href="downloads/' in page:
         raise ValueError("Unexpected download markup")
     page = page.replace("Download Vibe, a free open-source desktop DAW.",
                         "Explore Vibe, a music studio for Windows in private preview.")
-    page = page.replace("Run the installer, open Vibe from Start and press Space to play the demo.",
-                        "Preview users can open Vibe from Start and press Space to play the demo.")
     allowed = {"index.html", *PUBLIC, *brand.COMPONENTS}
     if output.exists():
         extras = [p for p in output.rglob("*") if p.is_file() and p.relative_to(output).as_posix() not in allowed]
