@@ -1,4 +1,4 @@
-// Build once for both the file:// download page and the public preview.
+// Build once for the download portal.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';

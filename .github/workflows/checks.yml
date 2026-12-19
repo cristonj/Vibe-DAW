@@ -11,8 +11,10 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run test:sync
       - run: python3 -B scripts/test_brand.py
       - run: python3 -B scripts/test_portal.py
       - run: python3 -B scripts/portal.py
       - run: node --check site/brand/wordmark.js
+      - run: node --check site/downloads.js
       - run: test ! -e dist-portal/downloads

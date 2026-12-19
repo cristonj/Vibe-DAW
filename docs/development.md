@@ -1,0 +1,106 @@
+# Developing Vibe
+
+Vibe is one Rust crate built with eframe/egui. The [user guide](../README.md) covers the app itself.
+
+## Build and verify
+
+Use stable Rust. Windows needs MSVC build tools. macOS needs the Xcode command line tools. Linux needs a C toolchain, pkg-config and ALSA development headers. The desktop workflow lists the packages for the Ubuntu runners. Windows packaging uses Python 3.11 or newer.
+
+```powershell
+cargo run --release --locked
+cargo fmt --check
+cargo clippy --release --locked --all-targets -- -D warnings
+cargo test --release --locked
+python -B scripts/test_package.py
+```
+
+Normal tests use scripted provider subprocesses. Four ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The other three send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
+
+## Repository map
+
+| Path | Contents |
+| --- | --- |
+| `src/studio.rs`, `src/studio/` | App shell, toolbar, file jobs and taskbar pinning |
+| `src/editor.rs`, `src/editor/` | Arrangement, piano roll, drum grid and cues |
+| `src/mixer.rs`, `src/skin.rs`, `src/skin/` | Mixer, shared controls and the animated logo |
+| `src/audio.rs`, `src/audio/` | Renderer, live playback and stress tests |
+| `src/model.rs`, `src/files.rs`, `src/midi.rs` | Project model, `.vibe` files, audio import, WAV export and MIDI |
+| `src/panel.rs`, `src/panel/`, `src/producer.rs`, `src/producer/` | Producer panel, proposals, instructions and skills |
+| `src/providers.rs`, `src/providers/` | Codex App Server and Antigravity ACP clients |
+| `site/` | Portal source. Netlify publishes only the allowlisted files in `dist-portal/` |
+| `scripts/` | Installer definition, packaging and brand tools |
+| `legal/` | Historical web policies, kept as records. They are not desktop policies |
+
+CPAL handles audio output, Symphonia decodes imports, hound writes WAV and midly reads and writes MIDI. Playback, offline export and mix excerpts share one renderer.
+
+## Package locally
+
+```powershell
+cargo build --release --locked
+python scripts/package.py
+```
+
+On Windows the script writes the per-user MSI, portable executable and `SHA256SUMS.txt` to `target/dist/windows`, outside the site. The first run downloads the portable WiX tools from their official release and checks the zip against a pinned SHA-256 before extraction.
+
+## Portal and brand
+
+The landing page loads HTML, CSS and small scripts for the wordmark and download selection. Its content security policy blocks inline styles and scripts. The build uses Node 22 or newer and Python 3.11 or newer. Install the locked portal dependencies with `npm ci`.
+
+Project connections use the separate Firebase browser bundle. Set the original `VITE_FIREBASE_*` web configuration and `VITE_RECAPTCHA_SITE_KEY` for production. Run `npm run test:sync` to verify transfers and conflict protection with synthetic projects.
+
+The footer comes from the same [Project Footer](https://github.com/cristonj/project-footer) package as MusicTheory.Work, ChatRPE and Lacuna. The release tarball is pinned in `vendor/`. After upgrading it or editing the Vibe links in `scripts/footer.mjs`, run `npm run footer`. It renders the React component to static markup in `site/index.html` and copies its stylesheet to `site/project-footer.css`. Portal builds compare both files to the installed package. The browser needs no React runtime.
+
+The hero wordmark is assembled from five SVG components in `site/brand`, one for each letter and one for the dot of the i. After editing a component, rebuild the block in `site/index.html`.
+
+```powershell
+python scripts/brand.py
+```
+
+The portal build fails if that block is out of date or a required portal asset is missing. The app's own logo is a separate texture at `src/skin/wordmark.png`. It animates on launch, on hover and with the beat during playback, and stays still if Windows animation effects are off when the app starts.
+
+The individual logo and glow share an alpha mask on the portal. A translated color strip runs beneath each fixed mask. The dot uses separate opacity and transform animations. Run `python -B scripts/test_brand.py` after editing motion. Regenerate the native atlas and ICO using `node scripts/native-brand.mjs`.
+
+For the native control icons, check out [Shared Icons v1.0.0](https://github.com/cristonj/shared-icons/tree/v1.0.0) next to this checkout or set `SHARED_ICONS_DIR` to its absolute path. With Node and sharp installed locally, run `node scripts/native-icons.mjs`. The generated alpha sheets are embedded at compile time. Ordinary Cargo builds have no Node dependency.
+
+After installing, use `python scripts/screenshots.py` with Pillow and 125% Windows display scaling. It runs the installed executable in capture mode using only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows `site/studio.png`. The guide also uses `site/piano.png`, `site/drums.png`, `site/lyrics.png` and `site/projects.png`. The crops retain native pixels and the script checks the dimensions before writing. Inspect them after layout changes.
+
+## Audio engine
+
+- **Device callback.** It consumes preallocated stereo blocks over a lock-free ring.
+- **Worker.** It prepares the latest edit, recompiles affected tracks and reclaims old scores and samples.
+- **Render thread.** It swaps changes between blocks. Windows requests Pro Audio scheduling. macOS requests a latency-critical activity during playback and adapts the render lead to observed timer delays.
+- **Background jobs.** File decoding, project saves and WAV renders run independently of the editor.
+
+Playback starts with at least two blocks ready unless the song ends sooner. The renderer budgets 25 ms of scheduling slack plus the largest observed output request, rounded up to whole blocks and bounded by the ring capacity. At 48 kHz a 480-frame device request sets a target of seven blocks (37.3 ms). The renderer temporarily adds headroom under pressure and sheds the extra blocks as timing stabilizes. The lead adds latency to live edits. The footer reports missed frames during playback.
+
+Live level, pan, mute and solo changes ramp over 4 ms, and held notes blend into replacements over the same time. Changing tempo preserves the source position of recordings that are still playing. Tracks that stay audible keep their effect tails. Muted tracks skip synthesis after fading out and resume held notes at the playhead when reactivated. Dragging a ruler moves only the preview position. Releasing it makes one short crossfaded jump.
+
+Very dense sessions can still exceed a device's real-time budget.
+
+### Performance checks
+
+Run each command separately on an otherwise idle machine.
+
+```powershell
+cargo test --release --locked studio_performance -- --ignored --nocapture
+cargo test --release --locked live_edit_stress -- --ignored --nocapture
+cargo test --release --locked silent_device_edits -- --ignored --nocapture
+```
+
+| Test | What it measures |
+| --- | --- |
+| `studio_performance` | A demo, playback and Solo switching on 48 channels with 98,304 notes and effects, and a single 100,000-note piano roll |
+| `live_edit_stress` | A 48-track score with changing notes, mix and swing, drained on a clock with variable callback sizes |
+| `silent_device_edits` | Tempo changes and seeks on the default output device, with rendered samples replaced by silence |
+
+Frame times include CPU layout and tessellation. Device latency, GPU presentation and OS scheduling require hardware testing. The two live tests fail if the application runs short of audio after playback starts. They cannot detect downstream driver faults or evaluate sound quality.
+
+## Release
+
+The [desktop workflow](../.github/workflows/desktop.yml) builds with the locked Rust dependencies on Windows x64, Apple silicon, Intel Mac, Ubuntu x64 and Ubuntu ARM64. Each runner runs the ordinary tests and exercises the live audio path. Linux and Mac runners launch the demo and capture the interface. The Windows packaging tool extracts the installer payload with WiX and verifies its executable against the portable copy. The Mac packaging job combines both slices with lipo, ad hoc signs the app, verifies the signature and launches the app from the mounted disk image. This build has no Apple notarization. The Linux job builds a DEB and portable archive, compares their executables and launches the extracted package under Xvfb.
+
+Run `python3 scripts/desktop.py linux` after a release build on Linux. For macOS, set `MACOSX_DEPLOYMENT_TARGET=12.0` before compiling each slice. Run `python3 scripts/desktop.py test-mac` on each Mac and `python3 scripts/desktop.py macos --arm <arm64-binary> --intel <x86_64-binary>` on the packaging Mac. Output packages go in `target/dist`.
+
+Match the package version, tag, public guide and links in `site/index.html` and `scripts/portal.py`. Download the Windows, universal Mac and two Linux artifacts into a single folder, one subdirectory per artifact. Run `python scripts/release.py <artifact-directory> <empty-output-directory>` with Python 3.11 or later to verify the packages and generate one SHA-256 manifest. Publish the MSI, portable EXE, universal DMG, four Linux files and manifest on the GitHub release tagged at the tested source. Verify every asset anonymously before pushing the portal to main.
+
+Netlify runs `python3 scripts/portal.py` and publishes the allowlisted files in `dist-portal`. All installer links go to versioned GitHub Releases URLs. Run `python -B scripts/test_portal.py` to check that boundary.

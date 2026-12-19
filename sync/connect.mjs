@@ -74,7 +74,7 @@ async function session(user) {
     await send({ type: 'bye' });
     finished('Your project connection is closed. You can close this tab.');
   } catch {
-    if (!signal.aborted) finished('Reconnect from File → Projects. If prompted, allow this page to connect to the app on this PC.');
+    if (!signal.aborted) finished('Reconnect from File → Projects. If prompted, allow this page to connect to the app on this computer.');
   }
 }
 async function connect(provider) {
@@ -125,7 +125,7 @@ async function start() {
     el('home').hidden = false;
     return;
   }
-  screen('Connect Vibe', 'Only continue if you opened Projects on this PC and the code in Vibe matches.');
+  screen('Connect Vibe', 'Only continue if you opened Projects on this computer and the code in Vibe matches.');
   el('code').textContent = link.code;
   el('pair').hidden = false;
   el('local').onclick = () => connect(null);

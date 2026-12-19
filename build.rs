@@ -1,0 +1,13 @@
+#[cfg(windows)]
+fn main() -> std::io::Result<()> {
+    println!("cargo:rerun-if-changed=src/skin/vibe.ico");
+    winresource::WindowsResource::new()
+        .set_icon("src/skin/vibe.ico")
+        .set("ProductName", "Vibe")
+        .set("FileDescription", "Vibe desktop music studio")
+        .set("OriginalFilename", "Vibe-Windows-x64.exe")
+        .set("InternalName", "Vibe")
+        .compile()
+}
+#[cfg(not(windows))]
+fn main() {}

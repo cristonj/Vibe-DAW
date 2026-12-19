@@ -24,26 +24,97 @@ h1 {
   margin:clamp(20px,3svh,34px) 0 26px;
 }
 .download {
-  position:relative;
   display:inline-flex;
-  gap:10px;
+  position:relative;
+  vertical-align:top;
+  font-size:16px;
+  font-weight:620;
+  letter-spacing:-.015em;
+}
+.download a,.download summary {text-decoration:none;cursor:pointer}
+.download summary,.download .primary {
+  display:flex;
   align-items:center;
   justify-content:center;
   min-height:48px;
-  padding:0 23px;
+  padding:0 20px;
+  gap:12px;
+  list-style:none;
   background:#faf9ff;
   color:#100f19;
   border-radius:11px;
   box-shadow:inset 0 -2px 0 #0002;
-  font-size:16px;
-  font-weight:620;
-  letter-spacing:-.015em;
-  text-decoration:none;
 }
-.download:hover {background:#e7deff}
-.download:active {transform:translateY(1px);box-shadow:none}
-.detail {color:#a6a7bb;font-size:13px;margin-top:13px}
+.download summary::-webkit-details-marker {display:none}
+.download .primary {padding-inline:21px 18px;border-radius:11px 0 0 11px}
+.primary + details summary {
+  border-radius:0 11px 11px 0;
+  width:46px;
+  padding:0;
+  border-left:1px solid #cecdd8;
+}
+.primary + details .choose {display:none}
+.download summary:hover,.download details[open] summary,.download .primary:hover {background:#e7deff}
+.download .primary:active,.download summary:active {box-shadow:inset 0 1px 3px #0003}
+.download details[open] svg {transform:rotate(180deg)}
+.formats {
+  position:absolute;
+  z-index:2;
+  top:calc(100% + 9px);
+  left:50%;
+  translate:-50% 0;
+  width:min(360px,calc(100vw - 24px));
+  padding:2px 16px;
+  color:#faf9ff;
+  background:#141520;
+  border:1px solid #383a4b;
+  border-radius:12px;
+  box-shadow:0 14px 44px #0009;
+  text-align:left;
+  font-size:15px;
+}
+.platform {display:flex;align-items:center;gap:7px;padding:13px 0}
+.platform + .platform {border-top:1px solid #303242}
+.platform div {margin-right:auto}
+.platform small {display:block;font-size:12px;font-weight:450;line-height:1.4;margin-top:2px;color:#bcbdd4;letter-spacing:0}
+.platform a {
+  display:grid;
+  place-items:center;
+  min-height:36px;
+  min-width:54px;
+  padding:0 10px;
+  font-size:12px;
+  font-weight:650;
+  letter-spacing:.02em;
+  border-radius:6px;
+  color:#f6f2ff;
+  background:#292b3d;
+}
+.platform a:hover,.platform a:focus-visible {background:#633cb1}
+.download :focus-visible {position:relative;outline:2px solid #bd96ff;outline-offset:3px;z-index:3}
+.download:has(details[open]) + .detail {visibility:hidden}
+.detail {
+  color:#b3b4c9;
+  font-size:13px;
+  line-height:1.6;
+  margin:11px auto 0;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  flex-wrap:wrap;
+  max-width:94vw;
+  row-gap:3px;
+}
+.detail > :not(:first-child)::before {content:"·";margin:0 8px;color:#85869d}
+.detail a {text-decoration:none}
 .detail a:hover,.site-links a:hover {color:white}
+@media(max-width:420px) {
+  #platform-note:not([hidden]) {order:1;flex-basis:100%}
+  #platform-note::before {display:none}
+}
+@media(max-height:470px) {
+  .formats {max-height:55svh;overflow-y:auto;overscroll-behavior:contain}
+}
 .studio {
   display:block;
   width:min(1240px,92vw);

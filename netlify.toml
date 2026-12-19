@@ -40,12 +40,6 @@
     Cache-Control = "no-cache"
 
 [[headers]]
-  for = "/downloads/*"
-  [headers.values]
-    Cache-Control = "no-cache"
-    Content-Disposition = "attachment"
-
-[[headers]]
   for = "/*"
   [headers.values]
     X-Content-Type-Options = "nosniff"

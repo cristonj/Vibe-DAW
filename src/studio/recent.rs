@@ -1,0 +1,149 @@
+//! Recent files are local shortcuts. Never probe a project path while drawing the list.
+use crate::files;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+};
+
+const LIMIT: usize = 12;
+
+#[derive(Default)]
+pub(super) struct Recent {
+    paths: Vec<PathBuf>,
+    send: Option<mpsc::Sender<Vec<PathBuf>>>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+
+fn valid(path: &Path) -> bool {
+    path.is_absolute()
+        && path.to_str().is_some_and(|s| !s.contains('\0'))
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("vibe"))
+}
+
+fn save(file: &Path, paths: &[PathBuf]) -> anyhow::Result<()> {
+    let mut dir = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut dir, 0o700);
+    dir.recursive(true).create(file.parent().unwrap())?;
+    files::atomic(file, |writer| Ok(serde_json::to_writer(writer, paths)?))
+}
+
+impl Recent {
+    pub(super) fn load() -> Self {
+        if cfg!(test) {
+            return Self::default();
+        }
+        std::env::home_dir()
+            .map(|home| Self::open(home.join(".vibe/recent.json")))
+            .unwrap_or_default()
+    }
+
+    fn open(file: PathBuf) -> Self {
+        let saved = files::read_limited(&file, 1024 * 1024)
+            .ok()
+            .and_then(|data| serde_json::from_slice::<Vec<PathBuf>>(&data).ok())
+            .unwrap_or_default();
+        let mut recent = Self::default();
+        for path in saved {
+            if valid(&path) && !recent.paths.contains(&path) {
+                recent.paths.push(path);
+                if recent.paths.len() == LIMIT {
+                    break;
+                }
+            }
+        }
+
+        // One writer preserves ordering, even when a file is forgotten immediately after opening.
+        let (tx, rx) = mpsc::channel::<Vec<PathBuf>>();
+        recent.send = Some(tx);
+        recent.worker = Some(thread::spawn(move || {
+            while let Ok(mut paths) = rx.recv() {
+                for newer in rx.try_iter() {
+                    paths = newer;
+                }
+                // A history write failure must not affect saving the actual project.
+                let _ = save(&file, &paths);
+            }
+        }));
+        recent
+    }
+
+    pub(super) fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+
+    pub(super) fn remember(&mut self, path: &Path) {
+        if !valid(path) || self.paths.first().is_some_and(|p| p == path) {
+            return;
+        }
+        self.paths.retain(|p| p != path);
+        self.paths.insert(0, path.to_owned());
+        self.paths.truncate(LIMIT);
+        self.persist();
+    }
+
+    pub(super) fn forget(&mut self, path: &Path) {
+        if let Some(i) = self.paths.iter().position(|p| p == path) {
+            self.paths.remove(i);
+            self.persist();
+        }
+    }
+
+    fn persist(&self) {
+        if let Some(tx) = &self.send {
+            let _ = tx.send(self.paths.clone());
+        }
+    }
+}
+
+impl Drop for Recent {
+    fn drop(&mut self) {
+        self.send.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembers_latest_order_and_forgets_only_shortcuts() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(".vibe/recent.json");
+        let mut recent = Recent::open(file.clone());
+        let project = |n| dir.path().join(format!("song{n}.VIBE"));
+        for n in 0..=LIMIT {
+            recent.remember(&project(n));
+        }
+        recent.remember(&project(1));
+        assert_eq!(recent.paths().len(), LIMIT);
+        assert_eq!(recent.paths()[0], project(1));
+        assert!(!recent.paths().contains(&project(0)));
+        fs::write(project(2), "unchanged")?;
+        recent.forget(&project(2));
+        let expected = recent.paths().to_vec();
+        drop(recent);
+        assert_eq!(Recent::open(file).paths(), expected);
+        assert_eq!(fs::read_to_string(project(2))?, "unchanged");
+        Ok(())
+    }
+
+    #[test]
+    fn ignores_corrupt_history_and_non_project_paths() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("recent.json");
+        fs::write(&file, "{")?;
+        let mut recent = Recent::open(file);
+        recent.remember(Path::new("relative.vibe"));
+        recent.remember(&dir.path().join("secret.vibechat"));
+        assert!(recent.paths().is_empty());
+        Ok(())
+    }
+}

@@ -1,0 +1,557 @@
+use super::*;
+pub(super) fn account_header(
+    ui: &mut Ui,
+    a: &mut Producer,
+    status: &mut String,
+    capture_setup: bool,
+) {
+    let (r, setup) = ui.allocate_exact_size(vec2(113., 30.), Sense::click());
+    let p = ui.painter();
+    let area = quiet_face(
+        p,
+        r,
+        &setup,
+        Popup::is_id_open(ui.ctx(), Popup::default_response_id(&setup)),
+    );
+    icon(p, area.left_center() + vec2(12., 0.), Icon::Stars, PINK);
+    centered_text(
+        p,
+        area.left_center() + vec2(60., 0.),
+        "Producer",
+        bold(16.),
+        FG,
+    );
+    let c = area.right_center() - vec2(9., 0.);
+    p.add(Shape::line(
+        vec![c + vec2(-3.5, -1.5), c + vec2(0., 2.), c + vec2(3.5, -1.5)],
+        Stroke::new(1.4_f32, DIM),
+    ));
+    setup.widget_info(|| {
+        WidgetInfo::labeled(WidgetType::Button, true, "Producer account and sign-in")
+    });
+    let setup = setup
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Account and sign-in");
+    Popup::menu(&setup).gap(5.).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_width(270.);
+        ui.label(title(a.provider.title(),15.));
+        if a.pinned() {
+            label(ui,"Account changes are available after this request.");
+            return;
+        }
+                    if let Some(c) = &a.connection {
+                        if a.provider!=Provider::Google {ui.label(title(&c.identity, 14.));}
+                        ui.label(&c.model);
+                        if a.provider==Provider::Google {label(ui,"Signed in through Antigravity. The CLI keeps your email private.");}
+                        else {label(ui,"Uses the ChatGPT sign-in shared with your Codex CLI.");}
+                        if ui.ink_button("Reconnect").on_hover_text("Refresh sign-in and models. Clears all session chats and drafts.").clicked() {
+                            a.clear();
+                            a.connect();
+                            ui.close()
+                        }
+                        if a.provider == Provider::OpenAI {
+                            if ui.ink_button("Disconnect ChatGPT").on_hover_text("Clear local chats and stop reconnecting. Keeps Codex signed in.").clicked() {a.disconnect();ui.close();return;}
+                            if !a.confirm_logout && ui.ink_button("Sign out of Codex…").clicked(){ a.confirm_logout=true; }
+                            if a.confirm_logout{
+                                ui.colored_label(AMBER,"This also signs out the shared Codex CLI and clears all session chats.");
+                                if ui.ink_button("Cancel").clicked(){a.confirm_logout=false;}
+                            }
+                            if a.confirm_logout&&ui.ink_button("Confirm shared sign-out").clicked() {
+                                a.clear();
+                                a.prefs.disconnected[slot(a.provider)]=true;
+                                a.connection=None;
+                                a.error = None;
+                                a.audio = false;
+                                a.job = Some(Job::logout());
+                                a.logout = true;
+                                ui.close()
+                            }
+                        } else if ui.ink_button("Disconnect Google").on_hover_text("Clear session chats and stop reconnecting. Keeps the CLI signed in.").clicked() {
+                            a.disconnect();
+                            ui.close()
+                        }
+                    } else {
+                        label(ui,"Install the official CLI, then sign in with an eligible plan. Your provider handles login and usage limits.");
+                        ui.hyperlink_to("Get the official CLI", a.provider.install());
+                    }
+                    if a.provider == Provider::Google {
+                        ui.separator();
+                        ui.label(title("Switch Google accounts", 14.));
+                        label(ui,"Copying clears chats and disconnects Vibe. Running the command signs out all local Antigravity clients.");
+                        ui.hyperlink_to("Sessions and retention", "https://github.com/cristonj/Vibe-DAW#privacy-and-provider-terms");
+                        if let Some(command) = crate::providers::google_logout_command() {
+                            ui.add(Label::new(RichText::new(if cfg!(windows) {"PowerShell · agy logout"} else {"Terminal · agy logout"}).monospace().size(12.)).truncate()).on_hover_text(&command);
+                            if ui.ink_button("Copy sign-out command").clicked() {
+                                ui.ctx().copy_text(command);
+                                a.disconnect();
+                                *status = "Google sign-out command copied to clipboard".into();
+                                ui.close()
+                            }
+                        } else {
+                            ui.label("In the Antigravity CLI, type /logout to clear the shared login.");
+                        }
+                    }
+                });
+    if capture_setup {
+        Popup::open_id(ui.ctx(), Popup::default_response_id(&setup));
+    }
+    if !Popup::is_any_open(ui.ctx()) {
+        a.confirm_logout = false;
+    }
+}
+pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
+    let Some(r) = &a.review else { return };
+    let mut send = false;
+    let mut fresh = false;
+    let mut back = false;
+    frame(BASE, 11, 10)
+        .corner_radius(6.)
+        .stroke(Stroke::new(1.0_f32, VIOLET))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(title("Review what you’re sharing", 15.));
+            ui.label(&a.prompt);
+            ui.separator();
+            let n = a.team.count();
+            ui.label(title("Producer", 13.).color(MINT));
+            let attachment = if r.audio {
+                " · Mix attached"
+            } else {
+                " · No audio"
+            };
+            ui.label(format!(
+                "{} · {}{attachment}",
+                a.provider.title(),
+                a.route()
+            ));
+            if n != 0 {
+                ui.label(title("Specialists", 13.).color(VIOLET));
+                ui.label(a.team.summary(r.audio, &a.accounts()));
+                label(
+                    ui,
+                    "Specialist replies go to the Producer. Each request uses the chosen plan.",
+                );
+            }
+            ui.label(format!(
+                "Shares song details, notes, lyrics, mix settings and {} recent turn(s).",
+                r.history.len()
+            ));
+            send = ui
+                .ink_button(format!(
+                    "Send {} request{}",
+                    n + 1,
+                    if n == 0 { "" } else { "s" }
+                ))
+                .clicked();
+            if !r.history.is_empty() {
+                fresh = ui.ink_button("Send without chat history").clicked();
+            }
+            back = ui.ink_button("Back to draft").clicked();
+        });
+    if (send || fresh)
+        && let Some(mut req) = a.review.take()
+    {
+        if fresh {
+            req.history.clear();
+        }
+        a.submit(req);
+    } else if back {
+        a.review = None;
+    }
+}
+fn quick_insert(ui: &mut Ui, a: &mut Producer, project: &Project, beat: f32, capture: bool) {
+    let add = tool(
+        ui,
+        Icon::Plus,
+        "Attach mix, mention a track or insert a prompt",
+    );
+    Popup::menu(&add).gap(5.).show(|ui|{
+        ui.set_width(248.);
+        if let Some(c)=&a.connection {
+            let attach=if a.audio{"Remove mix"}else{"Attach mix"};
+            if ui.add_enabled(c.audio,InkButton::new(attach)).on_disabled_hover_text("Choose a model with audio support").clicked(){
+                a.audio = !a.audio;a.audio_beat=beat;ui.close();
+            }
+            label(ui,if c.audio{"Up to 12 seconds from the playhead, for this request only."}else{"This model accepts text only."});
+            ui.separator();
+        }
+        ui.label(title("Prompt starters",14.));
+        for (label,mode,text) in [
+            ("Arrange a transition",Mode::Plan,"Plan a transition into the next section. Keep the groove and make the downbeat feel earned."),
+            ("Tighten the pocket",Mode::Edit,"Tighten the pocket between the bass and drums. Keep intentional pushes and pulls."),
+            ("Check vocal space",Mode::Ask,"Where might the lead get masked? Name the bars and one change I can audition."),
+        ]{
+            if ui.ink_button(label).clicked(){a.mode=mode;a.prompt.push_str(text);ui.close();}
+        }
+        if !project.tracks.is_empty(){
+            ui.separator();ui.label(title("Mention a track",14.));
+            ui.spacing_mut().item_spacing.y=2.;
+            ScrollArea::vertical().max_height(5. * (ui.spacing().interact_size.y+2.)).show(ui,|ui|{
+                for (i,t) in project.tracks.iter().enumerate(){
+                    let mention=format!("@{} (track ID {i}) ",t.name);
+                    if ui.add(InkButton::new(&t.name).truncate()).clicked(){a.prompt.push_str(&mention);ui.close();}
+                }
+            });
+        }
+        if a.prompt.chars().count()>4000{a.prompt=a.prompt.chars().take(4000).collect();}
+    });
+
+    if capture {
+        Popup::open_id(ui.ctx(), Popup::default_response_id(&add));
+    }
+}
+pub(super) struct ContextSelection<'s> {
+    pub project: &'s Project,
+    pub track: usize,
+    pub clip: Option<usize>,
+    pub note: Option<usize>,
+    pub beat: f32,
+    pub capture_skills: bool,
+    pub capture_team: bool,
+    pub capture_model: bool,
+    pub capture_insert: bool,
+}
+
+fn actions(ui: &mut Ui, a: &mut Producer, selection: &ContextSelection<'_>, clip: Option<&str>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
+        ui.spacing_mut().button_padding.x = 6.;
+        let mode = ui.add(
+            InkButton::new(title(a.mode.name(), 13.).color(FG))
+                .frame(false)
+                .dropdown(),
+        );
+        Popup::menu(&mode).gap(5.).show(|ui| {
+            ui.set_width(222.);
+            for (m, text) in [
+                (Mode::Edit, "Propose changes to audition"),
+                (Mode::Ask, "Answer without editing"),
+                (Mode::Plan, "Outline changes for review"),
+            ] {
+                if ui
+                    .ink_selectable(a.mode == m, format!("{}  ·  {text}", m.name()))
+                    .clicked()
+                {
+                    a.mode = m;
+                    ui.close();
+                }
+            }
+        });
+        ui.add_space(9.);
+        skills_ui(
+            ui,
+            a,
+            selection.note.is_some(),
+            clip,
+            selection.capture_skills,
+        );
+        let n = a.team.count();
+        let text = if n > 0 {
+            format!("Team {n}")
+        } else {
+            "Team".into()
+        };
+        let team = control(
+            ui,
+            Icon::Users,
+            &text,
+            "Assign specialists",
+            Color32::TRANSPARENT,
+            if n > 0 { MINT } else { DIM },
+        );
+        Popup::menu(&team)
+            .gap(5.)
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(300.);
+                let accounts = a.accounts();
+                a.team.configure(ui, &accounts);
+            });
+        if selection.capture_team {
+            Popup::open_id(ui.ctx(), Popup::default_response_id(&team));
+        }
+        if let Some(t) = selection.project.tracks.get(selection.track)
+            && ui.available_width() > 90.
+        {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add(
+                    Label::new(
+                        RichText::new(&t.name)
+                            .size(12.)
+                            .color(color(selection.track)),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text("Selected track");
+            });
+        }
+    });
+}
+
+fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Response {
+    let (r, hit) = ui.allocate_exact_size(
+        vec2(30., 30.),
+        if available {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let ink = if stop {
+        FG
+    } else {
+        VIOLET.lerp_to_gamma(FG, 0.30)
+    };
+    let fill = if !available {
+        BORDER
+    } else if hit.is_pointer_button_down_on() {
+        ink.lerp_to_gamma(BASE, 0.22)
+    } else if hit.hovered() {
+        ink.lerp_to_gamma(FG, 0.25)
+    } else {
+        ink
+    };
+    let p = ui.painter();
+    p.circle_filled(r.center(), 14.5, fill);
+    if hit.has_focus() {
+        p.circle_stroke(r.center(), 16., Stroke::new(1.0_f32, FG));
+    }
+    if stop {
+        p.rect_filled(
+            Rect::from_center_size(r.center(), Vec2::splat(10.)),
+            2.,
+            BASE,
+        );
+    } else {
+        icon(
+            p,
+            r.center(),
+            Icon::Send,
+            if available { BASE } else { DIM },
+        );
+    }
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, available, hint));
+    hit.on_hover_text(hint).on_hover_cursor(if available {
+        CursorIcon::PointingHand
+    } else {
+        CursorIcon::Default
+    })
+}
+
+fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
+    let elapsed = a.started.map_or(0, |t| t.elapsed().as_secs());
+    let status = if a.sending {
+        let state = if a.waiting_team.is_some() {
+            "Team"
+        } else {
+            "Working"
+        };
+        format!("{state} · {}:{:02}", elapsed / 60, elapsed % 60)
+    } else if a.logout {
+        "Signing out…".into()
+    } else {
+        "Connecting…".into()
+    };
+    ui.add(Spinner::new().size(12.).color(VIOLET));
+    ui.label(RichText::new(status).size(12.).color(DIM));
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if round_action(
+            ui,
+            true,
+            true,
+            if a.sending {
+                "Stop response"
+            } else {
+                "Cancel connection"
+            },
+        )
+        .clicked()
+        {
+            a.cancel();
+            return;
+        }
+        if a.sending && !a.prompt.trim().is_empty() {
+            let room = a.queue.len() < MAX_DRAFTS;
+            let queue = ui
+                .add_enabled(room, InkButton::new("Queue draft"))
+                .on_hover_text("Save for review. Nothing sends automatically.")
+                .on_disabled_hover_text("Eight drafts queued");
+            if room && (queue.clicked() || submit) {
+                a.queue.push(std::mem::take(&mut a.prompt));
+            }
+        }
+    });
+}
+
+pub(super) fn composer(
+    ui: &mut Ui,
+    a: &mut Producer,
+    selection: ContextSelection<'_>,
+    focus: &mut bool,
+) {
+    let ContextSelection {
+        project,
+        track,
+        clip,
+        note,
+        beat,
+        ..
+    } = selection;
+    let target = project
+        .tracks
+        .get(track)
+        .and_then(|t| t.clips.get(clip?))
+        .filter(|c| c.sample.is_none());
+    let busy = a.busy();
+    let connected = a.connection.is_some();
+    let mut send = false;
+    let mut submit = false;
+    let id = ui.make_persistent_id(("prompt", a.chat_id));
+    let active = ui.memory(|m| m.has_focus(id));
+    let fill = Color32::from_rgb(24, 27, 42);
+    let border = if active {
+        VIOLET.lerp_to_gamma(BORDER, 0.32)
+    } else {
+        Color32::from_rgb(63, 68, 91)
+    };
+    if !busy {
+        actions(ui, a, &selection, target.map(|t| t.name.as_str()));
+    }
+    let locked = a.active_skills().clip_only;
+    if !busy && (locked || a.audio) {
+        ui.horizontal(|ui| {
+            if a.audio {
+                let seconds = crate::audio::preview_seconds(project, a.audio_beat);
+                let mix = format!(
+                    "Mix · Bar {} · {seconds:.1}s  ×",
+                    (a.audio_beat / 4.) as u32 + 1
+                );
+                if ui
+                    .add(InkButton::new(title(mix, 12.).color(MINT)))
+                    .on_hover_text("Remove audio from this request")
+                    .clicked()
+                {
+                    a.audio = false;
+                }
+            }
+            if locked {
+                let scope = target.map_or("Select MIDI clip", |t| &t.name);
+                if ui
+                    .add(
+                        InkButton::new(title(format!("Only {scope}  ×"), 12.).color(AMBER))
+                            .truncate(),
+                    )
+                    .on_hover_text("Remove the clip restriction")
+                    .clicked()
+                {
+                    a.skills.clip_only = false;
+                }
+            }
+        });
+    }
+    frame(fill, 9, 8)
+        .corner_radius(12.)
+        .stroke(Stroke::new(1.0_f32, border))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 5.;
+            ScrollArea::vertical()
+                .id_salt(("draft", a.chat_id))
+                .max_height(57.)
+                .min_scrolled_height(53.)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    submit = ui.memory(|m| m.has_focus(id))
+                        && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
+                    let hint = if a.sending {
+                        "Draft a follow-up…"
+                    } else {
+                        match a.mode {
+                            Mode::Edit => "Describe a change…",
+                            Mode::Ask => "Ask about this song…",
+                            Mode::Plan => "What should the plan achieve?",
+                        }
+                    };
+                    let input = ui.add(
+                        TextEdit::multiline(&mut a.prompt)
+                            .id(id)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(2)
+                            .margin(Margin::symmetric(3, 2))
+                            .hint_text(RichText::new(hint).color(DIM))
+                            .frame(false)
+                            .char_limit(4000),
+                    );
+                    if *focus {
+                        input.request_focus();
+                        *focus = false;
+                    }
+                });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.;
+                if busy {
+                    running_actions(ui, a, submit);
+                    return;
+                }
+                quick_insert(ui, a, project, beat, selection.capture_insert);
+                let right = if connected { 30. } else { 65. };
+                let width = (ui.available_width() - right - 4.).min(288.);
+                picker::model_button(ui, a, width, selection.capture_model);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if a.busy() {
+                        return;
+                    }
+                    if a.connection.is_none() {
+                        if ui
+                            .add_sized(
+                                [63., 29.],
+                                InkButton::new(title("Sign in", 13.).color(BASE))
+                                    .fill(VIOLET.lerp_to_gamma(FG, 0.3))
+                                    .corner_radius(7.),
+                            )
+                            .on_hover_text("Use your subscription through the official CLI")
+                            .clicked()
+                        {
+                            a.connect();
+                        }
+                    } else {
+                        let allowed = !a.prompt.trim().is_empty()
+                            && (!a.active_skills().clip_only || target.is_some());
+                        let hint = if a.needs_review() {
+                            "Review & send"
+                        } else if a.audio {
+                            "Send with audio"
+                        } else {
+                            shortcut!("Send · ", "Enter")
+                        };
+                        let action = round_action(ui, false, allowed, hint);
+                        send = allowed && (action.clicked() || submit);
+                    }
+                });
+            });
+        });
+    if !busy && connected {
+        let info = if a.needs_review() {
+            "Review recipients before sending"
+        } else if a.audio {
+            "Sends mix audio, project and recent chat"
+        } else {
+            "Shares project and recent chat"
+        };
+        ui.add(Label::new(RichText::new(info).size(11.5).color(if a.audio{MINT}else{DIM})).truncate()).on_hover_text("Shares track names, notes, lyrics, mix settings and up to three recent turns with the selected provider.");
+    }
+    if send {
+        a.request(Request {
+            project: project.clone(),
+            track,
+            clip,
+            note,
+            skills: a.active_skills(),
+            beat: if a.audio { a.audio_beat } else { beat },
+            audio: a.audio,
+            ask: a.mode != Mode::Edit,
+            prompt: a.prompt.clone(),
+            history: vec![],
+        });
+    }
+}

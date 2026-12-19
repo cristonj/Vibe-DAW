@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Vibe" Manufacturer="Criston Jackson" Language="1033"
+           Version="$(var.Version)" UpgradeCode="8B6A7836-7F57-4330-8971-BBCFEC9AFEF6">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             InstallPrivileges="limited" Description="Vibe desktop music studio" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of Vibe is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="Vibe.exe" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="Vibe.exe" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/cristonj/Vibe-DAW" />
+    <UIRef Id="WixUI_Minimal" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="LocalPrograms" Name="Programs">
+          <Directory Id="VibeFolder" Name="Vibe">
+            <Component Id="Application" Guid="C23FCF5C-7CC8-47C2-B99D-00538802768C">
+              <File Id="App" Name="Vibe.exe" Source="$(var.Executable)" />
+              <RegistryValue Root="HKCU" Key="Software\VibeDAW" Name="Version"
+                             Value="[ProductVersion]" Type="string" KeyPath="yes" />
+              <RemoveFolder Id="RemoveVibe" On="uninstall" />
+              <RemoveFolder Id="RemoveEmptyPrograms" Directory="LocalPrograms" On="uninstall" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenu" Guid="F0A4D4B8-C16C-4689-A677-8B32A7A6F300">
+          <Shortcut Id="VibeStart" Name="Vibe" Description="Vibe desktop music studio"
+                    Target="[VibeFolder]Vibe.exe" WorkingDirectory="VibeFolder" Icon="Vibe.exe" />
+          <RegistryValue Root="HKCU" Key="Software\VibeDAW" Name="StartMenu"
+                         Value="1" Type="integer" KeyPath="yes" />
+        </Component>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="Desktop" Guid="CF24A06C-31DF-4666-80A2-1C5029B5D953">
+          <Shortcut Id="VibeDesktop" Name="Vibe" Description="Vibe desktop music studio"
+                    Target="[VibeFolder]Vibe.exe" WorkingDirectory="VibeFolder" Icon="Vibe.exe" />
+          <RegistryValue Root="HKCU" Key="Software\VibeDAW" Name="Desktop"
+                         Value="1" Type="integer" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Studio" Title="Vibe" Level="1">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="StartMenu" />
+      <ComponentRef Id="Desktop" />
+    </Feature>
+  </Product>
+</Wix>

@@ -1,0 +1,1312 @@
+use crate::skin::*;
+use crate::{model::*, studio::*};
+use eframe::egui::*;
+
+mod cues;
+#[cfg(test)]
+mod tests;
+fn on_edge(r: Rect, p: Pos2, width: f32) -> bool {
+    p.x > r.right() - width.min(r.width() / 3.)
+}
+fn snap(n: f32, step: f32) -> f32 {
+    (n / step).round() * step
+}
+fn shade(accent: Color32, strength: f32) -> Color32 {
+    BASE.lerp_to_gamma(accent, strength)
+}
+fn inspector(
+    ui: &mut Ui,
+    name: &str,
+    x: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    speed: f32,
+) {
+    ui.horizontal(|ui| {
+        ui.set_width(180.);
+        label(ui, name);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add(DragValue::new(x).range(range).speed(speed).max_decimals(3));
+        });
+    });
+}
+fn draw_clip(
+    p: &Painter,
+    r: Rect,
+    c: &Clip,
+    project: &Project,
+    col: Color32,
+    selected: bool,
+    muted: bool,
+) {
+    if !p.clip_rect().intersects(r) {
+        return;
+    }
+    let col = if muted { DIM } else { col };
+    let strength = if muted {
+        0.10
+    } else if selected {
+        0.50
+    } else {
+        0.30
+    };
+    let outline = if selected { col } else { shade(col, 0.5) };
+    let radius = CornerRadius {
+        nw: 4,
+        ne: 4,
+        sw: 2,
+        se: 2,
+    };
+    p.rect_filled(r, radius, shade(col, strength));
+    p.rect_stroke(
+        r,
+        radius,
+        Stroke::new(if selected { 1.8_f32 } else { 1.0_f32 }, outline),
+        StrokeKind::Inside,
+    );
+    if r.width() < 8. {
+        return;
+    }
+    let p = &p.with_clip_rect(p.clip_rect().intersect(r));
+    let height = if r.height() < 47. { 15. } else { 18. };
+    let head = Rect::from_min_size(r.min, vec2(r.width(), height));
+    p.rect_filled(
+        head,
+        CornerRadius {
+            nw: 4,
+            ne: 4,
+            sw: 0,
+            se: 0,
+        },
+        col,
+    );
+    let label = p.layout_no_wrap(c.name.clone(), bold(11.8), BASE);
+    p.galley(
+        ink_origin(&label, head.left_center() + vec2(6., 0.), Align::Min),
+        label,
+        BASE,
+    );
+    let area = Rect::from_min_max(r.min + vec2(3., height + 3.), r.max - vec2(3., 4.));
+    let col = col.lerp_to_gamma(FG, if selected { 0.65 } else { 0.32 });
+    if let Some(s) = c.sample.and_then(|i| project.samples.get(i)) {
+        let recording = crate::audio::Recording::new(s.clone(), c);
+        let pixels = area.width().ceil() as usize;
+        let first = (p.clip_rect().left() - area.left()).max(0.) as usize;
+        let last = ((p.clip_rect().right() - area.left()).ceil() as usize).min(pixels);
+        let duration = c.length as f64 * 60. / project.bpm as f64;
+        for i in first..last {
+            let step = duration / pixels as f64;
+            let peak = recording
+                .peak(i as f64 * step, (i + 1) as f64 * step, duration)
+                .min(1.);
+            let x = area.left() + i as f32 * area.width() / pixels as f32;
+            let amp = area.height() * 0.5 * peak;
+            line(
+                p,
+                pos2(x, area.center().y - amp),
+                pos2(x, area.center().y + amp),
+                col,
+            )
+        }
+    } else {
+        let lo = c.notes.iter().map(|n| n.pitch).min().unwrap_or(0);
+        let hi = c.notes.iter().map(|n| n.pitch).max().unwrap_or(127);
+        let step = area.width() / c.length;
+        let start = (p.clip_rect().left() - area.left() - 2.) / step;
+        let end = (p.clip_rect().right() - area.left()) / step;
+        for n in &c.notes {
+            if n.start > end || n.start + n.duration < start {
+                continue;
+            }
+            let x = area.left() + step * n.start;
+            let y = area.top()
+                + (area.height() - 2.)
+                    * if hi == lo {
+                        0.5
+                    } else {
+                        (hi - n.pitch) as f32 / (hi - lo) as f32
+                    };
+            p.rect_filled(
+                Rect::from_min_size(
+                    pos2(x, y),
+                    vec2((n.duration * area.width() / c.length - 1.).max(2.), 2.1),
+                ),
+                1.,
+                col,
+            );
+        }
+    }
+}
+impl Studio {
+    /// A ruler drag is a single transport operation. Track the proposed beat
+    /// visually, leaving the running renderer alone until the pointer is released.
+    /// Re-seeking at UI refresh rate loops a few milliseconds of the same attack.
+    fn ruler_input(&mut self, hit: &Response, x0: f32, ppb: f32, start: f32) {
+        let position = || {
+            hit.interact_pointer_pos()
+                .map(|p| (start + snap((p.x - x0) / ppb, self.snap)).clamp(0., MAX_BEATS))
+        };
+        if hit.clicked() {
+            if let Some(beat) = position() {
+                self.seek(beat);
+            }
+        } else if hit.drag_started()
+            || (self.scrubbing.is_some() && (hit.dragged() || hit.drag_stopped()))
+        {
+            self.scrubbing = position().or(self.scrubbing);
+        }
+    }
+    fn add_track(&mut self, sound: Sound) {
+        if self.project.tracks.len() >= MAX_TRACKS {
+            self.status = format!("This project has reached the {MAX_TRACKS}-track limit.");
+            return;
+        }
+        let mut t = Track::new(sound.name(), sound);
+        let start = (self.beat / 4.).floor() * 4.;
+        t.clips.push(Clip::new("Pattern", start, 4.));
+        self.project.tracks.push(t);
+        self.select(self.project.tracks.len() - 1, Some(0));
+        self.dock = Dock::Editor;
+    }
+    pub fn duplicate(&mut self) {
+        if self.dock == Dock::Cues {
+            return;
+        }
+        let Some(mut c) = self.selected().cloned() else {
+            return;
+        };
+        c.start = c.end();
+        let t = &mut self.project.tracks[self.track];
+        if !t.fits(c.start, c.length, None) {
+            self.status = if c.end() > MAX_BEATS {
+                "Cannot duplicate past the end of the timeline".into()
+            } else {
+                format!(
+                    "Cannot duplicate · bars {}–{} are occupied",
+                    (c.start / 4.) as usize + 1,
+                    (c.end() / 4.).ceil() as usize
+                )
+            };
+            return;
+        }
+        t.clips.push(c);
+        let id = t.clips.len() - 1;
+        self.select(self.track, Some(id));
+        self.status = shortcut!("Duplicated clip · ", "D").into()
+    }
+    pub fn delete_selection(&mut self) {
+        if self.dock == Dock::Cues {
+            if self.selected_cue < self.project.cues.len() {
+                self.project.cues.remove(self.selected_cue);
+            }
+            return;
+        }
+        if self.dock == Dock::Mixer {
+            return;
+        }
+        if let Some(i) = self.note.take()
+            && let Some(c) = self.selected_mut()
+            && i < c.notes.len()
+        {
+            c.notes.remove(i);
+            return;
+        }
+        if let Some(i) = self.clip.take()
+            && let Some(t) = self.project.tracks.get_mut(self.track)
+            && i < t.clips.len()
+        {
+            t.clips.remove(i);
+        }
+    }
+    pub fn arrangement(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.label(title("Arrangement", 16.));
+            ui.add_space(7.);
+            ui.add_enabled_ui(self.project.tracks.len() < MAX_TRACKS, |ui| {
+                ui.ink_menu_button("+  Add track", |ui| {
+                    for sound in Sound::SYNTHS {
+                        if ui.ink_button(sound.name()).clicked() {
+                            self.add_track(sound);
+                            ui.close()
+                        }
+                    }
+                    if ui.ink_button("Import recording…").clicked() {
+                        self.queue(Action::Import);
+                        ui.close()
+                    }
+                });
+            })
+            .response
+            .on_disabled_hover_text(format!("Maximum {MAX_TRACKS} tracks per project"));
+            if control(
+                ui,
+                Icon::Import,
+                "Import",
+                shortcut!("Audio or MIDI  ·  ", "I"),
+                Color32::TRANSPARENT,
+                DIM,
+            )
+            .clicked()
+            {
+                self.queue(Action::Import)
+            }
+            field(ui, &mut self.project.key, 62., 16).on_hover_text("Song key");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if tool(ui, Icon::Plus, "Zoom in").clicked() {
+                    self.zoom = (self.zoom * 1.4).min(10.)
+                }
+                if ui
+                    .ink_small_button(format!("{:.0}%", self.zoom * 100.))
+                    .on_hover_text("Reset zoom")
+                    .clicked()
+                {
+                    self.zoom = 1.
+                }
+                if tool(ui, Icon::Minus, "Zoom out").clicked() {
+                    self.zoom = (self.zoom / 1.4).max(0.5)
+                }
+                ui.ink_menu_button(
+                    format!(
+                        "Bars {} – {}",
+                        (self.project.loop_start / 4.) as u32 + 1,
+                        (self.project.loop_end / 4.).ceil() as u32
+                    ),
+                    |ui| {
+                        ui.add(switch(&mut self.project.repeat, "Loop playback", MINT));
+                        let mut first = (self.project.loop_start / 4.).floor() as u32 + 1;
+                        let mut last = (self.project.loop_end / 4.).ceil() as u32;
+                        ui.horizontal(|ui| {
+                            label(ui, "Bars");
+                            let mut change =
+                                ui.add(DragValue::new(&mut first).range(1..=last)).changed();
+                            label(ui, "to");
+                            change |= ui
+                                .add(DragValue::new(&mut last).range(first..=1024))
+                                .changed();
+                            if change {
+                                self.project.loop_start = (first - 1) as f32 * 4.;
+                                self.project.loop_end = last as f32 * 4.;
+                            }
+                        });
+                        if ui.ink_button("Fit whole song").clicked() {
+                            self.project.loop_start = 0.;
+                            self.project.loop_end = (self.project.beats() / 4.).ceil() * 4.;
+                            ui.close()
+                        }
+                        let mut swing = self.project.swing * 100.;
+                        inspector(ui, "Swing %", &mut swing, 0.0..=100., 0.3);
+                        if (swing / 100. - self.project.swing).abs() > 0.0001 {
+                            self.project.swing = swing / 100.
+                        }
+                    },
+                );
+            });
+        });
+        let width = ui.available_width() - 10.;
+        let height = ui.available_height() - 4.;
+        let left = if width < 790. { 165. } else { 204. };
+        let visible = self.producer.preview().unwrap_or(&self.project);
+        let bars = (visible.beats().max(self.project.loop_end) / 4.)
+            .ceil()
+            .max(8.);
+        let bar_width = ((width - left) / bars).max(48.) * self.zoom;
+        let ppb = bar_width / 4.;
+        let w = (left + bars * bar_width).max(width);
+        let cue_h = if visible.cues.is_empty() { 0. } else { 24. };
+        let row = ((height - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
+        let h = height.max(32. + cue_h + row * visible.tracks.len() as f32);
+        ScrollArea::both()
+            .id_salt("lanes")
+            .auto_shrink([false, false])
+            .show_viewport(ui, |ui, viewport| {
+                let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+                let x0 = r.left() + left;
+                let y0 = r.top() + 31. + cue_h;
+                let pinned = r.min + viewport.min.to_vec2();
+                let lane_top = pinned.y + 31. + cue_h;
+                let header = ui.painter().clone();
+                let view = Rect::from_min_max(pos2(pinned.x + left, r.top()), r.max);
+                let p = header.with_clip_rect(header.clip_rect().intersect(view));
+                let ruler =
+                    Rect::from_min_max(pos2(x0, pinned.y + cue_h), pos2(r.right(), lane_top));
+                header.rect_filled(r, 0., PANEL);
+                p.rect_filled(
+                    Rect::from_min_max(pos2(x0, lane_top), r.max),
+                    0.,
+                    Color32::from_rgb(8, 10, 18),
+                );
+                text(
+                    &header,
+                    pinned + vec2(13., 16. + cue_h),
+                    Align2::LEFT_CENTER,
+                    format!(
+                        "{}  {}",
+                        self.project.tracks.len(),
+                        if self.project.tracks.len() == 1 {
+                            "TRACK"
+                        } else {
+                            "TRACKS"
+                        }
+                    ),
+                    11.,
+                    DIM,
+                );
+                if cue_h > 0. {
+                    icon(&header, pinned + vec2(21., 13.), Icon::Pen, DIM);
+                    text(
+                        &header,
+                        pinned + vec2(36., 12.),
+                        Align2::LEFT_CENTER,
+                        "Notes & lyrics",
+                        12.,
+                        DIM,
+                    );
+                    let mut cues: Vec<_> = self
+                        .producer
+                        .preview()
+                        .unwrap_or(&self.project)
+                        .cues
+                        .iter()
+                        .enumerate()
+                        .collect();
+                    cues.sort_by(|a, b| a.1.start.total_cmp(&b.1.start));
+                    for (k, &(index, c)) in cues.iter().enumerate() {
+                        let x = x0 + c.start * ppb;
+                        let end = cues.get(k + 1).map_or(r.right(), |v| x0 + v.1.start * ppb);
+                        let cue = Rect::from_min_size(
+                            pos2(x + 1., pinned.y + 2.),
+                            vec2((end - x - 3.).max(5.), cue_h - 3.),
+                        );
+                        if !p.clip_rect().intersects(cue) {
+                            continue;
+                        }
+                        let proposed = index >= self.project.cues.len();
+                        let col = if proposed {
+                            VIOLET
+                        } else if c.lyric {
+                            PINK
+                        } else {
+                            AMBER
+                        };
+                        p.rect_filled(
+                            cue,
+                            3.,
+                            PANEL.lerp_to_gamma(
+                                col,
+                                if self.dock == Dock::Cues && index == self.selected_cue {
+                                    0.20
+                                } else {
+                                    0.07
+                                },
+                            ),
+                        );
+                        p.rect_filled(
+                            Rect::from_min_size(cue.min, vec2(3., cue.height())),
+                            2.,
+                            col,
+                        );
+                        if cue.width() > 20. {
+                            let preview = c
+                                .text
+                                .lines()
+                                .map(str::trim)
+                                .find(|line| !line.is_empty())
+                                .unwrap_or(if c.lyric { "Lyric" } else { "Note" });
+                            let mut job = eframe::egui::text::LayoutJob::simple_singleline(
+                                preview.into(),
+                                bold(12.),
+                                FG,
+                            );
+                            job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(
+                                cue.width() - 14.,
+                            );
+                            let g = p.layout_job(job);
+                            let pos = ink_origin(&g, cue.left_center() + vec2(9., 0.), Align::Min);
+                            p.with_clip_rect(p.clip_rect().intersect(cue))
+                                .galley(pos, g, FG);
+                        }
+                        if ui
+                            .interact(
+                                cue.intersect(view),
+                                ui.id().with(("cue", k)),
+                                Sense::click(),
+                            )
+                            .on_hover_text(&c.text)
+                            .clicked()
+                        {
+                            if proposed {
+                                continue;
+                            }
+                            self.selected_cue = index;
+                            self.dock = Dock::Cues
+                        }
+                    }
+                }
+                for i in 0..((w - left) / ppb).ceil() as usize {
+                    let x = x0 + i as f32 * ppb;
+                    if x < ui.clip_rect().left() - 2. || x > ui.clip_rect().right() {
+                        continue;
+                    }
+                    if i % 4 == 0 {
+                        text(
+                            &p,
+                            pos2(x + 6., pinned.y + 14. + cue_h),
+                            Align2::LEFT_CENTER,
+                            i / 4 + 1,
+                            11.,
+                            DIM,
+                        );
+                    }
+                    line(
+                        &p,
+                        pos2(x, lane_top),
+                        pos2(x, r.bottom()),
+                        if i % 4 == 0 {
+                            BORDER
+                        } else {
+                            Color32::from_rgb(25, 30, 44)
+                        },
+                    );
+                }
+                if self.project.repeat {
+                    let x = x0 + self.project.loop_start * ppb;
+                    p.rect_filled(
+                        Rect::from_min_size(
+                            pos2(x, lane_top - 4.),
+                            vec2((self.project.loop_end - self.project.loop_start) * ppb, 3.),
+                        ),
+                        1.,
+                        VIOLET,
+                    );
+                }
+                let hit = ui
+                    .interact(
+                        ruler.intersect(view),
+                        ui.id().with("ruler"),
+                        Sense::click_and_drag(),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                self.ruler_input(&hit, x0, ppb, 0.);
+                let timeline = p.clone();
+                let prev_clip = ui.clip_rect();
+                let body = Rect::from_min_max(pos2(pinned.x, lane_top), r.max);
+                ui.set_clip_rect(prev_clip.intersect(body));
+                let header = ui.painter().clone();
+                let view = view.intersect(body);
+                let p = header.with_clip_rect(header.clip_rect().intersect(view));
+                for i in 0..self.project.tracks.len() {
+                    let y = y0 + i as f32 * row;
+                    let head = Rect::from_min_size(pos2(pinned.x, y), vec2(left, row));
+                    if !ui.is_rect_visible(Rect::from_min_size(head.min, vec2(w, row))) {
+                        continue;
+                    }
+                    let col = color(i);
+                    let hp = &header;
+                    let selected = i == self.track;
+                    hp.rect_filled(head, 0., if selected { shade(col, 0.21) } else { PANEL });
+                    hp.rect_filled(
+                        Rect::from_min_size(head.min + vec2(1., 4.), vec2(3., row - 8.)),
+                        2.,
+                        col,
+                    );
+                    line(
+                        hp,
+                        head.min,
+                        pos2(r.right(), y),
+                        Color32::from_rgb(39, 44, 63),
+                    );
+                    let name_rect = Rect::from_min_max(
+                        head.min + vec2(if left > 180. { 42. } else { 11. }, 0.),
+                        head.max - vec2(59., 0.),
+                    );
+                    let names = hp.with_clip_rect(hp.clip_rect().intersect(name_rect));
+                    let t = &self.project.tracks[i];
+                    if left > 180. {
+                        let pos = head.left_center() + vec2(22., 0.);
+                        hp.rect_filled(
+                            Rect::from_center_size(pos, vec2(28., 28.)),
+                            6.,
+                            shade(col, 0.13),
+                        );
+                        icon(hp, pos, Icon::Instrument(t.sound), col);
+                    }
+                    anchored_text(
+                        &names,
+                        name_rect.left_center() - vec2(0., 9.),
+                        Align::Min,
+                        &t.name,
+                        bold(13.5),
+                        FG,
+                    );
+                    text(
+                        &names,
+                        name_rect.left_center() + vec2(0., 10.),
+                        Align2::LEFT_CENTER,
+                        t.sound.name(),
+                        11.6,
+                        DIM,
+                    );
+                    if row > 58. {
+                        level(
+                            hp,
+                            Rect::from_min_size(
+                                head.right_center() + vec2(-54., 17.),
+                                vec2(47., 3.),
+                            ),
+                            self.levels.get(i).copied().unwrap_or_default(),
+                            false,
+                        );
+                    }
+                    let id = ui.id().with(("track", i));
+                    if ui
+                        .interact(name_rect, id, Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.select(i, (!t.clips.is_empty()).then_some(0))
+                    }
+                    let t = &mut self.project.tracks[i];
+                    for (dx, key, on, accent) in [
+                        (43., "M", &mut t.mute, AMBER),
+                        (17., "S", &mut t.solo, MINT),
+                    ] {
+                        let rect = Rect::from_center_size(
+                            head.right_center() - vec2(dx, 0.),
+                            vec2(22., 23.),
+                        );
+                        if latch(ui, id.with(key), rect, key, *on, accent).clicked() {
+                            *on = !*on
+                        }
+                    }
+                    let lane = Rect::from_min_max(pos2(x0, y), pos2(r.right(), y + row));
+                    let empty = ui.interact(lane.intersect(view), id.with("lane"), Sense::click());
+                    if empty.double_clicked()
+                        && t.sound != Sound::Audio
+                        && let Some(pos) = empty.interact_pointer_pos()
+                    {
+                        let start = ((pos.x - x0) / bar_width).floor() * 4.;
+                        if t.fits(start, 4., None) {
+                            t.clips.push(Clip::new("Pattern", start, 4.));
+                            let n = t.clips.len() - 1;
+                            self.select(i, Some(n));
+                            self.dock = Dock::Editor;
+                        } else {
+                            self.status = "Choose an empty bar for a new clip".into();
+                        }
+                    }
+                    for j in 0..self.project.tracks[i].clips.len() {
+                        let t = &self.project.tracks[i];
+                        let c = &t.clips[j];
+                        let rect = Rect::from_min_size(
+                            pos2(x0 + c.start * ppb + 1., y + 3.),
+                            vec2((c.length * ppb - 2.).max(4.), row - 6.),
+                        );
+                        if !p.clip_rect().intersects(rect)
+                            && !(selected && self.clip == Some(j) && self.drag.is_some())
+                        {
+                            continue;
+                        }
+                        let response = ui
+                            .interact(rect.intersect(view), id.with(j), Sense::click_and_drag())
+                            .on_hover_cursor(CursorIcon::Grab);
+                        let resize = ui.input(|i| {
+                            i.pointer
+                                .press_origin()
+                                .is_some_and(|pos| on_edge(rect, pos, 7.))
+                        });
+                        draw_clip(
+                            &p,
+                            rect,
+                            c,
+                            &self.project,
+                            col,
+                            selected && self.clip == Some(j),
+                            t.mute || c.muted,
+                        );
+                        let original = (c.start, c.length, if resize { 1 } else { 0 });
+                        if response
+                            .hover_pos()
+                            .is_some_and(|pos| on_edge(rect, pos, 7.))
+                            || response.dragged() && self.drag.is_some_and(|d| d.2 == 1)
+                        {
+                            ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
+                        }
+                        if response.clicked() || response.drag_started() {
+                            self.select(i, Some(j));
+                            self.dock = Dock::Editor;
+                            if response.drag_started() {
+                                self.drag = Some(original)
+                            }
+                        }
+                        if response.dragged()
+                            && let Some((start, len, edge)) = self.drag
+                        {
+                            let dx = ui.input(|i| {
+                                i.pointer
+                                    .interact_pos()
+                                    .zip(i.pointer.press_origin())
+                                    .map(|(a, b)| a - b)
+                                    .unwrap_or_default()
+                                    .x
+                            });
+                            let t = &mut self.project.tracks[i];
+                            let (pos, size) = if edge == 0 {
+                                (
+                                    snap(start + dx / ppb, self.snap).clamp(0., MAX_BEATS - len),
+                                    len,
+                                )
+                            } else {
+                                let min = t.clips[j]
+                                    .notes
+                                    .iter()
+                                    .map(|n| n.start + 0.01)
+                                    .fold(0.25, f32::max);
+                                (
+                                    start,
+                                    snap(len + dx / ppb, self.snap)
+                                        .max(min)
+                                        .min(MAX_BEATS - start),
+                                )
+                            };
+                            if t.fits(pos, size, Some(j)) {
+                                t.clips[j].start = pos;
+                                t.clips[j].length = size;
+                            } else {
+                                self.status = "Clips on one track need separate time ranges".into()
+                            }
+                        }
+                    }
+                }
+                if let Some(proposal) = self.producer.preview() {
+                    for (i, t) in proposal.tracks.iter().enumerate() {
+                        for (j, c) in t.clips.iter().enumerate() {
+                            if self.project.tracks.get(i).and_then(|t| t.clips.get(j)) == Some(c) {
+                                continue;
+                            }
+                            let y = y0 + i as f32 * row;
+                            if i >= self.project.tracks.len() {
+                                text(
+                                    &header,
+                                    pos2(pinned.x + 14., y + row / 2.),
+                                    Align2::LEFT_CENTER,
+                                    &t.name,
+                                    14.,
+                                    PINK,
+                                );
+                            }
+                            let rect = Rect::from_min_size(
+                                pos2(x0 + c.start * ppb + 1., y + 3.),
+                                vec2((c.length * ppb - 2.).max(4.), row - 6.),
+                            );
+                            draw_clip(&p, rect, c, proposal, PINK, true, false);
+                            gradient(&p, Rect::from_min_size(rect.min, vec2(rect.width(), 3.)));
+                            if rect.width() > 50. {
+                                icon(&p, rect.right_top() + vec2(-13., 10.), Icon::Stars, BASE)
+                            }
+                        }
+                    }
+                }
+                if self.project.tracks.is_empty() && self.producer.preview().is_none() {
+                    text(
+                        &p,
+                        r.center() - vec2(0., 14.),
+                        Align2::CENTER_CENTER,
+                        "Start with a sound",
+                        19.,
+                        FG,
+                    );
+                    text(
+                        &p,
+                        r.center() + vec2(0., 14.),
+                        Align2::CENTER_CENTER,
+                        "Add a track, drop audio or MIDI, or ask the Producer.",
+                        14.,
+                        DIM,
+                    )
+                }
+                ui.set_clip_rect(prev_clip);
+                playhead(
+                    &timeline,
+                    x0 + self.cursor_beat() * ppb,
+                    pinned.y,
+                    r.bottom(),
+                )
+            });
+    }
+    pub fn dock_ui(&mut self, ui: &mut Ui) {
+        let sound = self.project.tracks.get(self.track).map(|t| t.sound);
+        ui.horizontal(|ui| {
+            let editor = match sound {
+                Some(Sound::Drums) => "Step grid",
+                Some(Sound::Audio) => "Audio",
+                _ => "Piano roll",
+            };
+            for (d, name) in [
+                (Dock::Editor, editor),
+                (Dock::Mixer, "Mixer"),
+                (Dock::Cues, "Notes & lyrics"),
+            ] {
+                let active = self.dock == d;
+                let response = tab(ui, name, active);
+                if response.clicked() {
+                    self.dock = d
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.dock == Dock::Editor && self.selected().is_some() {
+                    if control(
+                        ui,
+                        Icon::Copy,
+                        "Duplicate",
+                        shortcut!("Duplicate clip · ", "D"),
+                        Color32::TRANSPARENT,
+                        DIM,
+                    )
+                    .clicked()
+                    {
+                        self.duplicate()
+                    }
+                    ui.ink_menu_button("Clip", |ui| {
+                        if let Some(j) = self.clip
+                            && let Some(original) = self.selected()
+                        {
+                            let mut draft = original.clone();
+                            let c = &mut draft;
+                            field(ui, &mut c.name, 170., 60);
+                            inspector(
+                                ui,
+                                "Start beat",
+                                &mut c.start,
+                                0.0..=MAX_BEATS - c.length,
+                                0.05,
+                            );
+                            let min = c.notes.iter().map(|n| n.start + 0.001).fold(0.01, f32::max);
+                            inspector(ui, "Beats", &mut c.length, min..=MAX_BEATS - c.start, 0.05);
+                            ui.add(switch(&mut c.muted, "Mute clip", AMBER));
+                            if *original != draft {
+                                if (original.start, original.length) == (draft.start, draft.length)
+                                    || self.project.tracks[self.track].fits(
+                                        draft.start,
+                                        draft.length,
+                                        Some(j),
+                                    )
+                                {
+                                    self.project.tracks[self.track].clips[j] = draft;
+                                } else {
+                                    self.status =
+                                        "Clips on one track need separate time ranges".into();
+                                }
+                            }
+                        }
+                        if ui.ink_button("Delete clip").clicked() {
+                            self.note = None;
+                            self.delete_selection();
+                            ui.close()
+                        }
+                    });
+                }
+                if let Some(t) = self.project.tracks.get(self.track) {
+                    let mut title = t.name.chars().take(14).collect::<String>();
+                    if t.name.chars().count() > 14 {
+                        title.push('…')
+                    }
+                    ui.ink_menu_button(RichText::new(title).color(color(self.track)), |ui| {
+                        let t = &mut self.project.tracks[self.track];
+                        field(ui, &mut t.name, 165., 60);
+                        if t.sound != Sound::Audio {
+                            for sound in Sound::SYNTHS {
+                                if ui.ink_selectable(t.sound == sound, sound.name()).clicked() {
+                                    t.sound = sound;
+                                    ui.close()
+                                }
+                            }
+                            if ui.ink_button("Add clip here").clicked() {
+                                if !t.fits(self.beat, 4., None) {
+                                    self.status = "Move the playhead to an empty bar".into();
+                                    ui.close();
+                                    return;
+                                }
+                                t.clips.push(Clip::new("Pattern", self.beat, 4.));
+                                let n = t.clips.len() - 1;
+                                self.select(self.track, Some(n));
+                                self.dock = Dock::Editor;
+                                ui.close()
+                            }
+                        }
+                        if ui.ink_button("Remove track").clicked() {
+                            self.project.tracks.remove(self.track);
+                            self.select(self.track, None);
+                            ui.close()
+                        }
+                    });
+                }
+            });
+        });
+        ui.separator();
+        match self.dock {
+            Dock::Cues => self.cues(ui),
+            Dock::Mixer => self.mixer(ui),
+            Dock::Editor => match self.selected() {
+                None => {
+                    ui.centered_and_justified(|ui| {
+                        label(ui, "Select a clip or double-click an empty bar to add one.")
+                    });
+                }
+                Some(c) if c.sample.is_some() => self.audio_controls(ui),
+                _ => self.roll(ui, sound == Some(Sound::Drums)),
+            },
+        }
+    }
+    fn audio_controls(&mut self, ui: &mut Ui) {
+        let Some(original) = self.selected() else {
+            return;
+        };
+        let mut draft = original.clone();
+        let c = &mut draft;
+        ui.horizontal(|ui| {
+            ui.add(switch(&mut c.reverse, "Reverse", VIOLET));
+            ui.add(switch(&mut c.repeat, "Loop sample", MINT));
+        });
+        ui.columns(2, |cols| {
+            inspector(&mut cols[0], "Offset (s)", &mut c.offset, 0.0..=8192., 0.01);
+            inspector(
+                &mut cols[0],
+                "Pitch (st)",
+                &mut c.semitones,
+                -36.0..=36.,
+                0.1,
+            );
+            inspector(&mut cols[0], "Gain (dB)", &mut c.gain_db, -60.0..=12., 0.1);
+            inspector(&mut cols[1], "Fade in (s)", &mut c.fade_in, 0.0..=60., 0.01);
+            inspector(
+                &mut cols[1],
+                "Fade out (s)",
+                &mut c.fade_out,
+                0.0..=60.,
+                0.01,
+            );
+        });
+        if original != &draft {
+            *self.selected_mut().unwrap() = draft;
+        }
+        label(
+            ui,
+            "Drag the clip to move it. Drag its right edge to trim or extend it.",
+        );
+    }
+    fn roll(&mut self, ui: &mut Ui, drums: bool) {
+        let accent = color(self.track);
+        let length = self.selected().unwrap().length;
+        let (mut dur, mut vel) = self
+            .note
+            .and_then(|i| self.selected()?.notes.get(i))
+            .map_or((self.length, self.velocity), |n| (n.duration, n.velocity));
+        ui.horizontal(|ui| {
+            let snap = ui.add(
+                InkButton::new(format!("1/{}", (4. / self.snap) as u32))
+                    .min_size(vec2(63., 0.))
+                    .dropdown(),
+            );
+            Popup::menu(&snap).width(snap.rect.width()).show(|ui| {
+                for n in [4, 8, 16, 32] {
+                    ui.ink_selectable_value(&mut self.snap, 4. / n as f32, format!("1/{n}"));
+                }
+            });
+            if !drums {
+                if ui.ink_small_button("−12").clicked() {
+                    self.pitch_top = (self.pitch_top - 12).max(8);
+                    self.roll_focus = true
+                }
+                if ui.ink_small_button("+12").clicked() {
+                    self.pitch_top = (self.pitch_top + 12).min(127);
+                    self.roll_focus = true
+                }
+                label(ui, "Length");
+                ui.add(
+                    DragValue::new(&mut dur)
+                        .range(MIN_NOTE_BEATS..=MAX_BEATS)
+                        .clamp_existing_to_range(false)
+                        .max_decimals(3)
+                        .speed(0.05),
+                );
+            }
+            label(ui, "Vel");
+            velocity_slider(ui, &mut vel, accent);
+            if self.note.is_some() {
+                if ui.ink_small_button("Delete note").clicked() {
+                    self.delete_selection()
+                }
+            } else if ui.available_width() > 195. {
+                label(
+                    ui,
+                    if drums {
+                        "Click a step to toggle"
+                    } else {
+                        "Click to write · right-click to erase"
+                    },
+                )
+            }
+        });
+        if let Some(i) = self.note {
+            if let Some(n) = self.selected().and_then(|c| c.notes.get(i))
+                && (dur, vel) != (n.duration, n.velocity)
+            {
+                let n = &mut self.selected_mut().unwrap().notes[i];
+                n.duration = dur;
+                n.velocity = vel;
+            }
+        } else {
+            self.length = dur;
+            self.velocity = vel
+        }
+        let lanes = if drums {
+            // Keep an imported lane editable even after its last hit is toggled off.
+            for lane in drum_rows(self.selected().unwrap()) {
+                if !self.drum_lanes.iter().any(|r| r.0 == lane.0) {
+                    self.drum_lanes.push(lane)
+                }
+            }
+            self.drum_lanes.clone()
+        } else {
+            Vec::new()
+        };
+        let rows = if drums { lanes.len() } else { 128 };
+        let key = if drums { 78. } else { 55. };
+        let width = ui.available_width() - 10.;
+        let ppb = ((width - key) / length).max(if drums {
+            18. / self.snap
+        } else {
+            7. / self.snap
+        });
+        let w = key + ppb * length;
+        let h = ui.available_height() - if w > width + 1. { 12. } else { 1. };
+        let row = if drums {
+            ((h - 19.) / rows as f32).max(15.)
+        } else {
+            ((h - 19.) / 14.).clamp(15., 23.)
+        };
+        let mut scroll = ScrollArea::both().id_salt(("roll", self.track, self.clip, drums));
+        if self.roll_focus {
+            scroll = scroll.vertical_scroll_offset(if drums {
+                0.
+            } else {
+                (127 - self.pitch_top) as f32 * row
+            });
+            self.roll_focus = false;
+        }
+        let mut audition = None;
+        let start = self.selected().unwrap().start;
+        let result = scroll.show_viewport(ui, |ui, viewport| {
+            let (outer, _) =
+                ui.allocate_exact_size(vec2(w, row * rows as f32 + 19.), Sense::hover());
+            let r = Rect::from_min_max(outer.min + vec2(0., 19.), outer.max);
+            let top = outer.top() + viewport.top();
+            let fixed = r.left() + viewport.left();
+            let ruler = Rect::from_min_max(pos2(fixed + key, top), pos2(r.right(), top + 19.));
+            let view = Rect::from_min_max(pos2(fixed, top + 19.), r.max);
+            let x0 = r.left() + key;
+            let keys = ui.painter().with_clip_rect(ui.clip_rect().intersect(view));
+            let grid = Rect::from_min_max(pos2(fixed + key, top + 19.), r.max);
+            let p = keys.with_clip_rect(keys.clip_rect().intersect(grid));
+            let response = ui
+                .interact(grid, ui.id().with("write"), Sense::click())
+                .on_hover_cursor(CursorIcon::Crosshair);
+            let pitch_at = |i: usize| {
+                if drums { lanes[i].0 } else { (127 - i) as u8 }
+            };
+            for i in 0..rows {
+                let y = r.top() + row * i as f32;
+                if y + row < view.top() || y > ui.clip_rect().bottom() {
+                    continue;
+                }
+                let n = pitch_at(i);
+                let dark = matches!(n % 12, 1 | 3 | 6 | 8 | 10) && !drums;
+                let k = Rect::from_min_size(pos2(fixed, y), vec2(key - 2., row - 0.8));
+                let hit = ui
+                    .interact(
+                        k.intersect(view),
+                        ui.id().with(("piano", n)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if hit.clicked() {
+                    audition = Some((n, self.velocity))
+                }
+                keys.rect_filled(
+                    k,
+                    1.5,
+                    if hit.hovered() {
+                        accent
+                    } else if drums {
+                        RAISED
+                    } else if dark {
+                        BASE
+                    } else {
+                        Color32::from_rgb(181, 184, 200)
+                    },
+                );
+                let name = if drums {
+                    lanes.get(i).unwrap().1.clone()
+                } else {
+                    pitch_name(n)
+                };
+                anchored_text(
+                    &keys,
+                    k.left_center() + vec2(8., 0.),
+                    Align::Min,
+                    &name,
+                    bold(11.5),
+                    if (dark || drums) && !hit.hovered() {
+                        FG
+                    } else {
+                        BASE
+                    },
+                );
+                p.rect_filled(
+                    Rect::from_min_size(pos2(x0, y), vec2(w - key, row - 0.7)),
+                    0.,
+                    if dark {
+                        BASE
+                    } else {
+                        Color32::from_rgb(33, 35, 45)
+                    },
+                );
+            }
+            let first = ((p.clip_rect().left() - x0) / (self.snap * ppb)).max(0.) as usize;
+            let last = ((ui.clip_rect().right() - x0) / (self.snap * ppb)).ceil() as usize;
+            for step in first..=last.min((length / self.snap) as usize) {
+                let b = step as f32 * self.snap;
+                let x = x0 + ppb * b;
+                if drums {
+                    for i in 0..rows {
+                        p.rect_filled(
+                            Rect::from_min_size(
+                                pos2(x + 2., r.top() + row * i as f32 + 2.),
+                                vec2(ppb * self.snap - 4., row - 4.),
+                            ),
+                            0.,
+                            if b as usize % 2 == 1 { BORDER } else { RAISED },
+                        );
+                    }
+                } else {
+                    line(
+                        &p,
+                        pos2(x, r.top()),
+                        pos2(x, r.bottom()),
+                        if b % 4. == 0. {
+                            DIM
+                        } else if b.fract() == 0. {
+                            BORDER
+                        } else {
+                            RAISED
+                        },
+                    )
+                }
+            }
+            let c = self.selected().unwrap();
+            let head = self.cursor_beat() - c.start;
+            let mut remove = None;
+            let mut edit = None;
+            let mut selected = self.note;
+            let mut drag = self.drag;
+            let mut lane_for = [-1_i32; 128];
+            for (i, (pitch, _)) in lanes.iter().enumerate() {
+                lane_for[*pitch as usize] = i as i32;
+            }
+            let visible = p.clip_rect();
+            let start_beat = (visible.left() - x0 - 4.) / ppb;
+            let end_beat = (visible.right() - x0) / ppb;
+            for (i, n) in c.notes.iter().enumerate() {
+                let dragged = selected == Some(i) && drag.is_some();
+                let duration = if drums { self.snap } else { n.duration };
+                if !dragged && (n.start > end_beat || n.start + duration < start_beat) {
+                    continue;
+                }
+                let lane = if drums {
+                    lane_for[n.pitch as usize]
+                } else {
+                    127 - n.pitch as i32
+                };
+                if lane < 0 || lane >= rows as i32 {
+                    continue;
+                }
+                let x = x0 + n.start * ppb;
+                let box_w =
+                    (if drums { self.snap } else { n.duration }).min(length - n.start) * ppb;
+                let rect = Rect::from_min_size(
+                    pos2(x + 1., r.top() + row * lane as f32 + 1.),
+                    vec2((box_w - 2.).max(3.), row - 2.),
+                );
+                if !dragged && !rect.intersects(visible) {
+                    continue;
+                }
+                let hit = ui
+                    .interact(
+                        rect.intersect(grid),
+                        ui.id().with(("note", i)),
+                        Sense::click_and_drag(),
+                    )
+                    .on_hover_cursor(CursorIcon::Grab);
+                if !drums && hit.hover_pos().is_some_and(|p| on_edge(rect, p, 5.)) {
+                    ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
+                }
+                let col = if selected == Some(i) || hit.hovered() {
+                    FG
+                } else {
+                    shade(accent, 0.5 + n.velocity * 0.5)
+                };
+                if drums {
+                    surface(
+                        &p,
+                        rect,
+                        &[
+                            col.lerp_to_gamma(FG, 0.18),
+                            col,
+                            col.lerp_to_gamma(BASE, 0.23),
+                        ],
+                    );
+                    line(
+                        &p,
+                        rect.left_top(),
+                        rect.right_top(),
+                        col.lerp_to_gamma(FG, 0.42),
+                    );
+                } else {
+                    p.rect_filled(rect, 0., col);
+                }
+                if !drums && rect.width() > 28. && row > 10. {
+                    text(
+                        &p,
+                        rect.left_center() + vec2(4., 0.),
+                        Align2::LEFT_CENTER,
+                        pitch_name(n.pitch),
+                        10.,
+                        BASE,
+                    )
+                }
+                if hit.secondary_clicked() || drums && hit.clicked() {
+                    remove = Some(i)
+                } else if hit.clicked() || hit.drag_started() {
+                    selected = Some(i);
+                    audition = Some((n.pitch, n.velocity));
+                    let edge = !drums
+                        && ui.input(|i| {
+                            i.pointer
+                                .press_origin()
+                                .is_some_and(|a| on_edge(rect, a, 5.))
+                        });
+                    drag = Some((n.start, n.duration, if edge { 255 } else { n.pitch }));
+                }
+                if hit.dragged()
+                    && let Some((start, duration, pitch)) = drag
+                {
+                    let d = ui.input(|i| {
+                        i.pointer
+                            .interact_pos()
+                            .zip(i.pointer.press_origin())
+                            .map(|(a, b)| a - b)
+                            .unwrap_or_default()
+                    });
+                    let mut new = *n;
+                    // A pitch-only gesture must preserve human timing, even
+                    // for a pickup or a note closer to the end than one step.
+                    let vertical = d.x.abs() < (self.snap * ppb * 0.5).clamp(3., 6.);
+                    if pitch == 255 {
+                        new.duration = if vertical {
+                            duration
+                        } else {
+                            snap(duration + d.x / ppb, self.snap)
+                                .max(self.snap)
+                                .min(length - n.start)
+                        };
+                    } else {
+                        new.start = if vertical {
+                            start
+                        } else {
+                            snap(start + d.x / ppb, self.snap)
+                                .clamp(0., (length - self.snap.min(duration)).max(0.))
+                        };
+                        if !drums {
+                            new.pitch =
+                                (pitch as i32 - (d.y / row).round() as i32).clamp(0, 127) as u8
+                        }
+                    }
+                    if n.pitch != new.pitch {
+                        audition = Some((new.pitch, new.velocity))
+                    }
+                    edit = Some((i, new));
+                }
+            }
+            self.drag = drag;
+            self.note = selected;
+            if let Some(i) = remove {
+                self.selected_mut().unwrap().notes.remove(i);
+                self.note = None
+            } else if let Some((i, n)) = edit {
+                self.selected_mut().unwrap().notes[i] = n
+            } else if response.clicked()
+                && let Some(pos) = response.interact_pointer_pos()
+            {
+                let b = ((pos.x - x0) / ppb / self.snap).floor() * self.snap;
+                let lane = ((pos.y - r.top()) / row) as usize;
+                if lane < rows && b >= 0. && b < length {
+                    let n = pitch_at(lane);
+                    let dur = if drums { self.snap } else { self.length };
+                    let vel = self.velocity;
+                    let c = self.selected_mut().unwrap();
+                    c.add(n, b, dur.min(length - b).max(MIN_NOTE_BEATS), vel);
+                    self.note = (!drums).then_some(c.notes.len() - 1);
+                    audition = Some((n, vel))
+                }
+            }
+            if head >= 0. && head < length {
+                playhead(&p, x0 + head * ppb, r.top(), r.bottom())
+            }
+            let p = ui.painter();
+            p.rect_filled(
+                Rect::from_min_max(ruler.min - vec2(key, 0.), ruler.max),
+                0.,
+                PANEL,
+            );
+            for i in
+                (viewport.left() / ppb).max(0.) as usize..=(viewport.right() / ppb).ceil() as usize
+            {
+                let x = x0 + i as f32 * ppb;
+                if x < ruler.left() {
+                    continue;
+                }
+                if x > r.right() - 26. {
+                    break;
+                }
+                line(p, pos2(x, top + 11.), pos2(x, top + 19.), BORDER);
+                if ppb > 27. || i % 4 == 0 {
+                    text(
+                        p,
+                        pos2(x + 3., top + 8.),
+                        Align2::LEFT_CENTER,
+                        format!("{}.{}", i / 4 + 1, i % 4 + 1),
+                        10.5,
+                        if i % 4 == 0 { FG } else { DIM },
+                    )
+                }
+            }
+            let hit = ui
+                .interact(ruler, ui.id().with("roll ruler"), Sense::click_and_drag())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            self.ruler_input(&hit, x0, ppb, start);
+        });
+        if !drums {
+            self.pitch_top = (127 - (result.state.offset.y / row).round() as i32).clamp(0, 127)
+        }
+        if let Some((n, v)) = audition {
+            self.audition_note(n, v)
+        }
+    }
+}
+fn playhead(p: &Painter, x: f32, y: f32, bottom: f32) {
+    line(p, pos2(x, y), pos2(x, bottom), FG);
+    p.add(Shape::convex_polygon(
+        vec![pos2(x - 5., y), pos2(x + 5., y), pos2(x, y + 7.)],
+        FG,
+        Stroke::NONE,
+    ));
+}

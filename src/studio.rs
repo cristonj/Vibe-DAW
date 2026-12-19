@@ -1,0 +1,1188 @@
+mod feedback;
+#[cfg(test)]
+mod interaction;
+mod link;
+mod projects;
+mod recent;
+mod storage;
+pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};
+#[cfg(windows)]
+mod taskbar;
+mod toolbar;
+use crate::skin::*;
+use crate::{audio, files, midi, model::*, panel::Producer};
+use anyhow::Result;
+use eframe::egui::*;
+use rfd::FileDialog;
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver},
+    time::Duration,
+};
+
+pub const BASE: Color32 = Color32::from_rgb(6, 7, 13);
+pub const PANEL: Color32 = Color32::from_rgb(16, 18, 29);
+pub const RAISED: Color32 = Color32::from_rgb(35, 39, 57);
+pub const BORDER: Color32 = Color32::from_rgb(51, 57, 78);
+pub const FG: Color32 = Color32::from_rgb(246, 248, 255);
+pub const DIM: Color32 = Color32::from_rgb(174, 183, 210);
+pub const VIOLET: Color32 = Color32::from_rgb(165, 103, 255);
+pub const MINT: Color32 = Color32::from_rgb(13, 235, 165);
+pub const AMBER: Color32 = Color32::from_rgb(255, 161, 25);
+pub const PINK: Color32 = Color32::from_rgb(255, 61, 147);
+pub fn color(i: usize) -> Color32 {
+    [
+        VIOLET,
+        MINT,
+        AMBER,
+        Color32::from_rgb(16, 193, 255),
+        PINK,
+        Color32::from_rgb(174, 245, 51),
+    ][i % 6]
+}
+pub fn button(ui: &mut Ui, label: &str, accent: Color32) -> Response {
+    ui.add(
+        InkButton::new(RichText::new(label).size(13.).strong().color(BASE))
+            .fill(accent)
+            .corner_radius(5.),
+    )
+}
+pub fn tab(ui: &mut Ui, label: &str, active: bool) -> Response {
+    ui.add(
+        InkButton::new(
+            RichText::new(label)
+                .size(13.)
+                .color(if active { FG } else { DIM }),
+        )
+        .fill(if active {
+            PANEL.lerp_to_gamma(VIOLET, 0.19)
+        } else {
+            Color32::TRANSPARENT
+        })
+        .stroke(Stroke::NONE),
+    )
+}
+pub fn frame(fill: Color32, x: i8, y: i8) -> Frame {
+    Frame::new()
+        .fill(fill)
+        .inner_margin(Margin::symmetric(x, y))
+}
+pub fn text(
+    p: &Painter,
+    pos: Pos2,
+    align: Align2,
+    label: impl ToString,
+    size: f32,
+    color: Color32,
+) {
+    let font = FontId::proportional(size);
+    if align.y() == Align::Center {
+        let g = p.layout_no_wrap(label.to_string(), font, color);
+        p.galley(ink_origin(&g, pos, align.x()), g, color);
+    } else {
+        p.text(pos, align, label, font, color);
+    }
+}
+pub fn line(p: &Painter, a: Pos2, b: Pos2, col: Color32) {
+    p.line_segment([a, b], Stroke::new(1.0_f32, col));
+}
+pub fn label(ui: &mut Ui, s: &str) {
+    let text = RichText::new(s).size(12.).color(DIM);
+    if ui.layout().horizontal_justify() {
+        // Menu rows stretch to the popup width. Paragraphs need a ragged right edge.
+        ui.with_layout(Layout::top_down(Align::Min), |ui| ui.label(text));
+    } else {
+        ui.label(text);
+    }
+}
+pub fn field(ui: &mut Ui, value: &mut String, width: f32, limit: usize) -> Response {
+    let response = ui.add(
+        TextEdit::singleline(value)
+            .desired_width(width)
+            .char_limit(limit)
+            .text_color(FG)
+            .font(bold(14.))
+            .margin(Margin::symmetric(7, 4)),
+    );
+    ui.painter().rect_stroke(
+        response.rect,
+        5.,
+        Stroke::new(
+            1.0_f32,
+            if response.hovered() || response.has_focus() {
+                VIOLET
+            } else {
+                BORDER
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    response
+}
+/// Fixed studio dialogs use a real title row. The visible type and close glyph
+/// share one midline, independent of the font's leading or the body layout.
+fn studio_window(
+    ctx: &Context,
+    name: &str,
+    open: &mut bool,
+    width: f32,
+    content: impl FnOnce(&mut Ui),
+) {
+    let mut dismiss = false;
+    Window::new(name)
+        .open(open)
+        .frame(Frame::window(&ctx.style()).inner_margin(Margin {
+            left: 14,
+            right: 14,
+            top: 0,
+            bottom: 11,
+        }))
+        .title_bar(false)
+        .resizable(false)
+        .collapsible(false)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            let (header, _) = ui.allocate_exact_size(vec2(width, 48.), Sense::hover());
+            let close =
+                Rect::from_center_size(header.right_center() - vec2(9., 0.), vec2(30., 30.));
+            let hit = ui.interact(close, ui.id().with("dismiss"), Sense::click());
+            let p = ui.painter();
+            centered_text(p, header.center(), name, bold(17.), FG);
+            let face = quiet_face(p, close, &hit, false);
+            icon(
+                p,
+                face.center(),
+                Icon::Close,
+                if hit.hovered() { FG } else { DIM },
+            );
+            line(
+                p,
+                header.left_bottom() - vec2(14., 0.),
+                header.right_bottom() + vec2(14., 0.),
+                BORDER,
+            );
+            hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Close"));
+            dismiss = hit
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Close")
+                .clicked();
+            ui.add_space(4.);
+            content(ui);
+        });
+    if dismiss {
+        *open = false;
+    }
+}
+
+fn theme(ctx: &Context) {
+    // The native theme arrives on the first input pass, after initialization.
+    // Keep widget styles in the same palette as the painted instrument panels.
+    ctx.set_theme(Theme::Dark);
+    install_fonts(ctx);
+    let mut v = Visuals::dark();
+    v.disabled_alpha = 0.46;
+    v.panel_fill = PANEL;
+    v.window_fill = PANEL;
+    v.window_stroke = Stroke::new(1.0_f32, BORDER);
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.extreme_bg_color = BASE;
+    v.faint_bg_color = BASE;
+    v.override_text_color = Some(FG);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    v.widgets.noninteractive.fg_stroke.color = FG;
+    v.widgets.inactive.weak_bg_fill = RAISED;
+    v.widgets.inactive.bg_fill = RAISED;
+    v.widgets.open.weak_bg_fill = RAISED;
+    v.widgets.inactive.fg_stroke.color = FG;
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(66, 65, 83);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, VIOLET);
+    v.widgets.active.weak_bg_fill = Color32::from_rgb(78, 68, 106);
+    v.selection.bg_fill = Color32::from_rgb(89, 72, 143);
+    v.selection.stroke.color = FG;
+    v.hyperlink_color = VIOLET;
+    v.slider_trailing_fill = true;
+    for style in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+        &mut v.widgets.noninteractive,
+    ] {
+        style.corner_radius = CornerRadius::same(5);
+        style.expansion = 0.;
+    }
+    v.window_corner_radius = CornerRadius::same(10);
+    ctx.set_visuals(v);
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = vec2(5., 6.);
+        s.spacing.button_padding = vec2(9., 5.);
+        s.spacing.interact_size.y = 27.;
+        s.spacing.slider_width = 106.;
+        s.animation_time = 0.10;
+        s.drag_value_text_style = TextStyle::Button;
+        s.text_styles
+            .insert(TextStyle::Body, FontId::proportional(14.));
+        s.text_styles.insert(TextStyle::Button, bold(13.));
+    })
+}
+#[test]
+fn studio_palette_survives_a_light_desktop_and_theme_changes() {
+    let ctx = Context::default();
+    theme(&ctx);
+    for appearance in [Theme::Light, Theme::Dark, Theme::Light] {
+        let _ = ctx.run(
+            RawInput {
+                system_theme: Some(appearance),
+                ..Default::default()
+            },
+            |ctx| {
+                let style = ctx.style();
+                assert_eq!(style.visuals.extreme_bg_color, BASE);
+                assert_eq!(style.visuals.widgets.inactive.weak_bg_fill, RAISED);
+                assert_eq!(style.visuals.override_text_color, Some(FG));
+                assert_eq!(style.text_styles[&TextStyle::Button], bold(13.));
+            },
+        );
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum Dock {
+    Editor,
+    Mixer,
+    Cues,
+}
+#[derive(Clone, Copy)]
+pub enum Action {
+    New,
+    Demo,
+    OpenCloud,
+    Open,
+    Save,
+    SaveAs,
+    Import,
+    Wav,
+    Midi,
+    Undo,
+    Redo,
+    Close,
+}
+pub struct Studio {
+    pub project: Project,
+    baseline: Option<Project>,
+    path: Option<PathBuf>,
+    dirty: bool,
+    history: History,
+    action: Option<Action>,
+    pending: Option<Action>,
+    closing: bool,
+    player: Option<audio::Player>,
+    playing: bool,
+    pub beat: f32,
+    pub scrubbing: Option<f32>,
+    peak: f32,
+    pub status: String,
+    last_status: String,
+    status_until: Option<std::time::Instant>,
+    pub error: Option<String>,
+    file_job: Option<storage::FileJob>,
+    projects: projects::Projects,
+    exporting: Option<Receiver<Result<String>>>,
+    pub track: usize,
+    pub clip: Option<usize>,
+    pub note: Option<usize>,
+    pub dock: Dock,
+    pub snap: f32,
+    pub zoom: f32,
+    pub pitch_top: i32,
+    pub velocity: f32,
+    pub length: f32,
+    pub drag: Option<(f32, f32, u8)>,
+    pub selected_cue: usize,
+    pub producer: Producer,
+    pub show_producer: bool,
+    credits: bool,
+    sounds: feedback::Sounds,
+    pub focus_prompt: bool,
+    pub levels: [f32; MAX_TRACKS],
+    pub auditioning: bool,
+    pub roll_focus: bool,
+    pub drum_lanes: Vec<(u8, String)>,
+    pub levels_master: f32,
+    dropped: Option<PathBuf>,
+    capture: Option<PathBuf>,
+    frames: u32,
+    wordmark: Wordmark,
+    #[cfg(windows)]
+    pin: taskbar::Pin,
+}
+impl Studio {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme(&cc.egui_ctx);
+        let capture = std::env::var_os("VIBE_SCREENSHOT").map(PathBuf::from);
+        let demo = Project::demo();
+        let mut s = Self {
+            project: demo.clone(),
+            baseline: Some(demo),
+            path: None,
+            dirty: false,
+            history: History::default(),
+            action: None,
+            pending: None,
+            closing: false,
+            player: None,
+            playing: false,
+            beat: 0.,
+            scrubbing: None,
+            peak: 0.,
+            status: String::new(),
+            last_status: String::new(),
+            status_until: None,
+            error: None,
+            file_job: None,
+            projects: projects::Projects::new(capture.is_some()),
+            exporting: None,
+            track: 0,
+            clip: Some(0),
+            note: None,
+            dock: Dock::Mixer,
+            snap: 0.25,
+            zoom: 1.,
+            pitch_top: 65,
+            velocity: 0.76,
+            length: 0.5,
+            drag: None,
+            selected_cue: 0,
+            producer: if capture.is_none() && !cfg!(test) {
+                Producer::restore()
+            } else {
+                Producer::default()
+            },
+            show_producer: true,
+            credits: false,
+            sounds: feedback::Sounds::default(),
+            focus_prompt: false,
+            levels: [0.; MAX_TRACKS],
+            auditioning: false,
+            roll_focus: true,
+            drum_lanes: vec![],
+            levels_master: 0.,
+            dropped: None,
+            wordmark: Wordmark::new(&cc.egui_ctx, capture.is_some()),
+            #[cfg(windows)]
+            pin: taskbar::Pin::new(
+                capture.is_none()
+                    && std::env::args_os()
+                        .nth(1)
+                        .is_some_and(|arg| arg == "--pin-to-taskbar"),
+            ),
+            capture,
+            frames: 0,
+        };
+        if s.capture.is_some() {
+            // Save menus in their settled state even on high-refresh displays.
+            cc.egui_ctx.style_mut(|style| style.animation_time = 0.);
+            match std::env::var("VIBE_VIEW").as_deref() {
+                Ok("producer") => s.producer.example(),
+                Ok("busy") => s.producer.example_busy(),
+                Ok("projects") => s.projects.open = true,
+                Ok("cloud") => s.projects.example(),
+                Ok("sounds") => s.sounds.open = true,
+                Ok("roll") => s.dock = Dock::Editor,
+                Ok("drums") => {
+                    s.select(2, Some(0));
+                    s.dock = Dock::Editor
+                }
+                Ok("cues") => s.dock = Dock::Cues,
+                Ok("lyrics") => {
+                    s.dock = Dock::Cues;
+                    s.selected_cue = 1;
+                    s.project.cues[1].lyric = true;
+                    s.project.cues[1].text="We left a little light on\nBy the record player\nIf the street goes quiet\nLet the last note hang in the air".into();
+                    s.baseline = Some(s.project.clone());
+                }
+                _ => {}
+            }
+        }
+        if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from)
+            && path.is_file()
+        {
+            s.open(&path)
+        }
+        s
+    }
+    fn selection(&self) -> Selection {
+        Selection {
+            track: self.track,
+            clip: self.clip,
+            note: self.note,
+        }
+    }
+    pub fn select(&mut self, track: usize, clip: Option<usize>) {
+        self.roll_focus = true;
+        self.drum_lanes.clear();
+        self.track = track.min(self.project.tracks.len().saturating_sub(1));
+        self.clip = clip.filter(|&i| {
+            self.project
+                .tracks
+                .get(self.track)
+                .is_some_and(|t| i < t.clips.len())
+        });
+        self.note = None;
+        self.drag = None;
+        if let Some(c) = self.selected() {
+            let high = c.notes.iter().map(|n| n.pitch).max().unwrap_or(65) as i32;
+            self.pitch_top = (high + 2).clamp(13, 127)
+        }
+    }
+    pub fn selected(&self) -> Option<&Clip> {
+        self.project.tracks.get(self.track)?.clips.get(self.clip?)
+    }
+    pub fn selected_mut(&mut self) -> Option<&mut Clip> {
+        self.project
+            .tracks
+            .get_mut(self.track)?
+            .clips
+            .get_mut(self.clip?)
+    }
+    fn repair_selection(&mut self) {
+        self.track = self.track.min(self.project.tracks.len().saturating_sub(1));
+        if self.selected().is_none() {
+            self.clip = self
+                .project
+                .tracks
+                .get(self.track)
+                .filter(|t| !t.clips.is_empty())
+                .map(|_| 0)
+        }
+        if self
+            .note
+            .is_some_and(|n| self.selected().is_none_or(|c| n >= c.notes.len()))
+        {
+            self.note = None
+        }
+        self.selected_cue = self
+            .selected_cue
+            .min(self.project.cues.len().saturating_sub(1));
+    }
+    fn sync(&self) {
+        if let Some(player) = &self.player {
+            if self.auditioning
+                && let Some(p) = self.producer.preview()
+            {
+                let mut p = p.clone();
+                p.repeat = false;
+                player.update(&p, self.beat, self.playing)
+            } else {
+                player.update(&self.project, self.beat, self.playing)
+            }
+        }
+    }
+    pub fn cursor_beat(&self) -> f32 {
+        self.scrubbing.unwrap_or(self.beat)
+    }
+    pub fn seek(&mut self, beat: f32) {
+        self.scrubbing = None;
+        self.beat = beat.clamp(0., MAX_BEATS);
+        if self.playing
+            && let Some(player) = &self.player
+        {
+            if self.auditioning
+                && let Some(p) = self.producer.preview()
+            {
+                let mut song = p.clone();
+                song.repeat = false;
+                player.refresh(&song, self.beat, true);
+            } else {
+                player.refresh(&self.project, self.beat, true);
+            }
+        } else {
+            self.sync()
+        }
+    }
+    fn open_player(&mut self) {
+        if self.player.is_none() {
+            match audio::Player::open() {
+                Ok(p) => self.player = Some(p),
+                Err(e) => {
+                    self.error = Some(format!(
+                        "Cannot play · {e}. Check your system audio output and try again."
+                    ));
+                }
+            }
+        }
+    }
+    pub fn audition_note(&mut self, pitch: u8, velocity: f32) {
+        if self.playing || self.auditioning {
+            return;
+        }
+        self.open_player();
+        if let Some(player) = &self.player
+            && let Some(source) = self.project.tracks.get(self.track)
+        {
+            player.update(
+                &Self::note_preview(source, pitch, velocity, self.project.master_db),
+                0.,
+                true,
+            )
+        }
+    }
+    fn note_preview(source: &Track, pitch: u8, velocity: f32, master_db: f32) -> Project {
+        let mut t = Track::new("", source.sound);
+        t.cutoff = source.cutoff;
+        t.drive = source.drive;
+        t.volume_db = source.volume_db;
+        t.pan = source.pan;
+        let mut c = Clip::new("", 0., 1.);
+        c.add(pitch, 0., 0.65, velocity);
+        t.clips.push(c);
+        Project {
+            tracks: vec![t],
+            bpm: 120.,
+            master_db,
+            ..Project::default()
+        }
+    }
+    pub fn preview_changes(&mut self, listen: bool) {
+        if listen {
+            self.open_player();
+            if self.player.is_none() {
+                return;
+            }
+            self.beat = self.producer.first_change(&self.project).unwrap_or(
+                if self.beat < self.project.beats() {
+                    self.beat
+                } else {
+                    0.
+                },
+            );
+        }
+        self.auditioning = listen;
+        self.playing = listen;
+        self.sync();
+    }
+    fn play(&mut self) {
+        self.open_player();
+        if self.player.is_none() {
+            return;
+        }
+        if !self.playing && self.beat >= self.project.beats() && !self.auditioning {
+            self.beat = if self.project.repeat {
+                self.project.loop_start
+            } else {
+                0.
+            }
+        }
+        self.playing = !self.playing;
+        self.peak = 0.;
+        self.sync();
+    }
+    fn stop(&mut self) {
+        self.auditioning = false;
+        self.playing = false;
+        self.levels.fill(0.);
+        self.peak = 0.;
+        self.seek(if self.project.repeat {
+            self.project.loop_start
+        } else {
+            0.
+        })
+    }
+    fn reset(&mut self, p: Project, path: Option<PathBuf>) {
+        self.project = p;
+        self.baseline = Some(self.project.clone());
+        self.path = path;
+        self.projects.unlink();
+        self.dirty = false;
+        self.history = History::default();
+        self.selected_cue = 0;
+        self.producer.clear();
+        self.select(0, None);
+        self.repair_selection();
+        self.select(self.track, self.clip);
+        self.dock = Dock::Editor;
+        self.zoom = 1.;
+        self.stop();
+        self.status.clear();
+    }
+    fn changed(&mut self) {
+        self.repair_selection();
+        self.dirty = self.baseline.as_ref() != Some(&self.project);
+        if self.producer.invalidate() {
+            if self.auditioning {
+                self.preview_changes(false)
+            }
+            self.status = "Project changed · previous Producer preview cleared".into()
+        }
+        if self.playing
+            && let Some(player) = &self.player
+        {
+            player.refresh(&self.project, self.beat, false)
+        }
+    }
+    pub fn queue(&mut self, a: Action) {
+        self.action = Some(a)
+    }
+    fn perform(&mut self, a: Action) -> Result<()> {
+        match a {
+            Action::Undo | Action::Redo => {
+                let focus = self.selection();
+                if let Some(back) =
+                    self.history
+                        .step(&mut self.project, focus, matches!(a, Action::Redo))
+                {
+                    self.select(back.track, back.clip);
+                    self.note = back.note;
+                    self.changed()
+                }
+            }
+            Action::OpenCloud => self.open_received()?,
+            Action::Open if self.dropped.is_some() => {
+                let file = self.dropped.take().unwrap();
+                self.open(&file)
+            }
+            Action::Open => {
+                if let Some(path) = FileDialog::new()
+                    .add_filter("Vibe project", &["vibe"])
+                    .pick_file()
+                {
+                    self.open(&path)
+                }
+            }
+            Action::New => self.reset(Project::default(), None),
+            Action::Demo => self.reset(Project::demo(), None),
+            Action::Save | Action::SaveAs => {
+                self.save(matches!(a, Action::SaveAs), None);
+            }
+            Action::Import => {
+                if let Some(path) = FileDialog::new()
+                    .add_filter(
+                        "Audio or MIDI",
+                        &["wav", "flac", "mp3", "ogg", "m4a", "mid", "midi"],
+                    )
+                    .pick_file()
+                {
+                    self.import(&path)?
+                }
+            }
+            Action::Wav => {
+                if self.exporting.is_none()
+                    && let Some(path) = dialog("Stereo mix", "wav", &self.project.name)
+                {
+                    let p = self.project.clone();
+                    let (tx, rx) = mpsc::channel();
+                    self.exporting = Some(rx);
+                    std::thread::spawn(move || {
+                        let _ = tx.send(
+                            audio::export(&p, &path)
+                                .map(|_| format!("Exported · {}", path.display())),
+                        );
+                    });
+                }
+            }
+            Action::Midi => {
+                if let Some(path) = dialog("MIDI", "mid", &self.project.name) {
+                    midi::export(&self.project, &path)?;
+                    self.status = format!("Exported · {}", path.display())
+                }
+            }
+            Action::Close => self.closing = true,
+        }
+        Ok(())
+    }
+    fn shortcuts(&mut self, ctx: &Context) {
+        if self.projects.open
+            || self.pending.is_some()
+            || self.error.is_some()
+            || self.file_job.as_ref().is_some_and(|j| j.reading)
+        {
+            return;
+        }
+        let pressed = |k| ctx.input(|i| i.key_pressed(k));
+        if ctx.wants_keyboard_input()
+            && !ctx
+                .input(|i| i.modifiers.command && (i.key_pressed(Key::S) || i.key_pressed(Key::K)))
+        {
+            return;
+        }
+        if ctx.input(|i| i.modifiers.command) {
+            let shift = ctx.input(|i| i.modifiers.shift);
+            if shift && pressed(Key::O) {
+                self.projects.open = true;
+                return;
+            }
+            for (key, a) in [
+                (Key::N, Action::New),
+                (Key::O, Action::Open),
+                (Key::S, if shift { Action::SaveAs } else { Action::Save }),
+                (Key::Z, if shift { Action::Redo } else { Action::Undo }),
+                (Key::Y, Action::Redo),
+                (Key::I, Action::Import),
+                (Key::E, Action::Wav),
+            ] {
+                if pressed(key) {
+                    self.queue(a)
+                }
+            }
+            if pressed(Key::K) {
+                self.show_producer = true;
+                self.focus_prompt = true
+            }
+            if pressed(Key::D) {
+                self.duplicate()
+            }
+        } else {
+            if pressed(Key::Space) {
+                self.play()
+            }
+            if pressed(Key::Home) {
+                self.stop()
+            }
+            if pressed(Key::Delete) || (cfg!(target_os = "macos") && pressed(Key::Backspace)) {
+                self.delete_selection()
+            }
+        }
+    }
+    fn dialogs(&mut self, ctx: &Context) {
+        if let Some(message) = self.error.clone() {
+            Modal::new("notice".into()).show(ctx, |ui| {
+                ui.set_width(380.);
+                ui.heading("Vibe");
+                ui.label(message);
+                if button(ui, "OK", VIOLET).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    self.error = None
+                }
+            });
+        } else if let Some(job) = &self.file_job
+            && job.reading
+        {
+            let label = job.label;
+            Modal::new("loading".into()).show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(label);
+                    if ui.ink_button("Cancel").clicked() {
+                        self.file_job = None;
+                    }
+                });
+            });
+        } else if let Some(action) = self.pending {
+            Modal::new("unsaved".into()).show(ctx, |ui| {
+                ui.set_width(360.);
+                ui.heading("Save changes?");
+                ui.label(format!(
+                    "You have unsaved changes in {}.",
+                    self.project.name
+                ));
+                ui.horizontal(|ui| {
+                    let proceed = ui.ink_button("Discard changes").clicked();
+                    if ui.ink_button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape))
+                    {
+                        self.pending = None;
+                        self.projects.cancel_open();
+                        self.dropped = None;
+                    }
+                    if button(ui, "Save", VIOLET).clicked() {
+                        self.save(false, Some(action));
+                    }
+                    if proceed {
+                        self.pending = None;
+                        if let Err(e) = self.perform(action) {
+                            self.error = Some(e.to_string())
+                        }
+                    }
+                });
+            });
+        }
+    }
+    fn show_footer(&mut self, ctx: &Context) -> bool {
+        if self.status != self.last_status {
+            self.last_status.clone_from(&self.status);
+            self.status_until = (!self.status.is_empty())
+                .then(|| std::time::Instant::now() + Duration::from_secs(5));
+        }
+        if let Some(deadline) = self.status_until {
+            if let Some(wait) = deadline.checked_duration_since(std::time::Instant::now()) {
+                ctx.request_repaint_after(wait);
+            } else {
+                self.status_until = None;
+            }
+        }
+        self.status_until.is_some()
+            || self.projects.saving()
+            || self.file_job.is_some()
+            || self.exporting.is_some()
+            || self.playing
+            || !self.project.tracks.is_empty()
+    }
+    fn footer(&mut self, ui: &mut Ui) {
+        let duration = |beat: f32| {
+            let ms = (beat * 60_000. / self.project.bpm).round() as u64;
+            format!(
+                "{:02}:{:02}.{:01}",
+                ms / 60000,
+                ms / 1000 % 60,
+                ms / 100 % 10
+            )
+        };
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.;
+            ui.label(
+                RichText::new(duration(self.scrubbing.unwrap_or(self.beat)))
+                    .monospace()
+                    .size(12.)
+                    .color(if self.playing { MINT } else { FG }),
+            );
+            label(ui, &format!("/  {}", duration(self.project.beats())));
+            ui.separator();
+            let state = if self.projects.saving() {
+                "Saving to cloud…"
+            } else if self.dirty {
+                "Unsaved changes"
+            } else if self.projects.linked() {
+                "Saved to cloud"
+            } else if self.path.is_some() {
+                "Saved"
+            } else {
+                "Unsaved project"
+            };
+            ui.label(
+                RichText::new(state)
+                    .size(12.)
+                    .color(if self.dirty { AMBER } else { DIM }),
+            );
+            ui.separator();
+            let text = if let Some(job) = &self.file_job {
+                job.label.to_owned()
+            } else if self.exporting.is_some() {
+                "Rendering WAV…".to_owned()
+            } else if self.status_until.is_some() {
+                self.status.clone()
+            } else if let Some(t) = self.project.tracks.get(self.track) {
+                if let Some(c) = self.clip.and_then(|i| t.clips.get(i)) {
+                    format!(
+                        "{}   /   {}   ·   {:.2} bars",
+                        t.name,
+                        c.name,
+                        c.length / 4.
+                    )
+                } else {
+                    format!("{}   ·   {} clips", t.name, t.clips.len())
+                }
+            } else {
+                String::new()
+            };
+            let missed = if self.playing {
+                self.player.as_ref().map_or(0, |p| p.missed_frames())
+            } else {
+                0
+            };
+            let available = (ui.available_width() - if missed > 0 { 390. } else { 224. }).max(32.);
+            ui.add_sized(
+                [available, 20.],
+                Label::new(RichText::new(&text).size(12.).color(DIM))
+                    .truncate()
+                    .halign(Align::Min),
+            )
+            .on_hover_text(text);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(90., 6.), Sense::hover());
+                let db = 20. * self.peak.max(0.000001).log10();
+                let frac = ((db + 60.) / 60.).clamp(0., 1.);
+                ui.painter().rect_filled(r, 2., RAISED);
+                if frac > 0. {
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(r.min, vec2(r.width() * frac, 6.)),
+                        2.,
+                        if db > -1. { AMBER } else { MINT },
+                    );
+                }
+                let meter = if db > -60. {
+                    format!("{db:.1} dBFS")
+                } else {
+                    "— dBFS".into()
+                };
+                ui.label(RichText::new(meter).monospace().size(12.).color(DIM));
+                if missed != 0 {
+                    ui.colored_label(AMBER, format!("{missed} missed frames"))
+                        .on_hover_text("Audio ran short during this playback.");
+                }
+            });
+        });
+    }
+    fn poll(&mut self, ctx: &Context) {
+        #[cfg(windows)]
+        self.pin.poll(ctx, &mut self.status);
+        self.poll_files(ctx);
+        self.poll_projects(ctx);
+        self.producer.poll(ctx);
+        if !self.playing {
+            self.levels.fill(0.);
+            self.levels_master = 0.
+        }
+        if let Some(rx) = &self.exporting {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            if let Ok(result) = rx.try_recv() {
+                self.exporting = None;
+                match result {
+                    Ok(s) => self.status = s,
+                    Err(e) => self.error = Some(e.to_string()),
+                }
+            }
+        }
+        if self.playing
+            && let Some(p) = &self.player
+        {
+            let (beat, peak, ended, failed) = p.status();
+            self.beat = beat;
+            // Release is time-based so a faster monitor does not shorten the meter tail.
+            let release = (-7.67 * ctx.input(|i| i.unstable_dt).clamp(0., 0.25)).exp();
+            self.peak = peak.max(self.peak * release);
+            self.levels_master = self.peak;
+            for (l, n) in self.levels.iter_mut().zip(p.levels()) {
+                *l = n.max(*l * release)
+            }
+            if failed {
+                self.player = None;
+                self.stop();
+                self.error = Some("Audio device disconnected. Press Play to reconnect.".into())
+            } else if ended {
+                self.stop()
+            }
+            ctx.request_repaint();
+        }
+    }
+    pub(crate) fn capture_target(&self, name: &str) -> bool {
+        self.capture.is_some()
+            && self.frames == 2
+            && std::env::var("VIBE_MENU").as_deref() == Ok(name)
+    }
+    fn capture(&mut self, ctx: &Context) {
+        let Some(path) = &self.capture else { return };
+        self.frames += 1;
+        ctx.request_repaint();
+        if self.frames == 8 {
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()))
+        }
+        ctx.input(|i| {
+            for event in &i.events {
+                if let Event::Screenshot { image, .. } = event {
+                    let rgba: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+                    image::save_buffer(
+                        path,
+                        &rgba,
+                        image.width() as u32,
+                        image.height() as u32,
+                        image::ColorType::Rgba8,
+                    )
+                    .expect("save screenshot");
+                    self.closing = true;
+                }
+            }
+        });
+    }
+}
+fn dialog(title: &str, ext: &str, name: &str) -> Option<PathBuf> {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    FileDialog::new()
+        .add_filter(title, &[ext])
+        .set_file_name(format!("{clean}.{ext}"))
+        .save_file()
+}
+#[test]
+fn note_preview_preserves_ghost_and_accent_velocities() {
+    let kit = Track::new("Kit", Sound::Drums);
+    let peak = |velocity| {
+        let p = Studio::note_preview(&kit, 38, velocity, 0.);
+        let mut r = audio::Renderer::new(&p, 48000, false);
+        (0..5000)
+            .map(|_| r.next().unwrap()[0].abs())
+            .fold(0_f32, f32::max)
+    };
+    let ghost = peak(0.22);
+    assert!(ghost > 0. && peak(0.9) > 3.5 * ghost);
+}
+#[test]
+fn selecting_a_short_imported_note_never_changes_it_or_records_undo() {
+    let ctx = Context::default();
+    let mut studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let mut frame = eframe::Frame::_new_kittest();
+    studio.project.tracks[0].clips[0].notes[0].duration = 0.005;
+    let before = studio.project.clone();
+    studio.baseline = Some(before.clone());
+    studio.dock = Dock::Editor;
+    studio.note = Some(0);
+    for _ in 0..3 {
+        let _ = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
+                ..Default::default()
+            },
+            |ctx| eframe::App::update(&mut studio, ctx, &mut frame),
+        );
+    }
+    assert!(studio.project == before);
+    assert!(!studio.history.can_undo());
+    assert!(!studio.dirty);
+}
+
+impl eframe::App for Studio {
+    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.poll(ctx);
+        if ctx.input(|i| i.viewport().close_requested()) && !self.closing {
+            if self.dirty
+                || self.exporting.is_some()
+                || self.file_job.is_some()
+                || self.projects.saving()
+            {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.queue(Action::Close)
+            } else {
+                self.closing = true
+            }
+        }
+        let before = self.project.clone();
+        let focus = self.selection();
+        self.shortcuts(ctx);
+        TopBottomPanel::top("header")
+            .exact_height(60.)
+            .frame(frame(PANEL, 14, 0))
+            .show(ctx, |ui| self.toolbar(ui));
+        if self.show_footer(ctx) {
+            TopBottomPanel::bottom("footer")
+                .exact_height(31.)
+                .frame(frame(BASE, 14, 2))
+                .show(ctx, |ui| self.footer(ui));
+        }
+        if self.show_producer {
+            let width = (ctx.screen_rect().width() * 0.247).clamp(288., 400.);
+            SidePanel::right("producer")
+                .default_width(width)
+                .width_range(288.0..=(ctx.screen_rect().width() - 698.).clamp(288., 670.))
+                .resizable(true)
+                .frame(frame(PANEL, 15, 12))
+                .show(ctx, |ui| self.producer_ui(ui));
+        }
+        CentralPanel::default()
+            .frame(frame(BASE, 0, 0))
+            .show(ctx, |ui| {
+                let height = ui.available_height();
+                let dock = if self.dock == Dock::Cues {
+                    (height * 0.46).clamp(270., 520.)
+                } else {
+                    (height * 0.41).clamp(244., 390.)
+                };
+                TopBottomPanel::bottom("dock")
+                    .exact_height(dock)
+                    .frame(frame(PANEL, 12, 8))
+                    .show_inside(ui, |ui| self.dock_ui(ui));
+                CentralPanel::default()
+                    .frame(frame(BASE, 10, 9))
+                    .show_inside(ui, |ui| self.arrangement(ui));
+            });
+        if let Some(target) = self.scrubbing {
+            if ctx.input(|i| !i.focused || i.key_pressed(Key::Escape)) {
+                self.scrubbing = None;
+            } else if ctx.input(|i| i.pointer.primary_released()) {
+                self.seek(target);
+            } else if !ctx.input(|i| i.pointer.primary_down()) {
+                self.scrubbing = None;
+            }
+        }
+        if before != self.project {
+            match self.project.validate() {
+                Ok(()) => {
+                    files::compact(&mut self.project);
+                    self.history
+                        .record(before, focus, ctx.input(|i| i.pointer.primary_down()));
+                    self.changed()
+                }
+                Err(e) => {
+                    self.project = before;
+                    self.repair_selection();
+                    self.error = Some(e.to_string())
+                }
+            }
+        }
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            self.drag = None;
+            self.history.finish()
+        }
+        if self.pending.is_none() && self.error.is_none() {
+            if let Some(path) =
+                ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+            {
+                if path
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("vibe"))
+                {
+                    self.dropped = Some(path);
+                    self.queue(Action::Open);
+                } else if let Err(e) = self.import(&path) {
+                    self.error = Some(e.to_string())
+                }
+            }
+            if let Some(a) = self.action.take() {
+                if self.file_job.is_some() && !matches!(a, Action::Undo | Action::Redo) {
+                    self.dropped = None;
+                    self.error = Some("Wait for the current file operation to finish.".into())
+                } else if self.projects.saving()
+                    && !matches!(a, Action::Undo | Action::Redo | Action::SaveAs)
+                {
+                    self.dropped = None;
+                    self.projects.show_pending_save();
+                } else if matches!(a, Action::Close) && self.exporting.is_some() {
+                    self.error = Some("Wait for the WAV export to finish before closing.".into())
+                } else if self.dirty
+                    && matches!(
+                        a,
+                        Action::New
+                            | Action::Open
+                            | Action::OpenCloud
+                            | Action::Demo
+                            | Action::Close
+                    )
+                {
+                    self.pending = Some(a)
+                } else if let Err(e) = self.perform(a) {
+                    self.error = Some(e.to_string())
+                }
+            }
+        }
+        if self.credits {
+            studio_window(ctx, "Credits", &mut self.credits, 285., |ui| {
+                ui.label(title(concat!("Vibe  ·  ", env!("CARGO_PKG_VERSION")), 18.));
+                ui.label("Created by Criston Jackson");
+                ui.separator();
+                #[cfg(not(windows))]
+                ui.hyperlink_to(
+                    "Inter · SIL Open Font License",
+                    "https://github.com/rsms/inter/blob/v4.1/LICENSE.txt",
+                );
+                ui.hyperlink_to("Shared Icons", "https://github.com/cristonj/shared-icons");
+                ui.hyperlink_to(
+                    "Source and licenses",
+                    "https://github.com/cristonj/Vibe-DAW",
+                );
+            });
+        }
+        self.project_window(ctx);
+        self.sound_controls(ctx);
+        self.dialogs(ctx);
+        self.play_control_sound(ctx);
+        self.capture(ctx);
+        if self.closing {
+            ctx.send_viewport_cmd(ViewportCommand::Close)
+        }
+    }
+}

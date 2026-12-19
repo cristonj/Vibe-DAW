@@ -1,0 +1,54 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+// egui maps the Command modifier to the platform's primary shortcut key.
+#[cfg(target_os = "macos")]
+macro_rules! shortcut {
+    ($prefix:literal, "Y") => { concat!($prefix, "Cmd+Shift+Z") };
+    ($prefix:literal, $key:literal $(, $tail:literal)?) => { concat!($prefix, "Cmd+", $key $(,$tail)?) };
+}
+#[cfg(not(target_os = "macos"))]
+macro_rules! shortcut {
+    ($prefix:literal, $key:literal $(, $tail:literal)?) => { concat!($prefix, "Ctrl+", $key $(,$tail)?) };
+}
+
+mod audio;
+mod editor;
+mod files;
+mod midi;
+mod mixer;
+mod model;
+mod panel;
+#[cfg(test)]
+mod performance;
+mod producer;
+#[cfg(test)]
+mod provider_smoke;
+mod providers;
+mod skin;
+mod studio;
+#[cfg(test)]
+mod tests;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../site/icon-192.png"))
+        .expect("embedded icon");
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(concat!("Vibe  ·  ", env!("CARGO_PKG_VERSION")))
+            .with_inner_size(if std::env::var_os("VIBE_COMPACT").is_some() {
+                [1000., 680.]
+            } else {
+                [1440., 900.]
+            })
+            .with_min_inner_size([1000., 680.])
+            .with_icon(icon),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Vibe",
+        options,
+        Box::new(|cc| Ok(Box::new(studio::Studio::new(cc)))),
+    )
+}

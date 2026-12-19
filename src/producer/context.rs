@@ -1,0 +1,164 @@
+use super::*;
+use serde_json::{Value, json};
+use std::io::Cursor;
+
+const BASE: &str = include_str!("instructions.md");
+const EDIT: &str = include_str!("edits.md");
+const ASK: &str = "ASK MODE. Read only. Always return an empty edits array. Give concrete musical advice with track names, bars and one listening test where useful. For factual questions answer directly.";
+const LOCKED: &str = "CLIP LOCK. Only patch or notes operations on the selected MIDI clip are permitted. Do not change anything else.";
+// Reserve room for the brief, IDs and chat. Never truncate a clip halfway through
+// its note list: partial reads could make an all-notes replacement destructive.
+const NOTE_BUDGET: usize = 4000;
+
+pub struct Prompt {
+    pub instructions: String,
+    pub data: String,
+    omitted: HashSet<(usize, usize)>,
+    target: Option<(usize, usize)>,
+}
+
+impl Prompt {
+    pub fn parse(&self, raw: &str, request: &Request) -> Result<Proposal> {
+        Proposal::parse_scoped(
+            raw,
+            &request.project,
+            request.ask,
+            self.target,
+            &self.omitted,
+        )
+    }
+    pub fn combined(&self) -> String {
+        format!(
+            "{}\n\nMusician and session data (JSON)\n{}",
+            self.instructions, self.data
+        )
+    }
+}
+
+fn meters(bytes: &[u8], start: f32, bpm: f32) -> Result<Value> {
+    let mut wav = hound::WavReader::new(Cursor::new(bytes))?;
+    let mut peak = 0_f64;
+    let mut power = 0.;
+    let duration = wav.duration();
+    ensure!(duration > 0, "Empty excerpt");
+    for v in wav.samples::<i16>() {
+        let x = f64::from(v?) / 32768.;
+        peak = peak.max(x.abs());
+        power += x * x;
+    }
+    let seconds = duration as f32 / wav.spec().sample_rate as f32;
+    let db = |x: f64| (x > 0.).then(|| (200. * x.log10()).round() / 10.);
+    Ok(
+        json!({"mono":true,"start_beat":start,"end_beat":start+seconds*bpm/60.,"seconds":seconds,
+        "peak_dbfs":db(peak),"rms_dbfs":db((power/f64::from(duration)).sqrt()),"silent":peak==0.}),
+    )
+}
+
+impl Request {
+    pub fn prepare(&self, wav: Option<&[u8]>) -> Result<Prompt> {
+        ensure!(self.audio == wav.is_some(), "Attachment state changed");
+        let p = &self.project;
+        let track = p.tracks.get(self.track);
+        let clip = self.clip.and_then(|i| track?.clips.get(i));
+        let note = self
+            .note
+            .filter(|i| clip.is_some_and(|c| *i < c.notes.len()));
+        let target = if self.skills.clip_only && !self.ask {
+            ensure!(
+                clip.is_some_and(|c| c.sample.is_none()),
+                "Select a MIDI clip or release the clip lock"
+            );
+            Some((self.track, self.clip.context("No clip selected")?))
+        } else {
+            None
+        };
+        let mut instructions = format!("{BASE}\n{}", if self.ask { ASK } else { EDIT });
+        if target.is_some() {
+            instructions.push('\n');
+            instructions.push_str(LOCKED)
+        }
+        instructions.push_str(if wav.is_some() {
+            "\nThe attached mono WAV is the current mix only within the excerpt bounds. Peak and RMS measure that mono render in dBFS. Use audio only when actually available. Never claim to hear a proposed edit."
+        } else {
+            "\nNo audio is attached. Never claim you listened. Reason from the score and settings."
+        });
+        for guide in self.skills.guides(&self.prompt, note.is_some(), self.audio) {
+            instructions.push_str(&format!(
+                "\n\n{} guidance (within the requested scope only)\n{}",
+                guide.title, guide.advice
+            ));
+        }
+        // Prioritize the selection and its accompanying parts. Denser arrangements
+        // still include every clip's place, name, state and note count.
+        let focus = clip.map_or(self.beat, |c| c.start);
+        let mut order = vec![];
+        for (i, t) in p.tracks.iter().enumerate() {
+            for (j, c) in t.clips.iter().enumerate() {
+                if !c.notes.is_empty() {
+                    let distance = |beat: f32| (c.start - beat).max(beat - c.end()).max(0.);
+                    order.push((
+                        (i, j),
+                        distance(focus).min(distance(self.beat)),
+                        c.notes.len(),
+                    ));
+                }
+            }
+        }
+        order.sort_by(|a, b| {
+            let other = |(i, j)| self.track != i || self.clip != Some(j);
+            other(a.0).cmp(&other(b.0)).then(a.1.total_cmp(&b.1))
+        });
+        let mut remaining = NOTE_BUDGET;
+        let mut omitted = HashSet::new();
+        for (id, _, len) in order {
+            if len <= remaining {
+                remaining -= len;
+            } else {
+                omitted.insert(id);
+            }
+        }
+        ensure!(
+            target.is_none_or(|id| !omitted.contains(&id)),
+            "Locked clip exceeds the 4,000-note Producer limit"
+        );
+        if !omitted.is_empty() {
+            instructions.push_str("\nSome dense clips have notes_omitted. Never infer their pitches or rewrite them. Ask for a smaller passage when necessary.")
+        }
+        let solo = p.tracks.iter().any(|t| t.solo);
+        let tracks:Vec<_>=p.tracks.iter().enumerate().map(|(i,t)|{
+            let clips:Vec<_>=t.clips.iter().enumerate().map(|(j,c)|{
+                let mut row = json!({"clip":j,"name":c.name,"start":c.start,"length":c.length,"muted":c.muted});
+                if c.sample.is_some() {
+                    row["audio"]=json!({"gain_db":c.gain_db,"offset":c.offset,"reverse":c.reverse,"repeat":c.repeat,"semitones":c.semitones,"fade_in":c.fade_in,"fade_out":c.fade_out});
+                } else if omitted.contains(&(i,j)) {
+                    row["notes_omitted"]=json!(c.notes.len());
+                } else {
+                    row["notes"]=json!(c.notes.iter().map(|n|(n.pitch,n.start,n.duration,n.velocity)).collect::<Vec<_>>());
+                }
+                row
+            }).collect();
+            json!({"track":i,"name":t.name,"sound":t.sound,"next_clip":t.clips.len(),"clips":clips,
+                "mute":t.mute,"solo":t.solo,"active":!t.mute&&(!solo||t.solo),"volume_db":t.volume_db,
+                "pan":t.pan,"cutoff":t.cutoff,"drive":t.drive,"delay":t.delay,"space":t.space})
+        }).collect();
+        let data = serde_json::to_string(&json!({
+            "session":{"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,
+              "loop":{"enabled":p.repeat,"start":p.loop_start,"end":p.loop_end},
+              "next_track":p.tracks.len(),"tracks":tracks,"cues":p.cues},
+            "selection":{"track":track.map(|_|self.track),"clip":clip.and(self.clip),"note":note,
+                "note_absolute_start":note.and_then(|i|clip.map(|c| c.start+c.notes[i].start)),"playhead":self.beat},
+            "excerpt":wav.map(|bytes|meters(bytes,self.beat,p.bpm)).transpose()?,
+            "recent_chat":self.history,"musician_request":self.prompt
+        }))?;
+        ensure!(
+            data.len() <= 200_000,
+            "Session text is too large to share. Clear chat or work on a smaller arrangement."
+        );
+        Ok(Prompt {
+            instructions,
+            data,
+            target,
+            omitted,
+        })
+    }
+}

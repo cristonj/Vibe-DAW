@@ -1,4 +1,4 @@
-"""Stage the public preview independently of local Windows packaging."""
+"""Stage only website assets. The desktop packages live on GitHub Releases."""
 from pathlib import Path
 import re
 from shutil import copyfile
@@ -8,10 +8,24 @@ import brand
 
 OUTPUT = brand.SITE.parent / "dist-portal"
 RELEASES = "https://github.com/cristonj/Vibe-DAW/releases"
+VERSION = "0.1.4"
+PACKAGE_ROOT = f"{RELEASES}/download/v{VERSION}/"
+PACKAGES = ("Vibe-Windows-x64.msi", "Vibe-Windows-x64.exe",
+            "Vibe-macOS-universal.dmg", "Vibe-Linux-x64.deb", "Vibe-Linux-arm64.deb",
+            "Vibe-Linux-x64.tar.gz", "Vibe-Linux-arm64.tar.gz", "SHA256SUMS.txt")
 CONNECT = ("index.html", "config.json", "connect.js", "connect.css", "terms.html", "privacy.html")
 PUBLIC = ("studio.png", "mark.svg",
-          "style.css", "sw.js", "brand/wordmark.js", "brand/wordmark.css",
+          "style.css", "sw.js", "downloads.js", "brand/wordmark.js", "brand/wordmark.css",
           "project-footer.css")
+
+
+def validate_downloads(page):
+    links = re.findall(r'(?:href|src)="([^"]+)"', page)
+    binaries = [link for link in links if link.endswith((".dmg", ".deb", ".tar.gz", ".msi", ".exe", "SHA256SUMS.txt"))]
+    if sorted(binaries) != sorted(PACKAGE_ROOT + name for name in PACKAGES):
+        raise ValueError("Desktop downloads must link directly to the matching GitHub release")
+    if f"{RELEASES}/tag/v{VERSION}" not in links or any(url.lstrip("/").startswith("downloads/") for url in links):
+        raise ValueError("Unexpected release or local download link")
 
 
 def stage(site=brand.SITE, output=OUTPUT):
@@ -19,17 +33,7 @@ def stage(site=brand.SITE, output=OUTPUT):
     page = (site / "index.html").read_text(encoding="utf-8")
     if brand.hero(site) not in page:
         raise ValueError("Run python scripts/brand.py to refresh the hero first")
-    # Only release publicly approved artifacts. Local installers never enter the hosting tree.
-    page, count = re.subn(
-        r'<a class="download" .*?</a>\s*<div class="detail">.*?</div>',
-        f'<a class="download" href="{RELEASES}">Follow releases '
-        '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></a>\n'
-        '      <div class="detail">Private preview</div>',
-        page, flags=re.S)
-    if count != 1 or 'href="downloads/' in page:
-        raise ValueError("Unexpected download markup")
-    page = page.replace("Download Vibe, a free open-source desktop DAW.",
-                        "Explore Vibe, a music studio for Windows in private preview.")
+    validate_downloads(page)
     allowed = {"index.html", *PUBLIC, *brand.COMPONENTS}
     allowed.update(f"connect/{asset}" for asset in CONNECT)
     if output.exists():
@@ -42,7 +46,7 @@ def stage(site=brand.SITE, output=OUTPUT):
         copyfile(site / asset, target)
     subprocess.run(["node", Path(__file__).with_name("connect.mjs"), output.resolve()], check=True)
     (output / "index.html").write_bytes(page.encode("utf-8"))
-    print(f"Public preview ready in {output} · {len(allowed)} files")
+    print(f"Download portal ready in {output} · {len(allowed)} files")
 
 
 if __name__ == "__main__":

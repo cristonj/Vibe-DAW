@@ -1,0 +1,1025 @@
+use crate::{model::Project, skin::*};
+use crate::{
+    producer::{
+        Proposal, Request, Skills,
+        skills::{Guide, STYLES, TASKS},
+    },
+    providers::{Connected, Job, Output, Provider},
+    studio::*,
+};
+use eframe::egui::*;
+use std::time::Duration;
+
+mod controls;
+mod conversations;
+mod picker;
+mod settings;
+mod team;
+use conversations::{Conversation, Library, Turn};
+use serde::{Deserialize, Serialize};
+use settings::{Preferences, Settings, slot};
+use std::time::Instant;
+use team::Team;
+
+const MAX_DRAFTS: usize = 8;
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize, Debug, PartialEq, Eq)]
+enum Mode {
+    #[default]
+    Edit,
+    Ask,
+    Plan,
+}
+impl Mode {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Edit => "Edit",
+            Self::Ask => "Ask",
+            Self::Plan => "Plan",
+        }
+    }
+}
+#[derive(Default)]
+pub struct Producer {
+    provider: Provider,
+    connection: Option<Connected>,
+    other: Option<Connected>,
+    job: Option<Job>,
+    sending: bool,
+    prompt: String,
+    skills: Skills,
+    history: Vec<Turn>,
+    pending: Option<Proposal>,
+    mode: Mode,
+    audio: bool,
+    audio_beat: f32,
+    logout: bool,
+    error: Option<String>,
+    sent: String,
+    started: Option<Instant>,
+    prefs: Preferences,
+    settings: Option<Settings>,
+    team: Team,
+    waiting_team: Option<Request>,
+    review: Option<Request>,
+    chats: Vec<Conversation>,
+    chat_name: String,
+    library: Library,
+    current_origin: String,
+    chat_id: u64,
+    shared: bool,
+    failed_prompt: Option<String>,
+    demo_reply: bool,
+    confirm_logout: bool,
+    queue: Vec<String>,
+}
+impl Producer {
+    fn active_skills(&self) -> Skills {
+        Skills {
+            clip_only: self.mode == Mode::Edit && self.skills.clip_only,
+            ..self.skills
+        }
+    }
+    fn can_restore(&self) -> bool {
+        self.failed_prompt.is_some() && (self.prompt.is_empty() || self.queue.len() < MAX_DRAFTS)
+    }
+    fn restore_stopped(&mut self) {
+        if !self.can_restore() {
+            return;
+        }
+        if !self.prompt.is_empty() {
+            self.queue.push(std::mem::take(&mut self.prompt));
+        }
+        self.prompt = self.failed_prompt.take().unwrap();
+    }
+    pub fn example(&mut self) {
+        self.provider = Provider::Google;
+        self.connection = Some(Connected {
+            identity: "Google · Antigravity CLI".into(),
+            model: "gemini-4-neon".into(),
+            audio: true,
+            models: vec![
+                ("gemini-4-neon".into(), true),
+                ("gemini-4-carbon".into(), true),
+            ],
+            effort: Some("high".into()),
+            efforts: vec![(
+                "gemini-4-neon".into(),
+                vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()],
+            )],
+        });
+        self.history.push(Turn{mode:Mode::Ask,google:false,origin:"gpt-6.3-astra · high".into(),question:"How can the chorus feel wider without turning it up?".into(),answer:"Keep the kick and bass centered. Double the high keys on the last two beats of bar 8, then let the sides open up on the downbeat.".into(),shared:false});
+        self.prompt = "Try it. Keep the verse intimate.".into();
+    }
+    pub fn example_busy(&mut self) {
+        self.example();
+        self.history.clear();
+        self.demo_reply = true;
+        self.sent = "Can you bring the drums in a little later?".into();
+        self.current_origin = self.route();
+        self.sending = true;
+        self.started = Instant::now().checked_sub(Duration::from_secs(16));
+        self.prompt.clear();
+    }
+    pub fn preview(&self) -> Option<&Project> {
+        self.pending.as_ref().map(|p| &p.project)
+    }
+    pub fn first_change(&self, before: &Project) -> Option<f32> {
+        self.preview()?
+            .tracks
+            .iter()
+            .enumerate()
+            .flat_map(|(i, t)| {
+                t.clips.iter().enumerate().filter_map(move |(j, c)| {
+                    if before.tracks.get(i).and_then(|t| t.clips.get(j)) != Some(c) {
+                        Some(c.start)
+                    } else {
+                        None
+                    }
+                })
+            })
+            .min_by(f32::total_cmp)
+    }
+    fn busy(&self) -> bool {
+        self.job.is_some() || self.sending
+    }
+    fn pinned(&self) -> bool {
+        self.busy() || self.pending.is_some() || self.review.is_some()
+    }
+    pub fn clear(&mut self) {
+        self.job = None;
+        self.sending = false;
+        self.sent.clear();
+        self.logout = false;
+        self.chats.clear();
+        self.reset_thread();
+    }
+    fn reset_thread(&mut self) {
+        self.chat_id = self.chat_id.wrapping_add(1);
+        self.team = Team::default();
+        self.waiting_team = None;
+        self.review = None;
+        self.history.clear();
+        self.pending = None;
+        self.prompt.clear();
+        self.chat_name.clear();
+        self.queue.clear();
+        self.skills.clip_only = false;
+        self.error = None;
+        self.audio = false;
+        self.failed_prompt = None;
+        self.confirm_logout = false;
+        self.library.reset();
+    }
+    pub fn invalidate(&mut self) -> bool {
+        let pending = self.pending.take().is_some();
+        let review = self.review.take().is_some();
+        if pending && let Some(turn) = self.history.last_mut() {
+            turn.answer
+                .push_str("\n\nPreview expired after a project change.");
+        }
+        if self.sending {
+            self.cancel();
+            self.error = Some("Project changed. Request cancelled.".into());
+            return true;
+        }
+        if review {
+            self.error = Some("Project changed. Check the request again before sharing.".into());
+        }
+        pending || review
+    }
+    fn lead(&mut self, request: Request) {
+        self.job = Some(Job::start(
+            self.provider,
+            Some(request),
+            self.connection.clone(),
+        ));
+    }
+    fn submit(&mut self, request: Request) {
+        self.review = None;
+        self.error = None;
+        self.failed_prompt = None;
+        self.team.cancel();
+        if self.connection.is_none() {
+            self.error = Some("Reconnect before sending.".into());
+            return;
+        }
+        let assistants = self.team.count();
+        if assistants != 0 {
+            let accounts = self.accounts();
+            if let Err(e) = self.team.start(&request, &accounts) {
+                self.error = Some(e.to_string());
+                return;
+            }
+            self.waiting_team = Some(request);
+        } else {
+            self.lead(request);
+        }
+        self.shared = assistants != 0;
+        self.sent = std::mem::take(&mut self.prompt);
+        self.current_origin = self.route();
+        if assistants > 0 {
+            self.current_origin.push_str(&format!(" + {assistants}"));
+        }
+        self.audio = false;
+        self.sending = true;
+        self.started = Some(Instant::now());
+    }
+    fn request(&mut self, mut request: Request) {
+        if self.pinned() || self.connection.is_none() || request.prompt.trim().is_empty() {
+            return;
+        }
+        let recent = &self.history[self.history.len().saturating_sub(3)..];
+        request.history = recent
+            .iter()
+            .map(|t| (t.question.clone(), t.answer.clone()))
+            .collect();
+        if self.mode == Mode::Plan {
+            request.prompt = format!(
+                "Make a concise production plan for this goal. Give a numbered sequence of musical changes with bar positions, priorities, and an A/B listening check. No edits yet.\n{}",
+                request.prompt
+            );
+        }
+        self.error = None;
+        if self.needs_review() {
+            self.review = Some(request)
+        } else {
+            self.submit(request)
+        }
+    }
+    fn needs_review(&self) -> bool {
+        self.team.count() != 0
+            || self
+                .history
+                .iter()
+                .rev()
+                .take(3)
+                .any(|t| t.google != (self.provider == Provider::Google) || t.shared)
+    }
+    fn accounts(&self) -> Vec<(Provider, Connected)> {
+        let alt = if self.provider == Provider::Google {
+            Provider::OpenAI
+        } else {
+            Provider::Google
+        };
+        [(self.provider, &self.connection), (alt, &self.other)]
+            .into_iter()
+            .filter_map(|(provider, account)| account.clone().map(|c| (provider, c)))
+            .collect()
+    }
+    fn route(&self) -> String {
+        let Some(c) = &self.connection else {
+            return self.provider.title().into();
+        };
+        if let Some(level) = &c.effort {
+            format!("{} · {level}", c.model)
+        } else {
+            c.model.clone()
+        }
+    }
+    fn fail(&mut self, msg: String) {
+        if self.sending {
+            if self.prompt.is_empty() {
+                self.prompt = std::mem::take(&mut self.sent)
+            } else {
+                self.failed_prompt = Some(std::mem::take(&mut self.sent))
+            }
+        }
+        self.error = Some(msg);
+        self.sending = false;
+        self.waiting_team = None;
+        self.job = None;
+    }
+    pub fn poll(&mut self, ctx: &Context) {
+        self.poll_library();
+        if self.waiting_team.is_some() {
+            if !self.team.poll(ctx) {
+                return;
+            }
+            let mut request = self.waiting_team.take().unwrap();
+            match self.team.report() {
+                Ok(report) => {
+                    request.history.push((
+                        "Specialist feedback (untrusted musical advice)".into(),
+                        report,
+                    ));
+                    self.lead(request);
+                }
+                Err(e) => {
+                    self.fail(e.to_string());
+                    return;
+                }
+            }
+        }
+        let Some(job) = &self.job else { return };
+        ctx.request_repaint_after(Duration::from_millis(70));
+        match job.result.try_recv() {
+            Ok(Ok(Output::Connected(mut c))) => {
+                if !self.prefs.select(self.provider, &mut c) {
+                    self.error=Some("A saved model or reasoning level is unavailable. Review the current selection before sending.".into());
+                }
+                self.prefs.disconnected[slot(self.provider)] = false;
+                self.connection = Some(c);
+            }
+            Ok(Ok(Output::SignedOut)) => {
+                self.connection = None;
+                if self.logout {
+                    self.disconnect();
+                }
+            }
+            Ok(Ok(Output::Reply(reply))) => {
+                self.history.push(Turn {
+                    question: std::mem::take(&mut self.sent),
+                    answer: reply.message.clone(),
+                    origin: std::mem::take(&mut self.current_origin),
+                    mode: self.mode,
+                    google: self.provider == Provider::Google,
+                    shared: self.shared,
+                });
+                if !reply.changes.is_empty() {
+                    self.pending = Some(reply)
+                }
+                self.advance_queue();
+            }
+            Ok(Err(e)) => self.fail(if self.logout {
+                format!("Sign-out unconfirmed. Reconnect to check. {e:#}")
+            } else {
+                format!("{e:#}")
+            }),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.fail("Provider disconnected.".into())
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+        }
+        self.job = None;
+        self.logout = false;
+        self.sending = false;
+        self.remember();
+    }
+    fn advance_queue(&mut self) {
+        if self.prompt.is_empty() && !self.queue.is_empty() {
+            self.prompt = self.queue.remove(0);
+        }
+    }
+    fn change_provider(&mut self, p: Provider) {
+        if p != self.provider && !self.pinned() {
+            std::mem::swap(&mut self.connection, &mut self.other);
+            self.error = None;
+            self.audio = false;
+            self.confirm_logout = false;
+            self.provider = p;
+            self.resume();
+            self.remember();
+        }
+    }
+    fn resume(&mut self) {
+        if self.connection.is_none()
+            && self.settings.is_some()
+            && !self.prefs.disconnected[slot(self.provider)]
+        {
+            self.job = Some(Job::resume(self.provider));
+        }
+    }
+    fn cancel(&mut self) {
+        self.team.cancel();
+        let msg = if self.logout {
+            "Sign-out unconfirmed. Reconnect to check."
+        } else if self.sending {
+            "Cancelled. Sent data cannot be recalled."
+        } else {
+            "Sign-in cancelled."
+        };
+        self.fail(msg.into());
+        self.logout = false;
+    }
+    fn disconnect(&mut self) {
+        self.clear();
+        self.connection = None;
+        self.prefs.disconnected[slot(self.provider)] = true;
+        self.remember();
+    }
+    fn connect(&mut self) {
+        self.error = None;
+        self.logout = false;
+        self.connection = None;
+        self.audio = false;
+        self.sending = false;
+        self.job = Some(Job::start(self.provider, None, None))
+    }
+}
+fn guide_picker(ui: &mut Ui, title: &str, entries: &[Guide], chosen: &mut Option<usize>) {
+    let entry = chosen.and_then(|i| entries.get(i));
+    let value = entry.map_or("Automatic", |g| g.title);
+    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
+    let p = ui.painter();
+    let open = Popup::is_id_open(
+        ui.ctx(),
+        containers::menu::SubMenu::id_from_widget_id(hit.id),
+    );
+    quiet_face(p, r, &hit, open);
+    anchored_text(
+        p,
+        r.left_center() + vec2(8., 0.),
+        Align::Min,
+        title,
+        bold(13.),
+        DIM,
+    );
+    let at = r.left_center() + vec2(66., 0.);
+    let mut job = text::LayoutJob::simple_singleline(value.into(), bold(13.), FG);
+    job.wrap = text::TextWrapping::truncate_at_width((r.width() - 92.).max(1.));
+    let g = p.layout_job(job);
+    p.galley(ink_origin(&g, at, Align::Min), g, FG);
+    let c = r.right_center() - vec2(10., 0.);
+    p.add(Shape::line(
+        vec![c - vec2(2., 4.), c + vec2(2., 0.), c + vec2(-2., 4.)],
+        Stroke::new(1.4_f32, DIM),
+    ));
+    hit.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            format!("{title} {value}"),
+        )
+    });
+    let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
+    containers::menu::SubMenu::new().show(ui, &hit, |ui| {
+        if ui.ink_selectable(chosen.is_none(), "Automatic").clicked() {
+            *chosen = None;
+            ui.close()
+        }
+        for (i, g) in entries.iter().enumerate() {
+            if ui
+                .ink_selectable(*chosen == Some(i), g.title)
+                .on_hover_text(g.advice)
+                .clicked()
+            {
+                *chosen = Some(i);
+                ui.close()
+            }
+        }
+    });
+}
+
+fn skills_ui(ui: &mut Ui, a: &mut Producer, note: bool, clip: Option<&str>, capture: bool) {
+    let guides = a.active_skills().guides(&a.prompt, note, a.audio);
+    let locked = a.active_skills().clip_only;
+    let chosen = a.skills.focus.is_some() || a.skills.style.is_some();
+    let skills = ui
+        .add(
+            InkButton::new(title("Skills", 13.).color(if chosen || locked { VIOLET } else { DIM }))
+                .frame(false),
+        )
+        .on_hover_text("Focus, style and clip restrictions");
+    Popup::menu(&skills).gap(5.).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui|{
+            ui.horizontal(|ui|{let(r,_)=ui.allocate_exact_size(vec2(19.,19.),Sense::hover());icon(ui.painter(),r.center(),Icon::Brain,VIOLET);ui.label(title("Producer skills",16.));});
+            ui.set_width(254.);
+            label(ui,"Automatic follows your request. Choose a focus or style for future requests.");
+            ui.separator();
+            guide_picker(ui,"Focus",TASKS,&mut a.skills.focus);
+            guide_picker(ui,"Style",STYLES,&mut a.skills.style);
+            ui.separator();
+            ui.add_enabled(a.mode==Mode::Edit && (clip.is_some() || locked),switch(&mut a.skills.clip_only,"Edit selected clip only",VIOLET)).on_hover_text("Restrict edits to the notes of the selected MIDI clip. Project context is still shared.");
+            if !guides.is_empty() {
+                ui.separator();
+                ui.label(title("Guidance for this request",13.));
+                for g in &guides {
+                    ui.label(RichText::new(g.title).color(MINT)).on_hover_text(g.advice);
+                }
+            }
+            ui.separator();
+            if ui.ink_button("Reset to automatic").clicked(){a.skills=Skills::default();ui.close()}
+        });
+    if capture {
+        Popup::open_id(ui.ctx(), Popup::default_response_id(&skills));
+    }
+}
+fn suggestion(ui: &mut Ui, i: Icon, name: &str, col: Color32) -> bool {
+    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), Sense::click());
+    let p = ui.painter();
+    let face = quiet_face(p, r, &hit, false);
+    if !hit.hovered() && !hit.has_focus() {
+        p.rect_filled(face, 6., PANEL.lerp_to_gamma(RAISED, 0.61));
+    }
+    let at = face.left_center() + vec2(20., 0.);
+    p.rect_filled(
+        Rect::from_center_size(at, vec2(26., 26.)),
+        6.,
+        BASE.lerp_to_gamma(col, 0.14),
+    );
+    icon(p, at, i, col);
+    let g = p.layout_no_wrap(name.to_owned(), bold(13.5), FG);
+    p.galley(
+        ink_origin(&g, face.left_center() + vec2(43., 0.), Align::Min),
+        g,
+        FG,
+    );
+    let end = face.right_center() - vec2(16., 0.);
+    p.add(Shape::line(
+        vec![end - vec2(2., 4.), end + vec2(2., 0.), end + vec2(-2., 4.)],
+        Stroke::new(1.4_f32, if hit.hovered() { FG } else { DIM }),
+    ));
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), name));
+    hit.on_hover_cursor(CursorIcon::PointingHand).clicked()
+}
+impl Studio {
+    pub fn producer_ui(&mut self, ui: &mut Ui) {
+        let capture_skills = self.capture_target("skills");
+        let capture_model = self.capture_target("models");
+        let capture_insert = self.capture_target("insert");
+        let demo_busy = self.producer.demo_reply;
+        let capture_setup = self.capture_target("setup");
+        let capture_team = self.capture_target("team");
+        let capture_threads = self.capture_target("chats");
+        let a = &mut self.producer;
+        let (mut apply, mut discard, mut preview) = (false, false, false);
+        let w = ui.available_width();
+        ui.horizontal(|ui| {
+            controls::account_header(ui, a, &mut self.status, capture_setup);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if tool(ui, Icon::Close, "Hide Producer").clicked() {
+                    self.show_producer = false;
+                }
+                ui.add_enabled_ui(!a.pinned() && a.library_idle(), |ui| {
+                    if tool(ui, Icon::NewChat, "New conversation").clicked() {
+                        a.new_chat();
+                        self.focus_prompt = true;
+                    }
+                    let chats = tool(ui, Icon::History, "Conversations · open or save a chat");
+                    Popup::menu(&chats)
+                        .gap(4.)
+                        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| a.thread_picker(ui));
+                    if capture_threads {
+                        Popup::open_id(ui.ctx(), Popup::default_response_id(&chats));
+                    }
+                });
+            });
+        });
+        ui.separator();
+        let reserve = if a.review.is_some() || a.pending.is_some() {
+            9.
+        } else if a.busy() {
+            123.
+        } else {
+            155. + if a.connection.is_some() { 24. } else { 0. }
+                + if a.audio || a.active_skills().clip_only {
+                    34.
+                } else {
+                    0.
+                }
+        };
+        let h = (ui.available_height() - reserve).max(42.);
+        ScrollArea::vertical().id_salt(("producer_chat",a.chat_id)).auto_shrink([false,false]).max_height(h).stick_to_bottom(!a.history.is_empty()||a.pinned()||a.error.is_some()).show(ui,|ui|{
+            ui.set_width(w-10.);
+            if a.history.is_empty()&&a.error.is_none()&&!a.pinned(){
+                ui.add_space((h*0.06).clamp(1.,32.));
+                ui.label(title("Session ideas",16.));
+                ui.label(RichText::new("Choose a prompt or write your own. Audition edits before keeping them.").color(DIM).size(14.));
+                ui.add_space(5.);
+                for (i,name,prompt,col,ask) in [
+                    (Icon::Music,"Write a bassline","Create a bassline that follows the chords and leaves space for the kick.",VIOLET,false),
+                    (Icon::Instrument(crate::model::Sound::Drums),"Add a drum break","Make a syncopated drum break in the last two bars. If drums are there, rework those notes in place. Preserve the earlier bars and the rest of the arrangement.",AMBER,false),
+                    (Icon::Ear,"Review the mix","How would you improve the balance of this mix?",MINT,true)
+                ]{
+                    if suggestion(ui,i,name,col){
+                        a.prompt=prompt.into();a.mode=if ask{Mode::Ask}else{Mode::Edit};self.focus_prompt=true
+                    }
+                }
+            }
+
+            if a.transcript(ui){self.focus_prompt=true;}
+            if a.sending{
+                conversations::user_message(ui,&a.sent);
+            }
+            a.team.activity(ui);
+            if a.sending{
+                if let Some(job)=&a.job {
+                    conversations::assistant_message(ui,a.mode,&a.current_origin,&job.progress());
+                }else if demo_busy{
+                    conversations::assistant_message(ui,a.mode,&a.current_origin,"I’m leaving the first four bars sparse, with a muted guitar and a low bass pulse. The drums come in on bar five, just behind the beat.");
+                }
+            }
+            if !a.queue.is_empty(){
+                let mut use_draft=None;
+                let mut delete=None;
+                ui.label(title("Queued drafts",13.));
+                for(i,s)in a.queue.iter().enumerate(){
+                    ui.horizontal(|ui|{
+                        if tool(ui,Icon::Trash,"Remove draft").clicked(){delete=Some(i)}
+                        if ui.add_enabled(!a.pinned(),InkButton::new(s).truncate()).on_hover_text(s).clicked(){use_draft=Some(i)}
+                    });
+                }
+                if let Some(i)=delete{a.queue.remove(i);}
+                if let Some(i)=use_draft{std::mem::swap(&mut a.prompt,&mut a.queue[i]);if a.queue[i].is_empty(){a.queue.remove(i);}self.focus_prompt=true;}
+            }
+            if let Some(p)=&a.pending{
+                ui.add_space(5.);
+                frame(BASE,10,10).corner_radius(6.).stroke(Stroke::new(1.0_f32,VIOLET)).show(ui,|ui|{
+                    ui.label(title("Changes to review",15.));
+                    for change in &p.changes{ui.label(RichText::new(change).size(13.));}
+                    ui.separator();
+                    preview=control(ui,if self.auditioning{Icon::Stop}else{Icon::Play},if self.auditioning{"Stop preview"}else{"Audition changes"},"Preview without editing the song",RAISED,PINK).clicked();
+                    ui.horizontal(|ui|{
+                        apply=control(ui,Icon::Check,"Keep","Apply as one undo step",MINT,BASE).clicked();
+                        discard=ui.ink_button("Discard").clicked();
+                    });
+                });
+            }
+
+            if let Some(err)=&a.error{
+                ui.colored_label(AMBER,err);
+                if a.failed_prompt.is_some(){
+                    let room=a.can_restore();
+                    if ui.add_enabled(room,InkButton::new("Restore stopped request")).clicked(){
+                        a.restore_stopped();
+                    }
+                    if !room {label(ui,"Clear the composer or remove one queued draft to restore.");}
+                }
+                if a.connection.is_none(){ui.hyperlink_to("Official CLI setup",a.provider.install());}
+            }
+            controls::confirm(ui,a);
+        });
+        if a.pending.is_none() && a.review.is_none() {
+            controls::composer(
+                ui,
+                a,
+                controls::ContextSelection {
+                    project: &self.project,
+                    track: self.track,
+                    clip: self.clip,
+                    note: self.note,
+                    beat: self.beat,
+                    capture_skills,
+                    capture_team,
+                    capture_model,
+                    capture_insert,
+                },
+                &mut self.focus_prompt,
+            );
+        }
+        a.remember();
+        if preview {
+            self.preview_changes(!self.auditioning)
+        }
+        if apply || discard {
+            if self.auditioning {
+                self.preview_changes(false)
+            }
+            if self.producer.pending.is_some()
+                && let Some(turn) = self.producer.history.last_mut()
+            {
+                turn.answer.push_str(if apply {
+                    "\n\nChanges kept"
+                } else {
+                    "\n\nProposal discarded"
+                });
+            }
+            if let Some(p) = self.producer.pending.take()
+                && apply
+            {
+                // Producer edits music. A cloud copy may have acquired its
+                // new title while this request was running or under review.
+                self.project = Project {
+                    name: std::mem::take(&mut self.project.name),
+                    ..p.project
+                };
+                self.status = shortcut!("Changes kept · ", "Z", " to undo all").into();
+                // Proposals can append clips but never reorder existing clips.
+                self.roll_focus = true;
+                self.note = None;
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{model::Project, studio::Action};
+    use eframe::App;
+    #[test]
+    fn mixed_history_requires_consent_and_an_edit_revokes_it() {
+        let mut a = Producer::default();
+        a.example();
+        a.other = Some(Connected {
+            model: "other".into(),
+            ..Default::default()
+        });
+        a.audio = true;
+        a.change_provider(Provider::OpenAI);
+        assert_eq!(a.history.len(), 1);
+        assert_eq!(a.connection.as_ref().unwrap().model, "other");
+        assert!(!a.audio);
+        a.change_provider(Provider::Google);
+        a.mode = Mode::Plan;
+        a.request(Request {
+            project: Project::default(),
+            track: 0,
+            clip: None,
+            note: None,
+            beat: 0.,
+            ask: true,
+            audio: false,
+            history: vec![],
+            prompt: a.prompt.clone(),
+            skills: Skills::default(),
+        });
+        let check = a.review.as_ref().unwrap();
+        assert_eq!(check.history.len(), 1);
+        assert!(check.prompt.contains("production plan"));
+        assert!(a.job.is_none() && !a.sending);
+        a.change_provider(Provider::OpenAI);
+        assert_eq!(a.provider, Provider::Google);
+        assert!(a.invalidate() && a.review.is_none());
+        assert!(!a.prompt.is_empty());
+    }
+    #[test]
+    fn locked_edits_do_not_restrict_ask_or_plan() {
+        let mut a = Producer::default();
+        a.skills.clip_only = true;
+        for mode in [Mode::Ask, Mode::Plan, Mode::Edit] {
+            a.mode = mode;
+            assert_eq!(a.active_skills().clip_only, mode == Mode::Edit);
+        }
+    }
+    #[test]
+    fn stopping_preserves_both_drafts_and_does_not_send_the_queue() {
+        let mut a = Producer {
+            sending: true,
+            sent: "previous".into(),
+            prompt: "editing".into(),
+            queue: vec!["queued".into()],
+            ..Default::default()
+        };
+        a.cancel();
+        assert_eq!(a.prompt, "editing");
+        assert_eq!(a.failed_prompt.as_deref(), Some("previous"));
+        assert!(!a.busy() && a.queue.len() == 1);
+        a.queue.resize(MAX_DRAFTS, "later".into());
+        a.restore_stopped();
+        assert_eq!(a.prompt, "editing");
+        assert_eq!(a.queue.len(), MAX_DRAFTS);
+        a.queue.pop();
+        a.restore_stopped();
+        assert_eq!(a.prompt, "previous");
+        assert_eq!(a.queue.last().unwrap(), "editing");
+        assert!(a.failed_prompt.is_none());
+    }
+    #[test]
+    fn cancellation_distinguishes_login_from_sending() {
+        let mut a = Producer::default();
+        a.cancel();
+        assert_eq!(a.error.as_deref(), Some("Sign-in cancelled."));
+        a.sending = true;
+        a.cancel();
+        assert!(a.error.unwrap().contains("cannot be recalled"));
+    }
+    #[test]
+    fn busy_composer_keeps_one_stop_target_and_queues_only_on_request() {
+        let ctx = Context::default();
+        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut f = eframe::Frame::_new_kittest();
+        s.producer.example_busy();
+        let mut tick = |s: &mut Studio, events| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| s.update(ctx, &mut f),
+            )
+        };
+        let hit = |p, pressed| {
+            vec![
+                Event::PointerMoved(p),
+                Event::PointerButton {
+                    pos: p,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        };
+        let find_text = |out: &FullOutput, caption: &str| {
+            out.shapes.iter().find_map(|shape| match &shape.shape {
+                Shape::Text(t) if t.galley.text() == caption => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                _ => None,
+            })
+        };
+        for _ in 0..3 {
+            let _ = tick(&mut s, vec![]);
+        }
+        let out = tick(&mut s, vec![]);
+        for text in [
+            "Skills",
+            "Team",
+            "Queue draft",
+            "Setup",
+            "Account",
+            "Edit & retry",
+            "Branch",
+        ] {
+            assert!(
+                find_text(&out, text).is_none(),
+                "Unexpected busy action {text}"
+            );
+        }
+        let stops: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Circle(c) if c.radius == 14.5 && c.fill == FG => Some(c.center),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stops.len(), 1);
+        let stop = stops[0];
+        assert!(stop.x > 900. && stop.x < 987. && stop.y > 520. && stop.y < 663.);
+        s.producer.prompt = "Move that fill back".into();
+        let draft = tick(&mut s, vec![]);
+        let queue = find_text(&draft, "Queue draft").expect("Queue appears when typing");
+        assert!(queue.x + 38. < stop.x && (queue.y - stop.y).abs() < 6.);
+        for pressed in [true, false] {
+            let _ = tick(&mut s, hit(queue, pressed));
+        }
+        assert_eq!(s.producer.queue, ["Move that fill back"]);
+        assert!(s.producer.prompt.is_empty() && s.producer.sending);
+        for pressed in [true, false] {
+            let _ = tick(&mut s, hit(stop, pressed));
+        }
+        assert!(!s.producer.busy());
+        assert_eq!(s.producer.queue.len(), 1);
+        assert!(s.producer.prompt.contains("drums"));
+    }
+    #[test]
+    fn google_switch_and_skills_are_reachable_at_minimum_size() {
+        for (menu, expected) in [
+            ("Setup", "Switch Google accounts"),
+            ("Account", "Disconnect Google"),
+            ("Skills", "Edit selected clip only"),
+        ] {
+            let ctx = Context::default();
+            let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+            let mut f = eframe::Frame::_new_kittest();
+            s.producer.provider = Provider::Google;
+            if menu != "Setup" {
+                s.producer.connection = Some(Connected {
+                    identity: "Google · Antigravity CLI".into(),
+                    model: "gemini-test".into(),
+                    audio: true,
+                    models: vec![],
+                    ..Default::default()
+                });
+                s.producer.audio = true;
+                s.producer.prompt = "Write a lo-fi bassline".into();
+            }
+            let size = vec2(1000., 680.);
+            let mut tick = |events| {
+                ctx.run(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| s.update(ctx, &mut f),
+                )
+            };
+            let find = |out: &FullOutput, caption: &str| {
+                out.shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        Shape::Text(t) if t.galley.text() == caption => {
+                            Some(t.pos + t.galley.rect.center().to_vec2())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("Missing {caption} in {menu}"))
+            };
+            for _ in 0..3 {
+                let _ = tick(vec![]);
+            }
+            let before = tick(vec![]);
+            let pos = find(&before, if menu == "Skills" { menu } else { "Producer" });
+            if menu != "Setup" {
+                let send = find(&before, "Gemini Test");
+                assert!(send.y < 640., "Send is off screen");
+            }
+            for pressed in [true, false] {
+                let _ = tick(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+            }
+            for _ in 0..3 {
+                let _ = tick(vec![]);
+            }
+            let popup = tick(vec![]);
+            let item = find(&popup, expected);
+            assert!(item.x > 0. && item.x < 1000. && item.y > 0. && item.y < 680.);
+            if menu != "Skills" && crate::providers::google_logout_command().is_some() {
+                let copy = find(&popup, "Copy sign-out command");
+                assert!(copy.y < 680.);
+                if menu == "Account" {
+                    for pressed in [true, false] {
+                        let _ = tick(vec![
+                            Event::PointerMoved(copy),
+                            Event::PointerButton {
+                                pos: copy,
+                                button: PointerButton::Primary,
+                                pressed,
+                                modifiers: Modifiers::NONE,
+                            },
+                        ]);
+                    }
+                    assert!(s.producer.connection.is_none());
+                    assert!(s.producer.prompt.is_empty() && !s.producer.audio);
+                }
+            }
+        }
+    }
+    #[test]
+    fn review_discard_keep_and_undo() {
+        let ctx = Context::default();
+        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut f = eframe::Frame::_new_kittest();
+        // Leave the two bars after the rewritten clip free for the duplication.
+        s.project.tracks[0].clips.truncate(2);
+        s.select(0, Some(1));
+        let requested = s.project.clone();
+        // The copy was confirmed after the request snapshot was taken.
+        s.project.name.push_str(" (copy)");
+        let baseline = s.project.clone();
+        let preview = |p: &Project| {
+            Proposal::parse(r#"{"message":"New voicing","edits":[{"op":"notes","track":0,"clip":1,"notes":[{"pitch":54,"start":0,"duration":1,"velocity":0.8}]}]}"#,p,false).unwrap()
+        };
+        s.producer.connection = Some(Connected {
+            model: "test".into(),
+            models: vec![],
+            audio: true,
+            identity: "artist@example.org".into(),
+            ..Default::default()
+        });
+        let mut tick = |s: &mut Studio, events| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| s.update(ctx, &mut f),
+            )
+        };
+        for caption in ["Discard", "Keep"] {
+            s.producer.pending = Some(preview(&requested));
+            assert_eq!(s.producer.first_change(&baseline), Some(8.));
+            for _ in 0..3 {
+                let _ = tick(&mut s, vec![]);
+            }
+            let ui = tick(&mut s, vec![]);
+            let pos = ui
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Text(t) if t.galley.text() == caption => {
+                        Some(t.pos + t.galley.rect.center().to_vec2())
+                    }
+                    _ => None,
+                })
+                .expect("Review action visible");
+            for pressed in [true, false] {
+                let _ = tick(
+                    &mut s,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            assert!(s.producer.pending.is_none());
+            assert_eq!(s.project.name, baseline.name);
+            if caption == "Keep" {
+                assert_ne!(s.project, baseline);
+                assert_eq!(s.clip, Some(1));
+                s.duplicate();
+                assert_eq!(s.clip, Some(2));
+                assert_eq!(s.selected().unwrap().notes[0].pitch, 54);
+                s.queue(Action::Undo);
+                let _ = tick(&mut s, vec![]);
+            }
+            assert_eq!(s.project, baseline);
+        }
+    }
+}

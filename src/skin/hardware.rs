@@ -1,0 +1,444 @@
+//! Native console controls. All light comes from above the desk. A key has a
+//! stationary socket, moving sidewall and top, with a separate lamp for latching.
+use super::*;
+
+#[cfg(test)]
+mod tests;
+
+const BLACK: Color32 = Color32::from_rgb(3, 4, 8);
+const EDGE: Color32 = Color32::from_rgb(64, 70, 89);
+const ALLOY: Color32 = Color32::from_rgb(159, 169, 192);
+
+/// One vertex pair per gradient stop. The same geometry works for broad panels,
+/// narrow recessed slots and the alternating ridges of the fader cap.
+pub fn surface(p: &Painter, r: Rect, stops: &[Color32]) {
+    if !r.is_positive() || !p.clip_rect().intersects(r) {
+        return;
+    }
+    let mut m = Mesh::default();
+    m.vertices.reserve(stops.len() * 2);
+    m.indices.reserve(stops.len() * 6);
+    for (i, &color) in stops.iter().enumerate() {
+        let y = r.top() + r.height() * i as f32 / (stops.len() - 1) as f32;
+        m.colored_vertex(pos2(r.left(), y), color);
+        m.colored_vertex(pos2(r.right(), y), color);
+        let n = (i * 2) as u32;
+        if n >= 2 {
+            m.add_triangle(n - 2, n - 1, n);
+            m.add_triangle(n, n - 1, n + 1);
+        }
+    }
+    p.add(m);
+}
+fn rim(p: &Painter, r: Rect, c: Color32) {
+    p.rect_stroke(r, 0., Stroke::new(1.0_f32, c), StrokeKind::Inside);
+}
+pub fn led(p: &Painter, r: Rect, c: Color32) {
+    if !p.clip_rect().intersects(r) {
+        return;
+    }
+    p.rect_filled(r.expand(2.), 1., c.gamma_multiply(0.08));
+    p.rect_filled(r.expand(1.), 0., c.gamma_multiply(0.22));
+    p.rect_filled(r, 0., c);
+}
+
+pub fn key_face(p: &Painter, r: Rect, hit: &Response, base: Color32, latched: bool) -> Rect {
+    if hit.clicked() {
+        crate::studio::press_sound(&hit.ctx);
+    }
+    let pressed = hit.is_pointer_button_down_on();
+    let travel = if pressed {
+        1.5
+    } else if latched {
+        0.5
+    } else {
+        0.
+    };
+    let color = if pressed {
+        base.lerp_to_gamma(BLACK, 0.15)
+    } else if hit.hovered() {
+        base.lerp_to_gamma(FG, 0.1)
+    } else {
+        base
+    };
+    let radius = if r.height() < 25. { 4. } else { 6. };
+    let face = r.shrink2(vec2(0.7, 1.5)).translate(vec2(0., travel));
+    if p.clip_rect().intersects(r) {
+        let depth = if pressed {
+            0.25
+        } else if latched {
+            1.
+        } else {
+            1.8
+        };
+        p.rect_filled(r.translate(vec2(0., 0.8)), radius + 0.6, BLACK);
+        p.rect_filled(
+            face.translate(vec2(0., depth)),
+            radius,
+            color.lerp_to_gamma(BLACK, 0.5),
+        );
+        p.rect_filled(face, radius, color);
+        // A narrow top reflection and the visible sidewall give the key travel.
+        p.rect_stroke(
+            face,
+            radius,
+            Stroke::new(
+                0.8_f32,
+                color.lerp_to_gamma(FG, if pressed { 0.06 } else { 0.15 }),
+            ),
+            StrokeKind::Inside,
+        );
+        if !pressed {
+            line(
+                p,
+                face.left_top() + vec2(radius, 0.5),
+                face.right_top() + vec2(-radius, 0.5),
+                color.lerp_to_gamma(FG, 0.24),
+            );
+        }
+        if hit.has_focus() {
+            p.rect_stroke(
+                r.expand(1.),
+                radius + 1.,
+                Stroke::new(1.0_f32, FG),
+                StrokeKind::Inside,
+            );
+        }
+    }
+    face
+}
+
+pub fn latch(ui: &mut Ui, id: Id, r: Rect, key: &str, on: bool, color: Color32) -> Response {
+    let mut hit = ui
+        .interact(r, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if hit.clicked() {
+        hit.mark_changed();
+    }
+    let active = on ^ hit.clicked();
+    let p = ui.painter();
+    let face = key_face(
+        p,
+        r,
+        &hit,
+        if active {
+            color
+        } else {
+            Color32::from_rgb(45, 50, 67)
+        },
+        active,
+    );
+    if hit.clicked() {
+        crate::studio::toggle_sound(&hit.ctx, active);
+    }
+    if active {
+        let strip = Rect::from_center_size(face.center_bottom() - vec2(0., 1.5), vec2(8., 1.));
+        led(p, strip, FG);
+    }
+    centered_text(
+        p,
+        face.center(),
+        key,
+        bold(11.5),
+        if active { BASE } else { FG },
+    );
+    hit.on_hover_text(if key == "M" { "Mute" } else { "Solo" })
+}
+
+// A convex metal face with a narrow specular highlight and a dark lower bevel.
+fn disc(p: &Painter, c: Pos2, r: f32, top: Color32, bottom: Color32) {
+    let mut m = Mesh::default();
+    m.vertices.reserve(34);
+    m.indices.reserve(96);
+    m.colored_vertex(c, top.lerp_to_gamma(bottom, 0.53));
+    for i in 0..=32 {
+        let a = Vec2::angled(i as f32 * std::f32::consts::TAU / 32.);
+        let t = (0.5 + 0.48 * a.y + 0.09 * a.x).clamp(0., 1.);
+        m.colored_vertex(c + a * r, top.lerp_to_gamma(bottom, t));
+        if i > 0 {
+            m.add_triangle(0, i, i + 1);
+        }
+    }
+    p.add(m);
+}
+
+/// Mechanical slide switch for settings. Clicking the label or dragging the
+/// thumb changes the state. The short travel animation follows the actual value.
+pub fn switch<'a>(on: &'a mut bool, name: &'a str, accent: Color32) -> impl Widget + 'a {
+    move |ui: &mut Ui| {
+        let galley = ui
+            .painter()
+            .layout_no_wrap(name.to_owned(), FontId::proportional(13.), FG);
+        let (r, mut hit) =
+            ui.allocate_exact_size(vec2(39. + galley.size().x, 23.), Sense::click_and_drag());
+        let slot = Rect::from_center_size(r.left_center() + vec2(16., 0.), vec2(31., 15.));
+        let desired = if hit.dragged() {
+            hit.interact_pointer_pos()
+                .is_some_and(|pos| pos.x > slot.center().x)
+        } else {
+            *on ^ hit.clicked()
+        };
+        if desired != *on {
+            *on = desired;
+            crate::studio::toggle_sound(ui.ctx(), desired);
+            hit.mark_changed();
+        }
+        hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *on, name));
+        let t = ui.ctx().animate_bool_with_time(hit.id, *on, 0.09);
+        let p = ui.painter();
+        p.rect_filled(slot.translate(vec2(0., 1.)), 7., EDGE);
+        p.rect_filled(slot, 7., BLACK);
+        let inner = slot.shrink(2.);
+        p.rect_filled(inner, 6., PANEL.lerp_to_gamma(RAISED, 0.66));
+        if t > 0.01 {
+            let end = pos2(inner.left() + inner.width() * t, inner.bottom());
+            p.rect_filled(
+                Rect::from_min_max(inner.min, end),
+                6.,
+                accent.gamma_multiply(t),
+            );
+        }
+        let pos = slot.left_center() + vec2(8. + 15. * t, 0.);
+        p.circle_filled(pos + vec2(0., 1.), 7., BLACK);
+        disc(p, pos, 6.3, Color32::WHITE, ALLOY);
+        p.circle_stroke(
+            pos,
+            6.,
+            Stroke::new(0.8_f32, if hit.hovered() { FG } else { ALLOY }),
+        );
+        line(p, pos - vec2(0., 3.), pos + vec2(0., 3.), EDGE);
+        p.galley(
+            ink_origin(&galley, r.left_center() + vec2(39., 0.), Align::Min),
+            galley,
+            FG,
+        );
+        if hit.has_focus() {
+            rim(p, slot.expand(1.), accent);
+        }
+        hit.on_hover_cursor(CursorIcon::PointingHand)
+    }
+}
+
+pub fn rotary(p: &Painter, c: Pos2, r: f32, norm: f32, col: Color32, drag: bool) {
+    let at = |t: f32, len: f32| c + Vec2::angled(2.32 + 4.78 * t) * len;
+    let arc = |to: f32, width: f32, color: Color32| {
+        if to > 0. {
+            p.add(Shape::line(
+                (0..=36).map(|i| at(to * i as f32 / 36., r)).collect(),
+                Stroke::new(width, color),
+            ));
+        }
+    };
+    arc(1., 4., BLACK);
+    arc(1., 2.3, EDGE);
+    arc(norm, 5., col.gamma_multiply(0.16));
+    arc(norm, 2.4, col);
+    for i in 0..=10 {
+        let t = i as f32 / 10.;
+        line(
+            p,
+            at(t, r + 2.5),
+            at(t, r + if i % 5 == 0 { 5. } else { 3.8 }),
+            if t <= norm { col } else { ALLOY },
+        );
+    }
+    let a = r - 3.1;
+    p.circle_filled(c + vec2(0., 2.), a + 0.7, BLACK);
+    disc(p, c, a, Color32::from_rgb(146, 154, 178), BLACK);
+    // Fine knurling on the rim, with an unbroken bevel around the face.
+    for i in 0..36 {
+        let dir = Vec2::angled(std::f32::consts::TAU * i as f32 / 36.);
+        line(
+            p,
+            c + dir * (a - 1.9),
+            c + dir * a,
+            BLACK.gamma_multiply(0.7),
+        );
+    }
+    disc(p, c, a - 1.9, BLACK, EDGE);
+    disc(
+        p,
+        c,
+        a - 2.8,
+        if drag {
+            Color32::from_rgb(114, 123, 148)
+        } else {
+            Color32::from_rgb(82, 89, 109)
+        },
+        Color32::from_rgb(25, 28, 42),
+    );
+    let ray = [at(norm, (a * 0.30).max(1.)), at(norm, a - 0.5)];
+    p.line_segment(ray, Stroke::new(4.0_f32, BLACK));
+    p.line_segment(ray, Stroke::new(2.1_f32, col.lerp_to_gamma(FG, 0.35)));
+    p.circle_filled(at(norm, r), 2., col);
+}
+
+pub fn fader_cap(p: &Painter, center: Pos2, active: bool, col: Color32) {
+    let r = Rect::from_center_size(center, vec2(29., 20.));
+    p.rect_filled(
+        r.translate(vec2(1., 3.)).expand(1.),
+        1.,
+        Color32::from_black_alpha(160),
+    );
+    p.rect_filled(r.expand(1.), 1., BLACK);
+    let light = if active {
+        Color32::WHITE
+    } else {
+        Color32::from_rgb(217, 224, 238)
+    };
+    surface(
+        p,
+        r,
+        &[light, ALLOY, EDGE, Color32::from_rgb(111, 119, 143), light],
+    );
+    for y in [-7., -5., 5., 7.] {
+        let a = pos2(r.left() + 2., r.center().y + y);
+        line(p, a, a + vec2(25., 0.), BLACK.gamma_multiply(0.5));
+        line(
+            p,
+            a + vec2(0., 1.),
+            a + vec2(25., 1.),
+            FG.gamma_multiply(0.38),
+        );
+    }
+    p.rect_filled(Rect::from_center_size(center, vec2(29., 5.)), 0., BLACK);
+    led(p, Rect::from_center_size(center, vec2(27., 2.)), col);
+    if active {
+        rim(p, r.expand(1.), col);
+    }
+}
+
+/// Relative dragging from the cap keeps the grab offset. Clicking the slot
+/// jumps to that position. Shift scales travel for fine control.
+pub fn travel(
+    hit: &Response,
+    position: f32,
+    origin: f32,
+    span: f32,
+    vertical: bool,
+    zero: f32,
+) -> f32 {
+    let next = travel_position(hit, position, origin, span, vertical, zero);
+    crate::studio::dial_sound(hit, position, next);
+    next
+}
+fn travel_position(
+    hit: &Response,
+    position: f32,
+    origin: f32,
+    span: f32,
+    vertical: bool,
+    zero: f32,
+) -> f32 {
+    let axis = |v: Pos2| if vertical { v.y } else { v.x };
+    let fine = hit.ctx.input(|i| i.modifiers.shift);
+    if hit.has_focus() {
+        let (plus, minus) = if vertical {
+            (Key::ArrowDown, Key::ArrowUp)
+        } else {
+            (Key::ArrowRight, Key::ArrowLeft)
+        };
+        let delta = hit
+            .ctx
+            .input(|i| i.key_pressed(plus) as i8 - i.key_pressed(minus) as i8);
+        if delta != 0 {
+            return (position + delta as f32 * if fine { 0.001 } else { 0.01 }).clamp(0., 1.);
+        }
+    }
+    let on_cap = |t: f32| ((t - position) * span).abs() <= if vertical { 10. } else { 6. };
+    let direct = |pos| ((axis(pos) - origin) / span).clamp(0., 1.);
+    if hit.double_clicked() {
+        return zero;
+    }
+    if hit.clicked()
+        && let Some(pointer) = hit.interact_pointer_pos()
+    {
+        let t = direct(pointer);
+        return if on_cap(t) {
+            position
+        } else if !fine && ((t - zero) * span).abs() < 1.6 {
+            zero
+        } else {
+            t
+        };
+    }
+    if hit.dragged() {
+        let id = hit.id.with("grip");
+        let start = hit
+            .ctx
+            .input(|i| i.pointer.press_origin())
+            .map_or(position, direct);
+        let value = if hit.drag_started() {
+            if fine || on_cap(start) {
+                position
+            } else {
+                start
+            }
+        } else {
+            hit.ctx.data(|d| d.get_temp::<f32>(id)).unwrap_or(position)
+        };
+        // The pointer can move several pixels before egui promotes a click to a drag.
+        let delta = if hit.drag_started() {
+            hit.ctx.input(|i| {
+                i.pointer
+                    .press_origin()
+                    .zip(i.pointer.interact_pos())
+                    .map_or(0., |(a, b)| axis(b) - axis(a))
+            })
+        } else if vertical {
+            hit.drag_delta().y
+        } else {
+            hit.drag_delta().x
+        };
+        let next = (value + delta / span * if fine { 0.15 } else { 1. }).clamp(0., 1.);
+        hit.ctx.data_mut(|d| d.insert_temp(id, next));
+        if !fine && ((next - zero) * span).abs() < 1.6 {
+            return zero;
+        }
+        return next;
+    }
+    position
+}
+pub fn slider_thumb(p: &Painter, r: Rect, t: f32, col: Color32, active: bool, bipolar: bool) {
+    let y = r.center().y;
+    let x = r.left() + r.width() * t;
+    let slot = Rect::from_center_size(r.center(), vec2(r.width() + 5., 6.));
+    p.rect_filled(slot.translate(vec2(0., 1.)), 1., EDGE);
+    p.rect_filled(slot, 1., BLACK);
+    let from = if bipolar { r.center().x } else { r.left() };
+    if (x - from).abs() > 0.5 {
+        led(
+            p,
+            Rect::from_min_max(pos2(from.min(x), y - 1.), pos2(from.max(x), y + 1.)),
+            col,
+        );
+    }
+    let cap = Rect::from_center_size(pos2(x, y), vec2(12., 14.));
+    p.rect_filled(cap.expand(1.).translate(vec2(0., 1.)), 1., BLACK);
+    surface(p, cap, &[FG, ALLOY, EDGE]);
+    rim(p, cap, if active { col } else { ALLOY });
+    p.rect_filled(
+        Rect::from_center_size(cap.center(), vec2(3., 12.)),
+        0.,
+        BASE,
+    );
+    line(p, pos2(x, y - 5.), pos2(x, y + 5.), col);
+}
+pub fn velocity_slider(ui: &mut Ui, value: &mut f32, col: Color32) {
+    let (r, hit) = ui.allocate_exact_size(vec2(106., 23.), Sense::click_and_drag());
+    let lane = r.shrink2(vec2(7., 0.));
+    *value = travel(&hit, *value, lane.left(), lane.width(), false, 0.76);
+    slider_thumb(
+        ui.painter(),
+        lane,
+        *value,
+        col,
+        hit.hovered() || hit.dragged(),
+        false,
+    );
+    hit.on_hover_cursor(CursorIcon::ResizeHorizontal)
+        .on_hover_text(format!(
+            "Velocity {:.0}% · Shift for fine control",
+            *value * 100.
+        ));
+}

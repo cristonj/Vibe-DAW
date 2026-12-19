@@ -1,0 +1,374 @@
+use crate::model::*;
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    fs::{self, File},
+    io::{Cursor, Write},
+    path::Path,
+    sync::Arc,
+};
+use symphonia::core::{
+    audio::SampleBuffer, codecs::DecoderOptions, errors::Error, formats::FormatOptions,
+    io::MediaSourceStream, meta::MetadataOptions, probe::Hint,
+};
+
+const MAX_FILE: u64 = 256 * 1024 * 1024;
+const MAX_FRAMES: usize = 48_000 * 60 * 10;
+#[derive(Debug)]
+pub struct Sample {
+    pub rate: u32,
+    pub frames: Vec<[f32; 2]>,
+    source: Arc<[u8]>,
+    peaks: Vec<f32>,
+}
+impl PartialEq for Sample {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+fn max_abs(frames: &[[f32; 2]]) -> f32 {
+    frames
+        .iter()
+        .map(|x| x[0].abs().max(x[1].abs()))
+        .fold(0., f32::max)
+}
+impl Sample {
+    pub fn peak(&self, start: usize, end: usize) -> f32 {
+        if end - start <= 128 {
+            return max_abs(&self.frames[start..end]);
+        }
+        let a = start.div_ceil(64);
+        let b = end / 64;
+        max_abs(&self.frames[start..a * 64])
+            .max(max_abs(&self.frames[b * 64..end]))
+            .max(self.peaks[a..b].iter().copied().fold(0., f32::max))
+    }
+    pub fn seconds(&self) -> f32 {
+        self.frames.len() as f32 / self.rate as f32
+    }
+    fn decode(data: Vec<u8>, limit: usize) -> Result<Arc<Self>> {
+        ensure!(
+            !data.is_empty() && data.len() as u64 <= MAX_FILE / 2,
+            "Empty or oversized audio"
+        );
+        let source: Arc<[u8]> = data.into();
+        let stream =
+            MediaSourceStream::new(Box::new(Cursor::new(source.clone())), Default::default());
+        let mut format = symphonia::default::get_probe()
+            .format(
+                &Hint::new(),
+                stream,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )?
+            .format;
+        let track = format.default_track().context("Missing audio track")?;
+        let id = track.id;
+        let mut decoder = symphonia::default::get_codecs()
+            .make(&track.codec_params, &DecoderOptions::default())?;
+        let mut frames = Vec::new();
+        let mut rate = 0;
+        loop {
+            let packet = match format.next_packet() {
+                Ok(p) => p,
+                Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(e.into()),
+            };
+            if packet.track_id() != id {
+                continue;
+            }
+            let audio = decoder.decode(&packet)?;
+            let spec = *audio.spec();
+            ensure!(
+                rate == 0 || rate == spec.rate,
+                "Sample rate changed mid-file"
+            );
+            rate = spec.rate;
+            let channels = spec.channels.count();
+            ensure!(
+                (1..=2).contains(&channels) && (8000..=192000).contains(&rate),
+                "Use mono or stereo audio at 8–192 kHz"
+            );
+            ensure!(
+                frames.len() + audio.frames() <= limit,
+                "Project audio limit reached (10 minutes at 48 kHz)"
+            );
+            let mut buf = SampleBuffer::<f32>::new(audio.frames() as u64, spec);
+            buf.copy_interleaved_ref(audio);
+            for f in buf.samples().chunks_exact(channels) {
+                ensure!(f.iter().all(|x| x.is_finite()), "Non-finite audio");
+                frames.push([f[0].clamp(-4., 4.), f[channels - 1].clamp(-4., 4.)]);
+            }
+        }
+        ensure!(!frames.is_empty(), "No audio frames");
+        Ok(Arc::new(Self {
+            peaks: frames.chunks(64).map(max_abs).collect(),
+            source,
+            rate,
+            frames,
+        }))
+    }
+}
+pub fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    ensure!(fs::metadata(path)?.len() <= limit, "File is too large");
+    Ok(fs::read(path)?)
+}
+pub fn atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    write(tmp.as_file_mut())?;
+    tmp.as_file_mut().flush()?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    Ok(())
+}
+pub fn add_audio(p: &mut Project, path: &Path, start: f32) -> Result<()> {
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    let bytes = read_limited(path, MAX_FILE / 2)?;
+    let sample = Sample::decode(
+        bytes,
+        MAX_FRAMES.saturating_sub(p.samples.iter().map(|s| s.frames.len()).sum()),
+    )?;
+    let mut t = Track::new(&name, Sound::Audio);
+    let mut clip = Clip::new(&name, start, (sample.seconds() * p.bpm / 60.).max(0.01));
+    clip.sample = Some(p.samples.len());
+    t.clips.push(clip);
+    p.samples.push(sample);
+    p.tracks.push(t);
+    p.validate()
+}
+#[derive(Serialize, Deserialize)]
+struct Document {
+    format: String,
+    version: u8,
+    project: Project,
+    samples: Vec<String>,
+}
+fn document(p: &Project) -> Result<Document> {
+    p.validate()?;
+    let samples = p
+        .samples
+        .iter()
+        .map(|s| STANDARD.encode(&s.source))
+        .collect();
+    Ok(Document {
+        format: "vibe-project".into(),
+        version: 2,
+        project: p.clone(),
+        samples,
+    })
+}
+
+pub fn cloud_file(p: &Project) -> Result<Value> {
+    Ok(serde_json::to_value(document(p)?)?)
+}
+
+pub fn save(p: &Project, path: &Path) -> Result<()> {
+    let doc = document(p)?;
+    atomic(path, |f| {
+        let mut writer = std::io::BufWriter::with_capacity(128 * 1024, &mut *f);
+        serde_json::to_writer(&mut writer, &doc)?;
+        writer.flush()?;
+        drop(writer);
+        ensure!(f.metadata()?.len() <= MAX_FILE, "Project exceeds 256 MiB");
+        Ok(())
+    })
+}
+pub fn load(path: &Path) -> Result<(Project, bool)> {
+    let data = read_limited(path, MAX_FILE)?;
+    #[derive(Deserialize)]
+    struct Header {
+        format: String,
+        version: u8,
+    }
+    let h: Header = serde_json::from_slice(&data)?;
+    ensure!(h.format == "vibe-project", "Not a Vibe project");
+    match h.version {
+        1 => restore(legacy(serde_json::from_slice(&data)?)?, true),
+        2 => restore_document(serde_json::from_slice(&data)?),
+        _ => bail!("Unsupported Vibe file version"),
+    }
+}
+
+pub fn from_cloud(value: Value) -> Result<(Project, bool)> {
+    ensure!(value["format"] == "vibe-project", "Not a Vibe project");
+    match value["version"].as_u64() {
+        Some(1) => restore(legacy(value)?, true),
+        Some(2) => restore_document(serde_json::from_value(value)?),
+        _ => bail!("Unsupported Vibe file version"),
+    }
+}
+fn restore_document(d: Document) -> Result<(Project, bool)> {
+    let mut p = d.project;
+    let mut left = MAX_FRAMES;
+    for encoded in d.samples {
+        let s = Sample::decode(STANDARD.decode(encoded)?, left)?;
+        left -= s.frames.len();
+        p.samples.push(s);
+    }
+    restore(p, false)
+}
+fn restore(mut p: Project, legacy: bool) -> Result<(Project, bool)> {
+    p.validate()?;
+    compact(&mut p);
+    Ok((p, legacy))
+}
+// A deleted recording must not travel with a subsequently shared session.
+pub fn compact(p: &mut Project) {
+    if p.samples.is_empty() {
+        return;
+    }
+    let mut ids = vec![None; p.samples.len()];
+    let mut samples = vec![];
+    for clip in p
+        .tracks
+        .iter_mut()
+        .filter(|t| t.sound == Sound::Audio)
+        .flat_map(|t| &mut t.clips)
+    {
+        if let Some(i) = clip.sample {
+            clip.sample = Some(*ids[i].get_or_insert_with(|| {
+                samples.push(p.samples[i].clone());
+                samples.len() - 1
+            }));
+        }
+    }
+    p.samples = samples;
+}
+fn number(v: &Value, k: &str, default: f32) -> f32 {
+    v[k].as_f64().map_or(default, |n| n as f32)
+}
+fn items(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+fn string<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or_default()
+}
+// Import data only. JavaScript DSP and online sample references are never executed or fetched.
+fn legacy(root: Value) -> Result<Project> {
+    let v = &root["project"];
+    ensure!(
+        v["tracks"].is_array() && v["bpm"].is_number(),
+        "Invalid web project"
+    );
+    let mut p = Project {
+        name: string(v, "name").into(),
+        bpm: number(v, "bpm", 100.).clamp(30., 300.),
+        swing: number(v, "swing", 0.).clamp(0., 1.),
+        key: format!(
+            "{} {}",
+            string(&v["key"], "root"),
+            string(&v["key"], "scale").replace('_', " ")
+        )
+        .trim()
+        .to_owned(),
+        master_db: number(&v["master"], "volumeDb", 0.).clamp(-60., 12.),
+        repeat: v["loop"]["enabled"] == true,
+        loop_start: number(&v["loop"], "start", 0.),
+        loop_end: number(&v["loop"], "end", 16.),
+        ..Project::default()
+    };
+    if !p.repeat || p.loop_start < 0. || p.loop_end < p.loop_start + 0.25 || p.loop_end > MAX_BEATS
+    {
+        p.loop_start = 0.;
+        p.loop_end = 16.;
+    }
+    let mut ids = std::collections::HashMap::new();
+    let mut left = MAX_FRAMES;
+    for s in items(&root["samples"]) {
+        let id = string(&s["meta"], "id");
+        if items(&v["tracks"])
+            .iter()
+            .any(|t| items(&t["clips"]).iter().any(|c| c["sampleId"] == id))
+        {
+            // Preserve the rest of a legacy session when an old or missing codec cannot be read.
+            let Some(sample) = STANDARD
+                .decode(string(s, "data"))
+                .ok()
+                .and_then(|source| Sample::decode(source, left).ok())
+            else {
+                continue;
+            };
+            left -= sample.frames.len();
+            ids.insert(id, p.samples.len());
+            p.samples.push(sample);
+        }
+    }
+    for old in items(&v["tracks"]) {
+        let preset = string(&old["instrument"], "preset").to_ascii_lowercase();
+        let sound = match string(old, "kind") {
+            "drums" => Sound::Drums,
+            "audio" => Sound::Audio,
+            _ if preset.contains("bass") => Sound::Bass,
+            _ if preset.contains("pad") || preset.contains("string") => Sound::Pad,
+            _ if preset.contains("pluck") || preset.contains("guitar") => Sound::Pluck,
+            _ if preset.contains("lead") => Sound::Lead,
+            _ => Sound::Keys,
+        };
+        let mut t = Track::new(string(old, "name"), sound);
+        t.volume_db = number(old, "volumeDb", -6.).clamp(-60., 12.);
+        t.pan = number(old, "pan", 0.).clamp(-1., 1.);
+        t.mute = old["mute"] == true;
+        t.solo = old["solo"] == true;
+        for oc in items(&old["clips"]) {
+            let mut c = Clip::new(
+                string(oc, "name"),
+                number(oc, "start", 0.),
+                number(oc, "length", 4.).max(0.01),
+            );
+            c.muted = oc["muted"] == true;
+            if oc["type"] == "audio" {
+                let Some(&idx) = ids.get(string(oc, "sampleId")) else {
+                    p.cues.push(Cue {
+                        start: c.start,
+                        text: format!("Missing web audio · {} / {}", t.name, c.name),
+                        lyric: false,
+                    });
+                    continue;
+                };
+                c.sample = Some(idx);
+                c.semitones = number(oc, "pitch", 0.).clamp(-36., 36.);
+                c.offset = number(oc, "offset", 0.).clamp(0., 8192.);
+                c.fade_in = number(oc, "fadeIn", 0.).clamp(0., 8192.);
+                c.fade_out = number(oc, "fadeOut", 0.).clamp(0., 8192.);
+                c.gain_db = number(oc, "gainDb", 0.).clamp(-60., 12.);
+                c.reverse = oc["reverse"] == true;
+                c.repeat = oc["loop"] == true;
+            } else {
+                for n in items(&oc["notes"]) {
+                    let Some(pitch) = n["pitch"].as_u64().filter(|n| *n < 128) else {
+                        continue;
+                    };
+                    let start = number(n, "start", 0.);
+                    if !(0.0..c.length).contains(&start) {
+                        continue;
+                    }
+                    c.add(
+                        pitch as u8,
+                        start,
+                        number(n, "duration", 0.25).clamp(0.001, MAX_BEATS),
+                        number(n, "velocity", 0.8).clamp(0., 1.),
+                    );
+                }
+            }
+            t.clips.push(c);
+        }
+        p.tracks.push(t)
+    }
+    for section in items(&v["sections"]) {
+        p.cues.push(Cue {
+            start: number(section, "start", 0.),
+            text: string(section, "name").into(),
+            lyric: false,
+        });
+    }
+    for a in items(&v["annotations"]) {
+        p.cues.push(Cue {
+            start: number(a, "start", 0.),
+            text: string(a, "text").into(),
+            lyric: a["kind"] == "lyric",
+        });
+    }
+    Ok(p)
+}

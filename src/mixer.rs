@@ -1,0 +1,357 @@
+use crate::{skin::*, studio::*};
+use eframe::egui::*;
+
+fn toggle(ui: &mut Ui, id: Id, at: Pos2, caption: &str, active: &mut bool, accent: Color32) {
+    let r = Rect::from_center_size(at, vec2(27., 21.));
+    if latch(ui, id, r, caption, *active, accent).clicked() {
+        *active = !*active;
+    }
+}
+fn pan(ui: &mut Ui, id: Id, r: Rect, value: &mut f32, col: Color32) {
+    let hit = ui
+        .interact(r.expand2(vec2(6., 0.)), id, Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+    let t = (*value + 1.) * 0.5;
+    let v = travel(&hit, t, r.left(), r.width(), false, 0.5);
+    if v != t {
+        *value = v * 2. - 1.;
+    }
+    let p = ui.painter();
+    let x = r.center().x;
+    line(p, pos2(x, r.top()), pos2(x, r.bottom()), DIM);
+    slider_thumb(p, r, v, col, hit.hovered() || hit.dragged(), true);
+    if r.width() > 66. {
+        for (pos, label) in [
+            (r.left_center() - vec2(12., 0.), "L"),
+            (r.right_center() + vec2(12., 0.), "R"),
+        ] {
+            text(p, pos, Align2::CENTER_CENTER, label, 10., DIM);
+        }
+    }
+    hit.on_hover_text(format!(
+        "Pan {:+.0} · double-click to center · Shift for precision",
+        *value * 100.
+    ));
+}
+fn fader(ui: &mut Ui, id: Id, r: Rect, db: &mut f32, peak: f32, col: Color32) {
+    let p = ui.painter();
+    let x = r.center().x - 6.;
+    let target = Rect::from_min_max(
+        pos2(x - 20., r.top() - 10.),
+        pos2(x + 20., r.bottom() + 10.),
+    );
+    let resp = ui
+        .interact(target, id, Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeVertical);
+    let pos = |db: f32| ((12. - db) / 72.).powf(1. / 1.6);
+    let old = pos(*db);
+    let t = travel(&resp, old, r.top(), r.height(), true, pos(0.));
+    if t != old {
+        *db = if t == pos(0.) {
+            0.
+        } else {
+            (12. - 72. * t.powf(1.6)).clamp(-60., 12.)
+        };
+    }
+    let pos = |db: f32| r.top() + r.height() * pos(db);
+    let y = pos(*db);
+    let active = resp.hovered() || resp.dragged();
+    resp.on_hover_text(format!(
+        "{:.1} dB · Shift for precision · double-click for unity",
+        *db
+    ));
+    for tick in [12., 6., 0., -6., -12., -18., -24., -36., -48., -60.] {
+        let a = pos(tick);
+        line(
+            p,
+            pos2(x - 19., a),
+            pos2(x - 13., a),
+            if tick == 0. { FG } else { BORDER },
+        );
+        if r.width() > 108. && [0., -12., -36.].contains(&tick) {
+            text(p, pos2(x - 21., a), Align2::RIGHT_CENTER, tick, 9., DIM);
+        }
+    }
+    let slot = Rect::from_min_max(pos2(x - 3., r.top() - 3.), pos2(x + 3., r.bottom() + 3.));
+    p.rect_filled(
+        slot.translate(vec2(0., 1.)).expand(0.5),
+        1.,
+        Color32::from_rgb(67, 71, 90),
+    );
+    p.rect_filled(slot, 1., Color32::from_rgb(1, 2, 6));
+    led(
+        p,
+        Rect::from_min_max(pos2(x - 1., y), pos2(x + 1., r.bottom())),
+        col,
+    );
+    let meter = Rect::from_min_max(pos2(x + 21., r.top() - 1.), pos2(x + 29., r.bottom() + 1.));
+    p.rect_filled(meter, 0., BASE);
+    level(
+        p,
+        Rect::from_min_max(pos2(x + 22., r.top()), pos2(x + 28., r.bottom())),
+        peak,
+        true,
+    );
+    fader_cap(p, pos2(x, y), active, col);
+}
+fn knob(ui: &mut Ui, r: Rect, id: Id, label: &str, value: &mut f32, col: Color32) {
+    let filter = label == "Low pass";
+    let mut norm = if filter {
+        (*value / 40.).ln() / 500f32.ln()
+    } else {
+        *value
+    };
+    let previous_norm = norm;
+    let hit = ui
+        .interact(r, id, Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeVertical)
+        .on_hover_text("Drag vertically · Shift for precision · double-click to reset");
+    if hit.double_clicked() {
+        *value = if filter { 18000. } else { 0. };
+        norm = if filter {
+            450f32.ln() / 500f32.ln()
+        } else {
+            0.
+        };
+    } else {
+        let step = if hit.has_focus() {
+            ui.input(|i| i.key_pressed(Key::ArrowUp) as i8 - i.key_pressed(Key::ArrowDown) as i8)
+        } else {
+            0
+        };
+        let scale = if ui.input(|i| i.modifiers.shift) {
+            840.
+        } else {
+            140.
+        };
+        if hit.dragged() || step != 0 {
+            norm = (norm + (hit.drag_delta().x - hit.drag_delta().y + step as f32 * 1.4) / scale)
+                .clamp(0., 1.);
+            *value = if filter {
+                (40. * 500f32.powf(norm)).min(20000.)
+            } else {
+                norm
+            };
+        }
+    }
+    crate::studio::dial_sound(&hit, previous_norm, norm);
+    let p = ui.painter();
+    let radius = (r.height() * 0.5 - 21.5).clamp(13., 30.);
+    let c = r.center();
+    rotary(p, c, radius, norm, col, hit.hovered() || hit.dragged());
+    centered_text(
+        p,
+        c - vec2(0., radius + 12.),
+        label,
+        FontId::proportional(12.),
+        DIM,
+    );
+    let v = if filter {
+        if *value > 1000. {
+            format!("{:.1} kHz", *value / 1000.)
+        } else {
+            format!("{:.0} Hz", *value)
+        }
+    } else {
+        format!("{:.0}%", *value * 100.)
+    };
+    centered_text(p, c + vec2(0., radius + 10.), &v, bold(12.), col);
+}
+impl Studio {
+    pub fn mixer(&mut self, ui: &mut Ui) {
+        let available = ui.available_size();
+        if self.project.tracks.is_empty() {
+            ui.centered_and_justified(|ui| label(ui, "Add a track to start mixing."));
+            return;
+        }
+        let fx_width = (available.x * 0.24).clamp(171., 250.);
+        let count = self.project.tracks.len() + 1;
+        let width = ((available.x - fx_width - 12.) / count as f32).clamp(78., 158.);
+        let h = available.y - 3.;
+        ui.horizontal_top(|ui| {
+            let (fx, _) = ui.allocate_exact_size(vec2(fx_width, h), Sense::hover());
+            let col = color(self.track);
+            let p = ui.painter();
+            p.rect_filled(fx, 7., PANEL.lerp_to_gamma(RAISED, 0.45));
+            icon(p, fx.min + vec2(20., 18.), Icon::Sliders, col);
+            let t = &mut self.project.tracks[self.track];
+            let heading = format!("{}  /  FX", t.name.chars().take(16).collect::<String>());
+            anchored_text(
+                &p.with_clip_rect(p.clip_rect().intersect(fx.shrink(5.))),
+                fx.min + vec2(37., 18.),
+                Align::Min,
+                &heading,
+                bold(13.),
+                FG,
+            );
+            line(
+                p,
+                fx.left_top() + vec2(10., 34.),
+                fx.right_top() + vec2(-10., 34.),
+                RAISED,
+            );
+            let size = vec2(fx.width() / 2., (h - 36.) / 2.);
+            for (n, (name, val)) in [
+                ("Low pass", &mut t.cutoff),
+                ("Drive", &mut t.drive),
+                ("Echo", &mut t.delay),
+                ("Space", &mut t.space),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let r = Rect::from_min_size(
+                    fx.min + vec2((n % 2) as f32 * size.x, 35. + (n / 2) as f32 * size.y),
+                    size,
+                );
+                knob(
+                    ui,
+                    r,
+                    ui.id().with(("fx", n)),
+                    name,
+                    val,
+                    [VIOLET, PINK, color(3), MINT][n],
+                );
+            }
+            ScrollArea::horizontal().id_salt("channels").show(ui, |ui| {
+                let (area, _) = ui.allocate_exact_size(
+                    vec2(
+                        width * count as f32,
+                        (h - if width * count as f32 > available.x - fx_width {
+                            11.
+                        } else {
+                            0.
+                        })
+                        .max(170.),
+                    ),
+                    Sense::hover(),
+                );
+                for i in 0..count {
+                    let id = ui.id().with(("channel", i));
+                    let master = i == count - 1;
+                    let c = if master { AMBER } else { color(i) };
+                    let r = Rect::from_min_size(
+                        area.min + vec2(width * i as f32 + 3., 0.),
+                        vec2(width - 6., area.height()),
+                    );
+                    if !ui.is_rect_visible(r) {
+                        continue;
+                    }
+                    let center = r.center().x;
+                    let top = r.top();
+                    let bot = r.bottom();
+                    let p = ui.painter();
+                    let selected = i == self.track;
+                    let metal = PANEL.lerp_to_gamma(RAISED, 0.47);
+                    p.rect_filled(
+                        r,
+                        6.,
+                        if selected {
+                            metal.lerp_to_gamma(c, 0.09)
+                        } else {
+                            metal
+                        },
+                    );
+                    if selected {
+                        p.rect_stroke(
+                            r,
+                            6.,
+                            Stroke::new(1.0_f32, metal.lerp_to_gamma(c, 0.54)),
+                            StrokeKind::Inside,
+                        );
+                    }
+                    p.rect_filled(
+                        Rect::from_min_size(r.min + vec2(7., 0.), vec2(r.width() - 14., 2.6)),
+                        1.,
+                        c,
+                    );
+                    let header = Rect::from_min_size(r.left_top(), vec2(r.width(), 33.));
+                    let name = if master {
+                        "Master"
+                    } else {
+                        &self.project.tracks[i].name
+                    };
+                    let hit = ui
+                        .interact(header, id, Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(name);
+                    centered_text(
+                        &p.with_clip_rect(p.clip_rect().intersect(header.shrink(3.))),
+                        pos2(center, top + 18.),
+                        name,
+                        bold(if width < 95. { 11.5 } else { 13. }),
+                        if i == self.track || hit.hovered() {
+                            c
+                        } else {
+                            FG
+                        },
+                    );
+                    if hit.clicked() && !master {
+                        self.select(i, Some(0))
+                    }
+                    let (value, peak) = if master {
+                        text(
+                            ui.painter(),
+                            pos2(center, top + 42.),
+                            Align2::CENTER_CENTER,
+                            "STEREO",
+                            10.,
+                            DIM,
+                        );
+                        (&mut self.project.master_db, self.levels_master)
+                    } else {
+                        let t = &mut self.project.tracks[i];
+                        pan(
+                            ui,
+                            id.with("pan"),
+                            Rect::from_center_size(
+                                pos2(center, top + 42.),
+                                vec2(r.width() * 0.64, 18.),
+                            ),
+                            &mut t.pan,
+                            c,
+                        );
+                        toggle(
+                            ui,
+                            id.with("m"),
+                            pos2(center - 15., bot - 16.),
+                            "M",
+                            &mut t.mute,
+                            AMBER,
+                        );
+                        toggle(
+                            ui,
+                            id.with("s"),
+                            pos2(center + 15., bot - 16.),
+                            "S",
+                            &mut t.solo,
+                            MINT,
+                        );
+                        (&mut t.volume_db, self.levels[i])
+                    };
+                    let end = bot - if master { 38. } else { 60. };
+                    fader(
+                        ui,
+                        id.with("fader"),
+                        Rect::from_min_max(pos2(r.left(), top + 63.), pos2(r.right(), end)),
+                        value,
+                        peak,
+                        c,
+                    );
+                    let db = if *value <= -60. {
+                        "Off".into()
+                    } else {
+                        format!("{:.1} dB", *value)
+                    };
+                    centered_text(
+                        ui.painter(),
+                        pos2(center, end + 19.),
+                        &db,
+                        bold(12.),
+                        if master || i == self.track { c } else { FG },
+                    );
+                }
+            });
+        });
+    }
+}

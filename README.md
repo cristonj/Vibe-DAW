@@ -1,39 +1,166 @@
 # Vibe
 
-[Vibe](https://vibedaw.org/) is a desktop music studio for Windows. Arrange MIDI and audio, write lyrics and mix locally. The native app is in private preview. Public builds will appear on [Releases](https://github.com/cristonj/Vibe-DAW/releases) when available.
+Vibe is a native music studio written in Rust for Windows, macOS and Linux. Arrange, play and mix with built-in synths and drums. The editor, playback and export work offline. An optional Producer works through your own ChatGPT or Google AI plan using the official Codex or Antigravity client on your machine.
 
-![The Afterglow demo in Vibe with a sample Producer conversation](site/studio.png)
+![The Afterglow demo arrangement, mixer and a sample Producer conversation](site/studio.png)
+
+[Download](https://vibedaw.org/) · [Releases](https://github.com/cristonj/Vibe-DAW/releases) · [First session](#first-session) · [Producer setup](#producer-setup) · [Privacy](#privacy-and-provider-terms) · [Web edition migration](#moving-from-the-web-edition) · [Development](docs/development.md)
+
+## Install
+
+Get [Vibe 0.1.4](https://github.com/cristonj/Vibe-DAW/releases/tag/v0.1.4) from GitHub Releases. For a file integrity check, compare the SHA-256 of your download with [SHA256SUMS.txt](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.4/SHA256SUMS.txt).
+
+**Windows x64** · The [MSI installer](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.4/Vibe-Windows-x64.msi) adds Start menu and desktop shortcuts for your account. The [portable EXE](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.4/Vibe-Windows-x64.exe) runs without installation. Both files are unsigned. In PowerShell, use `Get-FileHash .\Vibe-Windows-x64.msi` to check the installer.
+
+To pin Vibe, choose **File → Pin to taskbar…** and confirm with Windows. The prompt appears only if Windows allows it. Otherwise, right-click the running app on the taskbar and select **Pin to taskbar**.
+
+**Mac** · [Universal DMG](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.4/Vibe-macOS-universal.dmg) for Apple silicon and Intel, macOS 12 or later. Open the disk image and drag Vibe to Applications. This build has an ad hoc signature and has not been notarized by Apple. macOS may block it on first launch. Review [Apple’s guidance on app security](https://support.apple.com/en-us/102445) before deciding whether to open it.
+
+**Linux** · Use `uname -m` if you’re unsure which build to choose.
+
+| Processor | Debian or Ubuntu | Other glibc desktops |
+| --- | --- | --- |
+| Intel or AMD (`x86_64`) | [x64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.4/Vibe-Linux-x64.deb) | [x64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.4/Vibe-Linux-x64.tar.gz) |
+| ARM (`aarch64`) | [ARM64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.4/Vibe-Linux-arm64.deb) | [ARM64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.4/Vibe-Linux-arm64.tar.gz) |
+
+Open the DEB with your software installer. For a portable copy, extract the archive and run `./Vibe/vibe` from the directory where you extracted it. Linux requires glibc 2.35 or newer, ALSA, OpenGL, an X11 or Wayland desktop and a desktop portal for file pickers.
+
+On Mac use **Command** in place of **Ctrl** for the shortcuts below. **Command+Shift+Z** redoes an edit.
+
+### Uninstall and local data
+
+On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS move the app from Applications to the Trash. On Linux remove the `vibe-daw` package or delete the extracted app folder. Your projects, recent file list, exported conversations, provider credentials and preferences remain. To stop Vibe reconnecting while keeping the CLI signed in, choose the **Producer** heading, then **Disconnect** for each provider. Deleting `~/.vibe/producer.json` resets your choices, including the disconnect flags. Earlier builds used a separate Codex profile at `~/.vibe/codex`. Its contents stay untouched. See [Google accounts](#google-accounts) for shared sign-out.
 
 ## First session
 
-If you have a Windows preview, open Vibe and press Space to play the demo. Choose **File → New project** for a blank song. Drag in a WAV or MIDI file, edit notes in the piano roll and save your project as a `.vibe` file.
+1. **Play the demo.** Press **Space** to play or pause Afterglow. **Home** stops playback.
+2. **Move around.** Click a ruler to seek immediately. Drag the timeline or piano roll ruler to preview a position while the music keeps playing, then release to jump there. **Loop** repeats the bar range shown above the timeline. Open that range to change it, adjust swing or fit the song.
+3. **Start your own.** **File → New project** opens a blank session. Choose **+ Add track**, drag in a file or use **Import**. Audio starts at the playhead. MIDI becomes editable tracks from beat zero.
+4. **Arrange clips.** Double-click an empty bar to create a clip. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. Use separate tracks to layer parts at the same time.
+5. **Save often.** **Ctrl+S** writes a portable `.vibe` file with embedded samples unless you selected a cloud destination. Vibe checks for unsaved changes before switching projects. There is no crash recovery.
 
-Use **File → Control sounds…** to set click volume, turn dial ticks and switch clicks off or enable them during playback. They stay out of exports and audio sent to Producer.
+### Notes and drums
 
-### Edit the music
+Select a clip to open its editor. Click a grid cell to write a note, drag it to change position or pitch, and right-click it to erase it. Drum steps toggle with a click. Scroll to reach all pitches, and click the keyboard to audition a note while stopped. Edit instrument and track settings from the colored track name in the dock.
 
-Drag a note to change its pitch or timing. Drag the right edge to change its length. Move a ruler while the song plays to preview the destination, then release to seek.
-
-![Chord progression and timing controls](site/piano.png)
-
-Select a drum clip to open the step grid. Click a cell to add or remove a hit.
+![Piano roll with a chord progression](site/piano.png)
 
 ![Step grid with kick, snare and hi-hat patterns](site/drums.png)
 
-Click **Notes & lyrics** to pin a line to a bar and beat. Select its time to jump back to that section.
+### Mixer
 
-![Timed lyrics in the notes panel](site/lyrics.png)
+Each channel has level, pan, mute and solo, plus low pass, drive, echo and space. Grab a fader by its cap to move it from its current level, or click the slot to jump. Drag an effects dial up or down, and hold **Shift** for finer adjustments. Double-click to return a fader to 0 dB, center a pan slider or reset a dial.
+
+Choose **File → Control sounds…** to adjust the clicks for switches and keys and the ticks as a dial or fader moves. Use **Test click** to hear the level. They start at 42% and stay quiet during playback and auditions unless you enable **Also during playback**. Control sounds go only to your speakers or headphones. They stay out of exports and the audio you attach to a Producer message.
+
+### Notes & lyrics
+
+Choose **+ Note** or **+ Lyric** to add a cue at the playhead. Click the time beside a cue to jump there. Drag its **Bar** or **Beat** to reposition it, or type a value and press Enter. Click a cue on the timeline to edit its text.
+
+![Notes and lyrics pane with a timed verse](site/lyrics.png)
+
+### Export
+
+- **WAV** renders the entire arrangement with mute, solo, effects and effect tails at 48 kHz, 16-bit stereo.
+- **MIDI** includes all notes as written, including muted tracks, without audio, effects or swing.
+
+### Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| **Space** / **Home** | Play or pause / stop |
+| **Ctrl+N** / **Ctrl+O** | New / open project |
+| **Ctrl+Shift+O** | Projects, sync and web recovery |
+| **Ctrl+S** / **Ctrl+Shift+S** | Save / save as |
+| **Ctrl+I** / **Ctrl+E** | Import / export WAV |
+| **Ctrl+Z** / **Ctrl+Y** | Undo / redo |
+| **Ctrl+D** / **Delete** | Duplicate clip / delete selection |
+| **Ctrl+K** / **Ctrl+Enter** | Focus the Producer prompt / send |
+
+### Formats and limits
+
+| Area | Support |
+| --- | --- |
+| Import | WAV, FLAC, MP3, OGG, M4A, MID and MIDI |
+| Song | 4/4, one tempo from 30 to 300 BPM, up to 48 tracks and 1,024 bars |
+| Audio | Mono or stereo, up to ten minutes of total decoded audio at 48 kHz |
+| Project file | Up to 256 MiB |
+| MIDI | PPQ format 0 or 1 with sustain. Tempo maps, pitch bends and automation are omitted |
+| Voices | Up to 128 at once on each channel |
+
+An imported MIDI file sets the tempo only when the project is empty, using the first tempo in the file.
+
+The logo responds to the pointer and follows the beat during playback. It stays still when Windows animation effects are off at launch.
+
+## Producer setup
+
+Open the model menu at the bottom of the prompt, then choose **OpenAI** or **Google**. Choose **Sign in** if Vibe cannot resume a session. The **Producer** heading opens account settings.
+
+| Provider | Install | Sign in | Plan details |
+| --- | --- | --- | --- |
+| **OpenAI** | [Codex CLI](https://developers.openai.com/codex/cli/) | **ChatGPT → Sign in** | [Codex with ChatGPT plans](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) |
+| **Google** | [Antigravity CLI](https://antigravity.google/docs/cli/) | **Google → Sign in** | [Antigravity plans](https://antigravity.google/docs/plans/) |
+
+Vibe looks for the native executable on PATH, in npm's official Codex package and in the active Antigravity CLI installed by T3 Code. To use another location, set `VIBE_CODEX` or `VIBE_AGY` to an absolute path before launching Vibe.
+
+### OpenAI accounts
+
+Vibe asks the official Codex App Server for the current ChatGPT sign-in. It uses the same profile as the CLI, including a configured `CODEX_HOME`. API key sessions cannot run Producer. **Disconnect ChatGPT** forgets the connection in Vibe. **Sign out of Codex** requires confirmation and signs out the shared CLI.
+
+### Google accounts
+
+Personal Google sign-in runs through Antigravity's [ACP server](https://antigravity.google/docs/ide/extensions/acp/). The green connection indicator means a session opened successfully. ACP does not identify the Google email, so Vibe cannot detect an external account switch. If you are unsure which account is active, switch before sending.
+
+**Disconnect Google** clears Vibe's connection only. To switch accounts, select **Producer → Copy sign-out command** and run it in Terminal on Mac or Linux, or in PowerShell on Windows. Copying while connected also disconnects Vibe and clears session chats. Copying alone leaves the shared Google login active.
+
+The copied command points to the executable Vibe actually uses, for example `& 'C:\Program Files\Antigravity\agy.exe' logout`. If the client is on PATH, `agy logout` works too. The [official sign-out](https://antigravity.google/docs/install/) clears shared Antigravity credentials, which can sign out other local clients. Sign in again from Vibe.
+
+Vibe keeps its local Antigravity sessions in `~/.gemini/vibe-desktop`. To clear them, close Vibe, back up any sessions you need and remove only that directory. This does not remove provider-side history.
+
+## Working with Producer
+
+Drag the left edge of Producer to widen it. Pick a provider, then choose a model and the reasoning effort that model offers. The current chat follows you across providers. Each answer identifies the model that wrote it. Vibe asks before transferring recent chat to another provider and offers **Send without chat history**. The new request still includes the current project.
+
+The history button opens **Conversations**. Start, rename, switch, save or open chats here. The branch icon continues from a chosen reply. The pencil starts a branch just before that turn and restores the question for editing. While a reply is arriving, type a follow-up to reveal **Queue draft**. The square button stops the active request. Queued drafts wait for you to send them. Use **+** beside the model to attach a mix, mention a track or add a prompt starter.
+
+**Plan** creates a read-only sequence of changes. **Use plan** prepares an Edit request for review. **Ask** is read-only. **Edit** can propose tracks, MIDI clips, note changes, drum patterns, repeated phrases, mix settings, tempo and cues. Review the highlighted clips, use **Audition changes** for a preview, then choose **Keep** or **Discard**. One undo reverses the entire accepted change. Manual edits invalidate outstanding proposals. Responses are data and cannot supply executable code or arbitrary file operations.
+
+**Team** adds up to three independent specialists in composition, rhythm, arrangement, mixing, sound or lyrics. Choose each model and effort separately and give it a brief. To mix providers, connect each one first. Review destinations before sending. Each specialist uses one separate request, then the main Producer receives the advice and makes a single proposal. A stopped specialist can contribute no advice. If all fail, the lead request does not run. Retrying a specialist uses another request.
+
+**Skills** shows the guidance Producer will use as you type. Automatic draws on composition, groove, arrangement, mix, sound design, lyrics, selection and listening, plus one of 13 styles when relevant. Use **Focus** or **Style** to set a preference across sessions, and hover over a guide to read it. Your request and the notes in the project take precedence over style suggestions. Both clients use the same [musical instructions](src/producer/instructions.md), [editing contract](src/producer/edits.md) and [guides](src/producer/skills.rs).
+
+- **Make a surgical edit.** Select a MIDI clip, choose **Skills → Edit selected clip only**, click a note and ask “Move this note up a semitone. Keep the timing and velocity.” Vibe rejects changes outside the selected clip. The rest of the project still supplies musical context.
+- **Sketch a song idea.** Try “Write eight bars of neo-soul with a two-bar keyboard motif. Leave room for vocals and give bar eight a different ending.” Repeated phrases become separate editable clips and require empty space.
+- **Check the mix.** Set the playhead, choose **Ask**, then **+ → Attach mix**. Try “In the first four bars, what competes with the bass? Give me one change to audition.”
+
+**Attach mix** is off by default and resets after each send. It sends up to 12 seconds of mono WAV from the position captured when attached, along with its peak and RMS levels. Vibe attaches audio only when the Codex model or Antigravity client advertises audio input. Client versions and model access vary, and a declined attachment stops the request. Producer reviews audio and proposes editable parts. Vibe synthesizes and mixes the sound locally. Treat its mix advice as a starting point and judge the result by ear.
+
+## Privacy and provider terms
+
+**Project sync is optional.** When you connect, Vibe’s browser page signs you in with Firebase and shares the account label and requested project data with the desktop app over a temporary connection on this computer. Sign-in credentials stay with the browser. Vibe only uploads a song when you select cloud saving. Cloud saves include notes, lyrics and audio. They exclude Producer chats, preferences and sign-ins. Recent file paths are stored locally in `~/.vibe/recent.json`. See the [cloud terms](https://vibedaw.org/connect/terms.html) and [privacy policy](https://vibedaw.org/connect/privacy.html).
+
+Vibe has no API key field, hosted inference proxy, credential scraping or web automation. An ordinary send starts one user-directed request. Team sends include the confirmed specialist requests. The provider handles its own login, credentials, plan limits, credit charges and data policies. A plan may have additional workspace restrictions. Check your plan before use. Never share an account or credentials.
+
+**What a request sends.** Vibe sends the prompt, the project structure (including names, notes, lyrics and mix settings), the selection and up to three recent exchanges. The score includes up to 4,000 notes, prioritizing complete clips around the selection and playhead. Denser clips can be summarized by count, and rewrites of omitted notes are rejected. Sessions over 200,000 bytes of structured context are declined. Imported audio bytes are excluded from project context. An attached mix is a rendered excerpt and can contain imported audio. Only enable it for material you have permission to share.
+
+**What is kept.** Producer remembers your selected provider, model, reasoning level, mode, skill preferences, control sound settings and disconnect choices in `~/.vibe/producer.json`. It never puts credentials, email, audio, chat or drafts in that file. The selected provider is checked on launch. Another provider is checked when selected. A silent check can contact the client without sending your music. Connecting explicitly may open the provider's sign-in flow.
+
+Chats and drafts last for the current project session unless you save a `.vibechat` file. Those plain JSON files include messages and drafts. Keep them private. Changing projects, disconnecting or clearing all chats clears the session. Official clients and providers may retain logs or conversations. Stopping a request cannot recall information already sent.
+
+**How clients run.** Vibe uses a temporary work directory, requests read-only Codex sessions and Antigravity sandboxing, and declines tool permission requests. The clients are local programs with their own permissions, so install them only from a trusted source.
+
+**Terms.** Vibe uses [Codex App Server](https://developers.openai.com/codex/app-server/) and [ChatGPT authentication](https://developers.openai.com/codex/auth/) under [OpenAI's terms](https://openai.com/policies/terms-of-use/). The Google integration wraps the official agent over ACP as described in [Antigravity's terms](https://antigravity.google/terms/). Vibe is independent of OpenAI and Google.
 
 ## Projects and sync
 
 Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. **Forget** removes a shortcut and leaves the file alone.
 
-![A demo account with newer Windows songs and original web projects](site/projects.png)
+![A demo account with desktop songs and original web projects](site/projects.png)
 
-1. Choose **Vibe cloud → Sign in with browser**. Match the code in Vibe with the one on `vibedaw.org`. Continue with your Google or Apple account. If the browser asks, allow the connection to Vibe on this PC. Keep the tab open while you sync.
+1. Choose **Vibe cloud → Sign in with browser**. Match the code in Vibe with the one on `vibedaw.org`. Continue with your Google or Apple account. If the browser asks, allow the connection to Vibe on this computer. Keep the tab open while you sync.
 2. Select a song to open it, or choose **Save to cloud** to upload the current song and its audio. This selects the cloud copy as your save destination. The original local file stays where it was.
-3. Use **Ctrl+S** to sync edits. On a second PC, connect the same account and choose **Refresh** to see the latest saves. If someone edited that copy first, save a separate copy or use **Save as** before reopening the newer version.
-4. **File → Save as** writes a local file and makes it the new save destination. Closing the browser tab stops the connection. For a shared PC, choose **Sign out** in Projects before leaving.
+3. Use **Ctrl+S** to sync edits. On a second computer, connect the same account and choose **Refresh** to see the latest saves. If someone edited that copy first, save a separate copy or use **Save as** before reopening the newer version.
+4. **File → Save as** writes a local file and makes it the new save destination. Closing the browser tab stops the connection. For a shared computer, choose **Sign out** in Projects before leaving.
 
 Vibe waits up to 10 minutes for the browser to confirm a transfer. If your browser stops responding, choose **File → Projects → Stop waiting** or use **Save as** to save locally. An upload already sent may still finish. Check the cloud copy before retrying.
 
@@ -51,28 +178,30 @@ Older songs open as unsaved copies. Save them under a new name or choose **Save 
 
 For recovery help, account deletion or data requests, [contact support](mailto:jacksoncris44@gmail.com?subject=Vibe%20web%20account). Never email passwords or sign-in codes.
 
-## Privacy and provider terms
+| Web project | In the desktop app |
+| --- | --- |
+| Timing, notes, embedded audio clips, track mix, loop and lyric cues | Imported |
+| Instruments and drums | Approximate native sounds |
+| Section names | Timestamped cues |
+| Audio clips without embedded audio | Warning cues at their positions |
+| Values outside desktop ranges | Limited to the desktop range |
+| Notes starting beyond the trimmed region | Omitted |
+| Custom kits, web effects, sample warping, automation and browser libraries | Not transferred |
 
-**Project sync is optional.** When you connect, Vibe’s browser page signs you in with Firebase and shares the account label and requested project data with the Windows app over a temporary connection on this PC. Sign-in credentials stay with the browser. Vibe only uploads a song when you select cloud saving. Cloud saves include notes, lyrics and audio. They exclude Producer chats, preferences and sign-ins. Recent file paths are stored locally in `~/.vibe/recent.json`. See the [cloud terms](https://vibedaw.org/connect/terms.html) and [privacy policy](https://vibedaw.org/connect/privacy.html).
+The previous web code remains in Git history at `a178ba1`.
 
-Editing, playback and rendering work offline. Producer is optional and uses the local [Codex](https://developers.openai.com/codex/cli/) or [Antigravity](https://antigravity.google/docs/cli/) client. Each client manages sign-in. Check which provider and plan you are using. Requests may use plan credits and are subject to [OpenAI's](https://openai.com/policies/terms-of-use/) or [Google's](https://antigravity.google/terms/) terms.
+## Development
 
-A request shares project details including note data, lyrics, mixer settings and recent conversation with the selected provider. Enabling specialists shares context with each chosen specialist and sends their advice to the lead. Attach mix is optional and shares up to 12 seconds of audio. Clients and providers may retain sessions. Stop cannot recall data already sent.
+With stable Rust and the native build tools listed in the development guide, run Vibe from source.
 
-### Local sessions
+```powershell
+cargo run --release --locked
+```
 
-Vibe remembers provider and model choices in `~/.vibe/producer.json`. Sign-in stays with the official clients. **Disconnect** stops reconnection for that provider. Signing out through the client can also affect other apps on that machine. Google does not report the signed-in email through ACP.
+See [docs/development.md](docs/development.md) for checks, packaging, brand assets, audio performance and the release sequence. Report bugs in [GitHub issues](https://github.com/cristonj/Vibe-DAW/issues).
 
-Antigravity keeps Vibe sessions under `~/.gemini/vibe-desktop`. To clear these local sessions, close Vibe, back up anything you want to keep and remove only that directory. This leaves provider-side history intact. Exported `.vibechat` files are separate, readable JSON files.
-
-## Website
-
-Install the portal dependencies with `npm ci` using Node 22 or newer. Run `npm run footer` after changing the pinned [Project Footer](https://github.com/cristonj/project-footer) package or the links in `scripts/footer.mjs`. Both the markup and stylesheet are checked against the shared package on every build. The published page ships no React runtime.
-
-Run `python scripts/brand.py` after editing the logo components. Run `python -B scripts/test_portal.py` and `python -B scripts/portal.py` to stage the site in `dist-portal/`. This public build excludes local installers and source code for the native preview.
-
-The separate project connection page uses the Firebase web client. Set the original VITE_FIREBASE_* web configuration and VITE_RECAPTCHA_SITE_KEY for the production build. Run `npm run test:sync` to check file handling, transfer and conflict protection on synthetic data.
+Vibe is [MIT licensed](LICENSE). The bundled [Inter typefaces](https://github.com/rsms/inter) use the [SIL Open Font License](src/skin/inter/LICENSE.txt).
 
 ## Credits
 
-[Shared Icons](https://github.com/cristonj/shared-icons) · [Project Footer](https://github.com/cristonj/project-footer) · [License](LICENSE)
+[Shared Icons](https://github.com/cristonj/shared-icons) · [Project Footer](https://github.com/cristonj/project-footer)

@@ -1,0 +1,135 @@
+name: Desktop packages
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/desktop.yml'
+      - 'Cargo.*'
+      - 'build.rs'
+      - 'src/**'
+      - 'site/icon-192.png'
+      - 'site/mark.svg'
+      - 'scripts/desktop.py'
+      - 'scripts/package.py'
+      - 'scripts/Vibe.wxs'
+      - 'scripts/test_package.py'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  MACOSX_DEPLOYMENT_TARGET: '12.0'
+
+jobs:
+  windows:
+    name: Build and verify the Windows installer
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable build --release --locked
+      - run: cargo +stable test --release --locked
+      - run: cargo +stable test --release --locked live_edit_stress -- --ignored --nocapture
+      - run: python -B scripts/test_package.py
+      - run: python -B scripts/package.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64
+          if-no-files-found: error
+          path: target/dist/windows/Vibe-Windows-*
+          retention-days: 7
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-22.04, platform: linux-x64}
+          - {os: ubuntu-22.04-arm, platform: linux-arm64}
+          - {os: macos-15, platform: mac-arm64}
+          - {os: macos-15-intel, platform: mac-x64}
+    name: Build and test ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-x11-0 libxi6 libxrandr2 libxcursor1 libxinerama1 libgl1-mesa-dri libegl1 libgl1 xvfb xauth desktop-file-utils pkg-config
+      - name: Configure native Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          echo "RUST_VERSION=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v5
+        id: deps
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: desktop-${{ matrix.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: desktop-${{ matrix.os }}-${{ env.RUST_VERSION }}-
+      - run: cargo build --release --locked
+      - uses: actions/cache/save@v5
+        if: steps.deps.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: Inspect package and render the demo
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            python3 scripts/desktop.py test-mac
+            mkdir -p target/slices
+            cp target/release/vibe target/slices/${{ matrix.platform }}
+          else
+            python3 scripts/desktop.py linux
+          fi
+      - run: cargo test --release --locked
+      - run: cargo test --release --locked live_edit_stress -- --ignored --nocapture
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.platform }}
+          if-no-files-found: error
+          path: |
+            target/slices/*
+            target/dist/*
+            target/screens/*.png
+          retention-days: 7
+
+  macos:
+    name: Bundle and launch universal Mac disk image
+    needs: native
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: mac-*
+          merge-multiple: true
+          path: target/inputs
+      - run: python3 scripts/desktop.py macos --arm target/inputs/slices/mac-arm64 --intel target/inputs/slices/mac-x64
+      - uses: actions/upload-artifact@v6
+        with:
+          name: macos-universal
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            target/dist/*.dmg
+            target/screens/*.png

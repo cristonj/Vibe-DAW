@@ -1,0 +1,65 @@
+"""Refresh the guide and landing page with lossless crops of Vibe's demo views."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+SITE = ROOT / "site"
+# Vibe at 125% Windows scaling. Fail on different dimensions instead of
+# stretching the screenshot or silently cutting a control in half.
+VIEWS = (
+    ("producer", "producer", False, "studio", None),
+    ("roll", "roll", False, "piano", (1, 673, 1354, 1075)),
+    ("lyric", "lyrics", True, "lyrics", (1, 473, 889, 812)),
+    ("drums", "drums", True, "drums", (1, 506, 889, 812)),
+    ("cloud", "cloud", True, "projects", (331, 213, 919, 637)),
+)
+
+
+def capture(exe, folder):
+    for name, view, compact, _, _ in VIEWS:
+        env = {key: value for key, value in os.environ.items() if not key.startswith("VIBE_")}
+        env.update(VIBE_SCREENSHOT=str(folder / f"{name}.png"), VIBE_VIEW=view)
+        if compact:
+            env["VIBE_COMPACT"] = "1"
+        config = subprocess.STARTUPINFO()
+        config.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        config.wShowWindow = subprocess.SW_HIDE
+        subprocess.run([exe], cwd=exe.parent, env=env, startupinfo=config, timeout=25, check=True)
+
+
+def refresh(folder, suffix):
+    ready = {}
+    for name, _, compact, target, box in VIEWS:
+        src = folder / f"{name}{suffix}.png"
+        with Image.open(src) as frame:
+            size = (1250, 850) if compact else (1800, 1125)
+            if frame.size != size:
+                raise ValueError(f"{src} expected {size}, got {frame.size}. Check display scaling.")
+            image = frame.crop(box) if box else frame.copy()
+            if image.getextrema()[3] != (255, 255):
+                raise ValueError(f"Unexpected transparency in {src}")
+            ready[target] = image.convert("RGB")
+    for target, image in ready.items():
+        image.save(SITE / f"{target}.png", optimize=True)
+        print(target, image.size)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--exe", type=Path,
+                        default=Path(os.environ["LOCALAPPDATA"]) / "Programs/Vibe/Vibe.exe")
+    parser.add_argument("--captures", type=Path, help="Use existing local demo captures")
+    parser.add_argument("--suffix", default="", help="Suffix of existing capture names")
+    args = parser.parse_args()
+    if args.captures:
+        refresh(args.captures, args.suffix)
+    else:
+        with TemporaryDirectory() as name:
+            folder = Path(name)
+            capture(args.exe.resolve(), folder)
+            refresh(folder, "")

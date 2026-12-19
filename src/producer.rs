@@ -1,0 +1,374 @@
+use crate::model::*;
+use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashSet};
+mod context;
+#[cfg(test)]
+mod tests;
+pub use context::Prompt;
+pub mod skills;
+pub use skills::Skills;
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Reply {
+    message: String,
+    #[serde(default)]
+    edits: Vec<Edit>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Edit {
+    Track {
+        name: String,
+        sound: Sound,
+    },
+    Clip {
+        track: usize,
+        name: String,
+        start: f32,
+        length: f32,
+        notes: Vec<Note>,
+    },
+    Patch {
+        track: usize,
+        clip: usize,
+        remove: Vec<usize>,
+        add: Vec<Note>,
+    },
+    Drums {
+        track: usize,
+        name: String,
+        start: f32,
+        lanes: BTreeMap<String, String>,
+    },
+    Repeat {
+        track: usize,
+        clip: usize,
+        count: usize,
+    },
+    Notes {
+        track: usize,
+        clip: usize,
+        notes: Vec<Note>,
+    },
+    Mix {
+        track: usize,
+        volume_db: Option<f32>,
+        pan: Option<f32>,
+        cutoff: Option<f32>,
+        drive: Option<f32>,
+        delay: Option<f32>,
+        space: Option<f32>,
+    },
+    Tempo {
+        bpm: f32,
+    },
+    Cue {
+        start: f32,
+        text: String,
+        lyric: bool,
+    },
+}
+fn grid(name: &str, start: f32, lanes: BTreeMap<String, String>) -> Result<Clip> {
+    let steps = lanes.values().next().context("Missing drum lanes")?.len();
+    ensure!(
+        (16..=256).contains(&steps) && steps.is_multiple_of(16),
+        "Drum grid requires 16 steps per bar"
+    );
+    let mut c = Clip::new(name, start, steps as f32 * 0.25);
+    for (key, lane) in lanes {
+        let pitch = key
+            .parse::<u8>()
+            .context("Use MIDI pitch numbers for drum lanes")?;
+        ensure!(key == pitch.to_string(), "Invalid drum lane number");
+        ensure!(
+            DRUMS.iter().any(|r| r.0 == pitch) && lane.len() == steps,
+            "Invalid lane or mismatched drum grid length"
+        );
+        for (i, hit) in lane.bytes().enumerate() {
+            let velocity = match hit {
+                b'X' => 0.98,
+                b'x' => 0.72,
+                b'o' => 0.36,
+                b'.' => continue,
+                _ => bail!("Unsupported drum step"),
+            };
+            c.add(pitch, i as f32 * 0.25, 0.25, velocity);
+        }
+    }
+    ensure!(!c.notes.is_empty(), "Empty drum pattern");
+    Ok(c)
+}
+
+#[derive(Debug)]
+pub struct Proposal {
+    pub message: String,
+    pub changes: Vec<String>,
+    pub project: Project,
+}
+impl Proposal {
+    #[cfg(test)]
+    pub fn parse(raw: &str, source: &Project, ask: bool) -> Result<Self> {
+        Self::parse_scoped(raw, source, ask, None, &HashSet::new())
+    }
+    fn parse_scoped(
+        raw: &str,
+        source: &Project,
+        ask: bool,
+        target: Option<(usize, usize)>,
+        omitted: &HashSet<(usize, usize)>,
+    ) -> Result<Self> {
+        let raw = raw.trim().trim_start_matches("\u{feff}");
+        let raw = raw
+            .strip_prefix("\x60\x60\x60json")
+            .or_else(|| raw.strip_prefix("\x60\x60\x60"))
+            .unwrap_or(raw)
+            .trim_end_matches("\x60\x60\x60")
+            .trim();
+        let reply: Reply = match serde_json::from_str(raw) {
+            Ok(r) => r,
+            Err(_) if !raw.starts_with('{') && !raw.is_empty() => Reply {
+                message: raw.chars().take(8192).collect(),
+                edits: vec![],
+            },
+            Err(e) => bail!("Producer returned an invalid proposal ({e}). No edits applied."),
+        };
+        ensure!(
+            reply.edits.len() <= 128 && reply.message.len() <= 16384,
+            "Response too large"
+        );
+        ensure!(
+            !ask || reply.edits.is_empty(),
+            "Producer tried to edit in Ask mode. Nothing was changed."
+        );
+        let mut p = source.clone();
+        let mut changes = vec![];
+        let mut touched = HashSet::new();
+        for edit in reply.edits {
+            if let Edit::Patch { track, clip, .. } | Edit::Notes { track, clip, .. } = &edit {
+                let id = (*track, *clip);
+                ensure!(
+                    target.is_none_or(|lock| lock == id),
+                    "Edit outside the locked clip"
+                );
+                ensure!(
+                    !omitted.contains(&id),
+                    "Select the target clip so Producer can read all its notes"
+                );
+                ensure!(touched.insert(id), "Repeated rewrite of the same clip");
+                ensure!(
+                    p.tracks
+                        .get(*track)
+                        .is_some_and(|t| t.sound != Sound::Audio),
+                    "Choose a MIDI track to write notes"
+                );
+            } else {
+                ensure!(target.is_none(), "Only notes in the locked clip can change");
+            }
+            let detail = match edit {
+                Edit::Track { name, sound } => {
+                    ensure!(sound != Sound::Audio, "Producer cannot import files");
+                    let label = format!("New track · {name} ({})", sound.name());
+                    p.tracks.push(Track::new(&name, sound));
+                    label
+                }
+                Edit::Clip {
+                    track,
+                    name,
+                    start,
+                    length,
+                    notes,
+                } => {
+                    let t = p.tracks.get_mut(track).context("Missing target track")?;
+                    ensure!(
+                        t.fits(start, length, None),
+                        "No open space on {}. Edit the existing clip or use a new track.",
+                        t.name
+                    );
+                    let label = format!(
+                        "{} · {name} · bars {}–{} · {} notes",
+                        t.name,
+                        ((start / 4.) as usize).saturating_add(1),
+                        ((start + length) / 4.).ceil() as usize,
+                        notes.len()
+                    );
+                    let mut c = Clip::new(&name, start, length);
+                    c.notes = notes.into();
+                    t.clips.push(c);
+                    label
+                }
+                Edit::Patch {
+                    track,
+                    clip,
+                    remove,
+                    add,
+                } => {
+                    let t = p.tracks.get_mut(track).context("Missing patch track")?;
+                    let c = t.clips.get_mut(clip).context("Missing patch clip")?;
+                    let ids: HashSet<_> = remove.iter().copied().collect();
+                    ensure!(
+                        ids.len() == remove.len() && ids.iter().all(|&i| i < c.notes.len()),
+                        "Invalid or repeated note ID"
+                    );
+                    let label = format!(
+                        "{} / {} · bars {}–{} · remove {} · add {}",
+                        t.name,
+                        c.name,
+                        (c.start / 4.) as usize + 1,
+                        (c.end() / 4.).ceil() as usize,
+                        ids.len(),
+                        add.len()
+                    );
+                    let mut index = 0;
+                    c.notes.retain(|_| {
+                        let keep = !ids.contains(&index);
+                        index += 1;
+                        keep
+                    });
+                    c.notes.extend(add);
+                    label
+                }
+                Edit::Drums {
+                    track,
+                    name,
+                    start,
+                    lanes,
+                } => {
+                    let t = p.tracks.get_mut(track).context("Missing drum track")?;
+                    ensure!(t.sound == Sound::Drums, "Step patterns need a drum track");
+                    let c = grid(&name, start, lanes)?;
+                    ensure!(
+                        t.fits(start, c.length, None),
+                        "No open space on {} for this drum pattern.",
+                        t.name
+                    );
+                    let label = format!(
+                        "{} / {name} · bars {}–{} · {} hits",
+                        t.name,
+                        ((start / 4.) as usize).saturating_add(1),
+                        (c.end() / 4.).ceil() as usize,
+                        c.notes.len()
+                    );
+                    t.clips.push(c);
+                    label
+                }
+                Edit::Repeat { track, clip, count } => {
+                    ensure!((1..=32).contains(&count), "Repeat requires 1 to 32 copies");
+                    let t = p.tracks.get_mut(track).context("Missing repeat track")?;
+                    let source = t.clips.get(clip).context("Missing repeat clip")?;
+                    let start = source.end();
+                    let end = start + source.length * count as f32;
+                    ensure!(
+                        t.fits(start, source.length * count as f32, None),
+                        "Repeat needs empty bars after the original"
+                    );
+                    ensure!(
+                        source.notes.len() * count <= 100_000,
+                        "Too many repeated notes"
+                    );
+                    let mut c = source.clone();
+                    let label = format!(
+                        "{} / {} · bars {}–{} · {count} copies",
+                        t.name,
+                        c.name,
+                        ((start / 4.) as usize).saturating_add(1),
+                        (end / 4.).ceil() as usize
+                    );
+                    for i in 0..count {
+                        c.start = start + i as f32 * c.length;
+                        t.clips.push(c.clone());
+                    }
+                    label
+                }
+                Edit::Notes { track, clip, notes } => {
+                    let track_name = p.tracks.get(track).context("Missing track")?.name.clone();
+                    let c = p
+                        .tracks
+                        .get_mut(track)
+                        .and_then(|t| t.clips.get_mut(clip))
+                        .context("Missing target clip")?;
+                    let label = format!(
+                        "{} · {track_name} / {} · bars {}–{} · replace {} notes with {}",
+                        track + 1,
+                        c.name,
+                        (c.start / 4.) as usize + 1,
+                        (c.end() / 4.).ceil() as usize,
+                        c.notes.len(),
+                        notes.len()
+                    );
+                    c.notes = notes.into();
+                    label
+                }
+                Edit::Mix {
+                    track,
+                    volume_db,
+                    pan,
+                    cutoff,
+                    drive,
+                    delay,
+                    space,
+                } => {
+                    let t = p.tracks.get_mut(track).context("Missing mixer channel")?;
+                    let mut label = t.name.clone();
+                    for (key, src, dst) in [
+                        ("dB", volume_db, &mut t.volume_db),
+                        ("pan", pan, &mut t.pan),
+                        ("Hz", cutoff, &mut t.cutoff),
+                        ("drive", drive, &mut t.drive),
+                        ("delay", delay, &mut t.delay),
+                        ("space", space, &mut t.space),
+                    ] {
+                        if let Some(x) = src {
+                            *dst = x;
+                            label.push_str(&format!(" · {key} {x}"))
+                        }
+                    }
+                    label
+                }
+                Edit::Tempo { bpm } => {
+                    p.bpm = bpm;
+                    format!("Tempo · {bpm} BPM")
+                }
+                Edit::Cue { start, text, lyric } => {
+                    let label = format!("Beat {start} · {text}");
+                    p.cues.push(Cue { start, text, lyric });
+                    label
+                }
+            };
+            // Validate before any later operation can reuse values from an untrusted edit.
+            p.validate()?;
+            changes.push(detail);
+        }
+        for track in p.tracks.iter().skip(source.tracks.len()) {
+            ensure!(
+                track.clips.iter().any(|c| !c.notes.is_empty()),
+                "New tracks need a playable clip"
+            );
+        }
+        if source.tracks.is_empty() && !p.tracks.is_empty() {
+            p.loop_end = p.beats()
+        }
+        p.validate()?;
+        Ok(Self {
+            project: p,
+            message: reply.message,
+            changes,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct Request {
+    pub project: Project,
+    pub track: usize,
+    pub clip: Option<usize>,
+    pub note: Option<usize>,
+    pub skills: Skills,
+    pub beat: f32,
+    pub audio: bool,
+    pub ask: bool,
+    pub prompt: String,
+    pub history: Vec<(String, String)>,
+}

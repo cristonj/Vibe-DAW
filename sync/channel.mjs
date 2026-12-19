@@ -1,4 +1,4 @@
-// Only a local Windows process can own the ephemeral IPv4 loopback listener.
+// Only a local process can own the ephemeral IPv4 loopback listener.
 // The URL fragment is erased before loading authentication or third-party code.
 export function parseLink(fragment) {
   const match = /^#([1-9]\d{3,4})\.([0-9a-f]{64})$/.exec(fragment);
