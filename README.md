@@ -28,12 +28,14 @@ Click **Notes & lyrics** to pin a line to a bar and beat. Select its time to jum
 
 Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. **Forget** removes a shortcut and leaves the file alone.
 
+![A demo account with newer Windows songs and original web projects](site/projects.png)
+
 1. Choose **Vibe cloud → Sign in with browser**. Match the code in Vibe with the one on `vibedaw.org`. Continue with your Google or Apple account. If the browser asks, allow the connection to Vibe on this PC. Keep the tab open while you sync.
 2. Select a song to open it, or choose **Save to cloud** to upload the current song and its audio. This selects the cloud copy as your save destination. The original local file stays where it was.
 3. Use **Ctrl+S** to sync edits. On a second PC, connect the same account and choose **Refresh** to see the latest saves. If someone edited that copy first, save a separate copy or use **Save as** before reopening the newer version.
 4. **File → Save as** writes a local file and makes it the new save destination. Closing the browser tab stops the connection. For a shared PC, choose **Sign out** in Projects before leaving.
 
-If your browser stops responding, choose **File → Projects → Stop waiting** or use **Save as** to save locally. An upload already sent may still finish. Check the cloud copy before retrying.
+Vibe waits up to 10 minutes for the browser to confirm a transfer. If your browser stops responding, choose **File → Projects → Stop waiting** or use **Save as** to save locally. An upload already sent may still finish. Check the cloud copy before retrying.
 
 Cloud saves are explicit. Keep local backups. There is no live co-editing or automatic merge. The cloud limit is about 900 KB of project metadata, with larger recordings stored separately. Older or interrupted uploads may leave audio in the account.
 
