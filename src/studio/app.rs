@@ -1,0 +1,279 @@
+//! Window state, startup preferences and initial project selection.
+
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Dock {
+    Editor,
+    Mixer,
+    Automation,
+    Cues,
+}
+#[derive(Clone, Copy)]
+pub enum Action {
+    New,
+    SwitchProject(usize),
+    CloseProject,
+    NewThread(usize),
+    Thread(usize, u64),
+    StopThread(usize, u64),
+    Fork,
+    ForkResult,
+    Demo,
+    OpenCloud,
+    Open,
+    Save,
+    SaveAs,
+    Import,
+    Wav,
+    Midi,
+    Undo,
+    Revert(u64),
+    Redo,
+    Close,
+}
+pub(crate) enum ProducerSettings {
+    Account,
+}
+
+/// State shared by all editors and project tabs in one native window.
+pub struct Studio {
+    pub(crate) ghost: ghost::Ghost,
+    pub(super) workspace: workspace::Workspace,
+    pub project: Project,
+    pub(super) baseline: Option<Project>,
+    pub(super) path: Option<PathBuf>,
+    pub(super) dirty: bool,
+    pub(crate) history: History,
+    pub(super) action: Option<Action>,
+    pub(super) pending: Option<Action>,
+    pub(super) closing: bool,
+    pub(super) player: Option<audio::Player>,
+    pub(super) playing: bool,
+    pub beat: f32,
+    pub scrubbing: Option<f32>,
+    pub(super) peak: f32,
+    pub status: String,
+    pub(super) last_status: String,
+    pub(super) status_until: Option<std::time::Instant>,
+    pub error: Option<String>,
+    pub(super) file_job: Option<storage::FileJob>,
+    pub(super) projects: projects::Projects,
+    pub(super) stems: Option<audio::Stems>,
+    pub(super) stem_options: audio::Stems,
+    pub(super) exporting: Option<Receiver<Result<String>>>,
+    pub track: usize,
+    pub clip: Option<usize>,
+    pub notes_selected: std::collections::BTreeSet<usize>,
+    pub clips_selected: std::collections::BTreeSet<(usize, usize)>,
+    pub note: Option<usize>,
+    pub dock: Dock,
+    pub(crate) panes: panes::Panes,
+    pub lane: crate::automation::LaneEditor,
+    pub(super) recording: recording::Recorder,
+    pub(crate) inserts: inserts::Inserts,
+    pub snap: f32,
+    pub zoom: f32,
+    pub pitch_top: i32,
+    pub velocity: f32,
+    pub length: f32,
+    pub drag: Option<(f32, f32, u8)>,
+    pub selected_cue: usize,
+    pub producer: Producer,
+    pub show_producer: bool,
+    pub producer_left: bool,
+    pub(super) settings_open: bool,
+    pub(crate) producer_settings: Option<ProducerSettings>,
+    pub(super) credits: bool,
+    pub(super) sounds: feedback::Sounds,
+    pub focus_prompt: bool,
+    pub levels: [f32; MAX_TRACKS],
+    pub auditioning: bool,
+    pub roll_focus: bool,
+    pub drum_lanes: Vec<(u8, String)>,
+    pub levels_master: f32,
+    pub(super) dropped: Option<PathBuf>,
+    pub(super) capture: Option<PathBuf>,
+    pub(super) frames: u32,
+    pub(super) wordmark: Wordmark,
+    pub(super) integrated_header: bool,
+    #[cfg(windows)]
+    pub(super) pin: taskbar::Pin,
+}
+impl Studio {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme(&cc.egui_ctx);
+        let capture = std::env::var_os("VIBE_SCREENSHOT").map(PathBuf::from);
+        let demo = Project::demo();
+        let mut s = Self {
+            workspace: workspace::Workspace::new(capture.is_some()),
+            project: demo.clone(),
+            baseline: Some(demo),
+            path: None,
+            dirty: false,
+            history: History::default(),
+            ghost: Default::default(),
+            action: None,
+            pending: None,
+            closing: false,
+            player: None,
+            playing: false,
+            beat: 0.,
+            scrubbing: None,
+            peak: 0.,
+            status: String::new(),
+            last_status: String::new(),
+            status_until: None,
+            error: None,
+            file_job: None,
+            projects: projects::Projects::new(capture.is_some()),
+            stems: None,
+            stem_options: Default::default(),
+            exporting: None,
+            track: 0,
+            clip: Some(0),
+            notes_selected: Default::default(),
+            clips_selected: Default::default(),
+            note: None,
+            dock: Dock::Mixer,
+            panes: panes::Panes::default(),
+            lane: Default::default(),
+            recording: Default::default(),
+            inserts: Default::default(),
+            snap: 0.25,
+            zoom: 1.,
+            pitch_top: 65,
+            velocity: 0.76,
+            length: 0.5,
+            drag: None,
+            selected_cue: 0,
+            producer: if capture.is_none() && !cfg!(test) {
+                Producer::restore()
+            } else {
+                Producer::default()
+            },
+            show_producer: true,
+            producer_left: false,
+            settings_open: false,
+            producer_settings: None,
+            credits: false,
+            sounds: feedback::Sounds::default(),
+            focus_prompt: false,
+            levels: [0.; MAX_TRACKS],
+            auditioning: false,
+            roll_focus: true,
+            drum_lanes: vec![],
+            levels_master: 0.,
+            dropped: None,
+            wordmark: Wordmark::new(&cc.egui_ctx, capture.is_some()),
+            #[cfg(windows)]
+            integrated_header: windows_frame::install(cc),
+            #[cfg(not(windows))]
+            integrated_header: cfg!(any(target_os = "macos", target_os = "linux")),
+            #[cfg(windows)]
+            pin: taskbar::Pin::new(
+                capture.is_none()
+                    && std::env::args_os()
+                        .nth(1)
+                        .is_some_and(|arg| arg == "--pin-to-taskbar"),
+            ),
+            capture,
+            frames: 0,
+        };
+        if s.capture.is_some() {
+            // Save menus in their settled state even on high-refresh displays.
+            cc.egui_ctx.style_mut(|style| style.animation_time = 0.);
+            match std::env::var("VIBE_VIEW").as_deref() {
+                Ok("producer") => s.producer.example(),
+                Ok("auto") => s.producer.example_auto(),
+                Ok("busy") => s.producer.example_busy(),
+                Ok("threads") | Ok("tabs") => {
+                    s.producer.example_threads();
+                    s.workspace_action(Action::New);
+                    s.project.name = "Last Light".into();
+                    s.producer.example_busy();
+                    s.workspace_action(Action::New);
+                    s.project.name = "Sunday on tape".into();
+                    s.producer.example();
+                    s.producer.example_title("Tape delay on the Rhodes");
+                    s.switch_project(0);
+                    if std::env::var("VIBE_VIEW").as_deref() == Ok("threads") {
+                        s.open_threads();
+                        s.workspace.focus_search = false;
+                    }
+                }
+                Ok("projects") => s.projects.open = true,
+                Ok("cloud") => s.projects.example(),
+                Ok("sounds") => s.sounds.open = true,
+                Ok("settings") => s.settings_open = true,
+                Ok("folded") => {
+                    s.panes.collapsed = true;
+                    s.panes.tracks_hidden = true;
+                }
+                Ok("narrow") => {
+                    s.panes.track_width = Some(152.);
+                    s.project.tracks[0].mute = true;
+                    s.project.tracks[1].solo = true;
+                }
+                Ok("record") => s.recording.example(),
+                Ok("plugins") => s.inserts.open(&s.project.tracks[0]),
+                Ok("automation") => {
+                    s.automation_example();
+                    s.baseline = Some(s.project.clone());
+                }
+                Ok("roll") => {
+                    let keys = &mut s.project.tracks[0].clips[0];
+                    keys.notes.clear();
+                    // A two-bar broken Fm9, with a softer answer in the second bar.
+                    for (step, pitch, length, velocity) in [
+                        (0, 53, 6, 0.8),
+                        (2, 60, 5, 0.65),
+                        (4, 63, 4, 0.74),
+                        (6, 65, 3, 0.84),
+                        (9, 63, 2, 0.52),
+                        (11, 60, 4, 0.66),
+                        (14, 56, 3, 0.52),
+                        (16, 53, 7, 0.76),
+                        (18, 56, 5, 0.54),
+                        (20, 60, 4, 0.72),
+                        (23, 63, 3, 0.78),
+                        (24, 65, 3, 0.68),
+                        (27, 60, 3, 0.58),
+                        (30, 55, 2, 0.53),
+                    ] {
+                        keys.add(pitch, step as f32 * 0.25, length as f32 * 0.25, velocity);
+                    }
+                    s.select(0, Some(0));
+                    s.pitch_top = 65;
+                    s.dock = Dock::Editor
+                }
+                Ok("drums") => {
+                    s.select(2, Some(2));
+                    s.dock = Dock::Editor
+                }
+                Ok("cues") => s.dock = Dock::Cues,
+                Ok("lyrics") => {
+                    s.dock = Dock::Cues;
+                    s.selected_cue = 1;
+                    s.project.cues[1].lyric = true;
+                    s.project.cues[1].text = "One more side\nLet the needle find the groove\nYour shoes are by the door\nBut they’re still keeping time".into();
+                    s.baseline = Some(s.project.clone());
+                }
+                _ => {}
+            }
+        }
+        s.apply_prefs();
+        let reopen = (s.capture.is_none() && s.producer.studio_prefs().reopen_last)
+            .then(|| s.projects.recent.paths().first().cloned())
+            .flatten()
+            .filter(|p| p.is_file());
+        s.start_workspace(
+            std::env::args_os()
+                .nth(1)
+                .map(PathBuf::from)
+                .filter(|p| p.is_file())
+                .or(reopen),
+        );
+        s
+    }
+}

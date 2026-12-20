@@ -1,11 +1,16 @@
+//! Fonts, colors and controls shared by the studio and its editors.
+
 mod action;
 mod value_menu;
 pub(crate) use value_menu::*;
 mod hardware;
-use crate::studio::*;
+mod theme;
+mod widgets;
 pub use action::*;
 use eframe::egui::*;
 pub use hardware::*;
+pub use theme::*;
+pub use widgets::*;
 
 pub fn install_fonts(ctx: &Context) {
     let mut f = FontDefinitions::default();

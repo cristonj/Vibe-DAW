@@ -1,0 +1,111 @@
+//! Studio palette and egui style for both desktop color schemes.
+
+use super::*;
+
+/// Window background and recessed surfaces.
+pub const BASE: Color32 = Color32::from_rgb(6, 7, 13);
+/// Panel and dialog backgrounds.
+pub const PANEL: Color32 = Color32::from_rgb(16, 18, 29);
+/// Raised controls and hover surfaces.
+pub const RAISED: Color32 = Color32::from_rgb(35, 39, 57);
+/// Dividers and control outlines.
+pub const BORDER: Color32 = Color32::from_rgb(51, 57, 78);
+/// Primary text and icons.
+pub const FG: Color32 = Color32::from_rgb(246, 248, 255);
+/// Secondary labels and inactive controls.
+pub const DIM: Color32 = Color32::from_rgb(174, 183, 210);
+/// Track color only.
+pub const VIOLET: Color32 = Color32::from_rgb(165, 103, 255);
+/// Neutral interface accent for selection and emphasis.
+pub const ACCENT: Color32 = Color32::from_rgb(232, 234, 240);
+/// Playback and positive feedback.
+pub const MINT: Color32 = Color32::from_rgb(13, 235, 165);
+/// Warnings and meter peaks.
+pub const AMBER: Color32 = Color32::from_rgb(255, 161, 25);
+/// Recording and destructive actions.
+pub const PINK: Color32 = Color32::from_rgb(255, 61, 147);
+
+/// Cycle through track colors in project order.
+pub fn color(i: usize) -> Color32 {
+    const TRACK_COLORS: [Color32; 6] = [
+        VIOLET,
+        MINT,
+        AMBER,
+        Color32::from_rgb(16, 193, 255),
+        PINK,
+        Color32::from_rgb(174, 245, 51),
+    ];
+    TRACK_COLORS[i % TRACK_COLORS.len()]
+}
+
+pub(crate) fn theme(ctx: &Context) {
+    // The native theme arrives on the first input pass, after initialization.
+    // Keep widget styles in the same palette as the painted instrument panels.
+    ctx.set_theme(Theme::Dark);
+    install_fonts(ctx);
+    let mut v = Visuals::dark();
+    v.disabled_alpha = 0.46;
+    v.panel_fill = PANEL;
+    v.window_fill = PANEL;
+    v.window_stroke = Stroke::new(1.0_f32, BORDER);
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.extreme_bg_color = BASE;
+    v.faint_bg_color = BASE;
+    v.override_text_color = Some(FG);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    v.widgets.noninteractive.fg_stroke.color = FG;
+    v.widgets.inactive.weak_bg_fill = RAISED;
+    v.widgets.inactive.bg_fill = RAISED;
+    v.widgets.open.weak_bg_fill = RAISED;
+    v.widgets.inactive.fg_stroke.color = FG;
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 55, 68);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(96, 101, 120));
+    v.widgets.active.weak_bg_fill = Color32::from_rgb(62, 66, 82);
+    v.selection.bg_fill = Color32::from_rgb(70, 76, 96);
+    v.selection.stroke.color = FG;
+    v.hyperlink_color = ACCENT;
+    v.slider_trailing_fill = true;
+    for style in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+        &mut v.widgets.noninteractive,
+    ] {
+        style.corner_radius = CornerRadius::same(5);
+        style.expansion = 0.;
+    }
+    v.window_corner_radius = CornerRadius::same(10);
+    ctx.set_visuals(v);
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = vec2(5., 6.);
+        s.spacing.button_padding = vec2(9., 5.);
+        s.spacing.interact_size.y = 27.;
+        s.spacing.slider_width = 106.;
+        s.animation_time = 0.10;
+        s.drag_value_text_style = TextStyle::Button;
+        s.text_styles
+            .insert(TextStyle::Body, FontId::proportional(14.));
+        s.text_styles.insert(TextStyle::Button, bold(13.));
+    })
+}
+#[test]
+fn studio_palette_survives_a_light_desktop_and_theme_changes() {
+    let ctx = Context::default();
+    theme(&ctx);
+    for appearance in [Theme::Light, Theme::Dark, Theme::Light] {
+        let _ = ctx.run(
+            RawInput {
+                system_theme: Some(appearance),
+                ..Default::default()
+            },
+            |ctx| {
+                let style = ctx.style();
+                assert_eq!(style.visuals.extreme_bg_color, BASE);
+                assert_eq!(style.visuals.widgets.inactive.weak_bg_fill, RAISED);
+                assert_eq!(style.visuals.override_text_color, Some(FG));
+                assert_eq!(style.text_styles[&TextStyle::Button], bold(13.));
+            },
+        );
+    }
+}

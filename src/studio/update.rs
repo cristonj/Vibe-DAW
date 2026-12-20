@@ -1,0 +1,341 @@
+//! Poll background work, draw each frame and schedule viewport captures.
+
+use super::*;
+
+const MENU_FRAME: u32 = 2;
+const SCREENSHOT_FRAME: u32 = 8;
+
+impl Studio {
+    fn poll(&mut self, ctx: &Context) {
+        #[cfg(windows)]
+        self.pin.poll(ctx, &mut self.status);
+        self.poll_files(ctx);
+        self.poll_projects(ctx);
+        self.history.versions.bind(ctx, self.path.as_deref());
+        self.thread_tick(ctx);
+        let ready = self.file_job.is_none()
+            && !self.recording.open
+            && !self.auditioning
+            && self.pending.is_none()
+            && !self.projects.saving()
+            && !ctx.input(|i| i.pointer.primary_down());
+        match self.history.versions.poll(ctx, ready) {
+            Ok(Some(p)) => {
+                self.history
+                    .versions
+                    .edit(&self.project, &p, Some("restore"));
+                let focus = self.editor_selection();
+                self.history
+                    .record(std::mem::replace(&mut self.project, p), focus, false);
+                self.select(0, None);
+                self.changed();
+                self.status = shortcut!("Restored checkpoint · ", "Z", " to undo").into()
+            }
+            Err(e) => self.status = format!("History · {e:#}"),
+            Ok(None) => {}
+        }
+        if !self.playing {
+            self.levels.fill(0.);
+            self.levels_master = 0.
+        }
+        if let Some(job) = &self.stems {
+            egui::Window::new("Exporting stems")
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    ui.add(
+                        egui::ProgressBar::new(job.progress.load(Relaxed) as f32 / 100.)
+                            .show_percentage(),
+                    );
+                    if ui.button("Cancel").clicked() {
+                        job.cancel.store(true, Relaxed);
+                    }
+                });
+        }
+        if let Some(rx) = &self.exporting {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            if let Ok(result) = rx.try_recv() {
+                self.stems = None;
+                self.exporting = None;
+                match result {
+                    Ok(s) => self.status = s,
+                    Err(e) => self.error = Some(e.to_string()),
+                }
+            }
+        }
+        if self.playing
+            && let Some(p) = &self.player
+        {
+            let (beat, peak, ended, failed) = p.status();
+            self.beat = beat;
+            // Release is time-based so a faster monitor does not shorten the meter tail.
+            let release = (-7.67 * ctx.input(|i| i.unstable_dt).clamp(0., 0.25)).exp();
+            self.peak = peak.max(self.peak * release);
+            self.levels_master = self.peak;
+            for (l, n) in self.levels.iter_mut().zip(p.levels()) {
+                *l = n.max(*l * release)
+            }
+            if failed {
+                self.player = None;
+                self.stop();
+                self.error = Some("Audio device disconnected. Press Play to reconnect.".into())
+            } else if ended {
+                self.stop()
+            }
+            ctx.request_repaint();
+        }
+    }
+    pub(crate) fn capture_target(&self, name: &str) -> bool {
+        self.capture.is_some()
+            && self.frames == MENU_FRAME
+            && std::env::var("VIBE_MENU").as_deref() == Ok(name)
+    }
+    fn capture(&mut self, ctx: &Context) {
+        let Some(path) = &self.capture else { return };
+        // Only a live viewport has the native device scale. Keep the OS setting untouched.
+        if self.frames == 0
+            && let Ok(scale) = std::env::var("VIBE_CAPTURE_SCALE")
+            && let Ok(scale) = scale.parse::<f32>()
+            && (0.75..=2.).contains(&scale)
+        {
+            ctx.set_pixels_per_point(scale);
+        }
+        self.frames += 1;
+        ctx.request_repaint();
+        if self.frames == SCREENSHOT_FRAME {
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()))
+        }
+        ctx.input(|i| {
+            for event in &i.events {
+                if let Event::Screenshot { image, .. } = event {
+                    let rgba: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+                    image::save_buffer(
+                        path,
+                        &rgba,
+                        image.width() as u32,
+                        image.height() as u32,
+                        image::ColorType::Rgba8,
+                    )
+                    .expect("save screenshot");
+                    self.closing = true;
+                }
+            }
+        });
+    }
+}
+impl eframe::App for Studio {
+    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if self.loading_workspace(ctx) {
+            return;
+        }
+        self.poll(ctx);
+        if ctx.input(|i| i.viewport().close_requested()) && !self.closing {
+            if self.recording.open {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            } else if self.autosaving()
+                || self.closing_work(true)
+                || self.exporting.is_some()
+                || self.file_job.is_some()
+                || self.projects.saving()
+            {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                self.queue(Action::Close)
+            } else {
+                self.closing = true
+            }
+        }
+        let dock = self.dock;
+        let before = self.project.clone();
+        let focus = self.editor_selection();
+        // No hashing draft text on playback-only frames.
+        let thread_stamp = (self.show_producer && ctx.input(|i| !i.events.is_empty()))
+            .then(|| self.producer.stamp());
+        self.ghost_keys(ctx);
+        self.shortcuts(ctx);
+        TopBottomPanel::top("header")
+            .exact_height(60.)
+            .frame(frame(PANEL, 14, 0))
+            .show(ctx, |ui| self.toolbar(ui));
+        self.project_strip(ctx);
+        if self.show_footer(ctx) {
+            TopBottomPanel::bottom("footer")
+                .exact_height(31.)
+                .frame(frame(BASE, 14, 2))
+                .show(ctx, |ui| self.footer(ui));
+        }
+        if self.show_producer {
+            let width = (ctx.screen_rect().width() * 0.247).clamp(288., 400.);
+            let side = if self.producer_left {
+                panel::Side::Left
+            } else {
+                panel::Side::Right
+            };
+            self.thread_sidebar(ctx, side);
+            SidePanel::new(side, "producer")
+                .default_width(width)
+                .width_range(288.0..=(ctx.screen_rect().width() - 698.).clamp(288., 670.))
+                .resizable(true)
+                .frame(frame(PANEL, 15, 12))
+                .show(ctx, |ui| {
+                    // Only the divider owns this width. A wide message or menu must
+                    // never feed its measurements back into the persisted panel size.
+                    ui.set_width(ui.available_width());
+                    let mut content =
+                        ui.new_child(UiBuilder::new().id_salt(("session", self.workspace.id)));
+                    self.producer_ui(&mut content);
+                });
+        }
+        self.after_threads(ctx, thread_stamp);
+        CentralPanel::default()
+            .frame(frame(BASE, 0, 0))
+            .show(ctx, |ui| {
+                self.editor_panel(ui);
+                CentralPanel::default()
+                    .frame(frame(BASE, 10, 9))
+                    .show_inside(ui, |ui| {
+                        ui.push_id(("arrangement", self.workspace.id), |ui| {
+                            self.arrangement(ui)
+                        });
+                    });
+            });
+        if let Some(target) = self.scrubbing {
+            if ctx.input(|i| !i.focused || i.key_pressed(Key::Escape)) {
+                self.scrubbing = None;
+            } else if ctx.input(|i| i.pointer.primary_released()) {
+                self.seek(target);
+            } else if !ctx.input(|i| i.pointer.primary_down()) {
+                self.scrubbing = None;
+            }
+        }
+        if !self.recording.open {
+            self.plugin_ui(ctx);
+        }
+        history::show(ctx, &mut self.history.versions);
+        self.recording_ui(ctx);
+        if dock != self.dock || focus.primary.track != self.track || focus.primary.clip != self.clip
+        {
+            self.history.versions.flush()
+        }
+        let changed = before != self.project;
+        if changed {
+            match self.project.validate() {
+                Ok(()) => {
+                    files::compact(&mut self.project);
+                    self.history.versions.edit(&before, &self.project, None);
+                    self.history
+                        .record(before, focus, ctx.input(|i| i.pointer.primary_down()));
+                    self.changed()
+                }
+                Err(e) => {
+                    self.project = before;
+                    self.repair_selection();
+                    self.error = Some(e.to_string())
+                }
+            }
+        }
+        self.ghost_update(ctx, changed);
+        self.history.versions.proposal = None;
+        if !ctx.input(|i| i.pointer.primary_down()) {
+            self.drag = None;
+            self.history.finish()
+        }
+        if self.pending.is_none() && self.error.is_none() && !self.recording.open {
+            if let Some(path) =
+                ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+            {
+                if path
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("vibe"))
+                {
+                    self.dropped = Some(path);
+                    self.queue(Action::Open);
+                } else if let Err(e) = self.import(&path) {
+                    self.error = Some(e.to_string())
+                }
+            }
+            if let Some(a) = self.action.take() {
+                if self.file_job.is_some() && !matches!(a, Action::Undo | Action::Redo) {
+                    self.dropped = None;
+                    self.error = Some("Wait for the current file operation to finish.".into())
+                } else if self.projects.saving()
+                    && !matches!(a, Action::Undo | Action::Redo | Action::SaveAs)
+                {
+                    if !self.projects.defer_during_autosave(a) {
+                        self.dropped = None;
+                        self.projects.show_pending_save();
+                    }
+                } else if matches!(a, Action::Close) && self.exporting.is_some() {
+                    self.error = Some("Wait for the WAV export to finish before closing.".into())
+                } else if self.sync_before_switch(a) || self.wait_for_save(ctx, a) {
+                    // The worker will requeue this action after saving.
+                } else if matches!(a, Action::Save)
+                    && self.autosaving()
+                    && !self.projects.linked()
+                    && !self.projects.awaiting_link()
+                {
+                    self.status = "Saved on this device".into();
+                } else if matches!(a, Action::Close | Action::CloseProject)
+                    && self.closing_work(matches!(a, Action::Close))
+                    && (!self.autosaving()
+                        || (0..self.project_count()).any(|i| {
+                            (matches!(a, Action::Close) || self.project_index() == i)
+                                && self.project_at(i).1.has_work()
+                        })
+                        || (matches!(a, Action::CloseProject) && self.dirty))
+                {
+                    if matches!(a, Action::Close) && !self.autosaving() {
+                        self.prepare_close();
+                    }
+                    self.pending = Some(a);
+                } else if let Err(e) = self.perform(a) {
+                    self.error = Some(e.to_string())
+                }
+            }
+        }
+        if self.credits {
+            studio_window(ctx, "Credits", &mut self.credits, 285., |ui| {
+                ui.label(title(concat!("Vibe  ·  ", env!("CARGO_PKG_VERSION")), 18.));
+                ui.label("Created by Criston Jackson");
+                ui.separator();
+                #[cfg(not(windows))]
+                ui.hyperlink_to(
+                    "Inter · SIL Open Font License",
+                    "https://github.com/rsms/inter/blob/v4.1/LICENSE.txt",
+                );
+                ui.hyperlink_to("Shared Icons", "https://github.com/cristonj/shared-icons");
+                ui.hyperlink_to(
+                    "Source and licenses",
+                    "https://github.com/cristonj/Vibe-DAW",
+                );
+            });
+        }
+        self.project_window(ctx);
+        self.sound_controls(ctx);
+        self.settings_window(ctx);
+        self.store_prefs();
+        self.dialogs(ctx);
+        self.play_control_sound(ctx);
+        self.capture(ctx);
+        if self.workspace.switched {
+            self.workspace.switched = false;
+            Popup::close_all(ctx);
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id)
+                }
+            });
+            ctx.request_repaint();
+        }
+        if let Err(e) = self.autosave(ctx) {
+            self.closing = false;
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.error = Some(format!(
+                "Automatic save failed. Your projects remain open. {e:#}"
+            ));
+        }
+        if self.closing {
+            self.flush_threads();
+            ctx.send_viewport_cmd(ViewportCommand::Close)
+        }
+    }
+}
