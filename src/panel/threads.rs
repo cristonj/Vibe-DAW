@@ -277,26 +277,17 @@ impl Producer {
             && self.followups.is_empty()
     }
     pub(super) fn chain_for(&self, r: &Request) -> Option<Chain> {
-        (self.permission == Permission::AutoEdit
-            && self.mode == Mode::Edit
-            && !r.ask
-            && !r.audio
-            && !r.skills.clip_only
-            && !self.needs_review()
-            && self.followups.is_empty())
-        .then_some(Chain {
-            track: r.track,
-            clip: r.clip,
-            note: r.note,
-            beat: r.beat,
-            skills: r.skills,
-        })
+        (!r.audio && !r.skills.clip_only && !self.needs_review() && self.followups.is_empty())
+            .then_some(Chain {
+                track: r.track,
+                clip: r.clip,
+                note: r.note,
+                beat: r.beat,
+                skills: r.skills,
+            })
     }
     pub(super) fn can_chain(&self) -> bool {
-        self.sending
-            && self.chain.is_some()
-            && !self.outdated
-            && self.permission == Permission::AutoEdit
+        self.sending && self.chain.is_some() && !self.outdated
     }
     pub(super) fn enqueue_followup(&mut self) {
         if self.can_chain() && !self.prompt.trim().is_empty() && self.followups.len() < MAX_DRAFTS {
@@ -325,7 +316,7 @@ impl Producer {
             return;
         };
         if self.outdated
-            || self.permission != Permission::AutoEdit
+            || self.pending.is_some()
             || self.needs_review()
             || self.connection.is_none()
         {
@@ -353,7 +344,7 @@ impl Producer {
             beat: scope.beat,
             skills: scope.skills,
             audio: false,
-            ask: false,
+            ask: self.mode != Mode::Edit,
             prompt: self.prompt.clone(),
             history: vec![],
         });

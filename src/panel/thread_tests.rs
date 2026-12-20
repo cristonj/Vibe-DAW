@@ -364,3 +364,35 @@ fn no_edits_ends_passes_and_an_explicit_followup_replaces_the_remainder() {
     assert!(s.tick(false, true) && rx.try_recv().is_err());
     assert_eq!(s.producer.prompt, "Manual draft");
 }
+
+#[test]
+fn read_only_followups_run_in_order_and_keep_the_unsent_draft() {
+    let mut song = Song::new("Questions");
+    let (requests, rx) = std::sync::mpsc::channel();
+    song.producer.fixture = Some(requests);
+    song.producer.connection = Some(Connected {
+        model: "test".into(),
+        ..Default::default()
+    });
+    let mut tx = song.start(Permission::ReadOnly, "First");
+    song.follow_up("Second");
+    song.follow_up("Third");
+    song.producer.prompt = "Later".into();
+    for expected in ["Second", "Third"] {
+        assert!(
+            tx.send(Ok(Output::Reply(Proposal {
+                message: "Answer".into(),
+                changes: vec![],
+                project: song.project.clone()
+            })))
+            .is_ok()
+        );
+        song.tick(true, true);
+        let (request, next) = rx.try_recv().unwrap();
+        assert!(request.ask);
+        assert_eq!(request.prompt, expected);
+        assert_eq!(song.producer.prompt, "Later");
+        tx = next;
+    }
+    assert!(song.producer.followups.is_empty());
+}

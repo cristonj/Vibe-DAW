@@ -293,7 +293,10 @@ impl Producer {
         self.outdated = false;
         self.ready = false;
         self.chain = self.chain_for(&request);
-        self.remaining = if self.chain.is_some() {
+        self.remaining = if self.chain.is_some()
+            && self.mode == Mode::Edit
+            && self.permission == Permission::AutoEdit
+        {
             self.passes.clamp(1, 3) - 1
         } else {
             0
@@ -667,7 +670,11 @@ impl Studio {
         let reserve = if a.review.is_some() || a.pending.is_some() {
             9.
         } else if a.busy() {
-            147.
+            if a.can_chain() && !a.followups.is_empty() {
+                184.
+            } else {
+                147.
+            }
         } else {
             179. + if a.audio || a.active_skills().clip_only {
                 34.
@@ -691,9 +698,8 @@ impl Studio {
             if a.busy() {
                 activity::show(ui, a);
             }
-            if !a.followups.is_empty(){
-                let running=a.can_chain();
-                ui.label(title(if running {"Sending next"}else{"Paused follow-ups"},13.));
+            if !a.followups.is_empty() && !a.can_chain(){
+                ui.label(title("Paused follow-ups",13.));
                 let mut restore=None;
                 let mut delete=None;
                 for(i,s) in a.followups.iter().enumerate(){
@@ -764,6 +770,7 @@ impl Studio {
                     capture_permission,
                 },
                 &mut self.focus_prompt,
+                &mut new_thread,
             );
         }
         a.remember();
