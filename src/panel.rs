@@ -22,6 +22,7 @@ mod thread_tests;
 mod threads;
 use conversations::{Conversation, Library, Turn};
 use serde::{Deserialize, Serialize};
+pub(crate) use settings::StudioPrefs;
 use settings::{Preferences, Settings, slot};
 use std::time::Instant;
 use team::Team;
@@ -601,8 +602,7 @@ impl Studio {
         }
         let capture_skills = self.capture_target("skills");
         let menu = self.producer_settings.take();
-        let capture_model = self.capture_target("models")
-            || matches!(menu, Some(crate::studio::ProducerSettings::Models));
+        let capture_model = self.capture_target("models");
         let capture_insert = self.capture_target("insert");
         let capture_setup = self.capture_target("setup")
             || matches!(menu, Some(crate::studio::ProducerSettings::Account));

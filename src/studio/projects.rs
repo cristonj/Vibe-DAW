@@ -1125,8 +1125,8 @@ impl Studio {
             ui.add_enabled_ui(available, |ui| {
                 ui.horizontal(|ui| {
                     ui.ink_selectable_value(&mut source, Source::Recent, "Recent");
-                    ui.ink_selectable_value(&mut source, Source::Cloud, "Vibe cloud");
-                    ui.ink_selectable_value(&mut source, Source::Browser, "Old browser projects");
+                    ui.ink_selectable_value(&mut source, Source::Cloud, "Cloud");
+                    ui.ink_selectable_value(&mut source, Source::Browser, "Recover");
                     if source != Source::Recent
                         && !state.account.is_empty()
                         && (source == Source::Browser || !state.local_only)
@@ -1186,9 +1186,41 @@ impl Studio {
                     ui.add_space(10.);
                     label(ui, "Projects appear here as you open or edit them.");
                 } else {
+                    let find = ui.add(
+                        TextEdit::singleline(&mut state.query)
+                            .hint_text("Find a recent project · Enter opens")
+                            .desired_width(f32::INFINITY),
+                    );
+                    if !find.has_focus() && ui.memory(|m| m.focused().is_none()) {
+                        find.request_focus();
+                    }
+                    let query = state.query.to_lowercase();
+                    let matches: Vec<PathBuf> = state
+                        .recent
+                        .paths()
+                        .iter()
+                        .filter(|p| {
+                            query.is_empty()
+                                || p.file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_lowercase()
+                                    .contains(&query)
+                        })
+                        .cloned()
+                        .collect();
+                    if find.lost_focus()
+                        && ui.input(|i| i.key_pressed(Key::Enter))
+                        && let Some(first) = matches.first()
+                    {
+                        selected = Some(first.clone());
+                    }
+                    if matches.is_empty() {
+                        label(ui, "No recent project matches.");
+                    }
                     let mut forget = None;
-                    ScrollArea::vertical().max_height(244.).show(ui, |ui| {
-                        for path in state.recent.paths() {
+                    ScrollArea::vertical().max_height(320.).show(ui, |ui| {
+                        for path in &matches {
                             ui.horizontal(|ui| {
                                 let file = path.file_name().unwrap_or_default().to_string_lossy();
                                 if ui
@@ -1219,26 +1251,33 @@ impl Studio {
             }
             if state.account.is_empty() {
                 if state.link_problem || state.link.as_ref().is_some_and(|l| l.restoring) {
-                    ui.label(title("Remembered browser", 17.));
-                    if state.link_problem {
-                        label(
-                            ui,
-                            "This pairing is unavailable. Close other copies of Vibe or forget this browser and pair again.",
-                        );
-                    } else {
-                        label(
-                            ui,
-                            "Vibe reconnects when your paired tab is open. If you closed it, resume in the same browser profile.",
-                        );
-                    }
                     ui.horizontal(|ui| {
-                        if let Some(link) = &state.link
-                            && button(ui, "Resume in browser", VIOLET).clicked()
+                        if state.link_problem {
+                            label(ui, "Pairing unavailable.");
+                        } else {
+                            ui.spinner();
+                            label(ui, "Waiting for your browser tab…");
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if !state.link_problem
+                            && let Some(link) = &state.link
+                            && button(ui, "Resume", VIOLET).clicked()
                             && webbrowser::open(&link.url).is_err()
                         {
                             self.error = Some("Could not open your default browser.".into());
                         }
-                        if ui.ink_button("Forget browser").clicked()
+                        if button(
+                            ui,
+                            "Sign in again",
+                            if state.link_problem { VIOLET } else { DIM },
+                        )
+                        .clicked()
+                            && let Err(e) = state.forget().and_then(|_| state.start())
+                        {
+                            self.error = Some(e.to_string());
+                        }
+                        if ui.ink_button("Forget").clicked()
                             && let Err(e) = state.forget()
                         {
                             self.error = Some(e.to_string());

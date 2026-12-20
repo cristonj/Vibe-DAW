@@ -20,7 +20,6 @@ pub(super) struct Ideas {
 }
 
 struct Idea {
-    icon: Icon,
     tint: Color32,
     title: String,
     detail: String,
@@ -130,22 +129,13 @@ impl Ideas {
         ideas
     }
 
-    fn add(
-        &mut self,
-        icon: Icon,
-        tint: Color32,
-        title: &str,
-        detail: &str,
-        place: &str,
-        goal: &str,
-    ) {
+    fn add(&mut self, tint: Color32, title: &str, detail: &str, place: &str, goal: &str) {
         let draft = match self.scope.mode {
             Mode::Ask => format!("{place}, how could I {goal}?"),
             Mode::Plan => format!("{place}, plan how to {goal}."),
             Mode::Edit => format!("{place}, {goal}."),
         };
         self.rows.push(Idea {
-            icon,
             tint,
             title: title.into(),
             detail: detail.into(),
@@ -157,9 +147,7 @@ impl Ideas {
         let drums = sound == Sound::Drums;
         let selected = self.scope.note.and_then(|i| notes.get(i));
         let tint = color(self.scope.track);
-        let mut add = |title: &str, goal: &str| {
-            self.add(Icon::Instrument(sound), tint, title, detail, place, goal)
-        };
+        let mut add = |title: &str, goal: &str| self.add(tint, title, detail, place, goal);
         if let Some(n) = selected {
             let pitch = if drums {
                 DRUMS
@@ -307,7 +295,6 @@ impl Ideas {
             ),
         ] {
             self.add(
-                Icon::Sliders,
                 color(track),
                 title,
                 detail,
@@ -359,14 +346,7 @@ impl Ideas {
                 part(song, i),
                 span.to_lowercase()
             );
-            self.add(
-                Icon::Instrument(t.sound),
-                color(i),
-                title,
-                &detail,
-                &place,
-                goal,
-            );
+            self.add(color(i), title, &detail, &place, goal);
         }
 
         if let Some(section) = song
@@ -388,7 +368,7 @@ impl Ideas {
                     name(&t.name, t.sound.name())
                 );
                 let place = format!("On the {} in bar {bar}", part(song, i));
-                self.add(Icon::Ear, color(i), "Let the section swell", &detail, &place,
+                self.add(color(i), "Let the section swell", &detail, &place,
                     "use volume automation to dip 2 dB after the downbeat and swell back to the original level by the last beat, keeping the surrounding bars intact");
             }
         }
@@ -419,18 +399,11 @@ impl Ideas {
                         sound.name().to_lowercase(),
                         span.to_lowercase()
                     );
-                    self.add(
-                        Icon::Instrument(sound),
-                        color(self.rows.len()),
-                        title,
-                        &detail,
-                        &place,
-                        goal,
-                    );
+                    self.add(color(self.rows.len()), title, &detail, &place, goal);
                 }
             }
             if song.tracks.is_empty() {
-                self.add(Icon::Music, PINK, "Trade keys and bass", &feel, &format!("In {}", span.to_lowercase()), "let short electric piano chords answer a syncopated bass figure, leaving space between the two parts");
+                self.add(PINK, "Trade keys and bass", &feel, &format!("In {}", span.to_lowercase()), "let short electric piano chords answer a syncopated bass figure, leaving space between the two parts");
             }
         }
     }
@@ -507,27 +480,31 @@ impl Idea {
         let p = ui.painter();
         let active = hit.hovered() || hit.has_focus();
         let accent = self.tint.lerp_to_gamma(FG, 0.35);
-        icon(p, r.left_center() + vec2(10., 0.), self.icon, self.tint);
-        icon(
-            p,
-            r.right_center() - vec2(10., 0.),
-            Icon::Plus,
-            if active { accent } else { DIM },
+        if active {
+            p.rect_filled(r, 6., FG.gamma_multiply(0.05));
+            let g = p.layout_no_wrap("Add".into(), bold(12.5), accent);
+            p.galley(
+                ink_origin(&g, r.right_center() - vec2(10., 0.), Align::Max),
+                g,
+                accent,
+            );
+        }
+        p.rect_filled(
+            Rect::from_center_size(r.left_center() + vec2(4., 0.), vec2(2.5, 26.)),
+            1.25,
+            self.tint.gamma_multiply(if active { 1. } else { 0.7 }),
         );
         for (text, y, font, ink) in [
-            (
-                &self.title,
-                -8.5,
-                bold(14.),
-                if active { accent } else { FG },
-            ),
+            (&self.title, -8.5, bold(14.), FG),
             (&self.detail, 9.5, FontId::proportional(12.5), DIM),
         ] {
             let mut job = text::LayoutJob::simple_singleline(text.clone(), font, ink);
-            job.wrap = text::TextWrapping::truncate_at_width((r.width() - 54.).max(1.));
+            job.wrap = text::TextWrapping::truncate_at_width(
+                (r.width() - if active { 58. } else { 24. }).max(1.),
+            );
             let g = p.layout_job(job);
             p.galley(
-                ink_origin(&g, r.left_center() + vec2(27., y), Align::Min),
+                ink_origin(&g, r.left_center() + vec2(16., y), Align::Min),
                 g,
                 ink,
             );

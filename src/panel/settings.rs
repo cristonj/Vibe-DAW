@@ -20,6 +20,50 @@ pub(super) struct Preferences {
     pub mode: Mode,
     pub focus: Option<usize>,
     pub style: Option<usize>,
+    pub studio: StudioPrefs,
+    /// Keys written by newer versions survive a round trip through this one.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+/// Studio-wide defaults. Every field is optional on disk, so older files load
+/// and newer fields are ignored rather than rejected.
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct StudioPrefs {
+    pub snap: f32,
+    pub zoom: f32,
+    pub velocity: f32,
+    pub length: f32,
+    pub show_producer: bool,
+    pub tracks_hidden: bool,
+    pub editor_collapsed: bool,
+    pub reopen_last: bool,
+}
+impl Default for StudioPrefs {
+    fn default() -> Self {
+        Self {
+            snap: 0.25,
+            zoom: 1.,
+            velocity: 0.76,
+            length: 0.5,
+            show_producer: true,
+            tracks_hidden: false,
+            editor_collapsed: false,
+            reopen_last: false,
+        }
+    }
+}
+impl StudioPrefs {
+    pub(crate) fn sanitized(mut self) -> Self {
+        let d = Self::default();
+        let fix =
+            |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        self.snap = fix(self.snap, 1. / 64., 4., d.snap);
+        self.zoom = fix(self.zoom, 0.25, 8., d.zoom);
+        self.velocity = fix(self.velocity, 0.05, 1., d.velocity);
+        self.length = fix(self.length, 1. / 64., 16., d.length);
+        self
+    }
 }
 pub(super) fn slot(p: Provider) -> usize {
     usize::from(p == Provider::Google)
@@ -189,6 +233,15 @@ impl Producer {
     }
     pub(crate) fn sound_settings(&self) -> SoundSettings {
         self.prefs.sounds
+    }
+    pub(crate) fn studio_prefs(&self) -> StudioPrefs {
+        self.prefs.studio.sanitized()
+    }
+    pub(crate) fn set_studio_prefs(&mut self, prefs: StudioPrefs) {
+        if self.prefs.studio != prefs {
+            self.prefs.studio = prefs;
+            self.remember();
+        }
     }
     pub(crate) fn set_sound_settings(&mut self, settings: SoundSettings) {
         self.prefs.sounds = settings;

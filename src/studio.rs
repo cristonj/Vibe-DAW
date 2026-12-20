@@ -334,7 +334,6 @@ pub enum Action {
 }
 pub(crate) enum ProducerSettings {
     Account,
-    Models,
 }
 
 pub struct Studio {
@@ -550,11 +549,17 @@ impl Studio {
                 _ => {}
             }
         }
+        s.apply_prefs();
+        let reopen = (s.capture.is_none() && s.producer.studio_prefs().reopen_last)
+            .then(|| s.projects.recent.paths().first().cloned())
+            .flatten()
+            .filter(|p| p.is_file());
         s.start_workspace(
             std::env::args_os()
                 .nth(1)
                 .map(PathBuf::from)
-                .filter(|p| p.is_file()),
+                .filter(|p| p.is_file())
+                .or(reopen),
         );
         s
     }
@@ -1469,6 +1474,7 @@ impl eframe::App for Studio {
         self.project_window(ctx);
         self.sound_controls(ctx);
         self.settings_window(ctx);
+        self.store_prefs();
         self.dialogs(ctx);
         self.play_control_sound(ctx);
         self.capture(ctx);

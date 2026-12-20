@@ -1,5 +1,16 @@
-//! One place to reach session layout, monitor feedback and account controls.
+//! One place for workspace layout, editing defaults, sounds, projects and accounts.
+//! Studio preferences persist in the producer preference file.
 use super::*;
+use crate::panel::StudioPrefs;
+
+const GRIDS: [(f32, &str); 6] = [
+    (1., "1 beat"),
+    (0.5, "1/8"),
+    (0.25, "1/16"),
+    (0.125, "1/32"),
+    (1. / 3., "1/8 triplet"),
+    (1. / 6., "1/16 triplet"),
+];
 
 impl Studio {
     fn reset_layout(&mut self, ctx: &Context) {
@@ -15,6 +26,38 @@ impl Studio {
         ctx.request_repaint();
     }
 
+    /// Load saved defaults into the live studio.
+    pub(super) fn apply_prefs(&mut self) {
+        let p = self.producer.studio_prefs();
+        self.snap = p.snap;
+        self.zoom = p.zoom;
+        self.velocity = p.velocity;
+        self.length = p.length;
+        self.show_producer = p.show_producer;
+        self.panes.tracks_hidden = p.tracks_hidden;
+        self.panes.collapsed = p.editor_collapsed;
+    }
+
+    /// Persist whatever the musician changed anywhere in the studio. Writes only on change.
+    pub(super) fn store_prefs(&mut self) {
+        if self.capture.is_some() {
+            return;
+        }
+        let old = self.producer.studio_prefs();
+        let next = StudioPrefs {
+            snap: self.snap,
+            zoom: self.zoom,
+            velocity: self.velocity,
+            length: self.length,
+            show_producer: self.show_producer,
+            tracks_hidden: self.panes.tracks_hidden,
+            editor_collapsed: self.panes.collapsed,
+            reopen_last: old.reopen_last,
+        }
+        .sanitized();
+        self.producer.set_studio_prefs(next);
+    }
+
     pub(super) fn settings_window(&mut self, ctx: &Context) {
         if !self.settings_open || self.pending.is_some() || self.error.is_some() {
             return;
@@ -22,59 +65,162 @@ impl Studio {
         let mut open = true;
         let mut menu = None;
         let mut cloud = false;
-        studio_window(ctx, "Settings", &mut open, 420., |ui| {
+        let mut reset_all = false;
+        studio_window(ctx, "Settings", &mut open, 460., |ui| {
             ui.spacing_mut().item_spacing = vec2(10., 8.);
-            ui.horizontal(|ui| {
-                ui.label(title("Workspace", 15.));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(
-                            InkButton::new(title("Reset layout", 12.5).color(DIM))
-                                .frame_when_inactive(false),
-                        )
-                        .clicked()
-                    {
-                        self.reset_layout(ctx);
+            ScrollArea::vertical().max_height(560.).show(ui, |ui| {
+                // Workspace
+                ui.horizontal(|ui| {
+                    ui.label(title("Workspace", 15.));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(
+                                InkButton::new(title("Reset layout", 12.5).color(DIM))
+                                    .frame_when_inactive(false),
+                            )
+                            .clicked()
+                        {
+                            self.reset_layout(ctx);
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    let mut tracks = !self.panes.tracks_hidden;
+                    let mut editor = !self.panes.collapsed;
+                    ui.add(switch(&mut tracks, "Track headers", VIOLET));
+                    ui.add(switch(&mut editor, "Editor", VIOLET));
+                    ui.add(switch(&mut self.show_producer, "Producer", VIOLET));
+                    self.panes.tracks_hidden = !tracks;
+                    self.panes.collapsed = !editor;
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Zoom");
+                    let mut z = (self.zoom.ln() / 8f32.ln() + 1.) / 2.;
+                    velocity_slider(ui, &mut z, VIOLET);
+                    self.zoom = 8f32.powf(z * 2. - 1.).clamp(0.25, 8.);
+                    ui.label(format!("{:.0}%", self.zoom * 100.));
+                    if ui.ink_button("100%").clicked() {
+                        self.zoom = 1.;
                     }
                 });
-            });
-            ui.horizontal(|ui| {
-                let mut tracks = !self.panes.tracks_hidden;
-                let mut editor = !self.panes.collapsed;
-                ui.add(switch(&mut tracks, "Track headers", VIOLET));
-                ui.add(switch(&mut editor, "Editor", VIOLET));
-                ui.add(switch(&mut self.show_producer, "Producer", VIOLET));
-                self.panes.tracks_hidden = !tracks;
-                self.panes.collapsed = !editor;
-            });
-            ui.separator();
-            ui.label(title("Control sounds", 15.));
-            self.sound_options(ui);
-            ui.separator();
-            ui.label(title("Accounts", 15.));
-            let (provider, model, ready) = self.producer.account_summary();
-            ui.add(
-                Label::new(RichText::new(format!("{provider}   ·   {model}")).color(DIM))
-                    .truncate(),
-            );
-            ui.horizontal(|ui| {
+                ui.separator();
+
+                // Accounts
+                ui.label(title("Accounts", 15.));
+                let (provider, _, ready) = self.producer.account_summary();
+                ui.add(
+                    Label::new(RichText::new(format!("Producer   ·   {provider}")).color(DIM))
+                        .truncate(),
+                );
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(ready, InkButton::new("Provider sign-in…"))
+                        .on_disabled_hover_text("Finish this request or review first.")
+                        .clicked()
+                    {
+                        menu = Some(ProducerSettings::Account);
+                    }
+                    cloud = ui.ink_button("Vibe cloud…").clicked();
+                });
+                ui.separator();
+
+                // Editing
+                ui.label(title("Editing", 15.));
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Snap");
+                    for (value, name) in GRIDS {
+                        let on = (self.snap - value).abs() < 1e-4;
+                        if ui.add(InkButton::selectable(on, name)).clicked() {
+                            self.snap = value;
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("New note length");
+                    for (value, name) in [
+                        (0.25, "1/16"),
+                        (0.5, "1/8"),
+                        (1., "1/4"),
+                        (2., "1/2"),
+                        (4., "Bar"),
+                    ] {
+                        let on = (self.length - value).abs() < 1e-4;
+                        if ui.add(InkButton::selectable(on, name)).clicked() {
+                            self.length = value;
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("New note velocity");
+                    velocity_slider(ui, &mut self.velocity, VIOLET);
+                    self.velocity = self.velocity.clamp(0.05, 1.);
+                    ui.label(format!("{}", (self.velocity * 127.).round() as u8));
+                });
+                ui.separator();
+
+                // Sounds
+                ui.label(title("Control sounds", 15.));
+                self.sound_options(ui);
+                ui.separator();
+
+                // Projects
+                ui.label(title("Projects", 15.));
+                let mut prefs = self.producer.studio_prefs();
                 if ui
-                    .add_enabled(ready, InkButton::new("Provider sign-in…"))
-                    .on_disabled_hover_text("Finish this request or review first.")
-                    .clicked()
+                    .add(switch(
+                        &mut prefs.reopen_last,
+                        "Reopen last project at launch",
+                        VIOLET,
+                    ))
+                    .changed()
                 {
-                    menu = Some(ProducerSettings::Account);
+                    self.producer.set_studio_prefs(prefs);
                 }
-                if ui
-                    .add_enabled(ready, InkButton::new("Model & reasoning…"))
-                    .on_disabled_hover_text("Finish this request or review first.")
-                    .clicked()
-                {
-                    menu = Some(ProducerSettings::Models);
-                }
-                cloud = ui.ink_button("Vibe cloud…").clicked();
+                ui.horizontal(|ui| {
+                    let count = self.projects.recent.paths().len();
+                    label(
+                        ui,
+                        &format!(
+                            "{count} recent project{}",
+                            if count == 1 { "" } else { "s" }
+                        ),
+                    );
+                    if ui
+                        .add_enabled(count > 0, InkButton::new("Clear recents"))
+                        .on_hover_text("Files stay on disk.")
+                        .clicked()
+                    {
+                        for p in self.projects.recent.paths().to_vec() {
+                            self.projects.recent.forget(&p);
+                        }
+                    }
+                });
+                ui.separator();
+
+                // About
+                ui.horizontal(|ui| {
+                    ui.label(title(concat!("Vibe ", env!("CARGO_PKG_VERSION")), 14.));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.ink_button("Restore defaults").clicked() {
+                            reset_all = true;
+                        }
+                        if let Some(home) = std::env::home_dir()
+                            && ui
+                                .ink_button("Settings folder")
+                                .on_hover_text("~/.vibe")
+                                .clicked()
+                        {
+                            let _ = webbrowser::open(&home.join(".vibe").to_string_lossy());
+                        }
+                    });
+                });
             });
         });
+        if reset_all {
+            self.producer.set_studio_prefs(StudioPrefs::default());
+            self.apply_prefs();
+            self.reset_layout(ctx);
+        }
         self.settings_open = open && menu.is_none() && !cloud;
         if menu.is_some() {
             self.show_producer = true;

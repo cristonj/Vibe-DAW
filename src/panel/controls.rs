@@ -14,14 +14,7 @@ pub(super) fn account_header(
         &setup,
         Popup::is_id_open(ui.ctx(), Popup::default_response_id(&setup)),
     );
-    icon(p, area.left_center() + vec2(12., 0.), Icon::Stars, PINK);
-    centered_text(
-        p,
-        area.left_center() + vec2(60., 0.),
-        "Producer",
-        bold(16.),
-        FG,
-    );
+    centered_text(p, area.center() - vec2(7., 0.), "Producer", bold(16.), FG);
     let c = area.right_center() - vec2(9., 0.);
     p.add(Shape::line(
         vec![c + vec2(-3.5, -1.5), c + vec2(0., 2.), c + vec2(3.5, -1.5)],

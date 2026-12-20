@@ -238,7 +238,6 @@ fn settings_shows_workspace_sound_and_provider_controls() {
         "Workspace",
         "Clicks and dial ticks",
         "Provider sign-in…",
-        "Model & reasoning…",
         "Vibe cloud…",
     ] {
         assert!(Harness::ink(&out, name).right() < 1000.);
