@@ -210,6 +210,7 @@ impl Studio {
                 Act::Add { lyric } => {
                     self.selected_cue = self.project.cues.len();
                     self.project.cues.push(Cue {
+                        id: crate::model::ObjectId::new(),
                         start: self.beat.clamp(0., MAX_BEATS),
                         text: String::new(),
                         lyric,
@@ -691,6 +692,7 @@ mod tests {
     #[test]
     fn rows_sort_by_position_and_hold_still_while_moving() {
         let cue = |start| Cue {
+            id: crate::model::ObjectId::new(),
             start,
             text: String::new(),
             lyric: false,

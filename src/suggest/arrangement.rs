@@ -110,6 +110,7 @@ pub fn suggest_arrangement(
                 _ => return None,
             };
             Some(Suggestion::Label(Cue {
+                id: crate::model::ObjectId::new(),
                 start: at,
                 text: label.into(),
                 lyric: false,
@@ -137,6 +138,7 @@ pub fn suggest_arrangement(
                     .filter(|c| !c.muted && c.start >= from && c.end() <= at && !c.notes.is_empty())
                 {
                     let mut clip = src.clone();
+                    clip.id = crate::model::ObjectId::new();
                     clip.start = at + (src.start - from);
                     if clip.end() > limit
                         || track
@@ -227,6 +229,7 @@ mod tests {
         assert_eq!(
             suggest_arrangement(&p, 32., LastAction::Boundary),
             Some(Suggestion::Label(Cue {
+                id: crate::model::ObjectId::new(),
                 start: 32.,
                 text: "Verse".into(),
                 lyric: false

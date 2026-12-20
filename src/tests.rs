@@ -628,3 +628,33 @@ fn native_ui_switches_editors_and_toggles_mute() {
     click(&mut studio, label("Mixer"));
     assert!(studio.dock == Dock::Mixer);
 }
+
+#[test]
+fn identities_survive_edits_undo_and_disk() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("song.vibe");
+    let mut p = song();
+    let ids = |p: &Project| (p.tracks[0].channel_id(), p.tracks[0].clips[0].id.0);
+    let original = ids(&p);
+    let mut h = History::default();
+    h.record(p.clone(), Selection::default(), false);
+    p.tracks[0].clips[0].start = 1.;
+    assert_eq!(ids(&p), original);
+    h.step(&mut p, Selection::default(), false).unwrap();
+    files::save(&p, &path)?;
+    assert_eq!(ids(&files::load(&path)?.0), original);
+    let copy = p.tracks[0].duplicate_channel();
+    assert_ne!(copy.channel_id(), original.0);
+    assert_ne!(copy.clips[0].id.0, original.1);
+    let mut doc = files::cloud_file(&p)?;
+    let t = &mut doc["project"]["tracks"][0];
+    assert_eq!(t["id"], format!("{:016x}", original.0));
+    t.as_object_mut().unwrap().remove("id");
+    t["clips"][0].as_object_mut().unwrap().remove("id");
+    fs::write(&path, serde_json::to_vec(&doc)?)?;
+    let old = ids(&files::load(&path)?.0);
+    assert_ne!(old.0, 0);
+    assert_ne!(old.1, 0);
+    assert_eq!(old, ids(&files::load(&path)?.0));
+    Ok(())
+}

@@ -20,7 +20,7 @@ pub(crate) const MAX_FRAMES: usize = 48_000 * 60 * 10;
 pub struct Sample {
     pub rate: u32,
     pub frames: Vec<[f32; 2]>,
-    source: Arc<[u8]>,
+    pub(crate) source: Arc<[u8]>,
     peaks: Vec<f32>,
 }
 impl PartialEq for Sample {
@@ -146,6 +146,8 @@ struct Document {
     format: String,
     version: u8,
     project: Project,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    insert_ids: Vec<Vec<crate::model::ObjectId>>,
     samples: Vec<String>,
 }
 fn document(p: &Project) -> Result<Document> {
@@ -167,6 +169,14 @@ fn document(p: &Project) -> Result<Document> {
             3
         } else {
             2
+        },
+        insert_ids: if p.tracks.iter().any(|t| !t.inserts.is_empty()) {
+            p.tracks
+                .iter()
+                .map(|t| t.inserts.iter().map(|s| s.id).collect())
+                .collect()
+        } else {
+            vec![]
         },
         project: p.clone(),
         samples,
@@ -204,23 +214,31 @@ pub fn load(path: &Path) -> Result<(Project, bool)> {
     }
     let h: Header = serde_json::from_slice(&data)?;
     ensure!(h.format == "vibe-project", "Not a Vibe project");
-    match h.version {
+    let result = match h.version {
         1 => restore(legacy(serde_json::from_slice(&data)?)?, true),
         2 | 3 => restore_document(serde_json::from_slice(&data)?),
         _ => bail!("Unsupported Vibe file version"),
-    }
+    }?;
+    identify(result, &data)
 }
 
 pub fn from_cloud(value: Value) -> Result<(Project, bool)> {
     ensure!(value["format"] == "vibe-project", "Not a Vibe project");
-    match value["version"].as_u64() {
+    let data = serde_json::to_vec(&value)?;
+    let result = match value["version"].as_u64() {
         Some(1) => restore(legacy(value)?, true),
         Some(2 | 3) => restore_document(serde_json::from_value(value)?),
         _ => bail!("Unsupported Vibe file version"),
-    }
+    }?;
+    identify(result, &data)
 }
 fn restore_document(d: Document) -> Result<(Project, bool)> {
     let mut p = d.project;
+    for (t, ids) in p.tracks.iter_mut().zip(d.insert_ids) {
+        for (s, id) in t.inserts.iter_mut().zip(ids) {
+            s.id = id
+        }
+    }
     let mut left = MAX_FRAMES;
     for encoded in d.samples {
         let s = Sample::decode(STANDARD.decode(encoded)?, left)?;
@@ -341,6 +359,7 @@ fn legacy(root: Value) -> Result<Project> {
             if oc["type"] == "audio" {
                 let Some(&idx) = ids.get(string(oc, "sampleId")) else {
                     p.cues.push(Cue {
+                        id: crate::model::ObjectId::new(),
                         start: c.start,
                         text: format!("Missing web audio · {} / {}", t.name, c.name),
                         lyric: false,
@@ -378,6 +397,7 @@ fn legacy(root: Value) -> Result<Project> {
     }
     for section in items(&v["sections"]) {
         p.cues.push(Cue {
+            id: crate::model::ObjectId::new(),
             start: number(section, "start", 0.),
             text: string(section, "name").into(),
             lyric: false,
@@ -385,10 +405,16 @@ fn legacy(root: Value) -> Result<Project> {
     }
     for a in items(&v["annotations"]) {
         p.cues.push(Cue {
+            id: crate::model::ObjectId::new(),
             start: number(a, "start", 0.),
             text: string(a, "text").into(),
             lyric: a["kind"] == "lyric",
         });
     }
     Ok(p)
+}
+
+fn identify((mut p, legacy): (Project, bool), data: &[u8]) -> Result<(Project, bool)> {
+    p.identify(data, legacy);
+    Ok((p, legacy))
 }

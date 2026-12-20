@@ -79,10 +79,7 @@ pub use meter::*;
 use crate::files::Sample;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering::Relaxed},
-};
+use std::sync::Arc;
 
 // Cheap immutable snapshots for undo, the renderer, proposals and the UI. A
 // change copies the affected collection only. Serialized projects stay plain arrays.
@@ -233,6 +230,8 @@ impl Note {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
+    #[serde(default)]
+    pub id: ObjectId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tint: Option<[u8; 3]>,
     pub name: String,
@@ -262,6 +261,7 @@ pub struct Clip {
 impl Clip {
     pub fn new(name: &str, start: f32, length: f32) -> Self {
         Self {
+            id: ObjectId::new(),
             tint: None,
             name: name.into(),
             start,
@@ -285,18 +285,36 @@ impl Clip {
         self.notes.push(Note::new(pitch, start, duration, velocity))
     }
 }
-// Ties a track to its live channel while edits move it around. Clones keep it,
-// so undo and redo find the same channel. New and loaded tracks get a fresh one.
-// It is not musical content: it always compares equal and is never serialized.
-#[derive(Clone, Debug)]
-struct TrackId(u64);
-impl Default for TrackId {
-    fn default() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        Self(NEXT.fetch_add(1, Relaxed))
+// Identity is independent of musical equality (dirty state and proposal matching).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ObjectId(pub u64);
+impl ObjectId {
+    pub fn new() -> Self {
+        loop {
+            let n = getrandom::u64().expect("system randomness");
+            if n != 0 {
+                return Self(n);
+            }
+        }
     }
 }
-impl PartialEq for TrackId {
+impl Serialize for ObjectId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format!("{:016x}", self.0))
+    }
+}
+impl<'de> Deserialize<'de> for ObjectId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        if s.len() != 16 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(serde::de::Error::custom("expected 16 hex digits"));
+        }
+        u64::from_str_radix(&s, 16)
+            .map(Self)
+            .map_err(serde::de::Error::custom)
+    }
+}
+impl PartialEq for ObjectId {
     fn eq(&self, _: &Self) -> bool {
         true
     }
@@ -309,8 +327,8 @@ pub struct Track {
     pub routing: Routing,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tint: Option<[u8; 3]>,
-    #[serde(skip)]
-    id: TrackId,
+    #[serde(default)]
+    pub id: ObjectId,
     pub name: String,
     pub sound: Sound,
     pub clips: SharedList<Clip>,
@@ -334,10 +352,18 @@ fn rack_empty(rack: &SharedList<crate::plugins::Slot>) -> bool {
 }
 impl Track {
     pub(crate) fn duplicate_channel(&self) -> Self {
-        Self {
-            id: TrackId::default(),
-            ..self.clone()
+        let mut t = self.clone();
+        t.id = ObjectId::new();
+        for c in &mut t.clips {
+            c.id = ObjectId::new()
         }
+        for l in &mut t.automation.0 {
+            l.id = ObjectId::new()
+        }
+        for i in &mut t.inserts {
+            i.id = ObjectId::new()
+        }
+        t
     }
     pub(crate) fn channel_id(&self) -> u64 {
         self.id.0
@@ -360,7 +386,7 @@ impl Track {
     }
     pub fn new(name: &str, sound: Sound) -> Self {
         Self {
-            id: TrackId::default(),
+            id: ObjectId::new(),
             bus: false,
             routing: Routing::default(),
             tint: None,
@@ -383,6 +409,8 @@ impl Track {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Cue {
+    #[serde(default)]
+    pub id: ObjectId,
     pub start: f32,
     pub text: String,
     pub lyric: bool,
@@ -622,6 +650,7 @@ impl Project {
         p.tracks = vec![keys, bass, kit, bell, pad];
         for (start, name) in [(0., "Intro"), (8., "Verse"), (16., "Break"), (24., "Hook")] {
             p.cues.push(Cue {
+                id: crate::model::ObjectId::new(),
                 start,
                 text: name.into(),
                 lyric: false,
@@ -729,5 +758,43 @@ impl History {
         let (p, restore, marker) = from.pop()?;
         to.push((std::mem::replace(project, p), selection.into(), marker));
         Some(restore)
+    }
+}
+
+impl Project {
+    pub(crate) fn identify(&mut self, bytes: &[u8], legacy: bool) {
+        use sha2::{Digest, Sha256};
+        let seed = Sha256::digest(bytes);
+        let mut seen = std::collections::HashSet::new();
+        let mut assign = |id: &mut ObjectId, path: String| {
+            if !legacy && id.0 != 0 && seen.insert(id.0) {
+                return;
+            }
+            for nonce in 0u64.. {
+                let hash = Sha256::new()
+                    .chain_update(seed)
+                    .chain_update(format!("{path}/{nonce}"))
+                    .finalize();
+                id.0 = u64::from_be_bytes(hash[..8].try_into().unwrap());
+                if id.0 != 0 && seen.insert(id.0) {
+                    break;
+                }
+            }
+        };
+        for (i, t) in self.tracks.iter_mut().enumerate() {
+            assign(&mut t.id, format!("track/{i}"));
+            for (j, c) in t.clips.iter_mut().enumerate() {
+                assign(&mut c.id, format!("track/{i}/clip/{j}"))
+            }
+            for (j, l) in t.automation.0.iter_mut().enumerate() {
+                assign(&mut l.id, format!("track/{i}/lane/{j}"))
+            }
+            for (j, s) in t.inserts.iter_mut().enumerate() {
+                assign(&mut s.id, format!("track/{i}/insert/{j}"))
+            }
+        }
+        for (i, c) in self.cues.iter_mut().enumerate() {
+            assign(&mut c.id, format!("cue/{i}"))
+        }
     }
 }

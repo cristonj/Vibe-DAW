@@ -43,6 +43,7 @@ fn position(hit: &Response, x: f32, scale: f32, m: &MeterMap, snap: f32) -> f32 
 }
 fn split(c: &mut Clip, at: f32, offset: Option<f32>) -> Clip {
     let mut right = c.clone();
+    right.id = crate::model::ObjectId::new();
     let cut = at - c.start;
     right.length = c.end() - at;
     right.start = at;
@@ -260,6 +261,7 @@ impl Menus {
                     }
                     let t = &mut s.project.tracks[i];
                     ids.insert((i, t.clips.len()));
+                    c.id = crate::model::ObjectId::new();
                     t.clips.push(c);
                 }
                 s.set_clips(ids, None);
@@ -569,6 +571,7 @@ impl Menus {
                 self.edit(move |s| {
                     s.selected_cue = s.project.cues.len();
                     s.project.cues.push(Cue {
+                        id: crate::model::ObjectId::new(),
                         start: at,
                         text: "Marker".into(),
                         lyric: false,

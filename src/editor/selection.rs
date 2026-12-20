@@ -178,6 +178,7 @@ impl Studio {
         for &(i, j) in &self.clips_selected {
             let t = &self.project.tracks[i];
             let mut c = t.clips[j].clone();
+            c.id = crate::model::ObjectId::new();
             c.start = right + (c.start - left);
             if !t.fits(c.start, c.length, None) {
                 self.status = "No room for the duplicated clips".into();
