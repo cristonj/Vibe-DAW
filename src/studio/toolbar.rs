@@ -228,6 +228,11 @@ impl Studio {
                     ui.ink_menu_button("Arrangement", |ui| {
                         crate::editor::context::actions(ui, self)
                     });
+                    if action_item(ui, "History", shortcut!("", "H")) {
+                        self.history.versions.open = true;
+                        self.history.versions.flush();
+                        ui.close();
+                    }
                     if history {
                         for (label, keys, enabled, action) in [
                             (

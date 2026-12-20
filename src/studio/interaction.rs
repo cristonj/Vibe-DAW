@@ -1054,3 +1054,35 @@ fn autocomplete_partial_hit_then_escape() {
     assert_eq!(h.studio.selected().unwrap().notes.len(), 5);
     assert!(!h.studio.ghost.active());
 }
+
+#[test]
+fn history_shortcut_preview_restore_and_undo() {
+    let mut h = Harness::new(1320., 1.);
+    let before = h.studio.project.clone();
+    h.studio.project.bpm = 143.;
+    h.studio
+        .history
+        .versions
+        .edit(&before, &h.studio.project, None);
+    h.tick(vec![Event::Key {
+        key: Key::H,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    }]);
+    assert!(h.studio.history.versions.open);
+    crate::versions::drain();
+    h.tick(vec![]);
+    Harness::ink(&h.tick(vec![]), "History");
+    h.click("Starting point");
+    assert!(h.studio.history.versions.selected.is_some());
+    h.tick(vec![]);
+    assert_eq!(h.studio.project.bpm, 143.);
+    h.click("Restore");
+    crate::versions::drain();
+    h.tick(vec![]);
+    assert_eq!(h.studio.project, before);
+    h.studio.perform(Action::Undo).unwrap();
+    assert_eq!(h.studio.project.bpm, 143.);
+}

@@ -1,6 +1,7 @@
 mod caption;
 mod feedback;
 pub(crate) mod ghost;
+mod history;
 mod inserts;
 #[cfg(test)]
 mod interaction;
@@ -936,6 +937,17 @@ impl Studio {
             }
             return;
         }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::H)) {
+            self.history.versions.open ^= true;
+            self.history.versions.flush();
+            return;
+        }
+        if self.history.versions.open
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.history.versions.open = false;
+            return;
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::B)) {
             self.toggle_sidebar();
             return;
@@ -1496,6 +1508,7 @@ impl eframe::App for Studio {
         if !self.recording.open {
             self.plugin_ui(ctx);
         }
+        history::show(ctx, &mut self.history.versions);
         self.recording_ui(ctx);
         if dock != self.dock {
             self.history.versions.flush()
