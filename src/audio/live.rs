@@ -531,6 +531,25 @@ struct DevicePace {
 }
 #[cfg(any(target_os = "macos", test))]
 impl DevicePace {
+    /// Several device periods can arrive between two renderer wakeups. The
+    /// first drained block resets the running backlog, so remember the size
+    /// of that catch-up burst before resetting it. Tolerate one extra block
+    /// across ordinary callback boundaries without increasing latency.
+    fn observe_drain(
+        &self,
+        queued: usize,
+        period: u32,
+        lead: &mut RenderLead,
+        base: usize,
+        limit: usize,
+    ) {
+        let drained = self.expected.saturating_sub(queued);
+        let normal = (period as usize).div_ceil(BLOCK).max(1);
+        if drained > normal + 1 {
+            lead.reserve(2 * drained, base, limit);
+        }
+    }
+
     fn backlog(
         &mut self,
         now: std::time::Instant,
@@ -597,6 +616,10 @@ impl RenderLead {
             decay: (rate / BLOCK as u32).max(1),
         }
     }
+    fn reserve(&mut self, margin: usize, base: usize, limit: usize) {
+        self.extra = self.extra.max(margin).min(limit.saturating_sub(base));
+        self.stable = 0;
+    }
     fn observe(&mut self, elapsed: Duration, queued: usize, base: usize, limit: usize) {
         let deficit = base.saturating_sub(queued);
         let late = elapsed > self.threshold;
@@ -610,8 +633,7 @@ impl RenderLead {
             } else {
                 deficit.saturating_sub(1)
             };
-            self.extra = self.extra.max(margin).min(limit.saturating_sub(base));
-            self.stable = 0;
+            self.reserve(margin, base, limit);
         } else if self.extra > 0 {
             self.stable += 1;
             if self.stable >= self.decay {
@@ -633,12 +655,31 @@ impl RenderLead {
     fn observe_wait(&mut self, elapsed: Duration, base: usize, limit: usize) {
         if elapsed > self.block.max(Duration::from_millis(6)) {
             let blocks = (2 * elapsed.as_nanos()).div_ceil(self.block.as_nanos());
-            self.extra = self
-                .extra
-                .max(blocks.min(limit.saturating_sub(base) as u128) as usize);
-            self.stable = 0;
+            self.reserve(blocks.min(limit as u128) as usize, base, limit);
         }
     }
+}
+#[test]
+fn renderer_remembers_back_to_back_device_bursts() {
+    let mut lead = RenderLead::new(48_000);
+    let mut pace = DevicePace {
+        expected: 7,
+        ..Default::default()
+    };
+    for consumed in 0..=3 {
+        pace.observe_drain(7 - consumed, 480, &mut lead, 7, 24);
+        assert_eq!(lead.target(7, 7 - consumed, 24), 7);
+    }
+    // A 5-block burst must be remembered even when the synthesizer is fast.
+    pace.observe_drain(2, 480, &mut lead, 7, 24);
+    assert_eq!(lead.target(7, 2, 24), 17);
+    pace.expected = 17;
+    pace.observe_drain(5, 480, &mut lead, 7, 24);
+    assert_eq!(lead.target(7, 5, 24), 24);
+    for _ in 0..17 * lead.decay {
+        lead.observe(Duration::from_millis(1), 7, 7, 24);
+    }
+    assert_eq!(lead.target(7, 7, 24), 7);
 }
 #[test]
 fn renderer_reserves_for_late_wakeups_only_while_needed() {
@@ -700,6 +741,10 @@ fn render(
         let queued = output.buffer().capacity() - output.slots();
         let period = meter.period.load(Relaxed);
         let base = queue_target(rate, period);
+        #[cfg(target_os = "macos")]
+        if !ended && renderer.is_some() && generation == meter.generation.load(Relaxed) {
+            pace.observe_drain(queued, period, &mut lead, base, output.buffer().capacity());
+        }
         let target = lead.target(base, queued, output.buffer().capacity());
         #[cfg(target_os = "macos")]
         let target = {

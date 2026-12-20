@@ -99,7 +99,14 @@ jobs:
             python3 scripts/desktop.py linux
           fi
       - run: cargo test --release --locked
-      - run: cargo test --release --locked live_edit_stress -- --ignored --nocapture
+      - name: Verify live edits and device timing
+        run: |
+          set -e
+          passes=1
+          if [ "$RUNNER_OS" = "macOS" ]; then passes=3; fi
+          for ((pass=1; pass<=passes; ++pass)); do
+            cargo test --release --locked live_edit_stress -- --ignored --nocapture
+          done
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.platform }}
