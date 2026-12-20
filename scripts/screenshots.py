@@ -14,12 +14,12 @@ SITE = ROOT / "site"
 VIEWS = (
     ("producer", "producer", False, "studio", None),
     ("threads", "threads", True, "threads", None),
-    ("busy", "busy", True, "activity", (890, 74, 1250, 812)),
+    ("busy", "busy", True, "activity", (890, 119, 1250, 812)),
     ("settings", "settings", True, "settings", (344, 150, 906, 700)),
     ("record", "record", True, "recording", (344, 261, 906, 589)),
     ("automation", "automation", True, "automation", (1, 506, 890, 812)),
-    ("roll", "roll", False, "piano", (1, 672, 1356, 1087)),
-    ("lyric", "lyrics", True, "lyrics", (1, 473, 890, 812)),
+    ("roll", "roll", False, "piano", (1, 690, 1356, 1087)),
+    ("lyric", "lyrics", True, "lyrics", (1, 474, 890, 812)),
     ("drums", "drums", True, "drums", (1, 506, 890, 812)),
     ("cloud", "cloud", True, "projects", (331, 213, 919, 637)),
 )

@@ -191,7 +191,15 @@ impl Studio {
                         ("Open…", shortcut!("", "O"), Action::Open),
                         ("Fork project", shortcut!("", "Shift+N"), Action::Fork),
                         ("Close project", shortcut!("", "W"), Action::CloseProject),
-                        ("Save", shortcut!("", "S"), Action::Save),
+                        (
+                            if self.autosaving() {
+                                "Save now"
+                            } else {
+                                "Save"
+                            },
+                            shortcut!("", "S"),
+                            Action::Save,
+                        ),
                         ("Save as…", shortcut!("", "Shift+S"), Action::SaveAs),
                         ("Import audio or MIDI…", shortcut!("", "I"), Action::Import),
                         ("Open demo", "", Action::Demo),
@@ -590,7 +598,7 @@ impl Studio {
             .max_rect()
             .center()
             .x
-            .max(outer.left() + 220. + history_width + width / 2.)
+            .max(outer.left() + 144. + history_width + width / 2.)
             .min(outer.right() - actions - 2. * GAP - width / 2.);
         let strip = Rect::from_center_size(pos2(axis, outer.center().y), vec2(width, 42.));
         let left = outer.with_max_x(strip.left() - 2. * GAP);
@@ -612,75 +620,7 @@ impl Studio {
                     ui.add_space(GAP);
                 }
                 self.file_menu(ui, history_menu, export_menu);
-                let width = (ui.available_width() - history_width - GAP).clamp(32., 220.);
-                let id = ui.id().with(("project-name", self.workspace.id));
-                let editing = ui.memory(|m| m.has_focus(id));
-                let width = if editing {
-                    width
-                } else {
-                    let name = if self.project.name.trim().is_empty() {
-                        "Untitled"
-                    } else {
-                        &self.project.name
-                    };
-                    width.min(
-                        ui.painter()
-                            .layout_no_wrap(name.into(), bold(14.), FG)
-                            .size()
-                            .x
-                            + 14.,
-                    )
-                };
-                let name = ui
-                    .scope(|ui| {
-                        if !editing {
-                            ui.set_opacity(0.);
-                        }
-                        ui.add(
-                            TextEdit::singleline(&mut self.project.name)
-                                .id(id)
-                                .font(bold(14.))
-                                .frame(false)
-                                .margin(Margin {
-                                    left: 4,
-                                    right: 4,
-                                    top: 3,
-                                    bottom: 7,
-                                })
-                                .char_limit(60)
-                                .desired_width(width - 8.)
-                                .hint_text("Untitled")
-                                .text_color(FG),
-                        )
-                    })
-                    .inner;
-                if !editing {
-                    let (label, color) = if self.project.name.trim().is_empty() {
-                        ("Untitled", DIM)
-                    } else {
-                        (self.project.name.as_str(), FG)
-                    };
-                    let mut job =
-                        text::LayoutJob::simple_singleline(label.into(), bold(14.), color);
-                    job.wrap = text::TextWrapping::truncate_at_width(width - 5.);
-                    let g = ui.painter().layout_job(job);
-                    let origin = ink_origin(
-                        &g,
-                        pos2(name.rect.left() + 4., outer.center().y),
-                        Align::Min,
-                    );
-                    ui.painter().galley(origin, g, color);
-                }
-                if name.hovered() || name.has_focus() {
-                    ui.painter().rect_stroke(
-                        name.rect,
-                        5.,
-                        Stroke::new(1.0_f32, if name.has_focus() { VIOLET } else { BORDER }),
-                        StrokeKind::Inside,
-                    );
-                }
-                title_end = name.rect.right();
-                name.on_hover_text(format!("Rename project · {}", self.project.name));
+                title_end = ui.cursor().min.x;
                 if history_menu {
                     return;
                 }
@@ -725,6 +665,48 @@ impl Studio {
                 ui.add_space(GAP);
                 if !export_menu {
                     self.export_menu(ui);
+                }
+                if self.autosaving() || self.capture.is_some() {
+                    let disconnected = self.projects.awaiting_link() || self.projects.blocked();
+                    let (label, glyph, tint) = if disconnected {
+                        ("Local", Icon::Save, AMBER)
+                    } else if self.dirty {
+                        ("Saving", Icon::Save, DIM)
+                    } else {
+                        ("Saved", Icon::Check, MINT)
+                    };
+                    let width = if icon_save { ACTION_HEIGHT } else { SAVE_WIDTH };
+                    let (r, hit) =
+                        ui.allocate_exact_size(vec2(width, ACTION_HEIGHT), Sense::hover());
+                    let p = ui.painter();
+                    if icon_save {
+                        icon(p, r.center(), glyph, tint);
+                    } else {
+                        let g = p.layout_no_wrap(label.to_string(), bold(13.), DIM);
+                        icon(
+                            p,
+                            r.center() - vec2((g.mesh_bounds.width() + 4.) * 0.5, 0.),
+                            glyph,
+                            tint,
+                        );
+                        p.galley(
+                            ink_origin(&g, r.center() + vec2(10., 0.), Align::Center),
+                            g,
+                            DIM,
+                        );
+                    }
+                    hit.on_hover_ui(|ui| {
+                        if disconnected {
+                            ui.label("Sync paused. Open Projects to check the cloud copy.");
+                        } else if let Some(path) = &self.path {
+                            ui.label(format!("Automatic saves · {}", path.display()));
+                        } else if self.projects.linked() {
+                            ui.label("Automatic saves · Vibe cloud");
+                        } else {
+                            ui.label("Changes save automatically on this device");
+                        }
+                    });
+                    return;
                 }
                 let ink = if self.dirty { AMBER } else { FG };
                 let save = if icon_save {

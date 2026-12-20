@@ -36,9 +36,16 @@ use eframe::egui;
 pub(crate) const MIN_WINDOW_SIZE: [f32; 2] = [800., 620.];
 
 fn main() -> eframe::Result {
+    // Test captures never read or update the musician's window and panel layout.
+    let scratch = std::env::var_os("VIBE_SCREENSHOT")
+        .map(|_| tempfile::tempdir().expect("isolated screenshot layout"));
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../site/icon-192.png"))
         .expect("embedded icon");
     let options = eframe::NativeOptions {
+        persistence_path: scratch
+            .as_ref()
+            .map(|folder| folder.path().join("ui.ron"))
+            .or_else(|| std::env::home_dir().map(|home| home.join(".vibe/ui.ron"))),
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("Vibe  ·  ", env!("CARGO_PKG_VERSION")))
             .with_inner_size(

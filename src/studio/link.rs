@@ -1,6 +1,8 @@
 //! A single browser tab exchanges project data with the studio over loopback.
-//! Only the browser talks to Firebase. The capability stays in the URL fragment.
+//! Only the browser talks to Firebase. A one-time URL is used for initial pairing.
+mod pairing;
 use anyhow::{Result, bail, ensure};
+use pairing::Pairing;
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
@@ -8,6 +10,7 @@ use std::{
     fmt::Write as _,
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
+    path::PathBuf,
     sync::{
         Arc, Weak,
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
@@ -28,6 +31,7 @@ type Commands = SyncSender<Result<Vec<u8>>>;
 pub(super) struct Link {
     pub(super) url: String,
     pub(super) code: String,
+    pub(super) restoring: bool,
     commands: Arc<Commands>,
     events: Receiver<Value>,
     busy: Cell<bool>,
@@ -35,7 +39,28 @@ pub(super) struct Link {
 
 impl Link {
     pub(super) fn start() -> Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        Self::listen(pairing::path(), None)
+    }
+    pub(super) fn restore() -> Option<Result<Self>> {
+        let path = pairing::path()?;
+        if !path.exists() {
+            return None;
+        }
+        Some(Pairing::load(&path).and_then(|pair| Self::listen(Some(path), Some(pair))))
+    }
+    pub(super) fn forget() -> Result<()> {
+        if let Some(path) = pairing::path()
+            && let Err(e) = std::fs::remove_file(path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            bail!("Could not forget this browser on disk.");
+        }
+        Ok(())
+    }
+    fn listen(path: Option<PathBuf>, pair: Option<Pairing>) -> Result<Self> {
+        let restoring = pair.is_some();
+        let port = pair.as_ref().map_or(0, |p| p.port);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
         let mut bytes = [0; 32];
@@ -50,6 +75,8 @@ impl Link {
         let session = Session {
             host: addr.to_string(),
             authorization: format!("Bearer {secret}"),
+            path,
+            pair,
             alive: Arc::downgrade(&tx),
             commands,
             events,
@@ -61,7 +88,12 @@ impl Link {
             .name("vibe-link".into())
             .spawn(move || session.run(listener))?;
         Ok(Self {
-            url: format!("{ORIGIN}/connect/#{}.{secret}", addr.port()),
+            url: if restoring {
+                format!("{ORIGIN}/connect/#resume")
+            } else {
+                format!("{ORIGIN}/connect/#{}.{secret}", addr.port())
+            },
+            restoring,
             code: secret[..6].to_ascii_uppercase(),
             commands: tx,
             events: rx,
@@ -178,6 +210,8 @@ fn encode(command: Value) -> Result<Vec<u8>> {
 struct Session {
     host: String,
     authorization: String,
+    path: Option<PathBuf>,
+    pair: Option<Pairing>,
     alive: Weak<Commands>,
     commands: Receiver<Result<Vec<u8>>>,
     events: SyncSender<Value>,
@@ -187,9 +221,12 @@ struct Session {
 }
 
 impl Session {
+    fn resuming(&self) -> bool {
+        self.pair.is_some() && self.uid.is_none()
+    }
     fn run(mut self, listener: TcpListener) {
         // Serial processing keeps at most one poll and one request body in memory.
-        while self.alive.strong_count() != 0 && Instant::now() < self.expires {
+        while self.alive.strong_count() != 0 && (self.resuming() || Instant::now() < self.expires) {
             match listener.accept() {
                 Ok((socket, _)) => {
                     let Ok(mut peer) = Peer::new(socket, self.alive.clone()) else {
@@ -207,7 +244,11 @@ impl Session {
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(30))
+                    thread::sleep(Duration::from_millis(if self.resuming() {
+                        180
+                    } else {
+                        30
+                    }))
                 }
                 Err(_) => break,
             }
@@ -217,14 +258,18 @@ impl Session {
     fn exchange(&mut self, peer: &mut Peer) -> Result<Response> {
         let mut reader = BufReader::new(peer);
         let limit = if self.awaiting { MAX_BODY } else { MAX_CONTROL };
-        let len = match request(&mut reader, &self.host, &self.authorization, limit)? {
+        let (len, resume) = match request(&mut reader, &self.host, &self.authorization, limit)? {
             Request::Options(private) => {
                 return Ok(Response {
                     private,
                     ..Response::default()
                 });
             }
-            Request::Post(len) => len,
+            Request::Post(len) => (len, false),
+            Request::Resume(len) => {
+                ensure!(self.resuming() && len <= 512);
+                (len, true)
+            }
         };
         reader.get_mut().deadline = Instant::now() + Duration::from_secs(60);
         let mut body = Vec::new();
@@ -233,26 +278,59 @@ impl Session {
         reader.read_exact(&mut body)?;
         let message: Value = serde_json::from_slice(&body)?;
         drop(body);
+        if resume {
+            let Some(pair) = &self.pair else {
+                bail!("Unknown browser")
+            };
+            let (proof, authorization) = pair.respond(&message)?;
+            self.authorization = authorization;
+            return Ok(Response {
+                body: serde_json::to_vec(&proof)?,
+                ..Response::default()
+            });
+        }
         ensure!(len <= MAX_CONTROL || message["type"] == "result");
         self.handle(message)
     }
 
+    fn forget_pairing(&self) {
+        // A second running instance may already have paired another browser.
+        if let Some(path) = &self.path
+            && let Ok(pair) = Pairing::load(path)
+            && self.uid.as_ref() == Some(&pair.uid)
+            && self.host == format!("127.0.0.1:{}", pair.port)
+        {
+            let _ = std::fs::remove_file(path);
+        }
+    }
     fn handle(&mut self, message: Value) -> Result<Response> {
         let kind = message["type"].as_str();
-        let close = kind == Some("bye");
+        let close = matches!(kind, Some("bye" | "sleep"));
         let body = match kind {
             Some("hello") => {
                 let Some(uid) = message["uid"].as_str() else {
                     bail!("Missing user")
                 };
                 ensure!(!uid.is_empty() && uid.len() <= 512 && message["account"].is_string());
+                let mut response = json!({"type":"ready"});
                 if let Some(previous) = &self.uid {
                     ensure!(uid == previous);
                 } else {
+                    if let Some(pair) = &self.pair {
+                        ensure!(uid == pair.uid && message["localOnly"] != true);
+                    } else if message["remember"] == true
+                        && message["localOnly"] != true
+                        && let Some(path) = &self.path
+                    {
+                        let port = self.host.parse::<std::net::SocketAddrV4>()?.port();
+                        if let Ok(key) = Pairing::remember(path, port, uid) {
+                            response["pairKey"] = json!(key);
+                        }
+                    }
                     self.uid = Some(uid.to_owned());
                     self.events.try_send(message)?;
                 }
-                br#"{"type":"ready"}"#.to_vec()
+                serde_json::to_vec(&response)?
             }
             Some("poll") if self.uid.is_some() && !self.awaiting => {
                 match self.commands.recv_timeout(POLL) {
@@ -274,7 +352,15 @@ impl Session {
                 self.awaiting = false;
                 br#"{"type":"ok"}"#.to_vec()
             }
+            // Reloading or closing a tab releases this short-lived session.
+            // The authenticated browser can return without signing in again.
+            Some("sleep") if self.uid.is_some() => br#"{"type":"ok"}"#.to_vec(),
+            Some("forget") if self.uid.is_some() && !self.awaiting => {
+                self.forget_pairing();
+                br#"{"type":"ok"}"#.to_vec()
+            }
             Some("bye") => {
+                self.forget_pairing();
                 self.events.try_send(message)?;
                 br#"{"type":"ok"}"#.to_vec()
             }
@@ -297,6 +383,7 @@ impl Session {
 enum Request {
     Options(bool),
     Post(usize),
+    Resume(usize),
 }
 
 fn request(reader: impl BufRead, host: &str, authorization: &str, limit: usize) -> Result<Request> {
@@ -347,13 +434,18 @@ fn request(reader: impl BufRead, host: &str, authorization: &str, limit: usize) 
             get("access-control-request-private-network") == Some("true"),
         ))
     } else {
-        ensure!(get("authorization") == Some(authorization));
+        let resume = get("authorization") == Some("Bearer VibeResume1");
+        ensure!(resume || get("authorization") == Some(authorization));
         ensure!(get("content-type") == Some("application/json"));
         let length = get("content-length").unwrap_or_default();
         ensure!(length.bytes().all(|b| b.is_ascii_digit()));
         let length = length.parse()?;
         ensure!((1..=limit).contains(&length));
-        Ok(Request::Post(length))
+        Ok(if resume {
+            Request::Resume(length)
+        } else {
+            Request::Post(length)
+        })
     }
 }
 
@@ -472,6 +564,8 @@ mod tests {
         let mut session = Session {
             host: String::new(),
             authorization: String::new(),
+            path: None,
+            pair: None,
             alive: Arc::downgrade(&tx),
             commands,
             events,
@@ -546,6 +640,79 @@ mod tests {
         let mut reply = String::new();
         socket.read_to_string(&mut reply).unwrap();
         reply
+    }
+
+    #[test]
+    fn closing_a_tab_and_declining_browser_storage_have_distinct_outcomes() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("browser.link");
+        let hello = json!({"type":"hello","account":"Mock","uid":"paired-user","remember":true});
+        let link = Link::listen(Some(path.clone()), None)?;
+        assert!(link.test_post(hello.clone())["pairKey"].is_string());
+        assert_eq!(link.test_post(json!({"type":"sleep"}))["type"], "ok");
+        assert!(path.exists());
+        let other = Link::listen(Some(path.clone()), None)?;
+        assert!(other.test_post(hello)["pairKey"].is_string());
+        assert_eq!(other.test_post(json!({"type":"forget"}))["type"], "ok");
+        assert!(!path.exists());
+        other.send(json!({"type":"list"}))?;
+        assert_eq!(other.test_post(json!({"type":"poll"}))["type"], "list");
+        Ok(())
+    }
+
+    #[test]
+    fn remembered_listener_rejects_unpaired_and_wrong_account_before_hello() -> Result<()> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use hmac::{Hmac, Mac};
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("browser.link");
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+            .local_addr()?
+            .port();
+        let key = STANDARD.decode(Pairing::remember(&path, port, "paired-user")?)?;
+        let pair = Pairing::load(&path)?;
+        let link = Link::listen(Some(path.clone()), Some(pair))?;
+        assert_eq!(link.url, format!("{ORIGIN}/connect/#resume"));
+        let host = format!("127.0.0.1:{port}");
+        let post = |token: &str, body: Value| {
+            let data = body.to_string();
+            let raw = format!(
+                "POST /exchange HTTP/1.1\r\nHost: {host}\r\nOrigin: {ORIGIN}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{data}",
+                data.len()
+            );
+            let reply = exchange(&host, &raw);
+            serde_json::from_str::<Value>(reply.split_once("\r\n\r\n").unwrap().1)
+                .unwrap_or_default()
+        };
+        let client = STANDARD.encode([1u8; 32]);
+        let tag = |role: &str, nonce: &str| {
+            let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&key).unwrap();
+            mac.update(format!("vibe-pair-v1|{role}|{port}|{client}|{nonce}").as_bytes());
+            STANDARD.encode(mac.finalize().into_bytes())
+        };
+        let hello = json!({"type":"hello","account":"Mock","uid":"paired-user"});
+        assert!(post("VibeResume1", hello.clone()).is_null());
+        assert!(post("VibeResume1", json!({"nonce":client,"proof":client})).is_null());
+        let challenge = post(
+            "VibeResume1",
+            json!({"nonce":client,"proof":tag("browser","")}),
+        );
+        let nonce = challenge["nonce"].as_str().unwrap();
+        assert_eq!(challenge["proof"], tag("desktop", nonce));
+        let token = tag("session", nonce);
+        assert!(
+            post(
+                &token,
+                json!({"type":"hello","account":"Mock","uid":"different"})
+            )
+            .is_null()
+        );
+        assert!(matches!(link.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        assert_eq!(post(&token, hello.clone())["type"], "ready");
+        assert_eq!(link.try_recv()?, hello);
+        assert_eq!(post(&token, json!({"type":"bye"}))["type"], "ok");
+        assert!(!path.exists());
+        Ok(())
     }
 
     #[test]

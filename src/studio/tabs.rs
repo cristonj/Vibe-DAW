@@ -42,9 +42,9 @@ impl Studio {
     }
     pub(super) fn project_strip(&mut self, ctx: &Context) {
         let n = self.project_count();
-        if n == 1 {
-            return;
-        }
+        let edit_id = Id::new(("project-name", self.workspace.id));
+        let editing = ctx.memory(|m| m.has_focus(edit_id));
+        let rename = !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::F2));
         let reveal = ctx.data_mut(|d| {
             let last = d.get_temp_mut_or_default::<u64>(Id::new("last-project-tab"));
             let reveal = *last != self.workspace.id;
@@ -57,7 +57,7 @@ impl Studio {
             .show(ctx, |ui| {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
-                    let width = ui.available_width() - 72.;
+                    let width = ui.available_width() - 108.;
                     ui.allocate_ui(vec2(width, 36.), |ui| {
                         ScrollArea::horizontal()
                             .id_salt("tab-scroll")
@@ -90,8 +90,14 @@ impl Studio {
                                             max - left - right,
                                         );
                                         let g = ui.painter().layout_job(job);
-                                        let size =
-                                            vec2((g.size().x + left + right).clamp(112., max), 34.);
+                                        let size = vec2(
+                                            if current && editing {
+                                                max
+                                            } else {
+                                                (g.size().x + left + right).clamp(112., max)
+                                            },
+                                            34.,
+                                        );
                                         let (rect, _) =
                                             ui.allocate_exact_size(size, Sense::hover());
                                         let body = Rect::from_min_max(
@@ -99,8 +105,17 @@ impl Studio {
                                             rect.max - vec2(if current { 29. } else { 0. }, 0.),
                                         );
                                         let id = ui.id().with(i);
-                                        let pick = ui.interact(body, id, Sense::click());
-                                        if pick.clicked() {
+                                        let pick = ui.interact(
+                                            body,
+                                            id,
+                                            if current && editing {
+                                                Sense::hover()
+                                            } else {
+                                                Sense::click()
+                                            },
+                                        );
+                                        let begin = current && (pick.double_clicked() || rename);
+                                        if !current && pick.clicked() {
                                             action = Some(Action::SwitchProject(i));
                                         }
                                         if current && reveal {
@@ -149,17 +164,51 @@ impl Studio {
                                                 AMBER,
                                             );
                                         }
-                                        p.galley(origin, g, if current { FG } else { DIM });
+                                        if !current || (!editing && !begin) {
+                                            p.galley(origin, g, if current { FG } else { DIM });
+                                        }
                                         pick.widget_info(|| {
                                             WidgetInfo::labeled(WidgetType::Button, true, name)
                                         });
                                         pick.on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text(format!(
-                                                "{name} · {} threads{}",
+                                                "{name} · {} threads{} · Double-click to rename",
                                                 a.all().count(),
                                                 if dirty { " · Unsaved" } else { "" }
                                             ));
                                         if current {
+                                            if editing || begin {
+                                                let edit = ui.put(
+                                                    body.shrink2(vec2(6., 3.)),
+                                                    TextEdit::singleline(&mut self.project.name)
+                                                        .id(edit_id)
+                                                        .char_limit(60)
+                                                        .frame(false)
+                                                        .font(bold(13.))
+                                                        .text_color(FG)
+                                                        .hint_text("Untitled"),
+                                                );
+                                                if begin {
+                                                    edit.request_focus();
+                                                    if let Some(mut state) =
+                                                        TextEdit::load_state(ctx, edit_id)
+                                                    {
+                                                        state.cursor.set_char_range(Some(
+                                                            text::CCursorRange::two(
+                                                                text::CCursor::new(0),
+                                                                text::CCursor::new(
+                                                                    self.project
+                                                                        .name
+                                                                        .chars()
+                                                                        .count(),
+                                                                ),
+                                                            ),
+                                                        ));
+                                                        state.store(ctx, edit_id);
+                                                    }
+                                                }
+                                            }
+                                            let p = ui.painter();
                                             let r = Rect::from_center_size(
                                                 rect.right_center() - vec2(15., 0.),
                                                 Vec2::splat(22.),
@@ -197,6 +246,9 @@ impl Studio {
                     });
                     if tool(ui, Icon::Plus, shortcut!("New project · ", "N")).clicked() {
                         self.queue(Action::New);
+                    }
+                    if tool(ui, Icon::Folder, shortcut!("Open projects · ", "Shift+O")).clicked() {
+                        self.projects.open = true;
                     }
                     if tool(ui, Icon::History, shortcut!("All project threads · ", "P")).clicked()
                     {

@@ -1,0 +1,143 @@
+//! Producer selects opaque recording IDs. Only this native worker can resolve
+//! them. No provider-supplied URL, shell command, file path or credential.
+use super::{
+    sample_catalog::RECORDINGS,
+    sample_render::{self, Hit},
+    sample_sources,
+};
+use crate::{
+    files::{MAX_FILE, MAX_FRAMES, Sample},
+    model::*,
+};
+use anyhow::{Context, Result, ensure};
+use std::{collections::HashMap, sync::Arc};
+
+pub(super) struct Sampler<'a> {
+    cache: HashMap<&'static str, Arc<Sample>>,
+    cancel: &'a dyn Fn() -> bool,
+    progress: &'a dyn Fn(&'static str),
+    rendered: usize,
+}
+impl<'a> Sampler<'a> {
+    pub fn new(cancel: &'a dyn Fn() -> bool, progress: &'a dyn Fn(&'static str)) -> Self {
+        Self {
+            cache: HashMap::new(),
+            cancel,
+            progress,
+            rendered: 0,
+        }
+    }
+    pub fn clip(&mut self, original: &Project, p: &mut Project, part: Part) -> Result<String> {
+        let Part {
+            track,
+            name,
+            source,
+            start,
+            length,
+            mut hits,
+        } = part;
+        let t = p.tracks.get_mut(track).context("Missing audio track")?;
+        ensure!(
+            t.sound == Sound::Audio
+                && start >= 0.
+                && length >= 0.01
+                && start + length <= MAX_BEATS
+                && t.fits(start, length, None),
+            "Sample clips need empty space on an audio track"
+        );
+        ensure!(
+            self.rendered < 24 && !(self.cancel)(),
+            "Sample pass cancelled or over 24 clips"
+        );
+        if hits.is_empty() {
+            hits.push(Hit {
+                start: 0.,
+                duration: length,
+                velocity: 0.8,
+                offset: 0.,
+                semitones: 0.,
+                reverse: false,
+            });
+        }
+        let (sample, origin) = if let Some(n) = source.strip_prefix("project-") {
+            let i = n.parse::<usize>().context("Unknown project recording")?;
+            let sample = original
+                .samples
+                .get(i)
+                .context("Missing source recording")?;
+            (sample.clone(), format!("Project sample {}", i + 1))
+        } else {
+            let item = RECORDINGS
+                .iter()
+                .find(|x| x.id == source)
+                .context("Choose a recording from the sample library")?;
+            if !self.cache.contains_key(item.id) {
+                ensure!(
+                    self.cache.len() < 12,
+                    "Use at most 12 source recordings in one pass"
+                );
+                (self.progress)("Finding a recording");
+                self.cache
+                    .insert(item.id, sample_sources::load(item, self.cancel)?);
+            }
+            (
+                self.cache[item.id].clone(),
+                format!("{} · {} · CC0", item.name, item.source),
+            )
+        };
+        ensure!(!(self.cancel)(), "Cancelled");
+        (self.progress)("Chopping and pitching samples");
+        let remaining = MAX_FRAMES.saturating_sub(p.samples.iter().map(|s| s.frames.len()).sum());
+        let audio = sample_render::render(&sample, p.bpm, length, &hits, remaining)?;
+        ensure!(
+            p.samples.iter().map(|s| s.encoded_len()).sum::<usize>() + audio.encoded_len()
+                < (MAX_FILE as usize * 3 / 4).saturating_sub(1024 * 1024),
+            "Too much audio for a portable Vibe project"
+        );
+        let mut clip = Clip::new(&name, start, length);
+        clip.sample = Some(p.samples.len());
+        p.samples.push(audio);
+        t.clips.push(clip);
+        self.rendered += 1;
+        Ok(format!(
+            "{} / {} · {} cuts · {}",
+            t.name,
+            name,
+            hits.len(),
+            origin
+        ))
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Part {
+    track: usize,
+    name: String,
+    source: String,
+    start: f32,
+    length: f32,
+    #[serde(default)]
+    hits: Vec<Hit>,
+}
+
+pub(super) fn catalog(request: &str) -> Vec<serde_json::Value> {
+    let lower = request.to_lowercase();
+    let words = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 2)
+        .collect::<Vec<_>>();
+    let mut rows = RECORDINGS.iter().collect::<Vec<_>>();
+    // Rank by descriptive tags, never echo the brief to a search provider.
+    rows.sort_by_cached_key(|r| {
+        std::cmp::Reverse(
+            words
+                .iter()
+                .filter(|w| r.tags.contains(**w) || r.id.contains(**w))
+                .count(),
+        )
+    });
+    rows.iter()
+        .map(|r| serde_json::json!([r.id, r.name, r.root]))
+        .collect()
+}

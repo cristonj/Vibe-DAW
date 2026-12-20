@@ -120,7 +120,11 @@ fn picker(ui: &mut Ui, a: &mut Producer) {
     ui.separator();
     label(ui, a.provider.title());
     let Some(c) = &mut a.connection else {
-        ui.label("Sign in to see available models.");
+        ui.label(if a.checking_account() {
+            "Checking your saved CLI session…"
+        } else {
+            "Sign in to see available models."
+        });
         return;
     };
     let mut next = None;

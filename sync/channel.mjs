@@ -11,9 +11,15 @@ export async function exchange(link, message, signal) {
   const response = await fetch(link.endpoint, {
     method: 'POST', mode: 'cors', credentials: 'omit', redirect: 'error', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + link.token },
-    body: JSON.stringify(message), signal,
+    body: JSON.stringify(message), signal, keepalive: message.type === 'sleep' || message.type === 'bye',
   });
   if (!response.ok) throw new Error('Connection closed');
+  if (link.token === 'VibeResume1') {
+    const length = Number(response.headers.get('Content-Length'));
+    if (!(length > 0 && length <= 512) || response.headers.has('Content-Encoding')) {
+      throw new Error('Invalid pairing response');
+    }
+  }
   return response.json();
 }
 

@@ -1,10 +1,11 @@
+use super::workspace::recovery::{Stamp, stamp};
 use super::*;
 use anyhow::ensure;
 
 enum Finished {
-    Opened(Project, PathBuf, bool),
+    Opened(Project, PathBuf, bool, Option<Stamp>),
     Imported(Project, usize, bool),
-    Saved(PathBuf, Option<Action>),
+    Saved(PathBuf, Option<Action>, Option<Stamp>),
 }
 pub(super) struct FileJob {
     snapshot: Project,
@@ -36,7 +37,7 @@ impl Studio {
     pub(super) fn legacy_notice(&mut self) {
         self.baseline = None;
         self.dirty = true;
-        self.status = "Web import · Save as a new file".into();
+        self.status = "Web import · Working on a local copy".into();
         let missing = self
             .project
             .cues
@@ -58,13 +59,21 @@ impl Studio {
             self.workspace.browser = false;
             return;
         }
-        let path = path.to_owned();
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
         self.file_job("Opening project…", true, move |_| {
+            let before = stamp(&path);
             let (p, legacy) = files::load(&path)?;
-            Ok(Finished::Opened(p, path, legacy))
+            ensure!(before == stamp(&path), "The file changed while opening");
+            Ok(Finished::Opened(p, path, legacy, before))
         });
     }
     pub(super) fn save(&mut self, save_as: bool, then: Option<Action>) {
+        if !save_as && self.projects.awaiting_link() {
+            if let Err(e) = self.projects.open_cloud() {
+                self.error = Some(e.to_string());
+            }
+            return;
+        }
         if !save_as && self.projects.linked() {
             self.save_cloud(false, then);
             return;
@@ -75,6 +84,7 @@ impl Studio {
             self.path.clone()
         };
         if let Some(path) = dest {
+            let path = std::path::absolute(&path).unwrap_or(path);
             if self
                 .key_in_use(&thread_store::Key::local(&path))
                 .is_some_and(|i| i != self.project_index())
@@ -88,7 +98,7 @@ impl Studio {
             self.pending = None;
             self.file_job("Saving project…", false, move |p| {
                 files::save(&p, &path)?;
-                Ok(Finished::Saved(path, then))
+                Ok(Finished::Saved(path.clone(), then, stamp(&path)))
             })
         }
     }
@@ -137,12 +147,13 @@ impl Studio {
                 self.dropped = None;
                 self.error = Some(format!("{} {e:#}", job.label))
             }
-            Ok(Finished::Saved(path, then)) => {
+            Ok(Finished::Saved(path, then, stamp_at_save)) => {
                 self.status = format!("Saved · {}", path.display());
                 self.projects.unlink();
                 self.projects.recent.remember(&path);
                 self.bind_threads(thread_store::Key::local(&path), false);
                 self.path = Some(path);
+                self.note_disk_stamp(stamp_at_save);
                 self.baseline = Some(job.snapshot);
                 self.dirty = self.baseline.as_ref() != Some(&self.project);
                 // If editing continued during the write, the normal unsaved check runs again.
@@ -150,9 +161,19 @@ impl Studio {
                     self.queue(next);
                 }
             }
-            Ok(Finished::Opened(p, path, legacy)) => {
+            Ok(Finished::Opened(p, path, legacy, seen)) => {
                 self.projects.recent.remember(&path);
-                self.open_project(p, (!legacy).then_some(path));
+                let copy = legacy
+                    || !path
+                        .extension()
+                        .is_some_and(|x| x.eq_ignore_ascii_case("vibe"));
+                self.open_project(p, (!copy).then_some(path));
+                if !copy {
+                    self.note_disk_stamp(seen);
+                } else {
+                    self.dirty = true;
+                    self.baseline = None;
+                }
                 if legacy {
                     self.legacy_notice();
                 }

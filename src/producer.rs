@@ -3,6 +3,10 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 mod context;
+mod sample_catalog;
+mod sample_render;
+mod sample_sources;
+mod sampling;
 #[cfg(test)]
 mod tests;
 pub use context::Prompt;
@@ -23,6 +27,7 @@ struct Reply {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Edit {
+    Sample(sampling::Part),
     Track {
         name: String,
         sound: Sound,
@@ -89,10 +94,7 @@ enum Edit {
 /// The whole proposal still has to pass all project and permission checks.
 pub(crate) fn draft_stage(bytes: &[u8]) -> Option<&'static str> {
     Some(match serde_json::from_slice::<Edit>(bytes).ok()? {
-        Edit::Track {
-            sound: Sound::Audio,
-            ..
-        } => return None,
+        Edit::Sample(_) => "Drafting a sample arrangement",
         Edit::Track { .. } => "Drafting a track",
         Edit::Clip { .. } => "Drafting a MIDI clip",
         Edit::Patch { .. } | Edit::Notes { .. } => "Drafting MIDI notes",
@@ -152,7 +154,15 @@ pub struct Proposal {
 impl Proposal {
     #[cfg(test)]
     pub fn parse(raw: &str, source: &Project, ask: bool) -> Result<Self> {
-        Self::parse_scoped(raw, source, ask, None, &HashSet::new(), &HashSet::new())
+        Self::parse_scoped(
+            raw,
+            source,
+            ask,
+            None,
+            &HashSet::new(),
+            &HashSet::new(),
+            sampling::Sampler::new(&|| false, &|_| {}),
+        )
     }
     fn parse_scoped(
         raw: &str,
@@ -161,6 +171,7 @@ impl Proposal {
         target: Option<(usize, usize)>,
         omitted: &HashSet<(usize, usize)>,
         omitted_lanes: &HashSet<(usize, AutomationTarget)>,
+        mut sampler: sampling::Sampler<'_>,
     ) -> Result<Self> {
         let raw = raw.trim().trim_start_matches("\u{feff}");
         let raw = raw
@@ -212,8 +223,8 @@ impl Proposal {
                 ensure!(target.is_none(), "Only notes in the locked clip can change");
             }
             let detail = match edit {
+                Edit::Sample(part) => sampler.clip(source, &mut p, part)?,
                 Edit::Track { name, sound } => {
-                    ensure!(sound != Sound::Audio, "Producer cannot import files");
                     let label = format!("New track · {name} ({})", sound.name());
                     p.tracks.push(Track::new(&name, sound));
                     label
@@ -445,6 +456,10 @@ impl Proposal {
                     format!("Time signature · {signature} from bar {bar}")
                 }
                 Edit::Tempo { bpm } => {
+                    ensure!(
+                        p.samples.len() == source.samples.len(),
+                        "Choose tempo before writing samples"
+                    );
                     p.bpm = bpm;
                     format!("Tempo · {bpm} BPM")
                 }
@@ -460,7 +475,10 @@ impl Proposal {
         }
         for track in p.tracks.iter().skip(source.tracks.len()) {
             ensure!(
-                track.clips.iter().any(|c| !c.notes.is_empty()),
+                track
+                    .clips
+                    .iter()
+                    .any(|c| c.sample.is_some() || !c.notes.is_empty()),
                 "New tracks need a playable clip"
             );
         }

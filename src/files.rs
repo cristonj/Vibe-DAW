@@ -178,6 +178,13 @@ pub fn cloud_file(p: &Project) -> Result<Value> {
 }
 
 pub fn save(p: &Project, path: &Path) -> Result<()> {
+    save_checked(p, path, || Ok(()))
+}
+pub(crate) fn save_checked(
+    p: &Project,
+    path: &Path,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let doc = document(p)?;
     atomic(path, |f| {
         let mut writer = std::io::BufWriter::with_capacity(128 * 1024, &mut *f);
@@ -185,7 +192,7 @@ pub fn save(p: &Project, path: &Path) -> Result<()> {
         writer.flush()?;
         drop(writer);
         ensure!(f.metadata()?.len() <= MAX_FILE, "Project exceeds 256 MiB");
-        Ok(())
+        check()
     })
 }
 pub fn load(path: &Path) -> Result<(Project, bool)> {

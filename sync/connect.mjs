@@ -3,12 +3,15 @@ import { getAuth, GoogleAuthProvider, OAuthProvider, signInWithPopup, signOut } 
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { doc, getDoc, getFirestore, serverTimestamp, setDoc, setLogLevel } from 'firebase/firestore/lite';
 import { parseLink, exchange, execute } from './channel.mjs';
+import { rememberDevice, forgetDevice, readDevice, resumeLink } from './pairing.mjs';
 import { projectStore } from './store.mjs';
 import * as browser from './legacy.mjs';
 
 setLogLevel('silent');
-const link = parseLink(location.hash);
-history.replaceState(null, '', location.pathname);
+const version = '2026-10-20';
+let link = parseLink(location.hash);
+const resuming = location.hash === '#resume' || (!location.hash && history.state?.paired === true);
+history.replaceState(resuming ? { paired: true } : null, '', location.pathname);
 const el = id => document.getElementById(id);
 function screen(title, text) {
   el('title').textContent = title;
@@ -41,42 +44,92 @@ function finished(text) {
   screen('Disconnected', text);
 }
 
-async function session(user) {
+async function forget() {
+  history.replaceState(null, '', location.pathname);
+  await forgetDevice().catch(() => warn('Clear site data to remove the browser pairing.'));
+}
+
+async function session(user, saved) {
   const uid = user?.uid ?? null;
   const store = user ? projectStore(app, uid) : null;
   const account = user?.email || user?.displayName || (user ? 'Vibe account' : 'This browser');
+  const remember = !saved && Boolean(uid && el('remember').checked);
   controller = new AbortController();
   const signal = controller.signal;
   const send = body => exchange(link, body, signal);
-  try {
-    const hello = await send({ type: 'hello', account, uid: uid ?? 'local-browser', localOnly: !user });
-    if (hello.type !== 'ready') throw new Error('No connection');
-    el('pair').hidden = true;
-    el('stop').hidden = false;
-    el('logout').hidden = !user;
-    screen('Return to Vibe', 'Keep this tab open while you use Projects. You can disconnect when you finish syncing.');
-    for (;;) {
-      const command = await send({ type: 'poll' });
-      if (uid && auth.currentUser?.uid !== uid) break;
-      if (command.type === 'wait') continue;
-      let response;
-      try {
-        if (command.type === 'signout') await signOut(auth);
-        if (['disconnect', 'signout'].includes(command.type)) break;
-        const result = await execute(command, store, browser, uid);
-        if (uid && auth.currentUser?.uid !== uid) break;
-        response = { type: 'result', ...result };
-      } catch (error) {
-        response = { type: 'error', message: message(error) };
-      }
-      await send(response);
+  let delay = 750;
+  while (!signal.aborted) {
+    if (uid && auth.currentUser?.uid !== uid) {
+      await forget();
+      finished('Your account changed. Pair this browser again in Projects.');
+      return;
     }
-    await send({ type: 'bye' });
-    finished('Your project connection is closed. You can close this tab.');
-  } catch {
-    if (!signal.aborted) finished('Reconnect from File → Projects. If prompted, allow this page to connect to the app on this computer.');
+    if (!link && saved) {
+      el('stop').hidden = el('logout').hidden = false;
+      screen('Waiting for Vibe', 'Open the desktop app to resume. This tab can stay in the background. Disconnect to forget this computer.');
+      try {
+        link = await resumeLink(saved, uid, version, AbortSignal.any([signal, AbortSignal.timeout(7000)]));
+        if (signal.aborted) return;
+        if (auth.currentUser?.uid !== uid) continue;
+      } catch {
+        if (signal.aborted) return;
+        await new Promise(resolve => setTimeout(resolve, delay));
+        delay = Math.min(delay * 2, 12000);
+        continue;
+      }
+    }
+    try {
+      const hello = await send({ type: 'hello', account, uid: uid ?? 'local-browser', localOnly: !user, remember: remember && !saved });
+      if (hello.type !== 'ready') throw new Error('No connection');
+      if (remember && !saved) {
+        try {
+          saved = await rememberDevice(link, uid, version, hello.pairKey);
+          history.replaceState({ paired: true }, '', location.pathname);
+        } catch {
+          // If IndexedDB couldn't retain its key, keep this session usable
+          // without leaving the app waiting for an unavailable device.
+          if (hello.pairKey) await send({ type: 'forget' }).catch(() => {});
+          warn('This connection works for now. To remember it, update Vibe and allow storage for this site.');
+        }
+      }
+      delay = 750;
+      el('pair').hidden = true;
+      el('stop').hidden = false;
+      el('logout').hidden = !user;
+      screen('Return to Vibe', saved
+        ? 'This computer is paired. Keep this tab open for automatic sync. Disconnect to forget it.'
+        : 'Keep this tab open while you use Projects. Disconnect when you finish syncing.');
+      for (;;) {
+        const command = await send({ type: 'poll' });
+        if (uid && auth.currentUser?.uid !== uid) break;
+        if (command.type === 'wait') continue;
+        let response;
+        try {
+          if (command.type === 'signout') await signOut(auth);
+          if (['disconnect', 'signout'].includes(command.type)) break;
+          const result = await execute(command, store, browser, uid);
+          if (uid && auth.currentUser?.uid !== uid) break;
+          response = { type: 'result', ...result };
+        } catch (error) {
+          response = { type: 'error', message: message(error) };
+        }
+        await send(response);
+      }
+      if (saved) await forget();
+      await send({ type: 'bye' }).catch(() => {});
+      finished('Your project connection is closed. You can close this tab.');
+      return;
+    } catch {
+      if (signal.aborted) return;
+      if (!saved) {
+        finished('Reconnect from File → Projects. If prompted, allow this page to connect to the app on this computer.');
+        return;
+      }
+      link = null;
+    }
   }
 }
+
 async function connect(provider) {
   if (!link) return;
   warn('');
@@ -95,7 +148,6 @@ async function connect(provider) {
       const db = getFirestore(app);
       const receipt = doc(db, 'users', user.uid, 'legal', 'current');
       const prior = (await getDoc(receipt)).data();
-      const version = '2026-10-20';
       if (!prior?.adult || prior.termsVersion !== version || prior.privacyVersion !== version) {
         await setDoc(receipt, { termsVersion: version, privacyVersion: version, adult: true, acceptedAt: serverTimestamp() });
       }
@@ -114,21 +166,34 @@ async function end(logout) {
   }
   // Stop responding immediately, even if a cloud request is still finishing.
   controller?.abort();
+  if (logout || history.state?.paired) await forget();
   if (link) exchange(link, { type: 'bye' }, AbortSignal.timeout(18000)).catch(() => {});
   finished(logout ? 'Signed out of Vibe. You can close this tab.' : 'You can close this tab. Any save in progress may still finish.');
 }
 el('stop').onclick = () => end(false);
 el('logout').onclick = () => end(true);
+window.addEventListener('pagehide', () => {
+  if (!link || !history.state?.paired || !controller || controller.signal.aborted) return;
+  controller.abort();
+  exchange(link, { type: 'sleep' }, AbortSignal.timeout(18000)).catch(() => {});
+});
+window.addEventListener('pageshow', e => {
+  if (e.persisted && history.state?.paired) location.reload();
+});
 
 async function start() {
-  if (!link) {
+  if (!link && !resuming) {
     el('home').hidden = false;
     return;
   }
-  screen('Connect Vibe', 'Only continue if you opened Projects on this computer and the code in Vibe matches.');
-  el('code').textContent = link.code;
-  el('pair').hidden = false;
-  el('local').onclick = () => connect(null);
+  if (link) {
+    screen('Connect Vibe', 'Only continue if you opened Projects on this computer and the code in Vibe matches.');
+    el('code').textContent = link.code;
+    el('pair').hidden = false;
+    el('local').onclick = () => connect(null);
+  } else {
+    screen('Resuming Vibe', 'Checking this browser profile…');
+  }
   try {
     const config = await (await fetch('config.json', { cache: 'no-store', redirect: 'error' })).json();
     const { siteKey, ...options } = config;
@@ -138,6 +203,15 @@ async function start() {
     auth = getAuth(app);
     await auth.authStateReady();
     if (controller) return;
+    if (resuming) {
+      const saved = await readDevice();
+      if (!auth.currentUser || saved?.uid !== auth.currentUser.uid || saved.version !== version) {
+        finished('Use the original browser profile, or choose Forget browser in Projects and sign in again.');
+        return;
+      }
+      await session(auth.currentUser, saved);
+      return;
+    }
     if (auth.currentUser) {
       el('resume').hidden = false;
       el('resume').textContent = 'Continue as ' + (auth.currentUser.email || auth.currentUser.displayName || 'Vibe user');

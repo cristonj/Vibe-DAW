@@ -1,7 +1,7 @@
 //! The editor and track headers belong to the window, outside song undo and audio.
 use super::*;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub(crate) struct Panes {
     pub collapsed: bool,
     pub tracks_hidden: bool,

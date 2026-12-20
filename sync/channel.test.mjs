@@ -1,6 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLink, execute, exchange } from './channel.mjs';
+import { resumeLink } from './pairing.mjs';
+
+test('browser verifies the desktop before sending an account or accepting a session', async t => {
+  const key = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(1),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+  const device = { uid: 'user', version: 'test', key, port: 40819 };
+  t.mock.method(crypto, 'getRandomValues', data => data.fill(2));
+  let calls = 0;
+  let proof = 'PpX+UgHTR9bdMmj1OuyXxB14zmxyXD4SONVuFlzsGlk=';
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    ++calls;
+    assert.equal(url, 'http://127.0.0.1:40819/exchange');
+    assert.equal(opts.headers.Authorization, 'Bearer VibeResume1');
+    assert.deepEqual(JSON.parse(opts.body), {
+      nonce: Buffer.alloc(32, 2).toString('base64'), proof: 'HnubjXVpi4BpoGqdokZaCTm0fkzLEiu+WHZ9iN1KVE0=',
+    });
+    const body = JSON.stringify({ type: 'resume', proof, nonce: Buffer.alloc(32, 3).toString('base64') });
+    return new Response(body, { headers: { 'Content-Length': String(body.length) } });
+  });
+  await assert.rejects(resumeLink(device, 'other', 'test'));
+  await assert.rejects(resumeLink(device, 'user', 'outdated'));
+  await assert.rejects(resumeLink({ ...device, port: 80 }, 'user', 'test'));
+  assert.equal(calls, 0);
+  const resumed = await resumeLink(device, 'user', 'test');
+  assert.equal(resumed.token, '5oFp1ovRZluF9/Ew2AIk20Dm83akiETdTIQy0Of3SV8=');
+  proof = Buffer.alloc(32).toString('base64');
+  await assert.rejects(resumeLink(device, 'user', 'test'), /Unknown desktop/);
+});
 
 test('pair links only target the local listener with an exact capability', () => {
   const token = 'ab'.repeat(32);

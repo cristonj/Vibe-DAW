@@ -303,7 +303,7 @@ fn studio_palette_survives_a_light_desktop_and_theme_changes() {
         );
     }
 }
-#[derive(Clone, Copy, PartialEq, Hash)]
+#[derive(Clone, Copy, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Dock {
     Editor,
     Mixer,
@@ -550,11 +550,12 @@ impl Studio {
                 _ => {}
             }
         }
-        if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from)
-            && path.is_file()
-        {
-            s.open(&path)
-        }
+        s.start_workspace(
+            std::env::args_os()
+                .nth(1)
+                .map(PathBuf::from)
+                .filter(|p| p.is_file()),
+        );
         s
     }
     fn selection(&self) -> Selection {
@@ -756,6 +757,7 @@ impl Studio {
         self.status.clear();
     }
     fn changed(&mut self) {
+        self.projects.edited();
         self.repair_selection();
         self.dirty = self.baseline.as_ref() != Some(&self.project);
         if self.producer.invalidate() {
@@ -1078,12 +1080,18 @@ impl Studio {
             ui.separator();
             let state = if self.projects.saving() {
                 "Saving to cloud…"
+            } else if self.projects.awaiting_link() || self.projects.blocked() {
+                "Local · Sync paused"
+            } else if self.dirty && self.autosaving() {
+                "Saving…"
             } else if self.dirty {
                 "Unsaved changes"
             } else if self.projects.linked() {
                 "Saved to cloud"
             } else if self.path.is_some() {
                 "Saved"
+            } else if self.autosaving() || self.capture.is_some() {
+                "Autosave on"
             } else {
                 "Unsaved project"
             };
@@ -1291,11 +1299,15 @@ fn selecting_a_short_imported_note_never_changes_it_or_records_undo() {
 
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if self.loading_workspace(ctx) {
+            return;
+        }
         self.poll(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing {
             if self.recording.open {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            } else if self.closing_work(true)
+            } else if self.autosaving()
+                || self.closing_work(true)
                 || self.exporting.is_some()
                 || self.file_job.is_some()
                 || self.projects.saving()
@@ -1405,14 +1417,30 @@ impl eframe::App for Studio {
                 } else if self.projects.saving()
                     && !matches!(a, Action::Undo | Action::Redo | Action::SaveAs)
                 {
-                    self.dropped = None;
-                    self.projects.show_pending_save();
+                    if !self.projects.defer_during_autosave(a) {
+                        self.dropped = None;
+                        self.projects.show_pending_save();
+                    }
                 } else if matches!(a, Action::Close) && self.exporting.is_some() {
                     self.error = Some("Wait for the WAV export to finish before closing.".into())
+                } else if self.sync_before_switch(a) || self.wait_for_save(ctx, a) {
+                    // The worker will requeue this action after saving.
+                } else if matches!(a, Action::Save)
+                    && self.autosaving()
+                    && !self.projects.linked()
+                    && !self.projects.awaiting_link()
+                {
+                    self.status = "Saved on this device".into();
                 } else if matches!(a, Action::Close | Action::CloseProject)
                     && self.closing_work(matches!(a, Action::Close))
+                    && (!self.autosaving()
+                        || (0..self.project_count()).any(|i| {
+                            (matches!(a, Action::Close) || self.project_index() == i)
+                                && self.project_at(i).1.has_work()
+                        })
+                        || (matches!(a, Action::CloseProject) && self.dirty))
                 {
-                    if matches!(a, Action::Close) {
+                    if matches!(a, Action::Close) && !self.autosaving() {
                         self.prepare_close();
                     }
                     self.pending = Some(a);
@@ -1453,6 +1481,13 @@ impl eframe::App for Studio {
                 }
             });
             ctx.request_repaint();
+        }
+        if let Err(e) = self.autosave(ctx) {
+            self.closing = false;
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.error = Some(format!(
+                "Automatic save failed. Your projects remain open. {e:#}"
+            ));
         }
         if self.closing {
             self.flush_threads();

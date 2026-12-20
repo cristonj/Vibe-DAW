@@ -59,8 +59,13 @@ pub(super) fn show(ui: &mut Ui, a: &Producer) {
             ("Receiving reply", 9),
             ("Receiving edits", 13),
         ];
-        (steps.map(|(stage, seconds)| (stage, Duration::from_secs(seconds))).to_vec(),
-            "I’m leaving the first four bars sparse, with a muted guitar and a low bass pulse. The drums come in on bar five, just behind the beat.".into())
+        (
+            steps
+                .map(|(stage, seconds)| (stage, Duration::from_secs(seconds)))
+                .to_vec(),
+            "Just guitar and bass for four bars. The drums enter on bar five, behind the beat."
+                .into(),
+        )
     };
     if a.sending {
         conversations::assistant_message(ui, a.mode, &a.current_origin, &message, None);

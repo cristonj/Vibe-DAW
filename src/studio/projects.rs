@@ -3,10 +3,13 @@
 use super::*;
 use super::{link::Link, recent::Recent};
 use anyhow::{bail, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::time::Instant;
 
-#[derive(Clone, Deserialize)]
+const CLOUD_IDLE: Duration = Duration::from_millis(1800);
+
+#[derive(Clone, Deserialize, Serialize)]
 struct Song {
     id: String,
     revision: String,
@@ -256,6 +259,85 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn reopened_cloud_binding_requires_its_owner_and_keeps_the_revision() -> Result<()> {
+        let s = client()?;
+        let bytes = serde_json::to_vec(&s.projects.binding())?;
+        let mut reopened = Projects::new(true);
+        let mut binding: Binding = serde_json::from_slice(&bytes)?;
+        assert!(binding.valid());
+        reopened.exchange(&mut binding);
+        assert!(!reopened.linked() && reopened.awaiting_link());
+        assert_eq!(serde_json::to_vec(&reopened.binding())?, bytes);
+        reopened.resume("synthetic-a");
+        assert!(reopened.linked() && !reopened.awaiting_link());
+        assert_eq!(reopened.linked.as_ref().unwrap().revision, "abc");
+        let mut invalid = serde_json::from_slice::<Binding>(&bytes)?;
+        invalid.0.as_mut().unwrap().1.id = "other/path".into();
+        assert!(!invalid.valid());
+        Ok(())
+    }
+    #[test]
+    fn autosave_only_updates_the_linked_song_and_pauses_on_conflict() -> Result<()> {
+        let mut s = client()?;
+        let ctx = Context::default();
+        s.project.name = "edited".into();
+        s.dirty = true;
+        s.projects.edited();
+        s.poll_projects(&ctx);
+        assert!(!s.projects.saving());
+        s.projects.auto_at = Some(Instant::now());
+        s.poll_projects(&ctx);
+        assert!(s.projects.auto_saving);
+        let link = s.projects.link.as_ref().unwrap();
+        let cmd = link.test_post(json!({"type":"poll"}));
+        assert_eq!(cmd["id"], "desktop-song");
+        assert_eq!(cmd["revision"], "abc");
+        assert_eq!(cmd["file"]["project"]["name"], "edited");
+        link.test_post(json!({"type":"error","message":"Conflict"}));
+        s.poll_projects(&ctx);
+        assert!(s.dirty && s.error.is_none() && s.projects.blocked());
+        s.projects.auto_at = Some(Instant::now());
+        s.poll_projects(&ctx);
+        assert!(!s.projects.saving());
+        s.projects.unlink();
+        s.projects.auto_at = Some(Instant::now());
+        s.poll_projects(&ctx);
+        assert!(!s.projects.saving());
+        Ok(())
+    }
+    #[test]
+    fn immediate_switch_waits_for_the_cloud_revision_and_does_not_repeat_a_conflict() -> Result<()>
+    {
+        let mut s = client()?;
+        s.project.name = "Final take".into();
+        s.dirty = true;
+        s.projects.edited();
+        let ctx = Context::default();
+        assert!(s.sync_before_switch(Action::New));
+        assert!(s.action.is_none());
+        let link = s.projects.link.as_ref().unwrap();
+        let save = link.test_post(json!({"type":"poll"}));
+        assert_eq!(save["revision"], "abc");
+        let mut updated = record();
+        updated["revision"] = json!("v2");
+        updated["name"] = json!("Final take");
+        link.test_post(json!({"type":"result","item":updated}));
+        s.poll_projects(&ctx);
+        assert_eq!(s.projects.linked.as_ref().unwrap().revision, "v2");
+        assert!(matches!(s.action.take(), Some(Action::New)));
+        assert!(!s.dirty && !s.sync_before_switch(Action::New));
+        s.project.name = "A later take".into();
+        s.dirty = true;
+        assert!(s.sync_before_switch(Action::Close));
+        let link = s.projects.link.as_ref().unwrap();
+        assert_eq!(link.test_post(json!({"type":"poll"}))["revision"], "v2");
+        link.test_post(json!({"type":"error","message":"Conflict"}));
+        s.poll_projects(&ctx);
+        assert!(matches!(s.action.take(), Some(Action::Close)));
+        assert!(s.dirty && !s.sync_before_switch(Action::Close));
+        Ok(())
+    }
+    #[test]
     fn browser_only_recovery_has_a_refresh_action() {
         let ctx = Context::default();
         let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
@@ -376,17 +458,45 @@ pub(super) struct Projects {
     ready: Option<(Song, Project)>,
     notice: String,
     query: String,
+    link_problem: bool,
+    auto_at: Option<Instant>,
+    auto_saving: bool,
+    auto_wait: Option<Instant>,
+    retry_link: Option<Instant>,
+    paused: std::collections::HashSet<(String, String)>,
 }
-#[derive(Default)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub(super) struct Binding(Option<(String, Song)>);
+impl Binding {
+    pub(super) fn valid(&self) -> bool {
+        self.0.as_ref().is_none_or(|(owner, song)| {
+            !owner.is_empty()
+                && owner.len() <= 512
+                && !owner.contains('/')
+                && !song.legacy
+                && song.check().is_ok()
+        })
+    }
+}
 impl Projects {
+    pub(super) fn binding(&self) -> Binding {
+        Binding(
+            self.linked
+                .clone()
+                .map(|song| (self.uid.clone(), song))
+                .or_else(|| self.detached.clone()),
+        )
+    }
     pub(super) fn exchange(&mut self, b: &mut Binding) {
+        self.auto_at = None;
         let old = self
             .linked
             .take()
             .map(|song| (self.uid.clone(), song))
             .or_else(|| self.detached.take());
-        if let Some((owner, song)) = b.0.take() {
+        if b.valid()
+            && let Some((owner, song)) = b.0.take()
+        {
             if !owner.is_empty() && self.uid == owner && !self.local_only {
                 self.linked = Some(song);
             } else {
@@ -396,14 +506,67 @@ impl Projects {
         b.0 = old;
     }
     pub(super) fn new(capture: bool) -> Self {
-        Self {
+        let mut state = Self {
             recent: if capture {
                 Recent::default()
             } else {
                 Recent::load()
             },
             ..Default::default()
+        };
+        if !capture {
+            state.restore_link();
         }
+        state
+    }
+    fn restore_link(&mut self) {
+        self.link_problem = false;
+        self.retry_link = None;
+        if let Some(link) = Link::restore() {
+            match link {
+                Ok(link) => self.link = Some(link),
+                Err(e)
+                    if e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::AddrInUse) =>
+                {
+                    // The old listener can still be draining a poll while its
+                    // replacement starts. Keep the pairing and retry later.
+                    self.link_problem = true;
+                    self.retry_link = Some(Instant::now() + Duration::from_secs(3));
+                }
+                Err(_) => self.link_problem = true,
+            }
+        }
+    }
+    pub(super) fn awaiting_link(&self) -> bool {
+        self.detached.is_some() && self.linked.is_none()
+    }
+    pub(super) fn edited(&mut self) {
+        if self.linked() {
+            self.auto_at = Some(Instant::now() + CLOUD_IDLE);
+        }
+    }
+    pub(super) fn blocked(&self) -> bool {
+        self.linked.as_ref().is_some_and(|song| {
+            self.paused
+                .iter()
+                .any(|(uid, id)| *uid == self.uid && *id == song.id)
+        })
+    }
+    fn pause_autosave(&mut self) {
+        if let Some(song) = &self.linked {
+            self.paused.insert((self.uid.clone(), song.id.clone()));
+        }
+        self.auto_saving = false;
+        self.auto_wait = None;
+        self.auto_at = None;
+    }
+    fn forget(&mut self) -> Result<()> {
+        Link::forget()?;
+        self.link_problem = false;
+        self.retry_link = None;
+        self.disconnected();
+        Ok(())
     }
     pub(super) fn example(&mut self) {
         self.open = true;
@@ -470,6 +633,7 @@ impl Projects {
         }
     }
     pub(super) fn unlink(&mut self) {
+        self.auto_at = None;
         self.detached = None;
         self.linked = None;
     }
@@ -480,6 +644,20 @@ impl Projects {
         // Rows and their open requests belong to the selected source.
         // The pending-save controls are available on every tab.
         self.open = true;
+    }
+    pub(super) fn defer_during_autosave(&mut self, action: Action) -> bool {
+        // The acknowledgment belongs to the current tab. Finish updating its
+        // baseline before switching or closing, without opening a modal.
+        if self.auto_saving
+            && let Some(Request::Save(_, then)) = &mut self.request
+        {
+            if !matches!(then, Some(Action::Close)) {
+                *then = Some(action);
+            }
+            self.auto_wait.get_or_insert_with(Instant::now);
+            return true;
+        }
+        false
     }
     pub(super) fn saving(&self) -> bool {
         matches!(self.request, Some(Request::Save(..)))
@@ -529,6 +707,9 @@ impl Projects {
         Ok(())
     }
     fn disconnected(&mut self) {
+        self.auto_at = None;
+        self.auto_saving = false;
+        self.auto_wait = None;
         self.link = None;
         self.account.clear();
         self.items.clear();
@@ -548,9 +729,84 @@ impl Projects {
 }
 
 impl Studio {
+    pub(super) fn sync_before_switch(&mut self, action: Action) -> bool {
+        let leaving = match action {
+            Action::SwitchProject(i) | Action::Thread(i, _) | Action::NewThread(i) => {
+                i != self.project_index()
+            }
+            Action::New
+            | Action::Demo
+            | Action::Open
+            | Action::OpenCloud
+            | Action::Fork
+            | Action::ForkResult
+            | Action::Close
+            | Action::CloseProject => true,
+            _ => false,
+        };
+        if !leaving
+            || !self.dirty
+            || self.path.is_some()
+            || !self.projects.linked()
+            || self.projects.account.is_empty()
+            || self.projects.link.is_none()
+            || self.projects.local_only
+            || self.projects.blocked()
+            || self.recording.open
+            || self.auditioning
+            || self.pending.is_some()
+            || self.error.is_some()
+        {
+            return false;
+        }
+        if self.projects.saving() {
+            return self.projects.defer_during_autosave(action);
+        }
+        if self.projects.busy() {
+            return false;
+        }
+        self.projects.auto_saving = true;
+        self.projects.auto_wait = Some(Instant::now());
+        self.save_cloud(false, Some(action));
+        self.projects.saving()
+    }
+
+    fn autosave_cloud(&mut self, ctx: &Context) {
+        if !self.dirty || !self.projects.linked() || self.path.is_some() {
+            self.projects.auto_at = None;
+            return;
+        }
+        if self.projects.busy()
+            || self.projects.account.is_empty()
+            || self.projects.local_only
+            || self.projects.blocked()
+            || self.file_job.is_some()
+            || self.pending.is_some()
+            || self.error.is_some()
+            || self.action.is_some()
+            || self.closing
+            || self.recording.open
+            || self.auditioning
+            || ctx.input(|i| i.pointer.primary_down())
+        {
+            return;
+        }
+        let now = Instant::now();
+        let deadline = *self.projects.auto_at.get_or_insert(now + CLOUD_IDLE);
+        if now < deadline {
+            ctx.request_repaint_after(deadline - now);
+            return;
+        }
+        self.projects.auto_saving = true;
+        self.save_cloud(false, None);
+    }
     pub(super) fn stop_waiting(&mut self) {
         let saving = self.projects.saving();
+        if saving {
+            self.projects.pause_autosave();
+        }
         self.projects.disconnected();
+        self.projects.restore_link();
         self.status.clear();
         if saving {
             self.error=Some("Stopped waiting for Vibe cloud. The upload may still finish. Check the cloud copy before retrying. Your current song is still here.".into());
@@ -566,9 +822,12 @@ impl Studio {
                 "Wait for your Vibe account to connect."
             );
             let target = if copy { None } else { state.linked.clone() };
-            let mut snapshot = self.project.clone();
-            files::compact(&mut snapshot);
+            // Compare the acknowledgment with exactly what was in the editor.
+            // Compact only the outgoing copy or unused audio can make a clean
+            // project look dirty forever and repeatedly save on a tab switch.
+            let snapshot = self.project.clone();
             let mut work = snapshot.clone();
+            files::compact(&mut work);
             if copy
                 && (state.linked() || state.items.iter().any(|s| !s.legacy && s.name == work.name))
             {
@@ -594,6 +853,12 @@ impl Studio {
             Ok(())
         })();
         if let Err(e) = result {
+            if self.projects.auto_saving {
+                self.projects.pause_autosave();
+                self.projects.notice = e.to_string();
+                self.status = "Cloud sync paused · See Projects".into();
+                return;
+            }
             self.error = Some(e.to_string());
         }
     }
@@ -618,7 +883,7 @@ impl Studio {
         } else {
             self.bind_threads(key, true);
             self.projects.linked = Some(song);
-            self.status = "Cloud project · Save as to work locally".into();
+            self.status = "Cloud project · Automatic sync".into();
         }
         Ok(())
     }
@@ -637,6 +902,11 @@ impl Studio {
                 ensure!(!state.account.is_empty(), "No account selected.");
                 state.local_only = event["localOnly"] == true;
                 state.resume(event["uid"].as_str().unwrap_or_default());
+                if state.link.as_ref().is_some_and(|l| l.restoring)
+                    && (!state.open || state.source == Source::Recent)
+                {
+                    return Ok(());
+                }
                 let source = if state.local_only || state.source == Source::Browser {
                     Source::Browser
                 } else {
@@ -683,6 +953,16 @@ impl Studio {
                     let song: Song = serde_json::from_value(event["item"].take())?;
                     song.check()?;
                     ensure!(!song.legacy, "Web projects cannot be overwritten.");
+                    if state.auto_saving {
+                        ensure!(
+                            state.linked.as_ref().is_some_and(|prev| prev.id == song.id),
+                            "The cloud save destination changed."
+                        );
+                    }
+                    state.auto_saving = false;
+                    state.auto_wait = None;
+                    state.auto_at = None;
+                    state.paused.remove(&(state.uid.clone(), song.id.clone()));
                     if state.source == Source::Cloud {
                         state.items.retain(|s| s.id != song.id);
                         state.items.insert(0, song.clone());
@@ -711,7 +991,7 @@ impl Studio {
                     state.notice = if self.dirty {
                         "Saved the earlier edit. New changes are unsaved."
                     } else {
-                        shortcut!("Saved. ", "S", " now updates this cloud project.")
+                        "Saved. Edits now sync automatically."
                     }
                     .into();
                     self.bind_threads(key, false);
@@ -726,6 +1006,12 @@ impl Studio {
         Ok(())
     }
     pub(super) fn poll_projects(&mut self, ctx: &Context) {
+        if let Some(retry) = self.projects.retry_link {
+            if retry <= Instant::now() {
+                self.projects.restore_link();
+            }
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
         let Some(link) = &self.projects.link else {
             return;
         };
@@ -734,11 +1020,20 @@ impl Studio {
         } else {
             400
         }));
+        let automatic = self.projects.auto_saving;
+        let saving = self.projects.saving();
+        let deferred = match &self.projects.request {
+            Some(Request::Save(_, then)) if automatic => *then,
+            _ => None,
+        };
         let result = match link.try_recv() {
             Ok(event) => self.received(event),
             Err(mpsc::TryRecvError::Disconnected) => {
-                let saving = self.projects.saving();
+                if saving {
+                    self.projects.pause_autosave();
+                }
                 self.projects.disconnected();
+                self.projects.restore_link();
                 if saving {
                     Err(anyhow::anyhow!(
                         "The browser disconnected or timed out during save. Verify the cloud copy before retrying."
@@ -748,14 +1043,45 @@ impl Studio {
                     Ok(())
                 }
             }
+            Err(mpsc::TryRecvError::Empty)
+                if self
+                    .projects
+                    .auto_wait
+                    .is_some_and(|start| start.elapsed() >= Duration::from_secs(8)) =>
+            {
+                // A missing browser must not trap a user in the current tab.
+                // The remote write may have happened. Leave this binding paused
+                // until the user verifies the revision in Projects.
+                self.projects.pause_autosave();
+                self.projects.disconnected();
+                self.projects.restore_link();
+                Err(anyhow::anyhow!(
+                    "The browser has not confirmed this save. Check the cloud copy."
+                ))
+            }
             Err(mpsc::TryRecvError::Empty) => self.finish_download(),
         };
         if let Err(e) = result {
+            if saving {
+                self.projects.pause_autosave();
+            }
             self.projects.request = None;
             self.projects.decode = None;
-            self.projects.notice.clear();
-            self.status.clear();
-            self.error = Some(format!("Projects · {e}"));
+            if automatic {
+                self.projects.notice = format!("Sync paused. {e}");
+                self.status = "Cloud sync paused · See Projects".into();
+                if let Some(action) = deferred
+                    && !matches!(action, Action::Save | Action::OpenCloud)
+                {
+                    self.queue(action);
+                }
+            } else {
+                self.projects.notice.clear();
+                self.status.clear();
+                self.error = Some(format!("Projects · {e}"));
+            }
+        } else {
+            self.autosave_cloud(ctx);
         }
     }
     fn finish_download(&mut self) -> Result<()> {
@@ -858,7 +1184,7 @@ impl Studio {
                 });
                 if state.recent.paths().is_empty() {
                     ui.add_space(10.);
-                    label(ui, "Open or save a .vibe file to find it here next time.");
+                    label(ui, "Projects appear here as you open or edit them.");
                 } else {
                     let mut forget = None;
                     ScrollArea::vertical().max_height(244.).show(ui, |ui| {
@@ -892,6 +1218,34 @@ impl Studio {
                 return;
             }
             if state.account.is_empty() {
+                if state.link_problem || state.link.as_ref().is_some_and(|l| l.restoring) {
+                    ui.label(title("Remembered browser", 17.));
+                    if state.link_problem {
+                        label(
+                            ui,
+                            "This pairing is unavailable. Close other copies of Vibe or forget this browser and pair again.",
+                        );
+                    } else {
+                        label(
+                            ui,
+                            "Vibe reconnects when your paired tab is open. If you closed it, resume in the same browser profile.",
+                        );
+                    }
+                    ui.horizontal(|ui| {
+                        if let Some(link) = &state.link
+                            && button(ui, "Resume in browser", VIOLET).clicked()
+                            && webbrowser::open(&link.url).is_err()
+                        {
+                            self.error = Some("Could not open your default browser.".into());
+                        }
+                        if ui.ink_button("Forget browser").clicked()
+                            && let Err(e) = state.forget()
+                        {
+                            self.error = Some(e.to_string());
+                        }
+                    });
+                    return;
+                }
                 if let Some(link) = &state.link {
                     let url = link.url.clone();
                     ui.label(title(format!("Match this code   {}", link.code), 18.).color(VIOLET));
@@ -980,6 +1334,12 @@ impl Studio {
                 return;
             }
             if source == Source::Cloud {
+                if state.blocked() {
+                    label(
+                        ui,
+                        "Sync paused. Check the cloud version before saving, or save a new copy.",
+                    );
+                }
                 ui.add_enabled_ui(available, |ui| {
                     ui.horizontal(|ui| {
                         let linked = state.linked();
@@ -1003,11 +1363,7 @@ impl Studio {
                 });
                 label(
                     ui,
-                    shortcut!(
-                        "Includes audio. ",
-                        "S",
-                        " syncs edits. Save as makes a local file."
-                    ),
+                    "Linked projects sync automatically, including audio. Use Save as for a local copy.",
                 );
             } else {
                 label(

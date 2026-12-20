@@ -5,9 +5,11 @@ use super::thread_store::{Key as ProjectKey, Store};
 use super::*;
 use crate::panel::Archive;
 use std::time::Instant;
+pub(super) mod recovery;
 
 #[derive(Default)]
 struct Memory {
+    stamp: Option<recovery::Stamp>,
     key: Option<ProjectKey>,
     loading: Option<Receiver<Result<Option<Archive>>>>,
     due: Option<Instant>,
@@ -55,6 +57,7 @@ impl Memory {
     }
 }
 pub(super) struct Workspace {
+    recovery: recovery::Recovery,
     parked: Vec<Session>,
     active: usize,
     pub(super) id: u64,
@@ -70,6 +73,7 @@ pub(super) struct Workspace {
 impl Workspace {
     pub(super) fn new(capture: bool) -> Self {
         Self {
+            recovery: recovery::Recovery::default(),
             parked: vec![],
             active: 0,
             id: 0,
@@ -235,6 +239,7 @@ impl Studio {
         }
         w.memory.flush(&w.store, &self.producer);
         w.memory = Memory {
+            stamp: None,
             key: Some(key.clone()),
             loading: load.then(|| w.store.load(key)),
             due: None,
@@ -393,6 +398,7 @@ impl Studio {
             self.mark_threads();
         }
         if changed {
+            self.projects.edited();
             self.dirty = self.baseline.as_ref() != Some(&self.project);
             self.repair_selection();
             self.status = shortcut!("Producer applied changes · ", "Z", " to undo").into();

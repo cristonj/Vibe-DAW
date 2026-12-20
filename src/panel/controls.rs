@@ -71,6 +71,12 @@ pub(super) fn account_header(
                             a.disconnect();
                             ui.close()
                         }
+                    } else if a.checking_account() {
+                        label(ui,"Checking your saved CLI session…");
+                        if ui.ink_button("Disconnect").clicked() {
+                            a.disconnect();
+                            ui.close();
+                        }
                     } else {
                         label(ui,"Vibe uses the official CLI and your existing subscription. Your provider handles sign-in and usage limits.");
                         if ui.ink_button("Sign in with this provider").clicked() {
@@ -673,7 +679,10 @@ pub(super) fn composer(
                     if a.busy() {
                         return;
                     }
-                    if a.connection.is_none() {
+                    if a.checking_account() {
+                        ui.add(Spinner::new().size(14.))
+                            .on_hover_text("Checking your saved CLI session");
+                    } else if a.connection.is_none() {
                         if ui
                             .add_sized(
                                 [63., 29.],

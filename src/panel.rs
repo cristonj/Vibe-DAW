@@ -149,7 +149,7 @@ impl Producer {
         self.history.clear();
         self.demo_reply = true;
         self.chat_name = "Second verse groove".into();
-        self.sent = "Can you bring the drums in a little later?".into();
+        self.sent = "Bring the drums in later.".into();
         self.current_origin = self.route();
         self.sending = true;
         self.started = Instant::now().checked_sub(Duration::from_secs(16));
@@ -478,14 +478,6 @@ impl Producer {
             self.remember();
         }
     }
-    fn resume(&mut self) {
-        if self.connection.is_none()
-            && self.settings.is_some()
-            && !self.prefs.disconnected[slot(self.provider)]
-        {
-            self.job = Some(Job::resume(self.provider));
-        }
-    }
     fn cancel(&mut self) {
         self.team.cancel();
         let msg = if self.logout {
@@ -499,12 +491,14 @@ impl Producer {
         self.logout = false;
     }
     fn disconnect(&mut self) {
+        self.stop_check();
         self.clear();
         self.connection = None;
         self.prefs.disconnected[slot(self.provider)] = true;
         self.remember();
     }
     fn connect(&mut self) {
+        self.stop_check();
         self.error = None;
         self.logout = false;
         self.connection = None;

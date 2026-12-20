@@ -19,7 +19,17 @@ pub struct Prompt {
 }
 
 impl Prompt {
+    #[cfg(test)]
     pub fn parse(&self, raw: &str, request: &Request) -> Result<Proposal> {
+        self.resolve(raw, request, &|| false, &|_| {})
+    }
+    pub(crate) fn resolve(
+        &self,
+        raw: &str,
+        request: &Request,
+        cancel: &dyn Fn() -> bool,
+        progress: &dyn Fn(&'static str),
+    ) -> Result<Proposal> {
         Proposal::parse_scoped(
             raw,
             &request.project,
@@ -27,6 +37,7 @@ impl Prompt {
             self.target,
             &self.omitted,
             &self.omitted_lanes,
+            sampling::Sampler::new(cancel, progress),
         )
     }
     pub fn combined(&self) -> String {
@@ -156,8 +167,8 @@ impl Request {
         let tracks:Vec<_>=p.tracks.iter().enumerate().map(|(i,t)|{
             let clips:Vec<_>=t.clips.iter().enumerate().map(|(j,c)|{
                 let mut row = json!({"clip":j,"name":c.name,"start":c.start,"length":c.length,"muted":c.muted});
-                if c.sample.is_some() {
-                    row["audio"]=json!({"gain_db":c.gain_db,"offset":c.offset,"reverse":c.reverse,"repeat":c.repeat,"semitones":c.semitones,"fade_in":c.fade_in,"fade_out":c.fade_out});
+                if let Some(id)=c.sample {
+                    row["audio"]=json!({"source":format!("project-{id}"),"source_seconds":p.samples[id].seconds(),"gain_db":c.gain_db,"offset":c.offset,"reverse":c.reverse,"repeat":c.repeat,"semitones":c.semitones,"fade_in":c.fade_in,"fade_out":c.fade_out});
                 } else if omitted.contains(&(i,j)) {
                     row["notes_omitted"]=json!(c.notes.len());
                 } else {
@@ -189,6 +200,10 @@ impl Request {
             }
             row
         }).collect();
+        if !self.ask && target.is_none() {
+            instructions.push_str(include_str!("sampling.md"));
+            instructions.push_str(&serde_json::to_string(&sampling::catalog(&self.prompt))?);
+        }
         let data = serde_json::to_string(&json!({
             "session":{"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,"meter":p.meter,
               "loop":{"enabled":p.repeat,"start":p.loop_start,"end":p.loop_end},

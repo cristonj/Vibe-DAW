@@ -587,6 +587,19 @@ fn native_ui_switches_editors_and_toggles_mute() {
     for _ in 0..3 {
         let _ = tick(&mut studio, &mut frame, vec![]);
     }
+    let out = tick(&mut studio, &mut frame, vec![]);
+    let label = |text: &str| {
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.galley.mesh_bounds.center() + t.pos.to_vec2())
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap_or_else(|| panic!("Missing {text}"))
+    };
     let mut click = |studio: &mut Studio, pos| {
         for pressed in [true, false] {
             let _ = tick(
@@ -605,12 +618,12 @@ fn native_ui_switches_editors_and_toggles_mute() {
         }
         let _ = tick(studio, &mut frame, vec![]);
     };
-    click(&mut studio, pos2(171., 197.));
+    click(&mut studio, label("M"));
     assert!(studio.project.tracks[0].mute);
-    click(&mut studio, pos2(365., 195.));
+    click(&mut studio, pos2(365., label("Velvet keys").y));
     assert!(studio.dock == Dock::Editor && studio.track == 0);
-    click(&mut studio, pos2(300., 342.));
+    click(&mut studio, pos2(300., label("Lo-fi kit").y));
     assert!(studio.dock == Dock::Editor && studio.track == 2);
-    click(&mut studio, pos2(124., 559.));
+    click(&mut studio, label("Mixer"));
     assert!(studio.dock == Dock::Mixer);
 }

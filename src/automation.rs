@@ -32,10 +32,12 @@ impl Target {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct LaneEditor {
     target: Target,
+    #[serde(skip)]
     selection: Option<(u64, Target, Point)>,
+    #[serde(skip)]
     grab: Vec2,
     pub(crate) offset: f32,
 }

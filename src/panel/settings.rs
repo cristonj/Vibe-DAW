@@ -63,6 +63,9 @@ impl Preferences {
 }
 pub(super) struct Settings {
     saved: Preferences,
+    // Account checks follow the workspace, unlike a conversation's active
+    // provider request. Loading or switching a thread cannot cancel a check.
+    checks: [Option<Job>; 2],
     send: Option<mpsc::Sender<Preferences>>,
     failed: mpsc::Receiver<()>,
     worker: Option<thread::JoinHandle<()>>,
@@ -84,6 +87,7 @@ impl Settings {
         });
         Self {
             saved,
+            checks: [None, None],
             send: Some(tx),
             failed,
             worker: Some(worker),
@@ -107,10 +111,78 @@ impl Drop for Settings {
     }
 }
 impl Producer {
+    pub(super) fn checking_account(&self) -> bool {
+        self.settings
+            .as_ref()
+            .is_some_and(|s| s.checks[slot(self.provider)].is_some())
+    }
+    pub(super) fn stop_check(&mut self) {
+        if let Some(settings) = self.settings.as_mut() {
+            settings.checks[slot(self.provider)] = None;
+        }
+    }
+    fn check_account(&mut self, provider: Provider) {
+        let i = slot(provider);
+        if !self.prefs.disconnected[i]
+            && let Some(s) = self.settings.as_mut()
+        {
+            s.checks[i].get_or_insert_with(|| Job::resume(provider));
+        }
+    }
+    pub(super) fn resume(&mut self) {
+        if self.connection.is_none() {
+            self.check_account(self.provider);
+        }
+    }
+    pub(super) fn poll_accounts(&mut self, ctx: &Context) {
+        use mpsc::TryRecvError;
+        for provider in [Provider::OpenAI, Provider::Google] {
+            let Some(settings) = self.settings.as_mut() else {
+                return;
+            };
+            let i = slot(provider);
+            let Some(job) = &settings.checks[i] else {
+                continue;
+            };
+            let result = match job.result.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(100));
+                    continue;
+                }
+                result => result,
+            };
+            settings.checks[i] = None;
+            if self.prefs.disconnected[i] {
+                continue;
+            }
+            let active = provider == self.provider;
+            let mut account = match result {
+                Ok(Ok(Output::Connected(c))) => c,
+                Ok(Err(e)) if active && self.error.is_none() => {
+                    self.error = Some(format!("Could not resume {} · {e:#}", provider.title()));
+                    continue;
+                }
+                _ => continue,
+            };
+            let available = self.prefs.select(provider, &mut account);
+            if active {
+                if self.connection.is_none() {
+                    if !available && self.restored_model.is_none() && self.error.is_none() {
+                        self.error=Some("A saved model or reasoning level is unavailable. Review the current selection before sending.".into());
+                    }
+                    self.connection = Some(account);
+                    self.select_restored_model();
+                    self.remember();
+                }
+            } else if available && self.other.is_none() {
+                self.other = Some(account);
+            }
+        }
+    }
     pub(crate) fn account_summary(&self) -> (&'static str, String, bool) {
         let model = match &self.connection {
             Some(c) => picker::model_name(&c.model),
-            None if self.job.is_some() => "Connecting…".into(),
+            None if self.job.is_some() || self.checking_account() => "Connecting…".into(),
             None => "Signed out".into(),
         };
         (self.provider.title(), model, !self.pinned())
@@ -144,7 +216,12 @@ impl Producer {
             prefs,
             ..Default::default()
         };
-        a.resume();
+        for provider in [Provider::OpenAI, Provider::Google] {
+            // Only contact an additional CLI if the musician used it before.
+            if provider == a.provider || !a.prefs.models[slot(provider)].is_empty() {
+                a.check_account(provider);
+            }
+        }
         a
     }
     pub(super) fn remember(&mut self) {
@@ -168,6 +245,40 @@ impl Producer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saved_accounts_resume_across_thread_switches_and_respect_disconnect() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut settings = Settings::open(folder.path().join("settings.json"));
+        let (one, first) = Job::fixture();
+        let (two, second) = Job::fixture();
+        settings.checks = [Some(one), Some(two)];
+        let mut a = Producer {
+            settings: Some(settings),
+            ..Default::default()
+        };
+        a.prefs.models = ["saved".into(), "second".into()];
+        a.prefs.efforts = [Some("high".into()), None];
+        let mut other = a.fresh();
+        other.provider = Provider::Google;
+        a.exchange(&mut other);
+        assert!(a.checking_account() && !a.busy());
+        let account = || Connected {
+            models: vec![("saved".into(), false), ("second".into(), true)],
+            efforts: vec![("saved".into(), vec!["high".into()])],
+            ..Default::default()
+        };
+        assert!(first.send(Ok(Output::Connected(account()))).is_ok());
+        assert!(second.send(Ok(Output::Connected(account()))).is_ok());
+        a.poll_accounts(&Context::default());
+        assert_eq!(a.connection.as_ref().unwrap().model, "second");
+        assert_eq!(a.other.as_ref().unwrap().effort.as_deref(), Some("high"));
+        assert!(!a.checking_account());
+        a.disconnect();
+        a.resume();
+        assert!(!a.checking_account() && a.connection.is_none());
+        a.change_provider(Provider::OpenAI);
+        assert_eq!(a.connection.as_ref().unwrap().model, "saved");
+    }
     #[test]
     fn only_choices_survive_restart() {
         let temp = tempfile::tempdir().unwrap();

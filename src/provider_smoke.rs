@@ -178,3 +178,77 @@ fn native_audio_turns() {
         }
     });
 }
+
+#[test]
+#[ignore = "uses the signed-in ChatGPT plan and downloads CC0 recordings for a new blank project"]
+fn live_sample_production() -> anyhow::Result<()> {
+    let provider = Provider::OpenAI;
+    let c = selected(provider);
+    let request=Request {
+        project: Project::default(), track:0, clip:None, note:None, skills:Default::default(),
+        beat:0., audio:false, ask:false, history:vec![],
+        prompt:std::env::var("VIBE_SMOKE_BRIEF").unwrap_or_else(|_|"Make an emo rock beat with a chopped electric guitar sample and half-time drums. Use actual samples, not just MIDI.".to_owned())
+    };
+    let started = Instant::now();
+    let job = Job::start(provider, Some(request), Some(c));
+    let mut last = None;
+    let result = loop {
+        match job.result.recv_timeout(Duration::from_millis(160)) {
+            Ok(result) => break result?,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                if started.elapsed() < Duration::from_secs(600) =>
+            {
+                let stage = job.activity().stage;
+                if last != Some(stage) {
+                    println!("{:.1}s {stage}", started.elapsed().as_secs_f32());
+                    last = Some(stage)
+                }
+            }
+            _ => anyhow::bail!("No response in the diagnostic window"),
+        }
+    };
+    let Output::Reply(proposal) = result else {
+        anyhow::bail!("No proposal")
+    };
+    let project = proposal.project;
+    project.validate()?;
+    let clips = project
+        .tracks
+        .iter()
+        .flat_map(|t| t.clips.iter())
+        .filter(|c| c.sample.is_some())
+        .count();
+    println!(
+        "{} tracks, {} sample clips, {} embedded recordings",
+        project.tracks.len(),
+        clips,
+        project.samples.len()
+    );
+    assert!(
+        clips > 0
+            && project
+                .samples
+                .iter()
+                .any(|s| s.peak(0, s.frames.len()) > 0.01),
+        "Missing audible samples"
+    );
+    let tmp = tempfile::tempdir()?;
+    let dir = std::env::var_os("VIBE_SMOKE_OUTPUT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| tmp.path().to_owned());
+    let song = dir.join("sample-production.vibe");
+    let wav = dir.join("sample-production.wav");
+    anyhow::ensure!(
+        !song.exists() && !wav.exists(),
+        "Use a fresh output directory"
+    );
+    crate::files::save(&project, &song)?;
+    let (loaded, _) = crate::files::load(&song)?;
+    assert_eq!(loaded.samples.len(), project.samples.len());
+    crate::audio::export(&loaded, &wav)?;
+    println!(
+        "Saved, reopened and exported {} bytes",
+        std::fs::metadata(wav)?.len()
+    );
+    Ok(())
+}

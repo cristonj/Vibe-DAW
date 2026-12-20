@@ -362,6 +362,7 @@ impl Producer {
         self.prompt = next;
     }
     fn poll_one(&mut self, ctx: &Context, visible: bool) -> bool {
+        self.poll_accounts(ctx);
         let was_sending = self.sending;
         let was_busy = self.busy();
         if was_busy || self.waiting_team.is_some() {

@@ -675,7 +675,12 @@ impl Rpc {
     }
     fn reply(&self, r: &Request, prompt: &Prompt) -> Result<Output> {
         self.stage("Checking response");
-        Ok(Output::Reply(prompt.parse(&self.answer, r)?))
+        let proposal =
+            prompt.resolve(&self.answer, r, &|| self.shared.cancel.load(SeqCst), &|s| {
+                self.stage(s)
+            })?;
+        ensure!(!self.shared.cancel.load(SeqCst), "Cancelled");
+        Ok(Output::Reply(proposal))
     }
 }
 fn is_prompt(message: &Value) -> bool {

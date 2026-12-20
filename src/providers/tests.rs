@@ -626,7 +626,7 @@ fn only_complete_recognized_edits_generate_musical_milestones() {
         r#"{"op":"mix","track":0,"untrusted":true}"#,
         r#"{"op":"tool","command":"secret"}"#,
         r#"{"op":"tempo","bpm":"fast"}"#,
-        r#"{"op":"track","sound":"audio","name":"A"}"#,
+        r#"{"op":"sample","track":0,"url":"https://untrusted.invalid"}"#,
     ] {
         assert!(stages(&[intro, bad]).is_empty());
     }

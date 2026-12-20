@@ -327,3 +327,56 @@ fn producer_automation_protects_unseen_points_and_omits_private_plugin_data() ->
     }
     Ok(())
 }
+
+#[test]
+fn sample_edits_round_trip_without_network_and_obey_thread_permissions() -> Result<()> {
+    let mut r = request("Use a real guitar sample, reverse the second note");
+    r.project = Project::default();
+    r.clip = None;
+    let raw = r#"{"message":"Guitar","edits":[{"op":"track","name":"Amp","sound":"audio"},{"op":"sample","track":0,"source":"guitar-e3","start":0,"length":4,"name":"Broken","hits":[{"start":0,"duration":2},{"start":2,"duration":1,"semitones":7,"reverse":true}]},{"op":"repeat","track":0,"clip":0,"count":1}]}"#;
+    let prompt = r.prepare(None)?;
+    let mut q = prompt.parse(raw, &r)?;
+    assert!(r.project.tracks.is_empty() && r.project.samples.is_empty());
+    assert_eq!(q.project.samples.len(), 1);
+    assert!(
+        q.project.tracks[0]
+            .clips
+            .iter()
+            .all(|c| c.sample == Some(0) && c.notes.is_empty())
+    );
+    assert!(q.project.samples[0].peak(0, 48000) > 0.05);
+    assert_eq!(q.project.tracks[0].clips.len(), 2);
+    assert!(q.changes[1].contains("CC0"));
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.vibe");
+    crate::files::save(&q.project, &path)?;
+    let (restored, _) = crate::files::load(&path)?;
+    assert_eq!(q.project.samples[0].frames, restored.samples[0].frames);
+    for bad in [
+        "unknown",
+        "../../private",
+        "https://invalid.example/audio.wav",
+        "project-0",
+    ] {
+        assert!(prompt.parse(&raw.replace("guitar-e3", bad), &r).is_err())
+    }
+    assert!(prompt.resolve(raw, &r, &|| true, &|_| {}).is_err());
+    r.ask = true;
+    assert!(r.prepare(None)?.parse(raw, &r).is_err());
+    r.ask = false;
+    r.project = Project::demo();
+    r.clip = Some(0);
+    r.skills.clip_only = true;
+    assert!(r.prepare(None)?.parse(raw, &r).is_err());
+    r.skills.clip_only = false;
+    r.project = std::mem::take(&mut q.project);
+    let prompt = r.prepare(None)?;
+    assert!(prompt.data.contains("project-0"));
+    let resampled = raw
+        .replace("guitar-e3", "project-0")
+        .replace("\"track\":0", "\"track\":1");
+    let result = prompt.parse(&resampled, &r)?;
+    assert_eq!(result.project.samples.len(), 2);
+    assert_eq!(result.project.tracks[1].clips[1].sample, Some(1));
+    Ok(())
+}

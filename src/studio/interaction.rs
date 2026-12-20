@@ -96,6 +96,18 @@ impl Harness {
 }
 
 #[test]
+fn a_single_project_tab_accepts_rename_without_a_save_dialog() {
+    let mut h = Harness::new(1320., 1.25);
+    assert_eq!(h.studio.project_count(), 1);
+    h.key(Key::F2);
+    h.tick(vec![Event::Text("Daybreak".into())]);
+    h.key(Key::Enter);
+    assert_eq!(h.studio.project.name, "Daybreak");
+    assert!(h.studio.dirty && h.studio.pending.is_none());
+    Harness::ink(&h.tick(vec![]), "Daybreak");
+}
+
+#[test]
 fn producer_keeps_the_width_set_by_the_divider() {
     for scale in [1.25, 1., 1.5, 2.] {
         let mut h = Harness::new(1600., scale);
@@ -396,7 +408,14 @@ fn narrow_window_preserves_project_tempo_and_file_commands() {
                 _ => None,
             })
             .expect("transport");
-        assert!(file.right() < title.left() && title.right() < start);
+        assert!(file.right() < start && title.center().y > 60. && title.center().y < 96.);
+        assert_eq!(
+            out.shapes
+                .iter()
+                .filter(|s| matches!(&s.shape,Shape::Text(t) if t.pos.y < 96. && t.galley.text()=="Afterglow"))
+                .count(),
+            1
+        );
         assert!(clock.right() < tempo.left() || clock.bottom() < tempo.top());
         assert!(tempo.right() < unit.left() && unit.right() < meter.left());
         if width == 800. {
@@ -438,16 +457,7 @@ fn transport_ink_and_popups_fit_at_desktop_scales() {
         let out = h.tick(vec![]);
         let mut end = 0.;
         let compact_save = width == 1000.;
-        for label in [
-            "File",
-            "Afterglow",
-            "001.1.1",
-            "96.0",
-            "BPM",
-            "4/4",
-            "Save",
-            "Export",
-        ] {
+        for label in ["File", "001.1.1", "96.0", "BPM", "4/4", "Save", "Export"] {
             if label == "Save" && compact_save {
                 continue;
             }
