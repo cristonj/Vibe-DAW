@@ -15,7 +15,7 @@ VIEWS = (
     ("producer", "producer", False, "studio", None),
     ("threads", "threads", True, "threads", None),
     ("busy", "busy", True, "activity", (890, 119, 1250, 812)),
-    ("settings", "settings", True, "settings", (344, 150, 906, 700)),
+    ("settings", "settings", True, "settings", (318, 152, 932, 698)),
     ("record", "record", True, "recording", (344, 261, 906, 589)),
     ("automation", "automation", True, "automation", (1, 506, 890, 812)),
     ("roll", "roll", False, "piano", (1, 690, 1356, 1087)),
