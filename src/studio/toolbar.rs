@@ -33,8 +33,11 @@ fn menu_trigger(ui: &mut Ui, label: &str, width: f32, raised: bool) -> Response 
     };
     let text = p.layout_no_wrap(label.into(), bold(13.5), FG);
     let at = face.center() + vec2((text.mesh_bounds.width() + 8.) * 0.5, 0.);
+    // Let descenders hang below the optical line shared with the chevron.
+    let cap = p.layout_no_wrap("H".into(), bold(13.5), FG);
+    let hang = (text.mesh_bounds.bottom() - cap.mesh_bounds.bottom()).clamp(0., 2.5) * 0.4;
     p.galley(
-        ink_origin(&text, face.center() - vec2(8., 0.), Align::Center),
+        ink_origin(&text, face.center() + vec2(-8., hang), Align::Center),
         text,
         FG,
     );

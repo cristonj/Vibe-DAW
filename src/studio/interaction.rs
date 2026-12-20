@@ -205,6 +205,47 @@ fn transport_ink_and_popups_fit_at_desktop_scales() {
     }
 }
 #[test]
+fn status_clock_and_editable_key_share_their_visible_centers_at_each_scale() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut h = Harness::new(1000., scale);
+        let out = h.tick(vec![]);
+        let clock = Harness::ink(&out, "00:00.0");
+        let slash = Harness::ink(&out, "/");
+        let total = Harness::ink(&out, "00:20.0");
+        let state = Harness::ink(&out, "Unsaved project");
+        for r in [clock, slash, total, state] {
+            assert!(
+                (r.center().y - (680. - 15.5)).abs() * scale < 1.6,
+                "{r:?} at {scale}x"
+            );
+        }
+        let left = slash.left() - clock.right();
+        let right = total.left() - slash.right();
+        assert!((left - right).abs() * scale <= 1.5);
+        let key = Harness::ink(&out, "F minor");
+        let face = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Rect(r)
+                    if r.rect.contains(key.center())
+                        && r.rect.width() < 100.
+                        && r.rect.width() > key.width()
+                        && r.rect.height() < 36. =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("missing key field");
+        assert!(key.center().distance(face.center()) * scale < 1.);
+        h.click("F minor");
+        h.tick(vec![Event::Text("7".into())]);
+        assert!(h.studio.project.key.contains('7'));
+    }
+}
+
+#[test]
 fn tempo_still_accepts_click_and_keyboard_entry() {
     let mut h = Harness::new(1000., 1.25);
     h.click("BPM");

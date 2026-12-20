@@ -344,7 +344,8 @@ impl Studio {
             {
                 self.queue(Action::Import)
             }
-            field(ui, &mut self.project.key, 62., 16).on_hover_text("Song key");
+            aligned_field(ui, &mut self.project.key, 62., 16, Align::Center)
+                .on_hover_text("Song key");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if tool(ui, Icon::Plus, "Zoom in").clicked() {
                     self.zoom = (self.zoom * 1.4).min(10.)
@@ -590,11 +591,6 @@ impl Studio {
                     let t = &self.project.tracks[i];
                     if left > 180. {
                         let pos = head.left_center() + vec2(22., 0.);
-                        hp.rect_filled(
-                            Rect::from_center_size(pos, vec2(28., 28.)),
-                            6.,
-                            shade(col, 0.13),
-                        );
                         icon(hp, pos, Icon::Instrument(t.sound), col);
                     }
                     anchored_text(

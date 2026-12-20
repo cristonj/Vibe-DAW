@@ -784,7 +784,11 @@ pub fn preview(p: &Project, beat: f32) -> Result<Vec<u8>> {
 // absorbs scheduler jitter. Transport changes invalidate already queued blocks.
 const BLOCK: usize = 256;
 fn queue_capacity(rate: u32) -> usize {
-    // Reserve space for bursts. Only the target below is rendered ahead.
+    // A delayed device can return several periods at once. Storage for that
+    // backlog is separate from the lead used to budget live edit latency.
+    (rate as usize).div_ceil(4 * BLOCK).max(8)
+}
+fn max_render_lead(rate: u32) -> usize {
     (rate as usize).div_ceil(8 * BLOCK).max(8)
 }
 fn queue_target(rate: u32, period: u32) -> usize {

@@ -102,14 +102,58 @@ pub fn label(ui: &mut Ui, s: &str) {
     }
 }
 pub fn field(ui: &mut Ui, value: &mut String, width: f32, limit: usize) -> Response {
-    let response = ui.add(
-        TextEdit::singleline(value)
-            .desired_width(width)
-            .char_limit(limit)
-            .text_color(FG)
-            .font(bold(14.))
-            .margin(Margin::symmetric(7, 4)),
-    );
+    aligned_field(ui, value, width, limit, Align::Min)
+}
+
+pub fn aligned_field(
+    ui: &mut Ui,
+    value: &mut String,
+    width: f32,
+    limit: usize,
+    align: Align,
+) -> Response {
+    let font = bold(14.);
+    let id = ui.next_auto_id();
+    let editing = ui.memory(|m| m.has_focus(id));
+    let response = ui
+        .scope(|ui| {
+            if !editing {
+                ui.set_opacity(0.);
+            }
+            ui.add(
+                TextEdit::singleline(value)
+                    .id(id)
+                    .desired_width(width)
+                    .char_limit(limit)
+                    .text_color(FG)
+                    .horizontal_align(align)
+                    .vertical_align(Align::Center)
+                    .font(font.clone())
+                    .margin(Margin {
+                        left: 7,
+                        right: 7,
+                        top: 3,
+                        bottom: 5,
+                    }),
+            )
+        })
+        .inner;
+    if !editing {
+        let p = ui.painter();
+        let face = response.rect;
+        p.rect_filled(face, 5., BASE);
+        if !value.is_empty() {
+            let mut job = text::LayoutJob::simple_singleline(value.clone(), font, FG);
+            job.wrap = text::TextWrapping::truncate_at_width((face.width() - 14.).max(1.));
+            let g = p.layout_job(job);
+            let at = if align == Align::Center {
+                face.center()
+            } else {
+                face.left_center() + vec2(7., 0.)
+            };
+            p.galley(ink_origin(&g, at, align), g, FG);
+        }
+    }
     ui.painter().rect_stroke(
         response.rect,
         5.,
@@ -938,6 +982,33 @@ impl Studio {
             || !self.project.tracks.is_empty()
     }
     fn footer(&mut self, ui: &mut Ui) {
+        fn readout(
+            ui: &mut Ui,
+            value: String,
+            font: FontId,
+            color: Color32,
+            width: Option<f32>,
+        ) -> Response {
+            let mut job = text::LayoutJob::simple_singleline(value, font, color);
+            if let Some(w) = width {
+                job.wrap = text::TextWrapping::truncate_at_width(w);
+            }
+            let g = ui.painter().layout_job(job);
+            let (r, hit) =
+                ui.allocate_exact_size(vec2(width.unwrap_or(g.size().x), 20.), Sense::hover());
+            hit.widget_info(|| WidgetInfo::labeled(WidgetType::Label, ui.is_enabled(), g.text()));
+            if g.mesh_bounds.is_positive() {
+                let (at, align) = if width.is_some() {
+                    (r.left_center(), Align::Min)
+                } else {
+                    (r.center(), Align::Center)
+                };
+                ui.painter().galley(ink_origin(&g, at, align), g, color);
+            }
+            hit
+        }
+        let mono = FontId::monospace(12.);
+        let body = FontId::proportional(12.);
         let duration = |beat: f32| {
             let ms = (beat * 60_000. / self.project.bpm).round() as u64;
             format!(
@@ -948,14 +1019,19 @@ impl Studio {
             )
         };
         ui.horizontal_centered(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.;
-            ui.label(
-                RichText::new(duration(self.scrubbing.unwrap_or(self.beat)))
-                    .monospace()
-                    .size(12.)
-                    .color(if self.playing { MINT } else { FG }),
+            // Align the slash independently. Its descender changes a combined run's bounds.
+            let clock = if self.playing { MINT } else { FG };
+            ui.spacing_mut().item_spacing.x = 6.;
+            readout(
+                ui,
+                duration(self.scrubbing.unwrap_or(self.beat)),
+                mono.clone(),
+                clock,
+                None,
             );
-            label(ui, &format!("/  {}", duration(self.project.beats())));
+            readout(ui, "/".into(), mono.clone(), DIM, None);
+            readout(ui, duration(self.project.beats()), mono.clone(), DIM, None);
+            ui.spacing_mut().item_spacing.x = 10.;
             ui.separator();
             let state = if self.projects.saving() {
                 "Saving to cloud…"
@@ -968,10 +1044,12 @@ impl Studio {
             } else {
                 "Unsaved project"
             };
-            ui.label(
-                RichText::new(state)
-                    .size(12.)
-                    .color(if self.dirty { AMBER } else { DIM }),
+            readout(
+                ui,
+                state.into(),
+                body.clone(),
+                if self.dirty { AMBER } else { DIM },
+                None,
             );
             ui.separator();
             let text = if let Some(job) = &self.file_job {
@@ -1008,13 +1086,7 @@ impl Studio {
                 0
             };
             let available = (ui.available_width() - if missed > 0 { 390. } else { 224. }).max(32.);
-            ui.add_sized(
-                [available, 20.],
-                Label::new(RichText::new(&text).size(12.).color(DIM))
-                    .truncate()
-                    .halign(Align::Min),
-            )
-            .on_hover_text(text);
+            readout(ui, text.clone(), body.clone(), DIM, Some(available)).on_hover_text(text);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(90., 6.), Sense::hover());
                 let db = 20. * self.peak.max(0.000001).log10();
@@ -1032,9 +1104,9 @@ impl Studio {
                 } else {
                     "— dBFS".into()
                 };
-                ui.label(RichText::new(meter).monospace().size(12.).color(DIM));
+                readout(ui, meter, mono, DIM, None);
                 if missed != 0 {
-                    ui.colored_label(AMBER, format!("{missed} missed frames"))
+                    readout(ui, format!("{missed} missed frames"), body, AMBER, None)
                         .on_hover_text("Audio ran short during this playback.");
                 }
             });
@@ -1089,6 +1161,14 @@ impl Studio {
     }
     fn capture(&mut self, ctx: &Context) {
         let Some(path) = &self.capture else { return };
+        // Only a live viewport has the native device scale. Keep the OS setting untouched.
+        if self.frames == 0
+            && let Ok(scale) = std::env::var("VIBE_CAPTURE_SCALE")
+            && let Ok(scale) = scale.parse::<f32>()
+            && (0.75..=2.).contains(&scale)
+        {
+            ctx.set_pixels_per_point(scale);
+        }
         self.frames += 1;
         ctx.request_repaint();
         if self.frames == 8 {

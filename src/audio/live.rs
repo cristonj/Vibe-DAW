@@ -586,17 +586,24 @@ fn delayed_device_can_drain_missed_periods_without_a_permanent_latency_cost() {
     let start = std::time::Instant::now();
     let block = RenderLead::new(48_000).block;
     let mut queued = queue_target(48_000, 480);
-    for n in 0..=15 {
+    // A 158 ms callback delay was observed on a Mac under load. Exercise
+    // a 160 ms stall without sleeping or depending on the host scheduler.
+    let capacity = queue_capacity(48_000);
+    let base = queued;
+    assert_eq!(base, 7);
+    for n in 0..=30 {
         let more = clock.backlog(start + block * n, queued, 480, block);
         assert_eq!(more, (n as usize).saturating_sub(2));
         if more > 0 {
-            queued += 1;
+            queued = (base + more).min(capacity);
             clock.expected += 1;
         }
     }
-    assert!(queued * BLOCK >= 48 * 80);
+    assert!(queued * BLOCK >= 48 * 160 + 480);
+    assert!(queued > max_render_lead(48_000));
+    assert_eq!(queue_target(48_000, 480), base);
     assert_eq!(
-        clock.backlog(start + block * 16, queued - 15, 480, block),
+        clock.backlog(start + block * 31, queued - 30, 480, block),
         0
     );
 }
@@ -735,6 +742,7 @@ fn render(
     let mut renderer = None;
     let mut blend = SeekBlend::new();
     let mut lead = RenderLead::new(rate);
+    let normal_limit = max_render_lead(rate).min(output.buffer().capacity());
     let mut pace = DevicePace::default();
     let mut generation = 0;
     let mut epoch = 0;
@@ -749,10 +757,11 @@ fn render(
         let queued = output.buffer().capacity() - output.slots();
         let period = meter.period.load(Relaxed);
         let base = queue_target(rate, period);
+        let lead_limit = normal_limit.max(base);
         if !ended && renderer.is_some() && generation == meter.generation.load(Relaxed) {
-            pace.observe_drain(queued, period, &mut lead, base, output.buffer().capacity());
+            pace.observe_drain(queued, period, &mut lead, base, lead_limit);
         }
-        let target = lead.target(base, queued, output.buffer().capacity());
+        let target = lead.target(base, queued, lead_limit);
         let target = {
             let backlog = pace.backlog(std::time::Instant::now(), queued, period, lead.block);
             (target + backlog).min(output.buffer().capacity())
@@ -810,7 +819,7 @@ fn render(
         if queued >= target {
             let start = std::time::Instant::now();
             audio_wait(Duration::from_millis(1));
-            lead.observe_wait(start.elapsed(), base, output.buffer().capacity());
+            lead.observe_wait(start.elapsed(), base, lead_limit);
             continue;
         }
         lead.last = Some(std::time::Instant::now());
