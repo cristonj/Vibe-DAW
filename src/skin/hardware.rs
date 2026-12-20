@@ -117,32 +117,34 @@ pub fn latch(ui: &mut Ui, id: Id, r: Rect, key: &str, on: bool, color: Color32) 
     }
     let active = on ^ hit.clicked();
     let p = ui.painter();
-    let face = key_face(
+    let hint = if key == "M" { "Mute" } else { "Solo" };
+    let pressed = hit.is_pointer_button_down_on();
+    let ink = if active {
+        color
+    } else if hit.hovered() || hit.has_focus() {
+        FG
+    } else {
+        DIM
+    };
+    if hit.hovered() || pressed {
+        p.rect_filled(r.shrink(1.), 3., if pressed { BASE } else { RAISED });
+    }
+    if active || hit.has_focus() {
+        let mark = Rect::from_center_size(r.center_bottom() - vec2(0., 2.), vec2(12., 1.5));
+        p.rect_filled(mark, 0.75, ink);
+    }
+    centered_text(
         p,
-        r,
-        &hit,
-        if active {
-            color
-        } else {
-            Color32::from_rgb(45, 50, 67)
-        },
-        active,
+        r.center() + vec2(0., if pressed { 1. } else { 0. }),
+        key,
+        bold(12.),
+        ink,
     );
     if hit.clicked() {
         crate::studio::toggle_sound(&hit.ctx, active);
     }
-    if active {
-        let strip = Rect::from_center_size(face.center_bottom() - vec2(0., 1.5), vec2(8., 1.));
-        led(p, strip, FG);
-    }
-    centered_text(
-        p,
-        face.center(),
-        key,
-        bold(11.5),
-        if active { BASE } else { FG },
-    );
-    hit.on_hover_text(if key == "M" { "Mute" } else { "Solo" })
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), active, hint));
+    hit.on_hover_text(hint)
 }
 
 // A convex metal face with a narrow specular highlight and a dark lower bevel.

@@ -4,6 +4,12 @@ use super::*;
 const STRIP: f32 = 450.;
 const KEY: f32 = 34.;
 const STEP: f32 = 38.;
+const ACTION_HEIGHT: f32 = 32.;
+const GAP: f32 = 4.;
+const PAIR_WIDTH: f32 = 2. * ACTION_HEIGHT + GAP;
+const SAVE_WIDTH: f32 = 68.;
+const EXPORT_WIDTH: f32 = 72.;
+const ACTIONS_WIDTH: f32 = SAVE_WIDTH + GAP + EXPORT_WIDTH + 2. * GAP + PAIR_WIDTH;
 
 fn divider(p: &Painter, at: Pos2) {
     line(p, at - vec2(0., 9.), at + vec2(0., 9.), BORDER);
@@ -22,29 +28,63 @@ fn meter_label(ui: &mut Ui, label: &str, heading: bool) {
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Label, ui.is_enabled(), label));
 }
 
-fn menu_trigger(ui: &mut Ui, label: &str, width: f32, raised: bool) -> Response {
-    let (r, hit) = ui.allocate_exact_size(vec2(width, 30.), Sense::click());
+fn icon_key(ui: &mut Ui, glyph: Icon, label: &str, selected: bool) -> Response {
+    let (r, hit) = ui.allocate_exact_size(Vec2::splat(ACTION_HEIGHT), Sense::click());
     let p = ui.painter();
-    let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&hit));
-    let face = if raised {
-        key_face(p, r, &hit, RAISED, open)
+    let face = key_face(p, r, &hit, RAISED, selected);
+    let ink = if selected {
+        VIOLET.lerp_to_gamma(FG, 0.22)
     } else {
-        quiet_face(p, r, &hit, open)
+        FG
     };
-    let text = p.layout_no_wrap(label.into(), bold(13.5), FG);
-    let at = face.center() + vec2((text.mesh_bounds.width() + 8.) * 0.5, 0.);
-    // Let descenders hang below the optical line shared with the chevron.
-    let cap = p.layout_no_wrap("H".into(), bold(13.5), FG);
+    icon(p, face.center(), glyph, ink);
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    hit.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+enum Adornment {
+    Menu,
+    Leading(Icon),
+}
+
+fn action_key(
+    ui: &mut Ui,
+    label: &str,
+    width: f32,
+    adornment: Adornment,
+    ink: Color32,
+) -> Response {
+    let (r, hit) = ui.allocate_exact_size(vec2(width, ACTION_HEIGHT), Sense::click());
+    let p = ui.painter();
+    let open = matches!(adornment, Adornment::Menu)
+        && Popup::is_id_open(ui.ctx(), Popup::default_response_id(&hit));
+    let face = key_face(p, r, &hit, RAISED, open);
+    let text = p.layout_no_wrap(label.into(), bold(13.5), ink);
+    let center = face.center();
+    let text_width = text.mesh_bounds.width();
+    // Center the visible group, reserving 16 + 6 points for an icon or 8 + 8 for a menu.
+    let x = match adornment {
+        Adornment::Leading(glyph) => {
+            icon(p, center - vec2((text_width + 6.) * 0.5, 0.), glyph, ink);
+            11.
+        }
+        Adornment::Menu => {
+            let at = center + vec2((text_width + 8.) * 0.5, 0.);
+            p.add(Shape::line(
+                vec![at - vec2(3.5, 1.5), at + vec2(0., 2.), at + vec2(3.5, -1.5)],
+                Stroke::new(1.5_f32, DIM),
+            ));
+            -8.
+        }
+    };
+    // Let descenders hang below the optical line shared with the icon or chevron.
+    let cap = p.layout_no_wrap("H".into(), bold(13.5), ink);
     let hang = (text.mesh_bounds.bottom() - cap.mesh_bounds.bottom()).clamp(0., 2.5) * 0.4;
     p.galley(
-        ink_origin(&text, face.center() + vec2(-8., hang), Align::Center),
+        ink_origin(&text, center + vec2(x, hang), Align::Center),
         text,
-        FG,
+        ink,
     );
-    p.add(Shape::line(
-        vec![at - vec2(3.5, 1.5), at + vec2(0., 2.), at + vec2(3.5, -1.5)],
-        Stroke::new(1.5_f32, DIM),
-    ));
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
     hit.on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -115,7 +155,7 @@ fn tempo(ui: &mut Ui, r: Rect, bpm: &mut f32) {
 
 impl Studio {
     fn file_menu(&mut self, ui: &mut Ui) {
-        let hit = menu_trigger(ui, "File", 54., false);
+        let hit = action_key(ui, "File", 56., Adornment::Menu, FG);
         self.capture_menu(&hit, "file");
         Popup::menu(&hit).gap(6.).show(|ui| {
             ui.set_width(241.);
@@ -148,6 +188,10 @@ impl Studio {
                 }
             }
             ui.separator();
+            if action_item(ui, "Settings…", shortcut!("", ",")) {
+                self.settings_open = true;
+                ui.close();
+            }
             if action_item(ui, "Control sounds…", "") {
                 self.sounds.open = true;
                 ui.close();
@@ -168,7 +212,7 @@ impl Studio {
         });
     }
     fn export_menu(&mut self, ui: &mut Ui) {
-        let hit = menu_trigger(ui, "Export", 78., true);
+        let hit = action_key(ui, "Export", EXPORT_WIDTH, Adornment::Menu, FG);
         self.capture_menu(&hit, "export");
         Popup::menu(&hit).gap(6.).show(|ui| {
             ui.set_width(211.);
@@ -444,34 +488,31 @@ impl Studio {
 
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
         let outer = ui.max_rect();
-        // At minimum width use the free room on the actions side for the project title.
-        let axis = outer.center().x.max(outer.left() + 304. + STRIP / 2.);
+        // Keep the transport centered until the title needs room. Always leave
+        // one full bank of keys and a double gap on its right.
+        let axis = outer
+            .center()
+            .x
+            .max(outer.left() + 304. + STRIP / 2.)
+            .min(outer.right() - ACTIONS_WIDTH - 2. * GAP - STRIP / 2.);
         let strip = Rect::from_center_size(pos2(axis, outer.center().y), vec2(STRIP, 42.));
-        let left = Rect::from_min_max(
-            outer.min,
-            strip.left_center() + vec2(-10., outer.height() / 2.),
-        );
-        let right = Rect::from_min_max(
-            strip.right_center() + vec2(10., -outer.height() / 2.),
-            outer.max,
-        );
+        let left = outer.with_max_x(strip.left() - 2. * GAP);
+        let right = outer.with_min_x(strip.right() + 2. * GAP);
         ui.scope_builder(
             UiBuilder::new()
                 .max_rect(left)
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
-                ui.spacing_mut().item_spacing.x = 3.;
+                ui.spacing_mut().item_spacing.x = GAP;
                 let music = self.playing.then(|| {
                     let meter = self.transport_meter();
                     let offset = self.beat - meter.bar_start(meter.bar_at(self.beat));
                     (offset, self.peak)
                 });
                 self.wordmark.draw(ui, music);
-                ui.add_space(5.);
+                ui.add_space(GAP);
                 self.file_menu(ui);
-                let (line, _) = ui.allocate_exact_size(vec2(7., 22.), Sense::hover());
-                divider(ui.painter(), line.center());
-                let width = (ui.available_width() - 68.).clamp(66., 220.);
+                let width = (ui.available_width() - PAIR_WIDTH - GAP).clamp(32., 220.);
                 let id = ui.id().with(("project-name", self.workspace.id));
                 let editing = ui.memory(|m| m.has_focus(id));
                 let name = ui
@@ -523,14 +564,20 @@ impl Studio {
                     );
                 }
                 name.on_hover_text(format!("Rename project · {}", self.project.name));
-                ui.add_space((ui.available_width() - 64.).max(0.));
+                ui.add_space((ui.available_width() - PAIR_WIDTH).max(0.));
                 ui.add_enabled_ui(self.history.can_undo(), |ui| {
-                    if tool(ui, Icon::Undo, shortcut!("Undo · ", "Z")).clicked() {
+                    if icon_key(ui, Icon::Undo, "Undo", false)
+                        .on_hover_text(shortcut!("Undo · ", "Z"))
+                        .clicked()
+                    {
                         self.queue(Action::Undo)
                     }
                 });
                 ui.add_enabled_ui(self.history.can_redo(), |ui| {
-                    if tool(ui, Icon::Redo, shortcut!("Redo · ", "Y")).clicked() {
+                    if icon_key(ui, Icon::Redo, "Redo", false)
+                        .on_hover_text(shortcut!("Redo · ", "Y"))
+                        .clicked()
+                    {
                         self.queue(Action::Redo)
                     }
                 });
@@ -542,40 +589,29 @@ impl Studio {
                 .max_rect(right)
                 .layout(Layout::right_to_left(Align::Center)),
             |ui| {
-                ui.spacing_mut().item_spacing.x = if right.width() < 217. { 5. } else { 8. };
-                let (r, hit) = ui.allocate_exact_size(vec2(32., 30.), Sense::click());
-                let face = quiet_face(ui.painter(), r, &hit, self.show_producer);
-                icon(
-                    ui.painter(),
-                    face.center(),
-                    Icon::Panel,
-                    if self.show_producer {
-                        VIOLET.lerp_to_gamma(FG, 0.22)
-                    } else {
-                        DIM
-                    },
-                );
-                hit.widget_info(|| {
-                    WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "Toggle Producer")
-                });
-                if hit
-                    .on_hover_cursor(CursorIcon::PointingHand)
+                ui.spacing_mut().item_spacing.x = GAP;
+                if icon_key(ui, Icon::Panel, "Toggle Producer", self.show_producer)
                     .on_hover_text("Toggle Producer")
                     .clicked()
                 {
                     self.show_producer = !self.show_producer;
                 }
-                let (line, _) = ui.allocate_exact_size(vec2(5., 22.), Sense::hover());
-                divider(ui.painter(), line.center());
+                if icon_key(ui, Icon::Settings, "Settings", self.settings_open)
+                    .on_hover_text(shortcut!("Settings · ", ","))
+                    .clicked()
+                {
+                    self.settings_open = !self.settings_open;
+                }
+                ui.add_space(GAP);
                 self.export_menu(ui);
-                if control(
+                if action_key(
                     ui,
-                    Icon::Save,
                     "Save",
-                    shortcut!("Save project · ", "S"),
-                    Color32::TRANSPARENT,
+                    SAVE_WIDTH,
+                    Adornment::Leading(Icon::Save),
                     if self.dirty { AMBER } else { FG },
                 )
+                .on_hover_text(shortcut!("Save project · ", "S"))
                 .clicked()
                 {
                     self.queue(Action::Save)

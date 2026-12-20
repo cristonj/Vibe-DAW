@@ -67,13 +67,8 @@ fn search(ui: &mut Ui, value: &mut String, focus: bool) -> (bool, bool) {
     if focus || clear || (submit && response.lost_focus()) {
         response.request_focus();
     }
-    let edge = if response.has_focus() {
-        BORDER.lerp_to_gamma(VIOLET, 0.55)
-    } else {
-        BORDER
-    };
     ui.painter()
-        .rect_stroke(r, 6., Stroke::new(1.0_f32, edge), StrokeKind::Inside);
+        .rect_stroke(r, 6., Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
     (submit, clear || response.changed())
 }
 

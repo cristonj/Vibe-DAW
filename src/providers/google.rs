@@ -130,10 +130,10 @@ pub(super) fn exchange(
         "Update Antigravity to use Google sign-in"
     );
     if interactive && r.is_none() {
-        rpc.show("Finish signing in in your browser if it opens…");
+        rpc.stage("Finish signing in in your browser if it opens");
         rpc.call("authenticate", json!({"methodId":"oauth-personal"}))?;
-        rpc.show("Loading models…");
     }
+    rpc.stage("Checking sign-in");
     // Checked after connecting too, so a client that keeps no record fails here, not on send.
     ensure!(
         saved(),
@@ -141,6 +141,7 @@ pub(super) fn exchange(
             "Cannot confirm a personal Google sign-in. Update Antigravity and reconnect."
         )
     );
+    rpc.stage("Opening session");
     let mut session = rpc.call("session/new", json!({"cwd":rpc.dir.path(),"mcpServers":[]}))?;
     let id = session["sessionId"]
         .as_str()
@@ -149,6 +150,7 @@ pub(super) fn exchange(
     let supports = init["agentCapabilities"]["promptCapabilities"]["audio"] == true;
     let current = current_model(&session).to_owned();
     let Some(r) = r else {
+        rpc.stage("Checking available models");
         // Without a model option the client cannot switch, so offer only what is active.
         let mut models = option(&session, "model")
             .map(values)
@@ -181,10 +183,12 @@ pub(super) fn exchange(
         "Choose a Gemini model in Antigravity and reconnect"
     );
     if model != current {
+        rpc.stage("Selecting model");
         choose(rpc, &mut session, &id, "model", model)
             .context("The active Gemini model changed. Reconnect before sending your project.")?;
     }
     if let Some(effort) = expected.and_then(|c| c.effort.as_deref()) {
+        rpc.stage("Applying reasoning level");
         choose(rpc, &mut session, &id, "thought_level", effort)
             .context("Selected reasoning effort is unavailable. Reconnect to refresh the list.")?;
         ensure!(
@@ -192,17 +196,11 @@ pub(super) fn exchange(
             "The active Gemini model changed. Reconnect before sending your project."
         );
     }
-    rpc.show("Preparing your project…");
-    let audio = r
-        .audio
-        .then(|| audio::preview(&r.project, r.beat))
-        .transpose()?;
-    let prepared = r.prepare(audio.as_deref())?;
+    let (prepared, audio) = rpc.prepare(&r)?;
     let mut prompt = vec![json!({"type":"text","text":prepared.combined()})];
     if let Some(wav) = audio {
         prompt.push(json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)}));
     }
-    rpc.show("Waiting for a reply…");
     let result = rpc.call("session/prompt", json!({"sessionId":id,"prompt":prompt}))?;
     ensure!(
         result["stopReason"] == "end_turn",

@@ -1,6 +1,6 @@
 use crate::{
     audio,
-    producer::{Proposal, Request},
+    producer::{Prompt, Proposal, Request},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -21,6 +21,7 @@ use tempfile::TempDir;
 
 mod google;
 mod progress;
+pub use progress::Activity;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Provider {
@@ -234,7 +235,9 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Default)]
 struct Shared {
     cancel: AtomicBool,
-    progress: Mutex<String>,
+    // The setup watchdog ends only after the entire prompt reaches the CLI.
+    submitted: AtomicBool,
+    progress: Mutex<progress::Status>,
     process: Mutex<Option<Child>>,
 }
 pub enum Output {
@@ -300,7 +303,15 @@ impl Job {
     }
     /// Latest visible assistant text, or a short activity label. Safe to call every frame.
     pub fn progress(&self) -> String {
-        lock(&self.shared.progress).clone()
+        let (stage, preview) = lock(&self.shared.progress).display();
+        preview.map_or_else(|| format!("{stage}…"), |s| s.to_string())
+    }
+    pub fn activity(&self) -> Activity {
+        lock(&self.shared.progress).activity()
+    }
+    /// At most eight recent stage transitions, timed from the start of this job.
+    pub fn milestones(&self) -> Vec<(&'static str, Duration)> {
+        lock(&self.shared.progress).milestones()
     }
     pub fn logout() -> Self {
         Self::launch(Provider::OpenAI, |rpc| {
@@ -317,7 +328,6 @@ impl Job {
     fn spawn(f: impl FnOnce(Arc<Shared>) -> Result<Output> + Send + 'static) -> Self {
         let (tx, result) = mpsc::sync_channel(1);
         let shared = Arc::new(Shared::default());
-        *lock(&shared.progress) = "Connecting…".into();
         let worker = shared.clone();
         thread::spawn(move || {
             let _ = tx.send(f(worker));
@@ -426,8 +436,22 @@ fn command(provider: Provider, exe: &Path, dir: &Path) -> Result<Command> {
     }
     Ok(cmd)
 }
-/// A cancelled worker can lose the race with app exit and leave its session folder, which may
-/// hold a mix. No session outlives its four minute deadline, so hour-old folders are abandoned.
+/// A worker can lose the race with app exit and leave a mix behind. An active
+/// turn may be older than the cleanup threshold, even in a different Vibe process.
+const LEASE: &str = ".vibe-live";
+fn session_lease(dir: &Path) -> Result<fs::File> {
+    let lease = fs::File::create_new(dir.join(LEASE))?;
+    lease.try_lock()?;
+    Ok(lease)
+}
+
+fn can_reclaim(dir: &Path) -> bool {
+    match fs::File::open(dir.join(LEASE)) {
+        Ok(lease) => lease.try_lock().is_ok(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound, // pre-0.3.1 folder
+    }
+}
+
 fn sweep_abandoned_sessions(temp: &Path) {
     for entry in fs::read_dir(temp).into_iter().flatten().flatten() {
         let abandoned = entry.file_name().to_string_lossy().starts_with(SESSION)
@@ -438,7 +462,7 @@ fn sweep_abandoned_sessions(temp: &Path) {
                         .and_then(|t| SystemTime::now().duration_since(t).ok())
                         .is_some_and(|age| age > Duration::from_secs(3600))
             });
-        if abandoned {
+        if abandoned && can_reclaim(&entry.path()) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
@@ -447,6 +471,8 @@ const SESSION: &str = "vibe-session-";
 struct Rpc {
     input: mpsc::SyncSender<Value>,
     lines: Receiver<Value>,
+    // Release the lock before TempDir removes the working directory.
+    _lease: fs::File,
     dir: TempDir,
     deadline: Instant,
     shared: Arc<Shared>,
@@ -476,11 +502,13 @@ impl Rpc {
     }
     fn launch(mut cmd: Command, dir: TempDir, shared: Arc<Shared>) -> Result<Self> {
         ensure!(!shared.cancel.load(SeqCst), "Cancelled");
+        let lease = session_lease(dir.path())?;
         let mut process = cmd.spawn().context("Could not start provider CLI")?;
         // A stalled client can fill the OS pipe while receiving a WAV. Keep cancellation
         // and the deadline independent of both directions of stdio.
         let mut stdin = process.stdin.take().unwrap();
         let (input, writes) = mpsc::sync_channel::<Value>(16);
+        let writer = shared.clone();
         thread::spawn(move || {
             for msg in writes {
                 let Ok(mut bytes) = serde_json::to_vec(&msg) else {
@@ -489,6 +517,10 @@ impl Rpc {
                 bytes.push(b'\n');
                 if stdin.write_all(&bytes).and_then(|_| stdin.flush()).is_err() {
                     break;
+                }
+                if is_prompt(&msg) {
+                    writer.submitted.store(true, SeqCst);
+                    lock(&writer.progress).sent();
                 }
             }
         });
@@ -516,6 +548,7 @@ impl Rpc {
         let rpc = Self {
             input,
             lines,
+            _lease: lease,
             dir,
             deadline: Instant::now() + Duration::from_secs(240),
             shared,
@@ -526,15 +559,14 @@ impl Rpc {
         rpc.check()?;
         Ok(rpc)
     }
-    /// Replaces the status line. Protocol payloads other than assistant text never reach this.
-    fn show(&self, text: impl Into<String>) {
-        *lock(&self.shared.progress) = text.into();
+    fn stage(&self, stage: &'static str) {
+        lock(&self.shared.progress).stage(stage);
     }
     fn check(&self) -> Result<()> {
         ensure!(!self.shared.cancel.load(SeqCst), "Cancelled");
         ensure!(
-            Instant::now() < self.deadline,
-            "Provider timed out. Check sign-in and try again."
+            self.shared.submitted.load(SeqCst) || Instant::now() < self.deadline,
+            "The provider did not finish connecting or accepting the request. Check the CLI and retry."
         );
         Ok(())
     }
@@ -583,8 +615,8 @@ impl Rpc {
                 self.answer.len() <= 524288,
                 "Producer response exceeded 512 KiB"
             );
-            if let Some(text) = self.stream.update(method, params) {
-                self.show(text);
+            if let Some(event) = self.stream.update(method, params) {
+                lock(&self.shared.progress).event(event);
             }
             return Ok(v);
         }
@@ -594,6 +626,9 @@ impl Rpc {
         let mut message = json!({"jsonrpc":"2.0","id":self.seq,"method":method});
         if !params.is_null() {
             message["params"] = params;
+        }
+        if is_prompt(&message) {
+            self.stage("Sending request");
         }
         self.send(message)?;
         loop {
@@ -612,12 +647,30 @@ impl Rpc {
                     "Provider declined {method} ({code}). Check sign-in, plan access and CLI version."
                 )
             }
+            lock(&self.shared.progress).event(progress::Event::Reply);
             return Ok(v["result"].take());
         }
     }
-    fn reply(&self, r: &Request, prompt: &crate::producer::Prompt) -> Result<Output> {
+    fn prepare(&self, r: &Request) -> Result<(Prompt, Option<Vec<u8>>)> {
+        let audio = if r.audio {
+            self.stage("Rendering mix");
+            Some(audio::preview(&r.project, r.beat)?)
+        } else {
+            None
+        };
+        self.stage("Preparing your project");
+        Ok((r.prepare(audio.as_deref())?, audio))
+    }
+    fn reply(&self, r: &Request, prompt: &Prompt) -> Result<Output> {
+        self.stage("Checking response");
         Ok(Output::Reply(prompt.parse(&self.answer, r)?))
     }
+}
+fn is_prompt(message: &Value) -> bool {
+    matches!(
+        message["method"].as_str(),
+        Some("turn/start" | "session/prompt")
+    )
 }
 fn client() -> Value {
     json!({"name":"vibe_desktop","title":"Vibe","version":env!("CARGO_PKG_VERSION")})
@@ -641,6 +694,7 @@ fn logout(rpc: &mut Rpc) -> Result<Output> {
     Ok(Output::SignedOut)
 }
 fn chatgpt(rpc: &mut Rpc, connect: bool, open: impl FnOnce(&str) -> Result<()>) -> Result<String> {
+    rpc.stage("Checking sign-in");
     let read = |rpc: &mut Rpc| rpc.call("account/read", json!({"refreshToken":false}));
     let account = read(rpc)?;
     if account["account"]["type"] == "chatgpt" {
@@ -661,7 +715,7 @@ fn chatgpt(rpc: &mut Rpc, connect: bool, open: impl FnOnce(&str) -> Result<()>) 
         url.starts_with("https://auth.openai.com/") || url.starts_with("https://chatgpt.com/"),
         "Unrecognized ChatGPT login host"
     );
-    rpc.show("Finish signing in in your browser…");
+    rpc.stage("Finish signing in in your browser");
     open(url)?;
     loop {
         let m = rpc.receive()?;
@@ -683,6 +737,7 @@ fn audio_model(rows: &[Value], id: &str) -> bool {
     })
 }
 fn codex_models(rpc: &mut Rpc) -> Result<Vec<Value>> {
+    rpc.stage("Checking available models");
     let mut rows = vec![];
     let mut params = json!({"modelProvider":"openai"});
     for _ in 0..10 {
@@ -789,12 +844,8 @@ fn codex(
             "Codex model has no audio input. Uncheck Mix and try again."
         );
     }
-    rpc.show("Preparing your project…");
-    let audio = r
-        .audio
-        .then(|| audio::preview(&r.project, r.beat))
-        .transpose()?;
-    let prompt = r.prepare(audio.as_deref())?;
+    let (prompt, audio) = rpc.prepare(&r)?;
+    rpc.stage("Opening session");
     let thread = rpc.call(
         "thread/start",
         json!({
@@ -831,7 +882,6 @@ fn codex(
     if let Some(effort) = effort {
         params["effort"] = effort.into();
     }
-    rpc.show("Waiting for a reply…");
     let turn = rpc.call("turn/start", params)?;
     loop {
         let m = rpc.receive()?;

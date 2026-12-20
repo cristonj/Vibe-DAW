@@ -107,6 +107,14 @@ impl Drop for Settings {
     }
 }
 impl Producer {
+    pub(crate) fn account_summary(&self) -> (&'static str, String, bool) {
+        let model = match &self.connection {
+            Some(c) => picker::model_name(&c.model),
+            None if self.job.is_some() => "Connecting…".into(),
+            None => "Signed out".into(),
+        };
+        (self.provider.title(), model, !self.pinned())
+    }
     pub(crate) fn sound_settings(&self) -> SoundSettings {
         self.prefs.sounds
     }

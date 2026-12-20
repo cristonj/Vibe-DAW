@@ -38,16 +38,27 @@ fn saved_provider_sessions() {
         }
     });
 }
-fn turnaround(provider: Provider, audio: bool) {
+fn selected(provider: Provider) -> Connected {
     let mut c = connected(provider);
     if let Some(m) = std::env::var_os("VIBE_SMOKE_MODEL") {
         assert!(c.select_model(&m.to_string_lossy()));
     }
-    c.effort = c
-        .available_efforts()
-        .iter()
-        .find(|x| x.as_str() == "low")
-        .cloned();
+    c.effort = match std::env::var("VIBE_SMOKE_EFFORT") {
+        Ok(e) => {
+            assert!(c.available_efforts().contains(&e), "Unavailable effort {e}");
+            Some(e)
+        }
+        Err(_) => c
+            .available_efforts()
+            .iter()
+            .find(|x| x.as_str() == "low")
+            .cloned(),
+    };
+    println!("Testing {} with effort {:?}", c.model, c.effort);
+    c
+}
+fn turnaround(provider: Provider, audio: bool) {
+    let c = selected(provider);
     let mut project = Project::default();
     if audio {
         assert!(c.audio, "Selected model has no audio");
@@ -81,6 +92,77 @@ fn turnaround(provider: Provider, audio: bool) {
 #[ignore = "sends one synthetic text request using the signed-in ChatGPT plan"]
 fn live_chatgpt_reply() {
     turnaround(Provider::OpenAI, false);
+}
+#[test]
+#[ignore = "sends the built-in demo through the signed-in ChatGPT plan"]
+fn live_chatgpt_edit() {
+    use crate::model::Sound;
+    use std::sync::mpsc::RecvTimeoutError;
+    let c = selected(Provider::OpenAI);
+    let audio = std::env::var("VIBE_SMOKE_AUDIO").is_ok_and(|v| v == "1");
+    assert!(!audio || c.audio, "Selected model has no audio");
+    let project = Project::demo();
+    let request = Request {
+        project: project.clone(),
+        track: 0,
+        clip: None,
+        note: None,
+        skills: Default::default(),
+        beat: 0.,
+        audio,
+        ask: false,
+        history: vec![],
+        prompt: "Add two new tracks for bar 1 only. Give the pluck and lead one short note each that fits the opening chord. Leave everything else alone.".into(),
+    };
+    let started = Instant::now();
+    let job = Job::start(Provider::OpenAI, Some(request), Some(c));
+    let mut last = None;
+    let reply = loop {
+        match job.result.recv_timeout(Duration::from_millis(100)) {
+            Ok(Ok(Output::Reply(reply))) => break reply,
+            Ok(Ok(_)) => panic!("No reply"),
+            Ok(Err(e)) => panic!("Provider operation failed. {e}"),
+            Err(RecvTimeoutError::Timeout) if started.elapsed() < Duration::from_secs(300) => {
+                let activity = job.activity();
+                if last != Some(activity.stage) {
+                    println!("{:.2}s {activity:?}", started.elapsed().as_secs_f32());
+                    last = Some(activity.stage);
+                }
+            }
+            Err(e) => panic!("Live diagnostic ended. {e}"),
+        }
+    };
+    let milestones = job.milestones();
+    println!(
+        "Final activity {:?}. Recent stages {milestones:?}",
+        job.activity()
+    );
+    assert!(job.activity().output_chars > 0);
+    assert_eq!(job.activity().stage, "Checking response");
+    assert!(
+        milestones
+            .iter()
+            .any(|(label, _)| label.starts_with("Drafting"))
+    );
+    reply.project.validate().unwrap();
+    assert!(!reply.message.trim().is_empty());
+    let (before, added) = reply.project.tracks.split_at(project.tracks.len());
+    assert_eq!(before, project.tracks.as_slice());
+    assert_eq!(added.len(), 2);
+    for sound in [Sound::Pluck, Sound::Lead] {
+        let part = added
+            .iter()
+            .find(|t| t.sound == sound)
+            .expect("Missing part");
+        assert_eq!(part.clips.len(), 1);
+        assert_eq!(part.clips[0].notes.len(), 1);
+        assert!(part.clips[0].end() <= 4.);
+    }
+    println!(
+        "OpenAI proposed playable pluck and lead clips in {:.2}s, audio={audio}. {} changes for review.",
+        started.elapsed().as_secs_f32(),
+        reply.changes.len()
+    );
 }
 #[test]
 #[ignore = "sends one synthetic text request using the signed-in Google plan"]

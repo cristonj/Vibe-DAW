@@ -10,8 +10,10 @@ use crate::{
 use eframe::egui::*;
 use std::time::Duration;
 
+mod activity;
 mod controls;
 mod conversations;
+mod ideas;
 mod picker;
 mod settings;
 mod team;
@@ -54,6 +56,7 @@ pub struct Producer {
     fixture: Option<thread_tests::Requests>,
     sending: bool,
     prompt: String,
+    ideas: Option<ideas::Ideas>,
     skills: Skills,
     history: Vec<Turn>,
     pending: Option<Proposal>,
@@ -213,6 +216,7 @@ impl Producer {
     }
     fn reset_thread(&mut self) {
         self.chat_id = threads::next_id();
+        self.ideas = None;
         self.followups.clear();
         self.permission = Permission::Review;
         self.passes = 1;
@@ -246,6 +250,7 @@ impl Producer {
         changed
     }
     fn expire(&mut self) -> bool {
+        self.ideas = None;
         if self.review.take().is_some() {
             self.error = Some("Project changed. Check the request again before sharing.".into());
             return true;
@@ -593,44 +598,18 @@ fn skills_ui(ui: &mut Ui, a: &mut Producer, note: bool, clip: Option<&str>, capt
         Popup::open_id(ui.ctx(), Popup::default_response_id(&skills));
     }
 }
-fn suggestion(ui: &mut Ui, i: Icon, name: &str, col: Color32) -> bool {
-    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), Sense::click());
-    let p = ui.painter();
-    let face = quiet_face(p, r, &hit, false);
-    if !hit.hovered() && !hit.has_focus() {
-        p.rect_filled(face, 6., PANEL.lerp_to_gamma(RAISED, 0.61));
-    }
-    let at = face.left_center() + vec2(20., 0.);
-    p.rect_filled(
-        Rect::from_center_size(at, vec2(26., 26.)),
-        6.,
-        BASE.lerp_to_gamma(col, 0.14),
-    );
-    icon(p, at, i, col);
-    let g = p.layout_no_wrap(name.to_owned(), bold(13.5), FG);
-    p.galley(
-        ink_origin(&g, face.left_center() + vec2(43., 0.), Align::Min),
-        g,
-        FG,
-    );
-    let end = face.right_center() - vec2(16., 0.);
-    p.add(Shape::line(
-        vec![end - vec2(2., 4.), end + vec2(2., 0.), end + vec2(-2., 4.)],
-        Stroke::new(1.4_f32, if hit.hovered() { FG } else { DIM }),
-    ));
-    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), name));
-    hit.on_hover_cursor(CursorIcon::PointingHand).clicked()
-}
 impl Studio {
     pub fn producer_ui(&mut self, ui: &mut Ui) {
         if self.thread_browser(ui) {
             return;
         }
         let capture_skills = self.capture_target("skills");
-        let capture_model = self.capture_target("models");
+        let menu = self.producer_settings.take();
+        let capture_model = self.capture_target("models")
+            || matches!(menu, Some(crate::studio::ProducerSettings::Models));
         let capture_insert = self.capture_target("insert");
-        let demo_busy = self.producer.demo_reply;
-        let capture_setup = self.capture_target("setup");
+        let capture_setup = self.capture_target("setup")
+            || matches!(menu, Some(crate::studio::ProducerSettings::Account));
         let capture_team = self.capture_target("team");
         let capture_threads = self.capture_target("chats");
         let capture_permission = self.capture_target("permissions");
@@ -661,7 +640,10 @@ impl Studio {
                     .clicked();
             });
         });
-        ui.horizontal(|ui| {
+        // Lay out the pencil first. Even a tiny overrun here feeds into the
+        // resizable side panel's saved width on every repaint.
+        ui.allocate_ui_with_layout(vec2(w, 30.), Layout::right_to_left(Align::Center), |ui| {
+            let chats = tool(ui, Icon::Pen, "Rename, pin or manage threads");
             let name = if !a.chat_name.trim().is_empty() {
                 a.chat_name.as_str()
             } else if self.project.name.trim().is_empty() {
@@ -669,14 +651,14 @@ impl Studio {
             } else {
                 self.project.name.as_str()
             };
+            let gutter = chats.rect.width() + ui.spacing().item_spacing.x;
             let details = ui.add_sized(
-                [ui.available_width() - 32., 24.],
+                [ui.available_width() - gutter, 30.],
                 InkButton::new(RichText::new(name).size(12.5).color(DIM))
                     .frame_when_inactive(false)
                     .truncate(),
             );
             browse |= details.on_hover_text(a.caption()).clicked();
-            let chats = tool(ui, Icon::Pen, "Rename, pin or manage threads");
             Popup::menu(&chats)
                 .gap(4.)
                 .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -702,18 +684,7 @@ impl Studio {
             ui.set_width(w-10.);
             if a.history.is_empty()&&a.error.is_none()&&!a.pinned(){
                 ui.add_space((h*0.06).clamp(1.,32.));
-                ui.label(title("Session ideas",16.));
-                ui.label(RichText::new("Choose a prompt or write your own. Audition edits before keeping them.").color(DIM).size(14.));
-                ui.add_space(5.);
-                for (i,name,prompt,col,ask) in [
-                    (Icon::Music,"Write a bassline","Create a bassline that follows the chords and leaves space for the kick.",VIOLET,false),
-                    (Icon::Instrument(crate::model::Sound::Drums),"Add a drum break","Make a syncopated drum break in the last two bars. If drums are there, rework those notes in place. Preserve the earlier bars and the rest of the arrangement.",AMBER,false),
-                    (Icon::Ear,"Review the mix","How would you improve the balance of this mix?",MINT,true)
-                ]{
-                    if suggestion(ui,i,name,col){
-                        a.prompt=prompt.into();a.mode=if ask || a.permission==Permission::ReadOnly{Mode::Ask}else{Mode::Edit};self.focus_prompt=true
-                    }
-                }
+                self.focus_prompt |= a.session_ideas(ui, &self.project, self.track, self.clip, self.note);
             }
 
             if a.transcript(ui){self.focus_prompt=true;}
@@ -721,12 +692,8 @@ impl Studio {
                 conversations::user_message(ui,&a.sent);
             }
             a.team.activity(ui);
-            if a.sending{
-                if let Some(job)=&a.job {
-                    conversations::assistant_message(ui,a.mode,&a.current_origin,&job.progress());
-                }else if demo_busy{
-                    conversations::assistant_message(ui,a.mode,&a.current_origin,"I’m leaving the first four bars sparse, with a muted guitar and a low bass pulse. The drums come in on bar five, just behind the beat.");
-                }
+            if a.busy() {
+                activity::show(ui, a);
             }
             if !a.followups.is_empty(){
                 let running=a.can_chain();

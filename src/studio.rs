@@ -3,9 +3,11 @@ mod inserts;
 #[cfg(test)]
 mod interaction;
 mod link;
+mod panes;
 mod projects;
 mod recent;
 mod recording;
+mod settings;
 mod storage;
 pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};
 mod tabs;
@@ -54,19 +56,21 @@ pub fn button(ui: &mut Ui, label: &str, accent: Color32) -> Response {
     )
 }
 pub fn tab(ui: &mut Ui, label: &str, active: bool) -> Response {
-    ui.add(
-        InkButton::new(
-            RichText::new(label)
-                .size(13.)
-                .color(if active { FG } else { DIM }),
-        )
-        .fill(if active {
-            PANEL.lerp_to_gamma(VIOLET, 0.19)
-        } else {
-            Color32::TRANSPARENT
-        })
-        .stroke(Stroke::NONE),
-    )
+    let ink = if active { FG } else { DIM };
+    let text = ui.painter().layout_no_wrap(label.into(), bold(13.), ink);
+    let width = text.size().x + 2. * ui.spacing().button_padding.x;
+    let (r, hit) = ui.allocate_exact_size(vec2(width, 27.), Sense::click());
+    let p = ui.painter();
+    let face = quiet_face(p, r, &hit, active);
+    // A common cap line keeps the other letters level when a tab has descenders.
+    let cap = p.layout_no_wrap("H".into(), bold(13.), ink);
+    let mut origin = ink_origin(&text, face.center(), Align::Center);
+    origin.y = face.center().y - cap.mesh_bounds.center().y;
+    p.galley(origin, text, ink);
+    hit.widget_info(|| {
+        WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), active, label)
+    });
+    hit.on_hover_cursor(CursorIcon::PointingHand)
 }
 pub fn frame(fill: Color32, x: i8, y: i8) -> Frame {
     Frame::new()
@@ -296,7 +300,7 @@ fn studio_palette_survives_a_light_desktop_and_theme_changes() {
         );
     }
 }
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Hash)]
 pub enum Dock {
     Editor,
     Mixer,
@@ -325,6 +329,11 @@ pub enum Action {
     Redo,
     Close,
 }
+pub(crate) enum ProducerSettings {
+    Account,
+    Models,
+}
+
 pub struct Studio {
     workspace: workspace::Workspace,
     pub project: Project,
@@ -351,6 +360,7 @@ pub struct Studio {
     pub clip: Option<usize>,
     pub note: Option<usize>,
     pub dock: Dock,
+    pub(crate) panes: panes::Panes,
     pub lane: crate::automation::LaneEditor,
     recording: recording::Recorder,
     pub(crate) inserts: inserts::Inserts,
@@ -363,6 +373,8 @@ pub struct Studio {
     pub selected_cue: usize,
     pub producer: Producer,
     pub show_producer: bool,
+    settings_open: bool,
+    pub(crate) producer_settings: Option<ProducerSettings>,
     credits: bool,
     sounds: feedback::Sounds,
     pub focus_prompt: bool,
@@ -409,6 +421,7 @@ impl Studio {
             clip: Some(0),
             note: None,
             dock: Dock::Mixer,
+            panes: panes::Panes::default(),
             lane: Default::default(),
             recording: Default::default(),
             inserts: Default::default(),
@@ -425,6 +438,8 @@ impl Studio {
                 Producer::default()
             },
             show_producer: true,
+            settings_open: false,
+            producer_settings: None,
             credits: false,
             sounds: feedback::Sounds::default(),
             focus_prompt: false,
@@ -470,6 +485,16 @@ impl Studio {
                 Ok("projects") => s.projects.open = true,
                 Ok("cloud") => s.projects.example(),
                 Ok("sounds") => s.sounds.open = true,
+                Ok("settings") => s.settings_open = true,
+                Ok("folded") => {
+                    s.panes.collapsed = true;
+                    s.panes.tracks_hidden = true;
+                }
+                Ok("narrow") => {
+                    s.panes.track_width = Some(152.);
+                    s.project.tracks[0].mute = true;
+                    s.project.tracks[1].solo = true;
+                }
                 Ok("record") => s.recording.example(),
                 Ok("plugins") => s.inserts.open(&s.project.tracks[0]),
                 Ok("automation") => {
@@ -821,6 +846,16 @@ impl Studio {
             || self.error.is_some()
             || self.file_job.as_ref().is_some_and(|j| j.reading)
         {
+            return;
+        }
+        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Comma)) {
+            self.settings_open = !self.settings_open;
+            return;
+        }
+        if self.settings_open {
+            if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.settings_open = false;
+            }
             return;
         }
         if self.workspace_keys(ctx) {
@@ -1288,24 +1323,19 @@ impl eframe::App for Studio {
                 .resizable(true)
                 .frame(frame(PANEL, 15, 12))
                 .show(ctx, |ui| {
-                    let id = self.workspace.id;
-                    ui.push_id(("session", id), |ui| self.producer_ui(ui));
+                    // Only the divider owns this width. A wide message or menu must
+                    // never feed its measurements back into the persisted panel size.
+                    ui.set_width(ui.available_width());
+                    let mut content =
+                        ui.new_child(UiBuilder::new().id_salt(("session", self.workspace.id)));
+                    self.producer_ui(&mut content);
                 });
         }
         self.after_threads(ctx, thread_stamp);
         CentralPanel::default()
             .frame(frame(BASE, 0, 0))
             .show(ctx, |ui| {
-                let height = ui.available_height();
-                let dock = if self.dock == Dock::Cues {
-                    (height * 0.46).clamp(270., 520.)
-                } else {
-                    (height * 0.41).clamp(244., 390.)
-                };
-                TopBottomPanel::bottom(Id::new(("dock", self.workspace.id)))
-                    .exact_height(dock)
-                    .frame(frame(PANEL, 12, 8))
-                    .show_inside(ui, |ui| self.dock_ui(ui));
+                self.editor_panel(ui);
                 CentralPanel::default()
                     .frame(frame(BASE, 10, 9))
                     .show_inside(ui, |ui| {
@@ -1402,6 +1432,7 @@ impl eframe::App for Studio {
         }
         self.project_window(ctx);
         self.sound_controls(ctx);
+        self.settings_window(ctx);
         self.dialogs(ctx);
         self.play_control_sound(ctx);
         self.capture(ctx);

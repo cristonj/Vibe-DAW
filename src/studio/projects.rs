@@ -505,6 +505,13 @@ impl Projects {
         self.notice.clear();
         Ok(())
     }
+    pub(super) fn open_cloud(&mut self) -> Result<()> {
+        self.open = true;
+        if !self.busy() && self.source != Source::Cloud {
+            self.list(Source::Cloud)?;
+        }
+        Ok(())
+    }
     fn list(&mut self, source: Source) -> Result<()> {
         self.source = source;
         self.query.clear();

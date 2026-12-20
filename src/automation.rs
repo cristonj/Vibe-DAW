@@ -182,7 +182,7 @@ impl Plot {
                 pos2(area.right(), y),
                 if strong { BORDER } else { PANEL },
             );
-            if y - previous >= 13. {
+            if gutter.width() > 0. && y - previous >= 13. {
                 text(
                     axis,
                     pos2(gutter.right() - 4., y),
@@ -592,14 +592,16 @@ impl Studio {
         let available = chart.width() - 16.;
         let width = total - left;
         let height = chart.height() - if width > available + 0.5 { 12. } else { 0. };
-        let dial = Rect::from_min_size(gutter.min, vec2(gutter.width() - 61., height));
-        self.automation_dial(ui, dial);
-        line(
-            ui.painter(),
-            dial.right_top() + vec2(0., 5.),
-            dial.right_bottom() - vec2(0., 5.),
-            RAISED,
-        );
+        if !self.panes.tracks_hidden {
+            let dial = Rect::from_min_size(gutter.min, vec2(gutter.width() - 61., height));
+            self.automation_dial(ui, dial);
+            line(
+                ui.painter(),
+                dial.right_top() + vec2(0., 5.),
+                dial.right_bottom() - vec2(0., 5.),
+                RAISED,
+            );
+        }
         let mut readout = None;
         let mut proposed = false;
         ui.scope_builder(UiBuilder::new().max_rect(chart), |ui| {

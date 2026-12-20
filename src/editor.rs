@@ -295,7 +295,7 @@ impl Studio {
     // Both editors use the same horizontal clock, so a node stays directly
     // below its clip through zoom, meter changes and scrolling.
     pub(crate) fn arrangement_scale(&self, width: f32) -> (f32, f32, f32) {
-        let left = if width < 790. { 165. } else { 204. };
+        let left = self.panes.headers(width);
         let visible = self.producer.preview().unwrap_or(&self.project);
         let meter = self.transport_meter();
         let end = visible
@@ -314,6 +314,17 @@ impl Studio {
     pub fn arrangement(&mut self, ui: &mut Ui) {
         let meter = self.project.meter.clone();
         ui.horizontal(|ui| {
+            let hidden = self.panes.tracks_hidden;
+            let hint = if hidden {
+                "Show track headers"
+            } else {
+                "Hide track headers"
+            };
+            if tool(ui, Icon::Tracks, hint).clicked() {
+                self.panes.tracks_hidden = !hidden;
+                toggle_sound(ui.ctx(), hidden);
+                ui.ctx().request_repaint();
+            }
             ui.label(title("Arrangement", 16.));
             ui.add_space(7.);
             ui.add_enabled_ui(self.project.tracks.len() < MAX_TRACKS, |ui| {
@@ -422,32 +433,36 @@ impl Studio {
                     0.,
                     Color32::from_rgb(8, 10, 18),
                 );
-                text(
-                    &header,
-                    pinned + vec2(13., 16. + cue_h),
-                    Align2::LEFT_CENTER,
-                    format!(
-                        "{}  {}",
-                        self.project.tracks.len(),
-                        if self.project.tracks.len() == 1 {
-                            "TRACK"
-                        } else {
-                            "TRACKS"
-                        }
-                    ),
-                    11.,
-                    DIM,
-                );
-                if cue_h > 0. {
-                    icon(&header, pinned + vec2(21., 13.), Icon::Pen, DIM);
+                if !self.panes.tracks_hidden {
                     text(
                         &header,
-                        pinned + vec2(36., 12.),
+                        pinned + vec2(13., 16. + cue_h),
                         Align2::LEFT_CENTER,
-                        "Notes & lyrics",
-                        12.,
+                        format!(
+                            "{}  {}",
+                            self.project.tracks.len(),
+                            if self.project.tracks.len() == 1 {
+                                "TRACK"
+                            } else {
+                                "TRACKS"
+                            }
+                        ),
+                        11.,
                         DIM,
                     );
+                }
+                if cue_h > 0. {
+                    if !self.panes.tracks_hidden {
+                        icon(&header, pinned + vec2(21., 13.), Icon::Pen, DIM);
+                        text(
+                            &header,
+                            pinned + vec2(36., 12.),
+                            Align2::LEFT_CENTER,
+                            "Notes & lyrics",
+                            12.,
+                            DIM,
+                        );
+                    }
                     let mut cues: Vec<_> = self
                         .producer
                         .preview()
@@ -525,6 +540,7 @@ impl Studio {
                                 continue;
                             }
                             self.selected_cue = index;
+                            self.panes.collapsed = false;
                             self.dock = Dock::Cues
                         }
                     }
@@ -571,76 +587,94 @@ impl Studio {
                     let col = color(i);
                     let hp = &header;
                     let selected = i == self.track;
-                    hp.rect_filled(head, 0., if selected { shade(col, 0.21) } else { PANEL });
-                    hp.rect_filled(
-                        Rect::from_min_size(head.min + vec2(1., 4.), vec2(3., row - 8.)),
-                        2.,
-                        col,
-                    );
-                    line(
-                        hp,
-                        head.min,
-                        pos2(r.right(), y),
-                        Color32::from_rgb(39, 44, 63),
-                    );
-                    let name_rect = Rect::from_min_max(
-                        head.min + vec2(if left > 180. { 42. } else { 11. }, 0.),
-                        head.max - vec2(59., 0.),
-                    );
-                    let names = hp.with_clip_rect(hp.clip_rect().intersect(name_rect));
-                    let t = &self.project.tracks[i];
-                    if left > 180. {
-                        let pos = head.left_center() + vec2(22., 0.);
-                        icon(hp, pos, Icon::Instrument(t.sound), col);
-                    }
-                    anchored_text(
-                        &names,
-                        name_rect.left_center() - vec2(0., 9.),
-                        Align::Min,
-                        &t.name,
-                        bold(13.5),
-                        FG,
-                    );
-                    text(
-                        &names,
-                        name_rect.left_center() + vec2(0., 10.),
-                        Align2::LEFT_CENTER,
-                        t.sound.name(),
-                        11.6,
-                        DIM,
-                    );
-                    if row > 58. {
-                        level(
-                            hp,
-                            Rect::from_min_size(
-                                head.right_center() + vec2(-54., 17.),
-                                vec2(47., 3.),
-                            ),
-                            self.levels.get(i).copied().unwrap_or_default(),
-                            false,
-                        );
-                    }
                     let id = ui.id().with(("track", i));
-                    if ui
-                        .interact(name_rect, id, Sense::click())
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        self.select(i, (!t.clips.is_empty()).then_some(0))
+                    if !self.panes.tracks_hidden {
+                        hp.rect_filled(head, 0., if selected { shade(col, 0.21) } else { PANEL });
+                        hp.rect_filled(
+                            Rect::from_min_size(head.min + vec2(1., 4.), vec2(3., row - 8.)),
+                            2.,
+                            col,
+                        );
+                        line(
+                            hp,
+                            head.min,
+                            pos2(r.right(), y),
+                            Color32::from_rgb(39, 44, 63),
+                        );
+                        let name_rect = Rect::from_min_max(
+                            head.min + vec2(if left > 180. { 42. } else { 11. }, 0.),
+                            head.max - vec2(59., 0.),
+                        );
+                        let names = hp.with_clip_rect(hp.clip_rect().intersect(name_rect));
+                        let t = &self.project.tracks[i];
+                        if left > 180. {
+                            let pos = head.left_center() + vec2(22., 0.);
+                            icon(hp, pos, Icon::Instrument(t.sound), col);
+                        }
+                        for (label, dy, font, ink) in [
+                            (t.name.as_str(), -9., bold(13.5), FG),
+                            (t.sound.name(), 10., FontId::proportional(11.6), DIM),
+                        ] {
+                            let mut job = eframe::egui::text::LayoutJob::simple_singleline(
+                                label.into(),
+                                font,
+                                ink,
+                            );
+                            job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(
+                                name_rect.width() - 4.,
+                            );
+                            let g = names.layout_job(job);
+                            names.galley(
+                                ink_origin(&g, name_rect.left_center() + vec2(0., dy), Align::Min),
+                                g,
+                                ink,
+                            );
+                        }
+                        if row > 58. {
+                            level(
+                                hp,
+                                Rect::from_min_size(
+                                    head.right_center() + vec2(-54., 17.),
+                                    vec2(47., 3.),
+                                ),
+                                self.levels.get(i).copied().unwrap_or_default(),
+                                false,
+                            );
+                        }
+                        if ui
+                            .interact(name_rect, id, Sense::click())
+                            .on_hover_cursor(CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            self.select(i, (!t.clips.is_empty()).then_some(0))
+                        }
+                        let t = &mut self.project.tracks[i];
+                        for (dx, key, on, accent) in [
+                            (43., "M", &mut t.mute, AMBER),
+                            (17., "S", &mut t.solo, MINT),
+                        ] {
+                            let rect = Rect::from_center_size(
+                                head.right_center() - vec2(dx, 0.),
+                                vec2(24., 25.),
+                            );
+                            if latch(ui, id.with(key), rect, key, *on, accent).clicked() {
+                                *on = !*on
+                            }
+                        }
+                    } else {
+                        line(
+                            hp,
+                            head.min,
+                            pos2(r.right(), y),
+                            Color32::from_rgb(39, 44, 63),
+                        );
+                        hp.rect_filled(
+                            Rect::from_min_size(head.min + vec2(1., 4.), vec2(3., row - 8.)),
+                            1.,
+                            col,
+                        );
                     }
                     let t = &mut self.project.tracks[i];
-                    for (dx, key, on, accent) in [
-                        (43., "M", &mut t.mute, AMBER),
-                        (17., "S", &mut t.solo, MINT),
-                    ] {
-                        let rect = Rect::from_center_size(
-                            head.right_center() - vec2(dx, 0.),
-                            vec2(22., 23.),
-                        );
-                        if latch(ui, id.with(key), rect, key, *on, accent).clicked() {
-                            *on = !*on
-                        }
-                    }
                     let lane = Rect::from_min_max(pos2(x0, y), pos2(r.right(), y + row));
                     let empty = ui.interact(lane.intersect(view), id.with("lane"), Sense::click());
                     if empty.double_clicked()
@@ -798,118 +832,187 @@ impl Studio {
                 )
             });
         self.lane.offset = scroll.state.offset.x;
+        if !self.panes.tracks_hidden {
+            let area = scroll.inner_rect;
+            let x = area.left() + left;
+            let handle = Rect::from_x_y_ranges(x - 6. ..=x + 1., area.y_range());
+            let hit = ui
+                .interact(
+                    handle,
+                    ui.id().with("track divider"),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(CursorIcon::ResizeHorizontal)
+                .on_hover_text("Drag to resize track headers · Double-click to reset");
+            let active = hit.dragged() || hit.hovered();
+            let ink = if active { VIOLET } else { BORDER };
+            ui.painter()
+                .vline(x - 0.5, area.y_range(), Stroke::new(1.0_f32, ink));
+            let grip =
+                Rect::from_center_size(pos2(x - 1.5, area.top() + cue_h + 15.), vec2(3., 17.));
+            ui.painter().rect_filled(
+                grip,
+                1.5,
+                if active {
+                    VIOLET
+                } else {
+                    DIM.gamma_multiply(0.55)
+                },
+            );
+            if hit.double_clicked() {
+                self.panes.track_width = None;
+                ui.ctx().request_repaint();
+            } else if hit.dragged()
+                && let Some(pos) = hit.interact_pointer_pos()
+            {
+                self.panes.track_width =
+                    Some((pos.x - area.left()).clamp(152., (width - 400.).clamp(152., 420.)));
+                ui.ctx().request_repaint();
+            }
+        }
     }
     pub fn dock_ui(&mut self, ui: &mut Ui) {
         let sound = self.project.tracks.get(self.track).map(|t| t.sound);
-        ui.horizontal(|ui| {
-            let editor = match sound {
-                Some(Sound::Drums) => "Step grid",
-                Some(Sound::Audio) => "Audio",
-                _ => "Piano roll",
-            };
-            for (d, name) in [
-                (Dock::Editor, editor),
-                (Dock::Mixer, "Mixer"),
-                (Dock::Automation, "Automation"),
-                (Dock::Cues, "Notes & lyrics"),
-            ] {
-                let active = self.dock == d;
-                let response = tab(ui, name, active);
-                if response.clicked() {
-                    self.dock = d
-                }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.dock == Dock::Editor && self.selected().is_some() {
-                    if control(
-                        ui,
-                        Icon::Copy,
-                        "Duplicate",
-                        shortcut!("Duplicate clip · ", "D"),
-                        Color32::TRANSPARENT,
-                        DIM,
-                    )
-                    .clicked()
-                    {
-                        self.duplicate()
+        let folded = self.panes.collapsed;
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 30.),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                let editor = match sound {
+                    Some(Sound::Drums) => "Step grid",
+                    Some(Sound::Audio) => "Audio",
+                    _ => "Piano roll",
+                };
+                for (d, name) in [
+                    (Dock::Editor, editor),
+                    (Dock::Mixer, "Mixer"),
+                    (Dock::Automation, "Automation"),
+                    (Dock::Cues, "Notes & lyrics"),
+                ] {
+                    let active = !folded && self.dock == d;
+                    let response = tab(ui, name, active);
+                    if response.clicked() {
+                        self.dock = d;
+                        self.panes.collapsed = false;
+                        ui.ctx().request_repaint();
                     }
-                    ui.ink_menu_button("Clip", |ui| {
-                        if let Some(j) = self.clip
-                            && let Some(original) = self.selected()
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (glyph, hint) = if folded {
+                        (Icon::Expand, "Expand editor")
+                    } else {
+                        (Icon::Collapse, "Collapse editor")
+                    };
+                    if tool(ui, glyph, hint).clicked() {
+                        self.panes.collapsed = !folded;
+                        toggle_sound(ui.ctx(), folded);
+                        ui.ctx().request_repaint();
+                    }
+                    if folded {
+                        return;
+                    }
+                    if self.dock == Dock::Editor && self.selected().is_some() {
+                        if control(
+                            ui,
+                            Icon::Copy,
+                            "Duplicate",
+                            shortcut!("Duplicate clip · ", "D"),
+                            Color32::TRANSPARENT,
+                            DIM,
+                        )
+                        .clicked()
                         {
-                            let mut draft = original.clone();
-                            let c = &mut draft;
-                            field(ui, &mut c.name, 170., 60);
-                            inspector(
-                                ui,
-                                "Start beat",
-                                &mut c.start,
-                                0.0..=MAX_BEATS - c.length,
-                                0.05,
-                            );
-                            let min = c.notes.iter().map(|n| n.start + 0.001).fold(0.01, f32::max);
-                            inspector(ui, "Beats", &mut c.length, min..=MAX_BEATS - c.start, 0.05);
-                            ui.add(switch(&mut c.muted, "Mute clip", AMBER));
-                            if *original != draft {
-                                if (original.start, original.length) == (draft.start, draft.length)
-                                    || self.project.tracks[self.track].fits(
-                                        draft.start,
-                                        draft.length,
-                                        Some(j),
-                                    )
-                                {
-                                    self.project.tracks[self.track].clips[j] = draft;
-                                } else {
-                                    self.status =
-                                        "Clips on one track need separate time ranges".into();
+                            self.duplicate()
+                        }
+                        ui.ink_menu_button("Clip", |ui| {
+                            if let Some(j) = self.clip
+                                && let Some(original) = self.selected()
+                            {
+                                let mut draft = original.clone();
+                                let c = &mut draft;
+                                field(ui, &mut c.name, 170., 60);
+                                inspector(
+                                    ui,
+                                    "Start beat",
+                                    &mut c.start,
+                                    0.0..=MAX_BEATS - c.length,
+                                    0.05,
+                                );
+                                let min =
+                                    c.notes.iter().map(|n| n.start + 0.001).fold(0.01, f32::max);
+                                inspector(
+                                    ui,
+                                    "Beats",
+                                    &mut c.length,
+                                    min..=MAX_BEATS - c.start,
+                                    0.05,
+                                );
+                                ui.add(switch(&mut c.muted, "Mute clip", AMBER));
+                                if *original != draft {
+                                    if (original.start, original.length)
+                                        == (draft.start, draft.length)
+                                        || self.project.tracks[self.track].fits(
+                                            draft.start,
+                                            draft.length,
+                                            Some(j),
+                                        )
+                                    {
+                                        self.project.tracks[self.track].clips[j] = draft;
+                                    } else {
+                                        self.status =
+                                            "Clips on one track need separate time ranges".into();
+                                    }
                                 }
                             }
-                        }
-                        if ui.ink_button("Delete clip").clicked() {
-                            self.note = None;
-                            self.delete_selection();
-                            ui.close()
-                        }
-                    });
-                }
-                if let Some(t) = self.project.tracks.get(self.track) {
-                    let mut title = t.name.chars().take(14).collect::<String>();
-                    if t.name.chars().count() > 14 {
-                        title.push('…')
+                            if ui.ink_button("Delete clip").clicked() {
+                                self.note = None;
+                                self.delete_selection();
+                                ui.close()
+                            }
+                        });
                     }
-                    ui.ink_menu_button(RichText::new(title).color(color(self.track)), |ui| {
-                        let t = &mut self.project.tracks[self.track];
-                        field(ui, &mut t.name, 165., 60);
-                        if t.sound != Sound::Audio {
-                            for sound in Sound::SYNTHS {
-                                if ui.ink_selectable(t.sound == sound, sound.name()).clicked() {
-                                    t.sound = sound;
+                    if let Some(t) = self.project.tracks.get(self.track) {
+                        let mut title = t.name.chars().take(14).collect::<String>();
+                        if t.name.chars().count() > 14 {
+                            title.push('…')
+                        }
+                        ui.ink_menu_button(RichText::new(title).color(color(self.track)), |ui| {
+                            let t = &mut self.project.tracks[self.track];
+                            field(ui, &mut t.name, 165., 60);
+                            if t.sound != Sound::Audio {
+                                for sound in Sound::SYNTHS {
+                                    if ui.ink_selectable(t.sound == sound, sound.name()).clicked() {
+                                        t.sound = sound;
+                                        ui.close()
+                                    }
+                                }
+                                if ui.ink_button("Add clip in this bar").clicked() {
+                                    let clip = pattern(&self.project.meter, self.beat);
+                                    if !t.fits(clip.start, clip.length, None) {
+                                        self.status = "Move the playhead to an empty bar".into();
+                                        ui.close();
+                                        return;
+                                    }
+                                    t.clips.push(clip);
+                                    let n = t.clips.len() - 1;
+                                    self.select(self.track, Some(n));
+                                    self.dock = Dock::Editor;
                                     ui.close()
                                 }
                             }
-                            if ui.ink_button("Add clip in this bar").clicked() {
-                                let clip = pattern(&self.project.meter, self.beat);
-                                if !t.fits(clip.start, clip.length, None) {
-                                    self.status = "Move the playhead to an empty bar".into();
-                                    ui.close();
-                                    return;
-                                }
-                                t.clips.push(clip);
-                                let n = t.clips.len() - 1;
-                                self.select(self.track, Some(n));
-                                self.dock = Dock::Editor;
+                            if ui.ink_button("Remove track").clicked() {
+                                self.project.tracks.remove(self.track);
+                                self.select(self.track, None);
                                 ui.close()
                             }
-                        }
-                        if ui.ink_button("Remove track").clicked() {
-                            self.project.tracks.remove(self.track);
-                            self.select(self.track, None);
-                            ui.close()
-                        }
-                    });
-                }
-            });
-        });
+                        });
+                    }
+                });
+            },
+        );
+        if folded || self.panes.collapsed {
+            return;
+        }
         ui.separator();
         match self.dock {
             Dock::Cues => self.cues(ui),
@@ -921,7 +1024,9 @@ impl Studio {
                         label(ui, "Select a clip or double-click an empty bar to add one.")
                     });
                 }
-                Some(c) if c.sample.is_some() => self.audio_controls(ui),
+                Some(c) if c.sample.is_some() => {
+                    ScrollArea::vertical().show(ui, |ui| self.audio_controls(ui));
+                }
                 _ => self.roll(ui, sound == Some(Sound::Drums)),
             },
         }

@@ -78,32 +78,43 @@ impl Studio {
         if !self.sounds.open {
             return;
         }
+        let mut open = true;
+        studio_window(ctx, "Control sounds", &mut open, 292., |ui| {
+            self.sound_options(ui)
+        });
+        self.sounds.open = open;
+    }
+
+    pub(super) fn sound_options(&mut self, ui: &mut Ui) {
         let mut prefs = self.producer.sound_settings();
         let before = prefs;
-        let contents = |ui: &mut Ui| {
-            ui.add(switch(&mut prefs.enabled, "Clicks and dial ticks", VIOLET));
-            ui.add_enabled_ui(prefs.enabled, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Volume");
-                    let mut level = prefs.volume.min(100) as f32 / 100.;
-                    velocity_slider(ui, &mut level, VIOLET);
-                    prefs.volume = (level * 100.).round() as u8;
-                    ui.label(format!("{}%", prefs.volume));
-                });
-                ui.add(switch(
-                    &mut prefs.during_playback,
-                    "Also during playback",
-                    VIOLET,
-                ));
+        ui.add(switch(&mut prefs.enabled, "Clicks and dial ticks", VIOLET));
+        ui.add_enabled_ui(prefs.enabled, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Volume");
+                let mut level = prefs.volume.min(100) as f32 / 100.;
+                velocity_slider(ui, &mut level, VIOLET);
+                prefs.volume = (level * 100.).round() as u8;
+                ui.label(format!("{}%", prefs.volume));
             });
-            ui.add_space(5.);
-            label(ui, "Clicks stay out of exports and audio sent to Producer.");
-            let can_test = prefs.volume(self.playing || self.auditioning).is_some();
-            if ui.add_enabled(can_test, InkButton::new("Test click")).on_disabled_hover_text("Enable sounds and raise the volume. Stop playback to test if muted while playing.").clicked(){
-                    emit(ctx,Feedback::Press);
-                }
-        };
-        studio_window(ctx, "Control sounds", &mut self.sounds.open, 292., contents);
+            ui.add(switch(
+                &mut prefs.during_playback,
+                "Also during playback",
+                VIOLET,
+            ));
+        });
+        ui.add_space(5.);
+        label(ui, "Clicks stay out of exports and audio sent to Producer.");
+        let can_test = prefs.volume(self.playing || self.auditioning).is_some();
+        if ui
+            .add_enabled(can_test, InkButton::new("Test click"))
+            .on_disabled_hover_text(
+                "Enable sounds and raise the volume. Stop playback to test if muted while playing.",
+            )
+            .clicked()
+        {
+            emit(ui.ctx(), Feedback::Press);
+        }
         if prefs != before {
             self.producer.set_sound_settings(prefs);
         }

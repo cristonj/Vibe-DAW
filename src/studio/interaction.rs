@@ -51,6 +51,9 @@ impl Harness {
     }
     fn click(&mut self, caption: &str) -> FullOutput {
         let pos = Self::ink(&self.tick(vec![]), caption).center();
+        self.click_at(pos)
+    }
+    fn click_at(&mut self, pos: Pos2) -> FullOutput {
         for pressed in [true, false] {
             self.tick(vec![
                 Event::PointerMoved(pos),
@@ -64,6 +67,18 @@ impl Harness {
         }
         self.tick(vec![])
     }
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.tick(vec![Event::PointerMoved(from)]);
+        self.tick(vec![button(from, true)]);
+        self.tick(vec![Event::PointerMoved(to)]);
+        self.tick(vec![button(to, false)]);
+    }
     fn key(&mut self, key: Key) {
         for pressed in [true, false] {
             self.tick(vec![Event::Key {
@@ -73,6 +88,184 @@ impl Harness {
                 repeat: false,
                 modifiers: Modifiers::NONE,
             }]);
+        }
+    }
+}
+
+#[test]
+fn producer_keeps_the_width_set_by_the_divider() {
+    for scale in [1.25, 1., 1.5, 2.] {
+        let mut h = Harness::new(1600., scale);
+        let panel = |h: &Harness| {
+            containers::panel::PanelState::load(&h.ctx, Id::new("producer"))
+                .unwrap()
+                .rect
+        };
+        let start = panel(&h).left_center();
+        let end = pos2(h.size.x - 310., start.y);
+        h.drag(start, end);
+        let released = panel(&h);
+        for _ in 0..12 {
+            h.tick(vec![]);
+        }
+        assert_eq!(panel(&h), released, "width drift at {scale}x");
+        assert!((released.left() - end.x).abs() * scale <= 1.);
+        h.studio.producer.example();
+        h.studio
+            .producer
+            .example_title(&"Wide thread name ".repeat(6));
+        h.tick(vec![]);
+        assert_eq!(panel(&h), released);
+        h.click("Threads");
+        assert!(h.studio.workspace.browser);
+        assert_eq!(panel(&h), released);
+        h.key(Key::Escape);
+        h.drag(panel(&h).left_center(), pos2(h.size.x - 200., start.y));
+        h.tick(vec![]);
+        assert_eq!(panel(&h).width(), 288.);
+    }
+}
+
+#[test]
+fn editor_divider_and_collapse_keep_each_views_height() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut h = Harness::new(1440., scale);
+        h.size.y = 910.;
+        let dock = |h: &Harness| {
+            let s = &h.studio;
+            let key = Id::new(("dock", s.workspace.id, s.dock, s.panes.collapsed));
+            containers::panel::PanelState::load(&h.ctx, key)
+                .unwrap()
+                .rect
+        };
+        h.click("Notes & lyrics");
+        let initial = dock(&h);
+        h.drag(
+            initial.center_top(),
+            pos2(initial.center().x, initial.bottom() - 177.),
+        );
+        h.tick(vec![]);
+        let resized = dock(&h);
+        assert!((resized.height() - 177.).abs() < 1., "{resized:?}");
+        let out = h.click_at(resized.right_top() + vec2(-27., 23.));
+        assert!(h.studio.panes.collapsed && dock(&h).height() == 46.);
+        assert!(
+            !out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text()=="Go to"))
+        );
+        h.click("Mixer");
+        assert!(!h.studio.panes.collapsed && dock(&h).height() >= 244.);
+        h.click("Notes & lyrics");
+        assert_eq!(dock(&h), resized);
+        h.drag(resized.center_top(), pos2(resized.center().x, 0.));
+        let out = h.tick(vec![]);
+        assert!(dock(&h).top() >= Harness::ink(&out, "Arrangement").bottom() + 100.);
+        assert!(!h.studio.dirty);
+    }
+}
+
+#[test]
+fn track_divider_hides_and_restores_without_moving_automation_off_grid() {
+    for (w, scale) in [(1000., 1.25), (1440., 1.), (1700., 2.)] {
+        let mut h = Harness::new(w, scale);
+        let out = h.click("Automation");
+        let y = Harness::ink(&out, "5  TRACKS").center().y;
+        let drag = pos2(if w < 1200. { 173. } else { 212. }, y);
+        h.drag(drag, pos2(246., y));
+        let saved = h.studio.panes.track_width.unwrap();
+        assert!((saved - 236.).abs() < 1.);
+        let out = h.tick(vec![]);
+        let toggle = pos2(25., Harness::ink(&out, "Arrangement").center().y);
+        for hidden in [true, false] {
+            let out = h.click_at(toggle);
+            assert_eq!(h.studio.panes.tracks_hidden, hidden);
+            assert_eq!(h.studio.panes.track_width, Some(saved));
+            let shown = out
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text()=="5  TRACKS"));
+            assert_ne!(shown, hidden);
+            let bars: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == "3" => Some(t.pos.x),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(bars.len(), 2);
+            assert!((bars[0] - bars[1]).abs() * scale <= 1.);
+        }
+        assert!(!h.studio.dirty);
+    }
+}
+
+#[test]
+fn settings_shows_workspace_sound_and_provider_controls() {
+    let mut h = Harness::new(1000., 1.25);
+    h.studio.panes.tracks_hidden = true;
+    h.studio.panes.collapsed = true;
+    h.studio.show_producer = false;
+    h.tick(vec![Event::Key {
+        key: Key::Comma,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    }]);
+    assert!(h.studio.settings_open);
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    let out = h.tick(vec![]);
+    for name in [
+        "Workspace",
+        "Clicks and dial ticks",
+        "Provider sign-in…",
+        "Model & reasoning…",
+        "Vibe cloud…",
+    ] {
+        assert!(Harness::ink(&out, name).right() < 1000.);
+    }
+    h.click("Reset layout");
+    assert!(!h.studio.panes.tracks_hidden && !h.studio.panes.collapsed && h.studio.show_producer);
+    h.key(Key::Escape);
+    h.tick(vec![]);
+    assert!(!h.studio.settings_open);
+    h.click("File");
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    h.click("Settings…");
+    assert!(h.studio.settings_open);
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    h.click("Provider sign-in…");
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    assert!(!h.studio.settings_open);
+    assert!(Harness::ink(&h.tick(vec![]), "Sign in with this provider").right() <= 1000.);
+}
+
+#[test]
+fn thread_filters_keep_the_same_baseline_when_selecting() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut h = Harness::new(1000., scale);
+        h.click("Threads");
+        for caption in ["Working", "Attention", "All"] {
+            let out = h.click(caption);
+            let mut origins = out.shapes.iter().filter_map(|shape| match &shape.shape {
+                Shape::Text(t) if matches!(t.galley.text(), "All" | "Working" | "Attention") => {
+                    Some(t.pos.y)
+                }
+                _ => None,
+            });
+            let first = origins.next().expect("missing filter row");
+            assert_eq!(origins.clone().count(), 2);
+            assert!(origins.all(|y| ((y - first) * scale).abs() < 0.5));
         }
     }
 }

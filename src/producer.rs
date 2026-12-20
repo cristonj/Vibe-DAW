@@ -84,6 +84,29 @@ enum Edit {
         lyric: bool,
     },
 }
+
+/// A complete edit in a streaming reply can identify a draft, never authorize a change.
+/// The whole proposal still has to pass all project and permission checks.
+pub(crate) fn draft_stage(bytes: &[u8]) -> Option<&'static str> {
+    Some(match serde_json::from_slice::<Edit>(bytes).ok()? {
+        Edit::Track {
+            sound: Sound::Audio,
+            ..
+        } => return None,
+        Edit::Track { .. } => "Drafting a track",
+        Edit::Clip { .. } => "Drafting a MIDI clip",
+        Edit::Patch { .. } | Edit::Notes { .. } => "Drafting MIDI notes",
+        Edit::Drums { .. } => "Drafting a drum pattern",
+        Edit::Repeat { .. } => "Drafting repeats",
+        Edit::Automation { .. } => "Drafting automation",
+        Edit::Mix { .. } => "Drafting mix settings",
+        Edit::Meter { .. } => "Drafting a meter change",
+        Edit::Tempo { .. } => "Drafting a tempo change",
+        Edit::Cue { lyric: true, .. } => "Drafting lyrics",
+        Edit::Cue { .. } => "Drafting a section cue",
+    })
+}
+
 fn grid(name: &str, start: f32, lanes: BTreeMap<String, String>, meter: &MeterMap) -> Result<Clip> {
     let steps = lanes.values().next().context("Missing drum lanes")?.len();
     let mut c = Clip::new(name, start, steps as f32 * 0.25);

@@ -72,7 +72,11 @@ pub(super) fn account_header(
                             ui.close()
                         }
                     } else {
-                        label(ui,"Install the official CLI, then sign in with an eligible plan. Your provider handles login and usage limits.");
+                        label(ui,"Vibe uses the official CLI and your existing subscription. Your provider handles sign-in and usage limits.");
+                        if ui.ink_button("Sign in with this provider").clicked() {
+                            a.connect();
+                            ui.close();
+                        }
                         ui.hyperlink_to("Get the official CLI", a.provider.install());
                     }
                     if a.provider == Provider::Google {
@@ -368,17 +372,20 @@ fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
         if capture {
             Popup::open_id(ui.ctx(), Popup::default_response_id(&trigger));
         }
-        let (info, hint) = if a.sending && a.can_chain() && a.remaining>0 {
+        let freshness;
+        let live = activity::status(a);
+        let (info, hint) = if a.sending && a.can_chain() && a.remaining > 0 {
             ("Auto passes on","Adding a Send next instruction replaces the remaining automatic passes.")
-        } else if a.sending && a.can_chain() {
+        } else if a.sending && a.can_chain() && !a.prompt.trim().is_empty() {
             (
                 "Send next is automatic",
                 "Send next shares the latest song and recent chat after this reply. Queue draft waits for you.",
             )
-        } else if a.sending {
-            ("Drafts wait for you", "Queue draft saves a follow-up for you to send later.")
+        } else if let Some(now) = live {
+            freshness = activity::freshness(now.idle);
+            (freshness.as_str(), "Time since the last update. Stop cancels the request without sending it again.")
         } else if busy {
-            ("Thread permissions", "Stop the request to change permissions.")
+            ("Running specialists", "See each specialist’s activity above.")
         } else if a.connection.is_none() {
             (
                 "Thread permissions",
@@ -407,7 +414,7 @@ fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
             Align::Max,
             info,
             FontId::proportional(11.5),
-            if a.audio { MINT } else { DIM },
+            if live.is_some_and(|state| state.idle.as_secs() >= 60) { AMBER } else if a.audio { MINT } else { DIM },
         );
         hint_hit.on_hover_text(hint);
     });
@@ -467,27 +474,47 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
     let elapsed = a.started.map_or(0, |t| t.elapsed().as_secs());
     let drafting = a.sending && !a.prompt.trim().is_empty();
     let chain = drafting && a.can_chain();
-    let status = if chain && ui.available_width() < 314. {
-        format!("{}:{:02}", elapsed / 60, elapsed % 60)
-    } else if a.sending {
-        let state = if a.waiting_team.is_some() {
-            "Team"
-        } else {
-            "Working"
-        };
-        format!("{state} · {}:{:02}", elapsed / 60, elapsed % 60)
+    let live = activity::status(a);
+    let quiet = live.is_some_and(|v| v.idle.as_secs() >= 60);
+    let stage = if a.waiting_team.is_some() {
+        "Waiting for specialists"
     } else if a.logout {
-        "Signing out…".into()
+        "Signing out"
     } else {
-        "Connecting…".into()
+        live.map_or("Working", |v| v.stage)
     };
-    ui.add(Spinner::new().size(12.).color(VIOLET));
-    let status = ui
-        .painter()
-        .layout_no_wrap(status, FontId::proportional(12.), DIM);
-    let (r, _) = ui.allocate_exact_size(vec2(status.size().x, 30.), Sense::hover());
-    ui.painter()
-        .galley(ink_origin(&status, r.center(), Align::Center), status, DIM);
+    let time = format!("{}:{:02}", elapsed / 60, elapsed % 60);
+    let text = if !a.sending {
+        stage.to_owned()
+    } else if drafting {
+        time
+    } else {
+        format!("{stage} · {time}")
+    };
+    // The timeline and this pinned status both follow real events. Avoid an
+    // always-animating spinner while the provider is silent for several minutes.
+    let p = ui.painter().clone();
+    let font = FontId::proportional(12.);
+    let label = p.layout_no_wrap(text, font.clone(), DIM);
+    let available = (ui.available_width() - 54.).max(44.);
+    let label = if label.size().x > available {
+        let mut job = text::LayoutJob::simple_singleline(label.text().into(), font, DIM);
+        job.wrap = text::TextWrapping::truncate_at_width(available);
+        p.layout_job(job)
+    } else {
+        label
+    };
+    let (r, _) = ui.allocate_exact_size(vec2(label.size().x + 16., 30.), Sense::hover());
+    p.circle_filled(
+        r.left_center() + vec2(5., 0.),
+        3.,
+        if quiet { AMBER } else { MINT },
+    );
+    p.galley(
+        ink_origin(&label, r.left_center() + vec2(16., 0.), Align::Min),
+        label,
+        DIM,
+    );
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if round_action(
             ui,
