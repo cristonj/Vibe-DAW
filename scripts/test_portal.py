@@ -3,6 +3,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 import re
 
+from PIL import Image
+
 import brand
 import portal
 
@@ -37,9 +39,9 @@ class PublicPortal(TestCase):
             self.assertIn('<a class="detail" href="https://github.com/cristonj/Vibe-DAW">GitHub', html)
             self.assertIn('class="release-info"', html.split('</details>')[0])
             self.assertNotIn('class="score"', html)
-            self.assertEqual(html.count('<img '), 2)
-            self.assertEqual(re.findall(r'<a href="([a-z]+[.]png)"', html),
-                             ["drums.png", "piano.png", "automation.png", "lyrics.png"])
+            self.assertEqual(html.count('<img '), 6)
+            self.assertEqual(re.findall(r'<a href="([a-z]+[.]webp)"', html),
+                             ["drums.webp", "piano.webp", "automation.webp", "lyrics.webp"])
             self.assertIn('<h1>The open-source agentic DAW</h1>', html)
             self.assertIn('id="moving-from-web"', html)
             self.assertIn('#moving-from-the-web-edition', html)
@@ -87,12 +89,17 @@ class PortalTest(TestCase):
         html = (brand.SITE / "index.html").read_text(encoding="utf-8")
         local = {url for url in re.findall(r'\s(?:href|src)="([^"]+)"', html)
                  if not url.startswith(("https://", "mailto:", "/", "#"))}
-        self.assertEqual(local, set(portal.PUBLIC) - {"sw.js"})
-        for name, width, height in re.findall(r'<img [^>]*src="([^"]+\.png)" width="(\d+)" height="(\d+)"', html):
-            with self.subTest(name=name):
-                header = (brand.SITE / name).read_bytes()[16:24]
-                size = int.from_bytes(header[:4], "big"), int.from_bytes(header[4:], "big")
-                self.assertEqual((int(width), int(height)), size)
+        # The social preview is linked by absolute URL in the page metadata.
+        self.assertEqual(local, set(portal.PUBLIC) - {"sw.js", "og.png"})
+        self.assertIn('content="https://vibedaw.org/og.png"', html)
+        with Image.open(brand.SITE / "og.png") as preview:
+            self.assertEqual(preview.size, (1200, 630))
+        images = re.findall(r'<img [^>]*src="([^"]+)" width="(\d+)" height="(\d+)"', html)
+        self.assertEqual(len(images), html.count("<img "))
+        for name, width, height in images:
+            with self.subTest(name=name), Image.open(brand.SITE / name) as image:
+                self.assertEqual(image.format, "WEBP")
+                self.assertEqual((int(width), int(height)), image.size)
 
 
 if __name__ == "__main__":

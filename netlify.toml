@@ -17,6 +17,7 @@
   to = "/#moving-from-web"
   status = 302
 
+# The landing page reads only the public star count from api.github.com.
 # Former web studio pages. The portal section has the support contact and migration guide.
 [[redirects]]
   from = "/support"
@@ -50,12 +51,12 @@
 [[headers]]
   for = "/"
   [headers.values]
-    Content-Security-Policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    Content-Security-Policy = "default-src 'self'; connect-src 'self' https://api.github.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 [[headers]]
   for = "/index.html"
   [headers.values]
-    Content-Security-Policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    Content-Security-Policy = "default-src 'self'; connect-src 'self' https://api.github.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 # The landing page never loads the SDK. Only the account handoff can reach
 # the desktop's temporary authenticated loopback listener.

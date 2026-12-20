@@ -14,9 +14,10 @@ PACKAGES = ("Vibe-Windows-x64.msi", "Vibe-Windows-x64.exe",
             "Vibe-macOS-universal.dmg", "Vibe-Linux-x64.deb", "Vibe-Linux-arm64.deb",
             "Vibe-Linux-x64.tar.gz", "Vibe-Linux-arm64.tar.gz", "SHA256SUMS.txt")
 CONNECT = ("index.html", "config.json", "connect.js", "connect.css", "terms.html", "privacy.html")
-PUBLIC = ("studio.png", "drums.png", "piano.png", "automation.png", "lyrics.png",
-          "mark.svg",
-          "style.css", "sw.js", "downloads.js", "brand/wordmark.js", "brand/wordmark.css",
+PUBLIC = ("studio.webp", "drums.webp", "piano.webp", "automation.webp", "lyrics.webp",
+          "threads.webp", "activity.webp", "recording.webp", "projects.webp",
+          "mark.svg", "icon-192.png", "og.png",
+          "style.css", "sw.js", "downloads.js", "landing.js", "brand/wordmark.js", "brand/wordmark.css",
           "project-footer.css")
 
 

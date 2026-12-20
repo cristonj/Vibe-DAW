@@ -10,7 +10,7 @@ Write, arrange, mix and produce on Windows, macOS and Linux, with an AI producer
 
 **[Download](https://vibedaw.org/)** · [User guide](docs/guide.md) · [Releases](https://github.com/cristonj/Vibe-DAW/releases) · [Contributing](CONTRIBUTING.md)
 
-![The Afterglow demo with the arrangement, mixer and a Producer conversation](site/studio.png)
+![The Afterglow demo with the arrangement, mixer and a Producer conversation](site/studio.webp)
 
 </div>
 
@@ -38,12 +38,12 @@ Producer picks the tempo, pulls real recordings from its [sample library](docs/s
 
 <table>
 <tr>
-<td><img src="site/piano.png" alt="Piano roll with a broken F minor chord"></td>
-<td><img src="site/threads.png" alt="Producer threads across three projects"></td>
+<td><img src="site/piano.webp" alt="Piano roll with a broken F minor chord"></td>
+<td><img src="site/threads.webp" alt="Producer threads across three projects"></td>
 </tr>
 <tr>
-<td><img src="site/automation.png" alt="A low-pass filter sweep"></td>
-<td><img src="site/activity.png" alt="A Producer reply with its work log"></td>
+<td><img src="site/automation.webp" alt="A low-pass filter sweep"></td>
+<td><img src="site/activity.webp" alt="A Producer reply with its work log"></td>
 </tr>
 </table>
 

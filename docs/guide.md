@@ -62,7 +62,7 @@ Drag the divider beside the track names, above the editor or beside Producer. Ri
 
 Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** for the workspace layout, Producer side, zoom, snap and new-note defaults, autocomplete, control sounds, Producer sign-in, automatic specialists and cloud projects. Settings are remembered between launches. **Reset layout** restores the default view and **Restore defaults** resets everything.
 
-![Settings with workspace, click volume and account controls](../site/settings.png)
+![Settings with workspace, click volume and account controls](../site/settings.webp)
 
 ### Record a take
 
@@ -70,7 +70,7 @@ Move the playhead to the punch-in point and click the pink **Record** button bes
 
 Enable **Play arrangement while recording** to hear a single pass of the backing track. Use headphones to keep that playback out of the mic. Click **Record**, then **Stop & keep** or press **Space**. Vibe places the 24-bit take on a new audio track. Undo removes the take in one step. If a take extends beyond the loop, Vibe turns repeat off so you can hear the whole performance.
 
-![Recording setup with channel selection, meter and backing-track switch](../site/recording.png)
+![Recording setup with channel selection, meter and backing-track switch](../site/recording.webp)
 
 ### Change the time signature
 
@@ -86,9 +86,9 @@ Select a clip to open its editor. Click a grid cell to write a note and drag it 
 
 **Tools** in the piano roll header, and in the right-click menu, apply to the selection or the whole clip: quantize with a strength, humanize timing and velocity, strum, arpeggiate, chop, glue, flip in time or pitch, and snap to the song's key. Notes outside the key are highlighted, and other tracks' notes show faintly as ghost notes so parts can answer each other.
 
-![Piano roll with a broken F minor chord and a short answering phrase](../site/piano.png)
+![Piano roll with a broken F minor chord and a short answering phrase](../site/piano.webp)
 
-![Step grid with a three-clap fill at the end of bar eight](../site/drums.png)
+![Step grid with a three-clap fill at the end of bar eight](../site/drums.webp)
 
 ### Mixer
 
@@ -102,7 +102,7 @@ Select a track and open **Automation**. Draw a volume swell into the chorus, swe
 
 Click to add a point. Drag it to change the value or timing, holding **Shift** for free timing. Right-click or press **Delete** to erase it. Turn the dial to edit the selected point or write at the playhead. The first and last values hold outside the drawn section. **Bypass** lets you compare the curve with the static mix. Clicking an automated mixer control opens its lane.
 
-![A low-pass filter sweep with editable cutoff points](../site/automation.png)
+![A low-pass filter sweep with editable cutoff points](../site/automation.webp)
 
 ### Play an instrument or add effects with VST3
 
@@ -119,7 +119,7 @@ Projects using VST3, automation or a non-default meter need Vibe 0.2.0 or newer.
 
 Choose **+ Note** or **+ Lyric** to add a cue at the playhead. Click the time beside a cue to jump there. Drag its **Bar** or **Beat** to reposition it, or type a value and press Enter. Click a cue on the timeline to edit its text.
 
-![Notes and lyrics pane with a timed verse](../site/lyrics.png)
+![Notes and lyrics pane with a timed verse](../site/lyrics.webp)
 
 ### Export
 
@@ -219,7 +219,7 @@ When a reply arrives, **Worked for** records how long the request took, includin
 
 After a minute without an update, **Quiet for** shows how long it has been. You can keep waiting or press **Stop**. If a follow-up is already in the composer, choose **Restore stopped request** to recover the original prompt. Vibe has no time limit on a submitted turn. The provider can still reject or disconnect a request.
 
-![A sample Producer reply with time-stamped activity and a follow-up draft](../site/activity.png)
+![A sample Producer reply with time-stamped activity and a follow-up draft](../site/activity.webp)
 
 Press **Ctrl+B** for the thread list beside the chat. It groups threads by song with pinned ones on top, searches titles and messages as you type, and lets you rename, pin, archive or delete from the right-click menu. **Threads** opens the larger browser across projects. The pencil next to a thread title lets you rename, pin, export, import or delete it. Use the branch icon below a reply to continue from there or its pencil to start just before that turn with the question ready to edit. Use **+** beside the model to attach a mix, mention a track or add a prompt starter.
 
@@ -277,7 +277,7 @@ Reopening a song restores read-only permissions and resets Auto edit to Review. 
 
 Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. **Forget** removes a shortcut and leaves the file alone.
 
-![A demo account with desktop songs and original web projects](../site/projects.png)
+![A demo account with desktop songs and original web projects](../site/projects.webp)
 
 1. Choose **Vibe cloud → Sign in with browser**. Match the code on `vibedaw.org`, sign in and approve the connection. On a personal device, leave **Remember this computer** checked. Approve once after upgrading from a version before 0.4.0.
 2. Open a song or choose **Save to cloud** to link the current project and its audio. Your original local file stays where it was. Edits to the linked copy sync after a short pause.

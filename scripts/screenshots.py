@@ -1,4 +1,4 @@
-"""Refresh the guide and landing page with lossless crops of Vibe's demo views."""
+"""Refresh the guide and landing page with WebP crops of Vibe's demo views."""
 import argparse
 import os
 from pathlib import Path
@@ -59,7 +59,7 @@ def refresh(folder, suffix):
                 raise ValueError(f"Unexpected transparency in {src}")
             ready[target] = image.convert("RGB")
     for target, image in ready.items():
-        image.save(SITE / f"{target}.png", optimize=True)
+        image.save(SITE / f"{target}.webp", quality=90, method=6)
         print(target, image.size)
 
 
