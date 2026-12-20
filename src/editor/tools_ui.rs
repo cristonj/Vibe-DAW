@@ -1,7 +1,10 @@
 //! Shared controls for the piano toolbar and note context menu.
 
 use super::*;
+use note_menu::Command;
 use tools::{Direction, Edit, Taps};
+
+const GHOST_NOTES_ID: &str = "roll-ghost-notes";
 
 #[derive(Clone)]
 struct Settings {
@@ -32,7 +35,6 @@ impl Default for Settings {
     }
 }
 
-use note_menu::Command;
 impl Studio {
     pub(super) fn piano_tools(&mut self, ui: &mut Ui) {
         Popup::menu(&ui.ink_button("Tools"))
@@ -70,7 +72,7 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
     let mut action = None;
     let mut ghosts = ghost_notes(ui.ctx());
     if ui.checkbox(&mut ghosts, "Ghost notes").changed() {
-        ui.data_mut(|d| d.insert_temp(Id::new("roll-ghost-notes"), ghosts));
+        ui.data_mut(|d| d.insert_temp(Id::new(GHOST_NOTES_ID), ghosts));
     }
     if studio.note.is_some() {
         if ui.ink_button("Selection · Use whole clip").clicked() {
@@ -169,5 +171,5 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
 }
 
 pub(super) fn ghost_notes(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp(Id::new("roll-ghost-notes")).unwrap_or(false))
+    ctx.data(|d| d.get_temp(Id::new(GHOST_NOTES_ID)).unwrap_or(false))
 }

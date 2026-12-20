@@ -1,6 +1,8 @@
 //! Piano roll commands, clipboard operations and note transformations.
 
 use super::*;
+use Command::*;
+
 pub(super) enum Command {
     Action(&'static str),
     Transpose(i16),
@@ -9,7 +11,7 @@ pub(super) enum Command {
     Tempo(f32),
     Tool(tools::Edit),
 }
-use Command::*;
+
 fn clipboard() -> Id {
     Id::new("piano clipboard")
 }
@@ -20,9 +22,7 @@ pub(super) fn show(
     out: &mut Option<Command>,
     studio: &Studio,
 ) {
-    if hit.secondary_clicked()
-        && let Some(pos) = hit.interact_pointer_pos()
-    {
+    if let Some(pos) = menu::opening_position(hit) {
         hit.ctx
             .data_mut(|d| d.insert_temp(hit.id.with("here"), pos));
     }

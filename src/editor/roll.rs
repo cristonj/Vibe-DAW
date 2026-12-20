@@ -15,16 +15,7 @@ impl Studio {
             .and_then(|i| self.selected()?.notes.get(i))
             .map_or((self.length, self.velocity), |n| (n.duration, n.velocity));
         ui.horizontal(|ui| {
-            let snap = ui.add(
-                InkButton::new(format!("1/{}", (4. / self.snap) as u32))
-                    .min_size(vec2(63., 0.))
-                    .dropdown(),
-            );
-            Popup::menu(&snap).width(snap.rect.width()).show(|ui| {
-                for n in [4, 8, 16, 32] {
-                    ui.ink_selectable_value(&mut self.snap, 4. / n as f32, format!("1/{n}"));
-                }
-            });
+            menu::snap_spacing(ui, &mut self.snap, None, false);
             if !drums {
                 if ui.ink_small_button("−12").clicked() {
                     self.pitch_top = (self.pitch_top - 12).max(8);

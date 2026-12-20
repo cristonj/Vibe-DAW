@@ -1,5 +1,7 @@
 //! Arrangement menus queue edits until the track and clip drawing pass ends.
 
+use super::menu::clicked;
+pub(crate) use super::menu::item;
 use super::*;
 use std::sync::Arc;
 
@@ -14,33 +16,11 @@ pub(super) fn tint(value: Option<[u8; 3]>, fallback: Color32) -> Color32 {
     value.map_or(fallback, |[r, g, b]| Color32::from_rgb(r, g, b))
 }
 
-pub(crate) fn item(ui: &mut Ui, name: &str, key: &str, disabled: Option<&str>) -> bool {
-    let mut button = InkButton::new(name).min_size(vec2(202., 24.));
-    if !key.is_empty() {
-        button = button.right_text(key)
-    }
-    let hit = ui.add_enabled(disabled.is_none(), button);
-    if let Some(reason) = disabled {
-        hit.on_disabled_hover_text(reason);
-        false
-    } else if hit.clicked() {
-        ui.close();
-        true
-    } else {
-        false
-    }
-}
-
-fn clicked(ui: &mut Ui, name: &str) -> bool {
-    item(ui, name, "", None)
-}
-
 fn position(hit: &Response, x: f32, scale: f32, m: &MeterMap, snap: f32) -> f32 {
-    let clicked = hit.secondary_clicked();
-    let pointer = hit.interact_pointer_pos();
+    let pointer = menu::opening_position(hit);
     hit.ctx.data_mut(|d| {
         let v = d.get_temp_mut_or_default::<f32>(hit.id.with("menu-time"));
-        if clicked && let Some(p) = pointer {
+        if let Some(p) = pointer {
             *v = snap_at(m, 0., (p.x - x) / scale, snap).clamp(0., MAX_BEATS)
         }
         *v

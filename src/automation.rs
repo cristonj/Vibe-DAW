@@ -387,25 +387,12 @@ impl Studio {
                         }
                     });
                     ui.add_space(5.);
-                    let snap = ui
-                        .add(
-                            InkButton::new(format!("1/{}", (4. / self.snap) as u32))
-                                .min_size(vec2(63., 0.))
-                                .dropdown(),
-                        )
-                        .on_hover_text("Grid spacing");
-                    if capture_grid {
-                        Popup::open_id(&snap.ctx, Popup::default_response_id(&snap));
-                    }
-                    Popup::menu(&snap).width(snap.rect.width()).show(|ui| {
-                        for n in [4, 8, 16, 32] {
-                            ui.ink_selectable_value(
-                                &mut self.snap,
-                                4. / n as f32,
-                                format!("1/{n}"),
-                            );
-                        }
-                    });
+                    crate::editor::menu::snap_spacing(
+                        ui,
+                        &mut self.snap,
+                        Some("Grid spacing"),
+                        capture_grid,
+                    );
                     if ui.available_width() > 172.
                         && let Some(i) = self.lane.selected(t)
                     {

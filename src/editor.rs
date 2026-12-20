@@ -9,6 +9,7 @@ mod clip;
 pub(crate) mod context;
 mod cues;
 mod dock;
+pub(crate) mod menu;
 mod note_menu;
 mod roll;
 mod selection;
