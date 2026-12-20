@@ -2,13 +2,13 @@
   color-scheme:dark;
   font-family:Inter,"Segoe UI",system-ui,sans-serif;
   background:#080811;
-  color:#faf9ff;
-  --subtle:#eeecff;
-  --muted:#c9c6e3;
+  color:rgb(255 252 255 / 92%);
+  --subtle:rgb(244 241 255 / 90%);
+  --muted:rgb(227 222 248 / 81%);
   --accent:#ffc163;
   --gutter:clamp(20px,6vw,100px);
   --space:clamp(108px,15vw,212px);
-  --glaze:linear-gradient(105deg,#a567ff 0%,#ff3d93 50%,#ffa119 100%);
+  --glaze:linear-gradient(105deg,#a567fff2 0%,#ff3d93f2 50%,#ffa119f2 100%);
   --depth:inset 0 1px 0 #ffffff70,inset 0 -2px 0 #1b0f2e42,0 3px 0 #411a42,0 10px 32px #ff4b9029;
 }
 * {box-sizing:border-box;-webkit-user-select:none;user-select:none}
@@ -44,9 +44,15 @@ h2 {
   color:#ff3d93;
   transform-origin:50% 80%;
 }
+@supports (background-clip:text) or (-webkit-background-clip:text) {
+  .ink {
+    background-image:var(--glaze);
+    -webkit-background-clip:text;
+    background-clip:text;
+    color:transparent;
+  }
+}
 
-/* Let the wordmark set the pace. The aurora is three soft, static patches
-   of colour. Only their position changes, on the compositor. */
 .hero {
   --button-gap:clamp(30px,4.4svh,50px);
   position:relative;
@@ -59,21 +65,6 @@ h2 {
   text-align:center;
 }
 .symbols {position:absolute}
-.aurora {
-  pointer-events:none;
-  position:absolute;
-  z-index:-1;
-  top:-10%;
-  width:min(1540px,140vw);
-  height:100%;
-}
-.aurora i {position:absolute;inset:0;background:radial-gradient(closest-side,var(--colour),transparent)}
-.aurora i:first-child {--colour:#7c41ee4f;inset:0 39% 12% -3%;animation:amethyst 19s ease-in-out alternate infinite}
-.aurora i:nth-child(2) {--colour:#f73d8e36;inset:8% 16% 5% 24%;animation:rose 23s ease-in-out alternate infinite}
-.aurora i:last-child {--colour:#ff7b3433;inset:1% 1% 20% 54%;animation:apricot 17s ease-in-out alternate infinite}
-@keyframes amethyst {to {transform:translate3d(16%,7%,0) scale(1.07)}}
-@keyframes rose {to {transform:translate3d(-14%,-10%,0)}}
-@keyframes apricot {to {transform:translate3d(-14%,13%,0) scale(1.15)}}
 .vibe-layered {width:min(540px,75vw,59svh)}
 h1 {
   margin:clamp(30px,5svh,56px) auto calc(var(--button-gap) - .075em);
@@ -149,8 +140,9 @@ h1 {
   font-weight:650;
   letter-spacing:.02em;
   border-radius:7px;
-  background:#302b42;
+  background:#a697e02e;
 }
+.platform a:hover,.platform a:focus-visible {background:#6439a6}
 .download:has(details[open]) + .detail {visibility:hidden}
 .release-info {display:flex;align-items:center;justify-content:space-between;border-top:1px solid #343045}
 .release-info a {display:flex;align-items:center;min-height:46px;font-size:13px;font-weight:500;color:var(--muted)}
@@ -180,7 +172,7 @@ h1 {
 }
 .hear svg {animation:tap 3s ease-in-out infinite}
 @keyframes tap {0%,55%,100% {translate:0 0} 70% {translate:0 4px} 85% {translate:0 -1px}}
-.hero:has([data-motion="paused"]) :is(.aurora i,.hear svg) {animation-play-state:paused}
+.hero:has([data-motion="paused"]) .hear svg {animation-play-state:paused}
 @media(max-width:485px) {
   .download {font-size:16px}
   .download summary,.download .primary {min-height:52px;padding-inline:16px}
@@ -262,7 +254,7 @@ h1 {
 .listen button {font-weight:600;font-size:15px}
 .takes {width:fit-content;gap:2px;background:#151422;border-radius:10px;padding:4px}
 .takes button {color:var(--subtle);min-height:40px;padding:0 20px;border-radius:7px}
-.takes [aria-pressed=true] {color:#fff;background:#8d1550;box-shadow:inset 0 0 0 1px #ff409250}
+.takes [aria-pressed=true] {color:#fff;background:#dc1b738f;box-shadow:inset 0 0 0 1px #ff409250}
 .takes button:hover {color:white}
 .transport {margin:25px 0 17px;gap:18px}
 .listen .play {
@@ -272,7 +264,7 @@ h1 {
   height:56px;
   padding:0;
   border-radius:50%;
-  background:linear-gradient(135deg,#ffb11a,#ff3d93);
+  background:linear-gradient(135deg,#ffb11af5,#ff3d93f2);
   color:#0b0611;
   box-shadow:inset 0 2px 0 #ffffff9c,0 2px 0 #a35077;
 }
@@ -407,57 +399,6 @@ footer {
   .views a {justify-content:center}
 }
 
-/* Transparent color panes share one tile. Only the logo needs a moving light. */
-:root {
-  --glass:url("brand/glass.svg");
-  --pearl:linear-gradient(108deg,#c9d9ff 0%,#fffaff 30%,#e3ceff 53%,#ffd5e9 74%,#fff4d9 100%);
-}
-.pearl,.track h2 {display:inline-block;padding:.19em .09em;margin:-.19em -.09em}
-.download,.links .get {
-  background:var(--glass) center/auto 100% repeat-x,var(--glaze);
-  box-shadow:inset 0 1px 0 #ffffffb3,inset 0 -2px 0 #37143559,0 3px 0 #5a204f,0 9px 34px #ff248d35;
-}
-.links .get:hover {background:linear-gradient(#ffffff14,#ffffff14),var(--glass) center/auto 100% repeat-x,var(--glaze)}
-.listen .play {
-  background:var(--glass) 73% center/380% 100%,linear-gradient(135deg,#ffb11a,#ff3d93);
-  box-shadow:inset 0 1px 0 #ffffffad,inset 0 -2px 0 #47153559,0 2px 0 #8f3169;
-}
-.listen .play:hover {background-position:76% center,center}
-.takes [aria-pressed=true],.platform a {
-  background-image:linear-gradient(#180f2ec9,#170d28d1),var(--glass),var(--glaze);
-  background-size:cover,170px 100%,cover;
-  background-repeat:no-repeat;
-  background-position:center;
-  color:#fff6fd;
-  box-shadow:inset 0 1px 0 #ffffff4d,inset 0 -2px 0 #140f34;
-}
-.takes [aria-pressed=true] {background-position:right,68% center,right;background-size:cover,180px 100%,145% 100%}
-.platform a:hover,.platform a:focus-visible {background-color:#8140ed;background-image:linear-gradient(#37115896,#34164ca6),var(--glass),var(--glaze)}
-@media not (forced-colors:active) {
-  @supports (background-clip:text) or (-webkit-background-clip:text) {
-    h1,.pearl,.track h2,.ink,.detail,.hear,.views a[aria-current],.files a,.links a:not(.get) {
-      background-image:var(--glass),var(--pearl);
-      background-size:6.1em 1.38em,100% 100%;
-      background-position:50% 41%,center;
-      -webkit-background-clip:text;
-      background-clip:text;
-      -webkit-text-fill-color:transparent;
-    }
-    .ink {color:transparent;background-image:var(--glass),var(--glaze)}
-    .files a {background-image:var(--glass),linear-gradient(105deg,#c699ff,#ff66ab 52%,#ffac29)}
-    .detail svg,.hear svg,.links a:not(.get) svg {color:#ffe5e8}
-    .detail:hover,.files a:hover,.hear:hover,.links a:not(.get):hover {-webkit-text-fill-color:white}
-    main p,.tools figcaption,.track small,.platform div,.release-info a,.site-links a,.time {
-      background-image:linear-gradient(112deg,#d4dfffbd,#fff2ffc9 38%,#ffe5f1c0 71%,#fff3dec7),var(--glass),var(--pearl);
-      background-size:100% 100%,8em 1.6em,100% 100%;
-      -webkit-background-clip:text;
-      background-clip:text;
-      -webkit-text-fill-color:transparent;
-    }
-    .site-links a:hover,.release-info a:hover {-webkit-text-fill-color:white}
-  }
-}
-
 /* Only keyboard navigation changes the focus treatment. */
 @media not (forced-colors:active) {
   .download summary:focus-visible,.listen button:focus-visible,main a:focus-visible {outline:none}
@@ -488,7 +429,7 @@ footer {
   .wave:has(:focus-visible),.takes [aria-pressed=true] {outline:2px solid Highlight}
 }
 @media(prefers-reduced-motion:reduce) {
-  .aurora i,.label,.hear svg {animation:none}
+  .label,.hear svg {animation:none}
   .vinyl {transition:none}
 }
 @media(prefers-reduced-motion:no-preference) {

@@ -16,21 +16,19 @@
 .vibe-e { --i: 3; --x: 204; --y: 41; left: 75.8364%; top: 38.3178%; width: 20.8178%; height: 53.2523%; }
 .vibe-dot { left: 0; top: 0; width: 100%; height: 20.6469%; }
 .vibe-beat { opacity: 0; }
-/* Static faceted glass sits over the moving ink, on the same letter transform. */
-.vibe-glass { pointer-events: none; }
 
 /* One strip of color, the same slice of the word's gradient for every letter, slides under a
    still mask that holds both the letter and its glow. The sheen only changes from top to
    bottom, so it can ride on the strip. Both gradients repeat the ones in the components.
    wordmark.js sets data-flow once the masks have loaded. Until then, and from file:, the
    drawn letters show the same colors at rest. */
-.vibe-ink { inset: calc(-48 * var(--u)); width: auto; height: auto; visibility: hidden; mask-size: 100% 100%; }
+.vibe-ink { inset: calc(-124 * var(--u)); width: auto; height: auto; visibility: hidden; mask-size: 100% 100%; }
 .vibe-v .vibe-ink { mask-image: url("v-mask.svg"); }
 .vibe-i .vibe-ink { mask-image: url("i-mask.svg"); }
 .vibe-b .vibe-ink { mask-image: url("b-mask.svg"); }
 .vibe-e .vibe-ink { mask-image: url("e-mask.svg"); }
 .vibe-flow {
-  --start: (315 - var(--x)); --top: (50 - var(--y));
+  --start: (391 - var(--x)); --top: (126 - var(--y));
   left: calc(-265 * var(--u)); width: calc(100% + 265 * var(--u));
   background:
     linear-gradient(rgba(255, 255, 255, 0.2) calc(var(--top) * var(--u)), rgba(255, 255, 255, 0.04) calc((var(--top) + 49.44) * var(--u)), rgba(0, 0, 0, 0) calc((var(--top) + 57.68) * var(--u)), rgba(0, 0, 0, 0.14) calc((var(--top) + 103) * var(--u))),
