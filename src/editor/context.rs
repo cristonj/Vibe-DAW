@@ -5,7 +5,9 @@ type Edit = Box<dyn FnOnce(&mut Studio)>;
 #[derive(Default)]
 pub(super) struct Menus(Option<Edit>);
 #[derive(Clone)]
-struct Clipboard(Clip, Option<Arc<crate::files::Sample>>);
+struct Clipboard(Vec<CopiedClip>);
+#[derive(Clone)]
+struct CopiedClip(usize, Clip, Option<Arc<crate::files::Sample>>);
 pub(super) fn tint(value: Option<[u8; 3]>, fallback: Color32) -> Color32 {
     value.map_or(fallback, |[r, g, b]| Color32::from_rgb(r, g, b))
 }
@@ -79,7 +81,9 @@ impl Menus {
                 self.edit(move |s| {
                     let t = &mut s.project.tracks[i];
                     if let Some(k) = j {
-                        t.clips[k].name = name
+                        for (a, b) in s.clip_ids(i, k) {
+                            s.project.tracks[a].clips[b].name = name.clone();
+                        }
                     } else {
                         t.name = name
                     }
@@ -105,7 +109,9 @@ impl Menus {
                         let t = &mut s.project.tracks[i];
                         let rgb = value.map(|c| [c.r(), c.g(), c.b()]);
                         if let Some(k) = j {
-                            t.clips[k].tint = rgb
+                            for (a, b) in s.clip_ids(i, k) {
+                                s.project.tracks[a].clips[b].tint = rgb;
+                            }
                         } else {
                             t.tint = rgb
                         }
@@ -121,30 +127,52 @@ impl Menus {
             .data(|d| d.get_temp::<Clipboard>(Id::new("clip-copy")));
         let reason = match &data {
             None => Some("Copy or cut a clip first"),
-            Some(Clipboard(c, _)) if c.sample.is_some() != (t.sound == Sound::Audio) => {
-                Some("Choose a compatible track")
+            Some(Clipboard(items))
+                if items.iter().any(|CopiedClip(row, c, _)| {
+                    *row == 0
+                        && (c.sample.is_some() != (t.sound == Sound::Audio)
+                            || !t.fits(at + c.start, c.length, None))
+                }) =>
+            {
+                Some("Choose a compatible empty range")
             }
-            Some(Clipboard(c, _)) if !t.fits(at, c.length, None) => Some("Choose an empty range"),
             _ => None,
         };
         if item(ui, name, "", reason)
-            && let Some(Clipboard(mut c, sample)) = data
+            && let Some(Clipboard(items)) = data
         {
             self.edit(move |s| {
-                c.start = at;
-                if let Some(a) = sample {
-                    let samples = &mut s.project.samples;
-                    c.sample = Some(
-                        samples
-                            .iter()
-                            .position(|x| Arc::ptr_eq(x, &a))
-                            .unwrap_or_else(|| {
-                                samples.push(a);
-                                samples.len() - 1
-                            }),
-                    )
+                if items.iter().any(|CopiedClip(row, c, _)| {
+                    s.project.tracks.get(i + row).is_none_or(|t| {
+                        c.sample.is_some() != (t.sound == Sound::Audio)
+                            || !t.fits(at + c.start, c.length, None)
+                    })
+                }) {
+                    s.status = "Choose compatible empty tracks for all clips".into();
+                    return;
                 }
-                insert(s, i, c)
+                let mut ids = std::collections::BTreeSet::new();
+                for CopiedClip(row, mut c, sample) in items {
+                    let i = i + row;
+                    c.start += at;
+                    if let Some(a) = sample {
+                        let samples = &mut s.project.samples;
+                        c.sample = Some(
+                            samples
+                                .iter()
+                                .position(|x| Arc::ptr_eq(x, &a))
+                                .unwrap_or_else(|| {
+                                    samples.push(a);
+                                    samples.len() - 1
+                                }),
+                        )
+                    }
+                    let t = &mut s.project.tracks[i];
+                    ids.insert((i, t.clips.len()));
+                    t.clips.push(c);
+                }
+                s.set_clips(ids, None);
+                s.panes.collapsed = false;
             })
         }
     }
@@ -154,7 +182,22 @@ impl Menus {
             let c = &t.clips[j];
             let cut = clicked(ui, "Cut");
             if cut || clicked(ui, "Copy") {
-                let data = Clipboard(c.clone(), c.sample.map(|k| s.project.samples[k].clone()));
+                let ids = s.clip_ids(i, j);
+                let top = ids.first().unwrap().0;
+                let left = ids
+                    .iter()
+                    .map(|&(a, b)| s.project.tracks[a].clips[b].start)
+                    .fold(f32::INFINITY, f32::min);
+                let data = Clipboard(
+                    ids.into_iter()
+                        .map(|(a, b)| {
+                            let mut c = s.project.tracks[a].clips[b].clone();
+                            c.start -= left;
+                            let sample = c.sample.map(|k| s.project.samples[k].clone());
+                            CopiedClip(a - top, c, sample)
+                        })
+                        .collect(),
+                );
                 ui.ctx()
                     .data_mut(|d| d.insert_temp(Id::new("clip-copy"), data))
             }
@@ -163,40 +206,57 @@ impl Menus {
                 ui,
                 "Duplicate",
                 shortcut!("", "D"),
-                (!t.fits(c.end(), c.length, None)).then_some("No room immediately after this clip"),
+                (s.clip_ids(i, j).len() == 1 && !t.fits(c.end(), c.length, None))
+                    .then_some("No room immediately after this clip"),
             ) {
                 self.edit(move |s| {
-                    open(s, i, j);
+                    s.set_clips(s.clip_ids(i, j), Some((i, j)));
                     s.duplicate()
                 })
             }
             if cut || item(ui, "Delete", "Del", None) {
                 self.edit(move |s| {
-                    open(s, i, j);
+                    s.set_clips(s.clip_ids(i, j), Some((i, j)));
                     s.delete_selection()
                 })
             }
             ui.separator();
             let at = s.beat;
-            let offset = c.sample.map(|k| {
-                let seconds = (at - c.start) * 60. / s.project.bpm;
-                let pos = c.offset + seconds * 2f32.powf(c.semitones / 12.);
-                if c.repeat {
-                    pos % s.project.samples[k].seconds()
-                } else {
-                    pos
+            let mut cuts = Vec::new();
+            let mut reason = None;
+            for (a, b) in s.clip_ids(i, j) {
+                let clip = &s.project.tracks[a].clips[b];
+                if at - clip.start < 0.01 || clip.end() - at < 0.01 {
+                    continue;
                 }
-            });
-            let reason = if offset.is_some_and(|pos| pos > 8192.) {
-                Some("Source offset exceeds the supported range")
-            } else {
-                (at - c.start < 0.01 || c.end() - at < 0.01)
-                    .then_some("Place the playhead inside the clip")
-            };
+                let offset = clip.sample.map(|k| {
+                    let seconds = (at - clip.start) * 60. / s.project.bpm;
+                    let pos = clip.offset + seconds * 2f32.powf(clip.semitones / 12.);
+                    if clip.repeat {
+                        pos % s.project.samples[k].seconds()
+                    } else {
+                        pos
+                    }
+                });
+                if offset.is_some_and(|pos| pos > 8192.) {
+                    reason = Some("Source offset exceeds the supported range");
+                }
+                cuts.push((a, b, offset));
+            }
+            if cuts.is_empty() {
+                reason = Some("Place the playhead inside a selected clip");
+            }
             if item(ui, "Split at playhead", "", reason) {
                 self.edit(move |s| {
-                    let right = split(&mut s.project.tracks[i].clips[j], at, offset);
-                    insert(s, i, right)
+                    let mut ids = std::collections::BTreeSet::new();
+                    for (a, b, offset) in cuts {
+                        let t = &mut s.project.tracks[a];
+                        let right = split(&mut t.clips[b], at, offset);
+                        ids.insert((a, t.clips.len()));
+                        t.clips.push(right);
+                    }
+                    s.set_clips(ids, None);
+                    s.panes.collapsed = false;
                 })
             }
             let start = snap_at(&s.project.meter, 0., c.start, s.snap);
@@ -207,13 +267,28 @@ impl Menus {
                 (!t.fits(start, c.length, Some(j)))
                     .then_some("Snapping would overlap another clip or exceed the timeline"),
             ) {
-                self.edit(move |s| s.project.tracks[i].clips[j].start = start)
+                self.edit(move |s| {
+                    let mut project = s.project.clone();
+                    for (a, b) in s.clip_ids(i, j) {
+                        let t = &mut project.tracks[a];
+                        let clip = &t.clips[b];
+                        let pos = snap_at(&project.meter, 0., clip.start, s.snap);
+                        if !t.fits(pos, clip.length, Some(b)) {
+                            s.status = "Snapping would overlap another clip".into();
+                            return;
+                        }
+                        t.clips[b].start = pos;
+                    }
+                    s.project = project;
+                })
             }
             self.properties(ui, t, i, Some(j));
             if clicked(ui, if c.muted { "Unmute clip" } else { "Mute clip" }) {
                 self.edit(move |s| {
-                    let c = &mut s.project.tracks[i].clips[j];
-                    c.muted = !c.muted
+                    let muted = !s.project.tracks[i].clips[j].muted;
+                    for (a, b) in s.clip_ids(i, j) {
+                        s.project.tracks[a].clips[b].muted = muted;
+                    }
                 })
             }
             if clicked(

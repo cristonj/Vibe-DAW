@@ -30,6 +30,15 @@ impl Harness {
     }
     fn tick(&mut self, events: Vec<Event>) -> FullOutput {
         let mut raw = RawInput {
+            modifiers: events
+                .iter()
+                .find_map(|event| match event {
+                    Event::PointerButton { modifiers, .. } | Event::Key { modifiers, .. } => {
+                        Some(*modifiers)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default(),
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events,
             ..Default::default()
@@ -757,6 +766,8 @@ fn note_context_menu_transposes_without_erasing() {
     let c = h.studio.selected_mut().unwrap();
     c.notes.clear();
     c.add(60, 1., 2., 0.8);
+    c.add(58, 1., 2., 0.8);
+    c.add(55, 1., 2., 0.8);
     h.studio.dock = Dock::Editor;
     h.studio.pitch_top = 63;
     for _ in 0..3 {
@@ -775,9 +786,20 @@ fn note_context_menu_transposes_without_erasing() {
         })
         .max_by(|a, b| a.x.total_cmp(&b.x))
         .unwrap();
+    h.studio.note = Some(1);
+    h.studio.notes_selected.extend([0, 1]);
     h.pointer_click(pos, PointerButton::Secondary);
     h.click("Transpose +1 semitone");
-    assert_eq!(h.studio.selected().unwrap().notes[0].pitch, 61);
+    assert_eq!(
+        h.studio
+            .selected()
+            .unwrap()
+            .notes
+            .iter()
+            .map(|n| n.pitch)
+            .collect::<Vec<_>>(),
+        [61, 59, 55]
+    );
     assert!(h.studio.history.can_undo());
 }
 
@@ -823,5 +845,103 @@ fn arrangement_secondary_click_actions() {
     assert!(h.studio.project.tracks[0].clips[0].muted);
     assert!(h.studio.project.tracks[0].solo);
     assert_eq!(h.studio.project.cues.last().unwrap().text, "Marker");
+    assert!(h.studio.history.can_undo());
+}
+
+#[test]
+fn roll_marquee_toggle_move_and_tool() {
+    let mut h = Harness::new(1400., 1.);
+    let c = h.studio.selected_mut().unwrap();
+    c.notes.clear();
+    for pitch in [60, 58, 56] {
+        c.add(pitch, 1., 2., 0.8);
+    }
+    h.studio.dock = Dock::Editor;
+    h.studio.pitch_top = 63;
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    let out = h.tick(vec![]);
+    let at = |pitch| {
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == crate::model::pitch_name(pitch) => {
+                    Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .max_by(|a, b| a.x.total_cmp(&b.x))
+            .unwrap()
+    };
+    let a = at(60);
+    let b = at(58);
+    h.drag(a - vec2(3., (b.y - a.y) * 0.5), b + vec2(7., 2.));
+    assert_eq!(h.studio.notes_selected.len(), 2);
+    for expected in [1, 2] {
+        for pressed in [true, false] {
+            h.tick(vec![
+                Event::PointerMoved(b),
+                Event::PointerButton {
+                    pos: b,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::CTRL,
+                },
+            ]);
+        }
+        assert_eq!(h.studio.notes_selected.len(), expected);
+    }
+    h.drag(a, a - vec2(0., b.y - a.y));
+    let notes = &h.studio.selected().unwrap().notes;
+    assert_eq!(
+        [notes[0].pitch, notes[1].pitch, notes[2].pitch],
+        [62, 60, 56]
+    );
+    h.key(Key::ArrowDown);
+    assert_eq!(h.studio.selected().unwrap().notes[1].pitch, 59);
+    h.click("Tools");
+    h.click("Invert pitch");
+    let notes = &h.studio.selected().unwrap().notes;
+    assert_eq!(
+        [notes[0].pitch, notes[1].pitch, notes[2].pitch],
+        [59, 61, 56]
+    );
+    assert!(h.studio.history.can_undo());
+}
+#[test]
+fn delete_selected_clips_across_tracks() {
+    let mut h = Harness::new(1440., 1.);
+    h.studio.project = Project::demo();
+    h.studio.select(0, Some(0));
+    h.studio.dock = Dock::Editor;
+    h.studio.project.tracks[1].clips[0].name = "Second group clip".into();
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let pos = Harness::ink(&out, "Second group clip").center();
+    h.tick(vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        h.tick(vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::CTRL,
+        }]);
+    }
+    assert_eq!(h.studio.clips_selected.len(), 2);
+    let count = |s: &Studio| {
+        s.project
+            .tracks
+            .iter()
+            .map(|t| t.clips.len())
+            .sum::<usize>()
+    };
+    let before = count(&h.studio);
+    h.key(Key::Delete);
+    assert_eq!(count(&h.studio), before - 2);
+    h.studio.perform(Action::Undo).unwrap();
+    assert_eq!(h.studio.clips_selected.len(), 2);
+    h.studio.perform(Action::Redo).unwrap();
+    assert_eq!(count(&h.studio), before - 2);
     assert!(h.studio.history.can_undo());
 }

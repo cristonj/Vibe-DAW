@@ -3,12 +3,20 @@ pub(super) enum Command {
     Action(&'static str),
     Transpose(i16),
     Velocity(f32),
+    Clear,
+    Tempo(f32),
+    Tool(tools::Edit),
 }
 use Command::*;
 fn clipboard() -> Id {
     Id::new("piano clipboard")
 }
-pub(super) fn show(hit: &Response, note: Option<&Note>, out: &mut Option<Command>) {
+pub(super) fn show(
+    hit: &Response,
+    note: Option<&Note>,
+    out: &mut Option<Command>,
+    studio: &Studio,
+) {
     if hit.secondary_clicked()
         && let Some(pos) = hit.interact_pointer_pos()
     {
@@ -47,6 +55,7 @@ pub(super) fn show(hit: &Response, note: Option<&Note>, out: &mut Option<Command
                 *out = Some(Action(name));
             }
         }
+        ui.menu_button("Tools", |ui| tools_ui::controls(ui, studio, out));
         if let Some(n) = note {
             ui.separator();
             for (name, delta) in [
@@ -117,38 +126,49 @@ impl Studio {
             *audition = Some((pitch, self.velocity));
             return;
         }
+        match cmd {
+            Clear => {
+                self.note = None;
+                self.notes_selected.clear();
+                return;
+            }
+            Tool(edit) => {
+                self.apply_tool(edit);
+                return;
+            }
+            Tempo(bpm) => {
+                self.project.bpm = bpm;
+                return;
+            }
+            _ => {}
+        }
         let snap = self.snap;
         let meter = self.project.meter.clone();
-        let all = self.all_notes;
-        let selection = self.note;
+        let indices = self.note_indices();
         let c = self.selected_mut().unwrap();
         let notes = &mut c.notes;
-        let indices = if all {
-            0..notes.len()
-        } else if let Some(i) = selection.filter(|&i| i < notes.len()) {
-            i..i + 1
-        } else {
-            0..0
-        };
+        let mut subset: Vec<_> = indices.iter().map(|&i| notes[i]).collect();
         match cmd {
             Action("Select all") => {
                 let any = !notes.is_empty();
-                self.all_notes = any;
+                self.notes_selected = (0..notes.len()).collect();
                 self.note = any.then_some(0);
             }
             Action(name @ ("Copy" | "Cut" | "Delete")) => {
                 if name != "Delete" {
-                    ctx.data_mut(|d| d.insert_temp(clipboard(), notes[indices.clone()].to_vec()));
+                    ctx.data_mut(|d| d.insert_temp(clipboard(), subset.clone()));
                 }
                 if name != "Copy" {
-                    notes.drain(indices);
+                    for i in indices.into_iter().rev() {
+                        notes.remove(i);
+                    }
                     self.note = None;
-                    self.all_notes = false;
+                    self.notes_selected.clear();
                 }
             }
             Action(name @ ("Duplicate" | "Paste" | "Paste here")) => {
                 let mut copy = if name == "Duplicate" {
-                    notes[indices.clone()].to_vec()
+                    subset.clone()
                 } else {
                     ctx.data(|d| d.get_temp::<Vec<Note>>(clipboard()))
                         .unwrap_or_default()
@@ -157,7 +177,7 @@ impl Studio {
                 let at = if name == "Paste here" {
                     beat
                 } else {
-                    bounds(&notes[indices]).1
+                    bounds(&subset).1
                 };
                 if copy.is_empty() || at < 0. || at + b - a > c.length + 0.00001 {
                     self.status = "Notes do not fit in this clip".into();
@@ -168,12 +188,17 @@ impl Studio {
                 }
                 let first = notes.len();
                 notes.extend(copy);
+                self.notes_selected = (first..notes.len()).collect();
                 self.note = Some(first);
-                self.all_notes = false;
             }
-            _ => transform(notes, indices, cmd, c.length, |x| {
-                snap_at(&meter, c.start, c.start + x, snap) - c.start
-            }),
+            _ => {
+                transform(&mut subset, 0..indices.len(), cmd, c.length, |x| {
+                    snap_at(&meter, c.start, c.start + x, snap) - c.start
+                });
+                for (i, n) in indices.into_iter().zip(subset) {
+                    notes[i] = n;
+                }
+            }
         }
     }
 }

@@ -363,7 +363,8 @@ pub struct Studio {
     exporting: Option<Receiver<Result<String>>>,
     pub track: usize,
     pub clip: Option<usize>,
-    pub all_notes: bool,
+    pub notes_selected: std::collections::BTreeSet<usize>,
+    pub clips_selected: std::collections::BTreeSet<(usize, usize)>,
     pub note: Option<usize>,
     pub dock: Dock,
     pub(crate) panes: panes::Panes,
@@ -427,7 +428,8 @@ impl Studio {
             exporting: None,
             track: 0,
             clip: Some(0),
-            all_notes: false,
+            notes_selected: Default::default(),
+            clips_selected: Default::default(),
             note: None,
             dock: Dock::Mixer,
             panes: panes::Panes::default(),
@@ -570,6 +572,13 @@ impl Studio {
         );
         s
     }
+    fn editor_selection(&self) -> EditorSelection {
+        EditorSelection {
+            primary: self.selection(),
+            notes: self.notes_selected.clone(),
+            clips: self.clips_selected.clone(),
+        }
+    }
     fn selection(&self) -> Selection {
         Selection {
             track: self.track,
@@ -587,7 +596,8 @@ impl Studio {
                 .get(self.track)
                 .is_some_and(|t| i < t.clips.len())
         });
-        self.all_notes = false;
+        self.notes_selected.clear();
+        self.clips_selected.clear();
         self.note = None;
         self.drag = None;
         if let Some(c) = self.selected() {
@@ -606,6 +616,23 @@ impl Studio {
             .get_mut(self.clip?)
     }
     fn repair_selection(&mut self) {
+        let len = self.selected().map_or(0, |c| c.notes.len());
+        self.notes_selected.retain(|&i| i < len);
+        if self.note.is_none_or(|i| !self.notes_selected.contains(&i)) {
+            self.notes_selected.clear();
+        }
+        self.clips_selected.retain(|&(i, j)| {
+            self.project
+                .tracks
+                .get(i)
+                .is_some_and(|t| j < t.clips.len())
+        });
+        if self
+            .clip
+            .is_none_or(|j| !self.clips_selected.contains(&(self.track, j)))
+        {
+            self.clips_selected.clear();
+        }
         self.track = self.track.min(self.project.tracks.len().saturating_sub(1));
         if self.selected().is_none() {
             self.clip = self
@@ -800,14 +827,15 @@ impl Studio {
                 }
             }
             Action::Undo | Action::Redo => {
-                let focus = self.selection();
+                let focus = self.editor_selection();
                 if let Some(back) =
                     self.history
                         .step(&mut self.project, focus, matches!(a, Action::Redo))
                 {
-                    self.select(back.track, back.clip);
-                    self.all_notes = false;
-                    self.note = back.note;
+                    self.select(back.primary.track, back.primary.clip);
+                    self.note = back.primary.note;
+                    self.notes_selected = back.notes;
+                    self.clips_selected = back.clips;
                     self.changed()
                 }
             }
@@ -903,6 +931,9 @@ impl Studio {
             && !ctx
                 .input(|i| i.modifiers.command && (i.key_pressed(Key::S) || i.key_pressed(Key::K)))
         {
+            return;
+        }
+        if self.selection_keys(ctx) {
             return;
         }
         if ctx.input(|i| i.modifiers.command) {
@@ -1346,7 +1377,7 @@ impl eframe::App for Studio {
             }
         }
         let before = self.project.clone();
-        let focus = self.selection();
+        let focus = self.editor_selection();
         // No hashing draft text on playback-only frames.
         let thread_stamp = (self.show_producer && ctx.input(|i| !i.events.is_empty()))
             .then(|| self.producer.stamp());
