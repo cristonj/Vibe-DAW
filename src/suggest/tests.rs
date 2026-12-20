@@ -1,3 +1,5 @@
+//! Musical and lyric preview behavior at bar boundaries and invalid targets.
+
 use super::*;
 use crate::model::Cue;
 

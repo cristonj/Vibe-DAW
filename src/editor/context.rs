@@ -1,3 +1,7 @@
+//! Arrangement menus queue edits until the track and clip drawing pass ends.
+
+use super::menu::clicked;
+pub(crate) use super::menu::item;
 use super::*;
 use std::sync::Arc;
 
@@ -11,36 +15,18 @@ struct CopiedClip(usize, Clip, Option<Arc<crate::files::Sample>>);
 pub(super) fn tint(value: Option<[u8; 3]>, fallback: Color32) -> Color32 {
     value.map_or(fallback, |[r, g, b]| Color32::from_rgb(r, g, b))
 }
-pub(crate) fn item(ui: &mut Ui, name: &str, key: &str, disabled: Option<&str>) -> bool {
-    let mut button = InkButton::new(name).min_size(vec2(202., 24.));
-    if !key.is_empty() {
-        button = button.right_text(key)
-    }
-    let hit = ui.add_enabled(disabled.is_none(), button);
-    if let Some(reason) = disabled {
-        hit.on_disabled_hover_text(reason);
-        false
-    } else if hit.clicked() {
-        ui.close();
-        true
-    } else {
-        false
-    }
-}
-fn clicked(ui: &mut Ui, name: &str) -> bool {
-    item(ui, name, "", None)
-}
+
 fn position(hit: &Response, x: f32, scale: f32, m: &MeterMap, snap: f32) -> f32 {
-    let clicked = hit.secondary_clicked();
-    let pointer = hit.interact_pointer_pos();
+    let pointer = menu::opening_position(hit);
     hit.ctx.data_mut(|d| {
         let v = d.get_temp_mut_or_default::<f32>(hit.id.with("menu-time"));
-        if clicked && let Some(p) = pointer {
+        if let Some(p) = pointer {
             *v = snap_at(m, 0., (p.x - x) / scale, snap).clamp(0., MAX_BEATS)
         }
         *v
     })
 }
+
 fn split(c: &mut Clip, at: f32, offset: Option<f32>) -> Clip {
     let mut right = c.clone();
     right.id = crate::model::ObjectId::new();
@@ -65,6 +51,7 @@ fn split(c: &mut Clip, at: f32, offset: Option<f32>) -> Clip {
     }
     right
 }
+
 fn slice(p: &mut Project, at: f32) {
     for t in &mut p.tracks {
         for j in 0..t.clips.len() {
@@ -88,6 +75,7 @@ fn slice(p: &mut Project, at: f32) {
         }
     }
 }
+
 fn group(t: &Track, j: usize) -> Result<Vec<usize>, &'static str> {
     let c = &t.clips[j];
     if c.sample.is_some() {
@@ -116,6 +104,7 @@ fn group(t: &Track, j: usize) -> Result<Vec<usize>, &'static str> {
     }
     Ok(run)
 }
+
 fn consolidate(t: &mut Track, run: Vec<usize>) -> usize {
     let mut merged = t.clips[run[0]].clone();
     merged.notes.clear();
@@ -135,6 +124,7 @@ fn consolidate(t: &mut Track, run: Vec<usize>) -> usize {
     t.clips.push(merged);
     t.clips.len() - 1
 }
+
 pub(crate) fn actions(ui: &mut Ui, s: &mut Studio) {
     if clicked(ui, "Slice all at playhead") {
         slice(&mut s.project, s.beat)
@@ -156,15 +146,18 @@ pub(crate) fn actions(ui: &mut Ui, s: &mut Studio) {
         open(s, s.track, j)
     }
 }
+
 impl Menus {
     pub(super) fn apply(self, s: &mut Studio) {
         if let Some(f) = self.0 {
             f(s)
         }
     }
+
     fn edit(&mut self, f: impl FnOnce(&mut Studio) + 'static) {
         self.0 = Some(Box::new(f))
     }
+
     fn properties(&mut self, ui: &mut Ui, t: &Track, i: usize, j: Option<usize>) {
         ui.ink_menu_button("Rename…", |ui| {
             let mut name = j.map_or(&t.name, |k| &t.clips[k].name).clone();
@@ -213,6 +206,7 @@ impl Menus {
             }
         });
     }
+
     fn paste(&mut self, ui: &mut Ui, t: &Track, i: usize, at: f32, name: &str) {
         let data = ui
             .ctx()
@@ -269,6 +263,7 @@ impl Menus {
             })
         }
     }
+
     pub(super) fn clip(&mut self, hit: &Response, s: &Studio, i: usize, j: usize) {
         hit.context_menu(|ui| {
             let t = &s.project.tracks[i];
@@ -408,6 +403,7 @@ impl Menus {
             }
         });
     }
+
     pub(super) fn grid(
         &mut self,
         hit: &Response,
@@ -448,6 +444,7 @@ impl Menus {
             }
         });
     }
+
     pub(super) fn track(&mut self, hit: &Response, s: &Studio, i: usize) {
         hit.context_menu(|ui| {
             let tracks = &s.project.tracks;
@@ -532,6 +529,7 @@ impl Menus {
             }
         });
     }
+
     pub(super) fn ruler(
         &mut self,
         hit: &Response,
@@ -598,11 +596,13 @@ impl Menus {
         });
     }
 }
+
 fn open(s: &mut Studio, i: usize, j: usize) {
     s.select(i, Some(j));
     s.dock = Dock::Editor;
     s.panes.collapsed = false
 }
+
 fn insert(s: &mut Studio, i: usize, c: Clip) {
     let t = &mut s.project.tracks[i];
     let j = t.clips.len();
@@ -627,6 +627,7 @@ fn arrangement_edits() {
         assert_eq!(t.clips[i].length, 4.);
     }
 }
+
 #[test]
 fn split_preserves_note_tails_and_outer_audio_fades() {
     let mut midi = Clip::new("test", 4., 4.);

@@ -1,3 +1,5 @@
+//! Automation point and lane commands anchored at the original click.
+
 use super::*;
 impl LaneEditor {
     pub(super) fn menu(
@@ -9,9 +11,7 @@ impl LaneEditor {
         meter: &MeterMap,
     ) {
         let id = hit.id.with("lane position");
-        if hit.secondary_clicked()
-            && let Some(pos) = hit.interact_pointer_pos()
-        {
+        if let Some(pos) = crate::editor::menu::opening_position(hit) {
             self.selection = None;
             if let Some(p) = plot.nearest(t, pos) {
                 self.select(t, p);

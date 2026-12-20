@@ -168,16 +168,7 @@ impl Studio {
         let mut edited = None;
         cue_list(ui, left, self.cursor_beat(), index, &mut view, &mut act);
         if let Some(cue) = cues.get(index) {
-            cue_editor(
-                ui,
-                right,
-                index,
-                cue,
-                &mut view,
-                &mut edited,
-                &mut act,
-                &mut self.ghost,
-            );
+            edited = cue_editor(ui, right, index, cue, &mut view, &mut act, &mut self.ghost);
         } else {
             view.adjusting = false;
             view.edited = None;
@@ -448,17 +439,16 @@ fn cue_kind(ui: &mut Ui, lyric: bool) -> Option<bool> {
     choice
 }
 
-#[allow(clippy::too_many_arguments)]
 fn cue_editor(
     ui: &mut Ui,
     r: Rect,
     index: usize,
     cue: &Cue,
     view: &mut Workspace,
-    edited: &mut Option<Cue>,
     act: &mut Option<Act>,
     ghost: &mut crate::studio::ghost::Ghost,
-) {
+) -> Option<Cue> {
+    let mut edited = None;
     let top = Rect::from_min_size(r.min, vec2(r.width(), HEAD));
     // Salted by cue: a half-typed position never carries over to another one.
     let mut head = pane(
@@ -550,7 +540,7 @@ fn cue_editor(
 
     let body = Rect::from_min_max(pos2(r.left(), top.bottom() + GAP), r.max);
     if !body.is_positive() {
-        return;
+        return edited;
     }
     ui.painter().rect_filled(body, 6., BASE);
     let id = ui.id().with("cue text");
@@ -626,6 +616,7 @@ fn cue_editor(
         view.text.clone_from(&words);
         edited.get_or_insert_with(|| cue.clone()).text = words
     }
+    edited
 }
 
 #[cfg(test)]

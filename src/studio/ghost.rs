@@ -1,6 +1,11 @@
+//! Schedule, display and accept suggestions tied to the current editor selection.
+
 use super::*;
 use crate::suggest::{self, LastAction, Suggestion};
 use std::{cell::Cell, sync::mpsc, time::Duration};
+
+const LYRIC_DELAY_SECONDS: f64 = 0.12;
+const EDIT_DELAY_SECONDS: f64 = 0.02;
 
 #[derive(Clone, Copy)]
 enum Anchor {
@@ -8,6 +13,7 @@ enum Anchor {
     Lyric(usize, Id),
     Arrange(f32, Option<usize>, bool),
 }
+
 impl Anchor {
     fn surface(self) -> usize {
         match self {
@@ -17,6 +23,7 @@ impl Anchor {
             Self::Arrange(..) => 3,
         }
     }
+
     fn predict(self, mut p: Project, s: Selection) -> Option<Suggestion> {
         match self {
             Self::Roll(b, lane, true) => match lane {
@@ -53,6 +60,7 @@ struct Preview {
     result: Option<Suggestion>,
     announced: bool,
 }
+
 #[derive(Default)]
 pub(crate) struct Ghost {
     trigger: Option<Anchor>,
@@ -61,21 +69,26 @@ pub(crate) struct Ghost {
     caret: bool,
     accepted: u8,
 }
+
 impl Ghost {
     pub(super) fn invalidate(&mut self) {
         self.trigger = None;
         self.preview = None;
         self.visible.set(false);
     }
+
     pub(crate) fn roll(&mut self, b: f32, lane: Option<u8>, drums: bool) {
         self.trigger = Some(Anchor::Roll(b, lane, drums))
     }
+
     pub(crate) fn arrange(&mut self, b: f32, t: Option<usize>, boundary: bool) {
         self.trigger = Some(Anchor::Arrange(b, t, boundary))
     }
+
     fn result(&self) -> Option<&Suggestion> {
         self.preview.as_ref()?.result.as_ref()
     }
+
     fn hint(&self, p: &Painter, r: Rect) {
         if !p.clip_rect().intersects(r) || self.visible.replace(true) {
             return;
@@ -91,6 +104,7 @@ impl Ghost {
             );
         }
     }
+
     fn outline(&self, p: &Painter, r: Rect) {
         p.rect_filled(r, 2., ACCENT.gamma_multiply(0.26));
         p.rect_stroke(
@@ -101,6 +115,7 @@ impl Ghost {
         );
         self.hint(p, r)
     }
+
     pub(crate) fn notes(
         &self,
         p: &Painter,
@@ -125,6 +140,7 @@ impl Ghost {
             }
         }
     }
+
     pub(crate) fn clips(&self, p: &Painter, o: Pos2, scale: f32, row: f32) {
         if let Some(Suggestion::Clips(clips)) = self.result() {
             for (i, c) in clips {
@@ -149,6 +165,7 @@ impl Ghost {
             }
         }
     }
+
     pub(crate) fn label(&self, p: &Painter, o: Pos2, scale: f32) {
         if let Some(Suggestion::Label(c)) = self.result() {
             let r = p.text(
@@ -161,6 +178,7 @@ impl Ghost {
             self.hint(p, r)
         }
     }
+
     pub(crate) fn lyric(
         &mut self,
         ui: &Ui,
@@ -252,6 +270,7 @@ impl Studio {
             Anchor::Arrange(..) => focus.is_none(),
         }
     }
+
     pub(super) fn ghost_keys(&mut self, ctx: &Context) {
         let visible = self.ghost.visible.replace(false);
         let Some(v) = &self.ghost.preview else { return };
@@ -312,6 +331,7 @@ impl Studio {
         }
         ctx.request_repaint();
     }
+    /// Schedule a preview after input settles and poll its worker without blocking the UI.
     pub(super) fn ghost_update(&mut self, ctx: &Context, changed: bool) {
         // During a drag keep only the latest anchor. Snapshot once on release.
         if ctx.input(|i| i.pointer.any_down()) {
@@ -324,9 +344,9 @@ impl Studio {
                 return;
             }
             let delay = if matches!(anchor, Anchor::Lyric(..)) {
-                0.12
+                LYRIC_DELAY_SECONDS
             } else {
-                0.02
+                EDIT_DELAY_SECONDS
             };
             self.ghost.preview = Some(Preview {
                 anchor,

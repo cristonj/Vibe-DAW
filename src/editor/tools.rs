@@ -1,3 +1,5 @@
+//! Deterministic MIDI transformations and tap tempo estimation.
+
 use crate::model::{Clip, MIN_NOTE_BEATS, MeterMap, Note};
 
 #[derive(Clone, Copy, PartialEq)]
