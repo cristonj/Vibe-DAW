@@ -1,3 +1,5 @@
+//! Handle channel strip menu actions and routing choices.
+
 use super::*;
 use eframe::egui;
 impl Studio {
