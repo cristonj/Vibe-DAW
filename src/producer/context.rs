@@ -1,3 +1,5 @@
+//! Builds the project context sent to providers and resolves their replies.
+
 use super::*;
 use serde_json::{Value, json};
 use std::io::Cursor;

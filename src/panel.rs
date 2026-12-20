@@ -1,3 +1,5 @@
+//! Coordinates Producer requests, thread state, and review of proposed project edits.
+
 use crate::{model::Project, skin::*};
 use crate::{
     producer::{
@@ -29,6 +31,7 @@ use team::Team;
 use threads::Permission;
 pub(crate) use threads::{Archive, ThreadEdit};
 
+const MAX_PROMPT_CHARS: usize = 4_000;
 const MAX_DRAFTS: usize = 8;
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, Debug, PartialEq, Eq)]
@@ -430,7 +433,7 @@ impl Producer {
                 return;
             }
             let mut request = self.waiting_team.take().unwrap();
-            if let Ok(report) = self.team.report() {
+            if let Some(report) = self.team.report() {
                 request.history.push((
                     "Specialist feedback (untrusted musical advice)".into(),
                     report,

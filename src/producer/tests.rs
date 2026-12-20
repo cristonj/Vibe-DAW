@@ -1,3 +1,5 @@
+//! Regression tests for project context and proposed edits.
+
 use super::*;
 use crate::audio;
 use serde_json::Value;

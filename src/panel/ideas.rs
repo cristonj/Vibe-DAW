@@ -471,8 +471,8 @@ fn seed(sound: Sound) -> (&'static str, &'static str) {
 
 impl Idea {
     fn fits(&self, prompt: &str) -> bool {
-        prompt.len() + 2 + self.draft.len() <= 4000
-            || prompt.chars().count() + 2 + self.draft.chars().count() <= 4000
+        prompt.len() + 2 + self.draft.len() <= MAX_PROMPT_CHARS
+            || prompt.chars().count() + 2 + self.draft.chars().count() <= MAX_PROMPT_CHARS
     }
 
     fn show(&self, ui: &mut Ui) -> Response {

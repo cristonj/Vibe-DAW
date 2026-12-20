@@ -1,3 +1,5 @@
+//! Runs official CLI sessions and delivers progress and results to Producer.
+
 use crate::{
     audio,
     producer::{Prompt, Proposal, Request},

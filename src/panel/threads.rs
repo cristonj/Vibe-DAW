@@ -634,11 +634,14 @@ impl Producer {
             conversations::validate_chat(&record.chat)?;
             anyhow::ensure!(
                 record.followups.len() <= MAX_DRAFTS
-                    && record.followups.iter().all(|p| p.chars().count() <= 4000)
+                    && record
+                        .followups
+                        .iter()
+                        .all(|p| p.chars().count() <= MAX_PROMPT_CHARS)
                     && record
                         .stopped
                         .as_ref()
-                        .is_none_or(|s| s.chars().count() <= 4000),
+                        .is_none_or(|s| s.chars().count() <= MAX_PROMPT_CHARS),
                 "Invalid saved draft"
             );
             let mut a = self.fresh();

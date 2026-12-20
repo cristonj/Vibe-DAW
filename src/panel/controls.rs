@@ -1,3 +1,5 @@
+//! Account controls, sharing confirmation, and the Producer composer.
+
 use super::*;
 pub(super) fn account_header(
     ui: &mut Ui,
@@ -206,7 +208,7 @@ fn quick_insert(ui: &mut Ui, a: &mut Producer, project: &Project, beat: f32, cap
                 }
             });
         }
-        if a.prompt.chars().count()>4000{a.prompt=a.prompt.chars().take(4000).collect();}
+        if a.prompt.chars().count()>MAX_PROMPT_CHARS{a.prompt=a.prompt.chars().take(MAX_PROMPT_CHARS).collect();}
     });
 
     if capture {
@@ -587,7 +589,7 @@ fn insert_mention(
     token: &str,
 ) -> Option<usize> {
     let cursor = prompt[..range.start].chars().count() + token.chars().count() + 1;
-    if cursor + prompt[range.end..].chars().count() > 4000 {
+    if cursor + prompt[range.end..].chars().count() > MAX_PROMPT_CHARS {
         return None;
     }
     prompt.replace_range(range, &format!("{token} "));
@@ -900,7 +902,7 @@ pub(super) fn composer(
                             .margin(Margin::symmetric(3, 2))
                             .hint_text(RichText::new(hint).color(DIM))
                             .frame(false)
-                            .char_limit(4000),
+                            .char_limit(MAX_PROMPT_CHARS),
                     );
                     menu.show(ui, &input, a, new_thread, &mut open_model);
                     if *focus {
