@@ -16,6 +16,8 @@
 .vibe-e { --i: 3; --x: 204; --y: 41; left: 75.8364%; top: 38.3178%; width: 20.8178%; height: 53.2523%; }
 .vibe-dot { left: 0; top: 0; width: 100%; height: 20.6469%; }
 .vibe-beat { opacity: 0; }
+/* Static faceted glass sits over the moving ink, on the same letter transform. */
+.vibe-glass { pointer-events: none; }
 
 /* One strip of color, the same slice of the word's gradient for every letter, slides under a
    still mask that holds both the letter and its glow. The sheen only changes from top to

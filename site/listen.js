@@ -12,90 +12,76 @@
     'VRNPPKLQPKHGDCCHGIIGZVTMKIGEMJHCOJHJJLIFPVSMQOKOQNHHFDBLKIKKGUQMMOMIFLQOKKLJNLJGDFKORQNIGFEDMIFLMIFJJDUSQJNKHKLIVVRJOMIELJUVPMPLILQNKHFCJPMLLKIVTOLPLNQQKHKMOIWVSMJGCBBAAAAAAAAAAAAA',
     'LJHIIFGJIFEDCBBEDEEDNLKHFEDCHFEBIFEFFGEDUYQMOMTLTSJIFCHRVLJLISVOOMVMJLRQKJSKSSKIJGHKLKJHGGGFIGFGIGFGFCKKKHJIGGHFOROMNRLIMFVUROPSRNZTOMFETSTNTQLXRQPNTMLKSMJNOGZSPNKJBBBAAAAAAAAAAAAA'
   ];
-  let choice = 1, position = 0, startTime, frame, context, buffers;
-  let sources = [], gains = [];
+  const tracks = [...player.querySelectorAll('audio')];
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-
-  // Only resize or a change of take needs to paint the individual peaks.
-  // Playback copies two slices of this bitmap and moves a single playhead.
-  const ink = document.createElement('canvas');
-  const brush = ink.getContext('2d');
   const word = document.querySelector('.vibe-layered');
   const letters = word.querySelectorAll('.vibe-letter');
   const label = player.querySelector('.label');
-  let beat = -1, second = -1, inView = true, logoVisible = false, wake;
+  const duration = Number(seek.max);
+  let choice = 1, context, voice, pending, origin, position = 0;
+
+  // The bars are a static bitmap. A single translated shade reveals them
+  // as the song plays. Percentages keep the cursor in place through resize.
+  const shade = document.createElement('span');
+  shade.className = 'playhead';
+  shade.hidden = true;
+  seek.before(shade);
+  const cursor = shade.animate(
+    [{transform: 'translateX(0%)'}, {transform: 'translateX(100%)'}],
+    {duration: duration * 1000, fill: 'both'}
+  );
+  cursor.pause();
+
+  function paintTake() {
+    const {width, height} = canvas;
+    if (!width || !height) return;
+    const wave = peaks[choice];
+    const count = Math.min(wave.length, Math.max(1, Math.floor(width / devicePixelRatio / 4)));
+    const step = width / count;
+    const paint = pen.createLinearGradient(0, 0, width, 0);
+    paint.addColorStop(0, '#a567ff');
+    paint.addColorStop(.5, '#ff3d93');
+    paint.addColorStop(1, '#ffa119');
+    pen.clearRect(0, 0, width, height);
+    pen.fillStyle = paint;
+    for (let i = 0; i < count; i++) {
+      const peak = wave.charCodeAt(Math.floor(i * wave.length / count)) - 65;
+      const bar = Math.max(2 * devicePixelRatio, height * peak / 25);
+      pen.fillRect((i + .16) * step, (height - bar) / 2, step * .68, bar);
+    }
+  }
+  new ResizeObserver(([{contentRect}]) => {
+    canvas.width = Math.round(contentRect.width * devicePixelRatio);
+    canvas.height = Math.round(contentRect.height * devicePixelRatio);
+    paintTake();
+  }).observe(canvas);
+
+  function choose(index) {
+    if (choice === index) return;
+    choice = index;
+    takes.forEach((button, i) => button.setAttribute('aria-pressed', i === choice));
+    paintTake();
+  }
+
+  let beat = -1, second = -1, inView = false, logoVisible = false, wake;
   const visible = new IntersectionObserver(entries => {
     for (const entry of entries) {
       if (entry.target === player) inView = entry.isIntersecting;
       else logoVisible = entry.isIntersecting;
     }
-    updateClock();
+    sync();
   });
   visible.observe(player);
   visible.observe(word);
-  document.addEventListener('visibilitychange', updateClock);
-  reduced.addEventListener('change', updateClock);
+  document.addEventListener('visibilitychange', sync);
+  reduced.addEventListener('change', sync);
 
-  function updateClock() {
-    player.toggleAttribute('data-offscreen', !inView || document.hidden);
-    if (!sources.length) return draw();
-    cancelAnimationFrame(frame);
-    clearTimeout(wake);
-    tick();
+  function elapsed() {
+    return voice ? Math.min(duration, Math.max(0, context.currentTime - origin)) : position;
   }
 
-  function paintTake() {
-    const {width, height} = canvas;
-    ink.width = width;
-    ink.height = height;
-    const wave = peaks[choice];
-    const count = Math.min(wave.length, Math.max(1, Math.floor(width / devicePixelRatio / 4)));
-    const step = width / count;
-    const paint = brush.createLinearGradient(0, 0, width, 0);
-    paint.addColorStop(0, '#bda1ff');
-    paint.addColorStop(.48, '#fc76ad');
-    paint.addColorStop(1, '#ffbd64');
-    brush.fillStyle = paint;
-    for (let i = 0; i < count; i++) {
-      const peak = wave.charCodeAt(Math.floor(i * wave.length / count)) - 65;
-      const bar = Math.max(2 * devicePixelRatio, height * peak / 25);
-      brush.fillRect((i + .16) * step, (height - bar) / 2, step * .68, bar);
-    }
-    draw();
-  }
-
-  function draw() {
-    if (!inView || document.hidden || !ink.width || !ink.height) return;
-    const {width, height} = ink;
-    const x = Math.round(width * position / 22);
-    pen.clearRect(0, 0, width, height);
-    if (!x || x === width) {
-      pen.drawImage(ink, 0, 0);
-    } else {
-      pen.drawImage(ink, 0, 0, x, height, 0, 0, x, height);
-      pen.globalAlpha = .42;
-      pen.drawImage(ink, x, 0, width - x, height, x, 0, width - x, height);
-      pen.globalAlpha = 1;
-      pen.fillStyle = 'white';
-      pen.fillRect(x, 0, 2 * devicePixelRatio, height);
-    }
-    if (Math.floor(position) !== second) {
-      second = Math.floor(position);
-      time.textContent = '0:' + String(second).padStart(2, '0') + ' / 0:22';
-    }
-    if (Math.abs(position - Number(seek.value)) >= .05 || position === 0) seek.value = position;
-  }
-  new ResizeObserver(() => {
-    canvas.width = canvas.clientWidth * devicePixelRatio;
-    canvas.height = canvas.clientHeight * devicePixelRatio;
-    paintTake();
-  }).observe(canvas);
-
-  // The music clock sets the phase, including after a seek. Animate the
-  // whole letter so the outline, gradient and glow travel as one.
-  function accent() {
-    const n = Math.floor(position * 96 / 60);
-    if (document.hidden || n === beat || n >= 32 || reduced.matches || !label.animate) return;
+  function accent(n) {
+    if (n === beat || n >= 32) return;
     beat = n;
     const downbeat = n % 4 === 0;
     if (downbeat && inView) {
@@ -109,107 +95,154 @@
     }
   }
 
-  function stop() {
-    cancelAnimationFrame(frame);
-    clearTimeout(wake);
-    const now = context.currentTime;
-    gains.forEach(({gain}) => {
-      gain.cancelScheduledValues(now);
-      gain.setTargetAtTime(0, now, .0015);
-    });
-    sources.forEach(source => source.stop(now + .009));
-    sources = [];
-    play.classList.remove('playing');
-    play.setAttribute('aria-label', 'Play Last Light');
-  }
-
+  // Let the compositor do the smooth motion. JS only needs to update the
+  // accessible range value, the clock and the occasional musical accent.
   function tick() {
-    position = Math.max(0, context.currentTime - startTime);
-    if (position >= 22) {
-      stop();
-      position = 0;
-    } else {
-      accent();
-      // The sound comes from synchronized Web Audio sources. Only a visible
-      // moving playhead needs frames. Otherwise wake for the next visible beat,
-      // reduced-motion time update or end of the record.
-      if (inView && !document.hidden && !reduced.matches) {
-        frame = requestAnimationFrame(tick);
-      } else {
-        let delay = (22 - position) * 1000;
-        if (!document.hidden) {
-          if (inView) delay = Math.min(delay, 250);
-          else if (logoVisible && !reduced.matches) delay = Math.min(delay, 625 - position * 1000 % 625);
-        }
-        wake = setTimeout(tick, Math.max(10, delay));
+    const at = elapsed();
+    if (inView && !document.hidden) {
+      if (second !== Math.floor(at)) {
+        second = Math.floor(at);
+        time.textContent = '0:' + String(second).padStart(2, '0') + ' / 0:22';
+      }
+      if (Math.abs(at - Number(seek.value)) >= .05 || !at) seek.value = at;
+      if (reduced.matches || Math.abs(cursor.currentTime - at * 1000) > 60) {
+        cursor.currentTime = at * 1000;
       }
     }
-    draw();
+    if (!voice || document.hidden || (!inView && !logoVisible)) return;
+    let delay = inView ? (reduced.matches ? 250 : 100) : Infinity;
+    if (!reduced.matches) {
+      const n = Math.floor(at * 96 / 60);
+      accent(n);
+      if (n < 32) delay = Math.min(delay, (n + 1) * 625 - at * 1000);
+    }
+    if (Number.isFinite(delay)) wake = setTimeout(tick, Math.max(8, delay));
   }
 
-  function start() {
-    if (position >= 22) position = 0;
-    beat = -1;
-    const when = context.currentTime + .01;
-    startTime = when - position;
-    sources = buffers.map((buffer, i) => {
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      gains[i].gain.setTargetAtTime(Number(i === choice), when, .0015);
-      source.connect(gains[i]);
-      source.start(when, position);
-      return source;
-    });
-    play.classList.add('playing');
-    play.setAttribute('aria-label', 'Pause Last Light');
+  function sync() {
+    clearTimeout(wake);
+    const visible = inView && !document.hidden;
+    player.toggleAttribute('data-offscreen', !visible);
+    shade.hidden = !voice && !position;
+    cursor.currentTime = elapsed() * 1000;
+    if (voice && visible && !reduced.matches) cursor.play();
+    else cursor.pause();
     tick();
   }
 
-  play.addEventListener('click', async () => {
-    if (sources.length) {
-      position = Math.max(0, context.currentTime - startTime);
-      stop();
-      return draw();
-    }
-    if (play.hasAttribute('aria-busy')) return;
-    play.setAttribute('aria-busy', 'true');
-    status.textContent = '';
-    try {
-      context ??= new AudioContext();
-      await context.resume();
-      if (!buffers) {
-        status.textContent = 'Loading both versions…';
-        buffers = await Promise.all([...player.querySelectorAll('audio')].map(async audio => {
-          const response = await fetch(audio.src);
-          if (!response.ok) throw new Error('Track unavailable');
-          return context.decodeAudioData(await response.arrayBuffer());
-        }));
-        gains = takes.map(() => {
-          const node = context.createGain();
-          node.gain.value = 0;
-          node.connect(context.destination);
-          return node;
-        });
-      }
-      status.textContent = '';
-      start();
-    } catch {
-      status.textContent = 'Could not play Last Light. Try again or download the project below.';
-    } finally {
-      play.removeAttribute('aria-busy');
-    }
-  });
+  // Cache each decode independently. A failed request can be retried, and
+  // a slow second download can never hold up the selected recording.
+  const ready = [];
+  function load(index) {
+    return ready[index] ??= fetch(tracks[index].src, {signal: AbortSignal.timeout?.(30000)})
+      .then(response => {
+        if (!response.ok) throw new Error('Track unavailable');
+        return response.arrayBuffer();
+      })
+      .then(data => context.decodeAudioData(data))
+      .catch(error => {
+        ready[index] = null;
+        throw error;
+      });
+  }
 
-  takes.forEach((button, i) => button.addEventListener('click', () => {
-    choice = i;
-    takes.forEach((take, j) => take.setAttribute('aria-pressed', i === j));
-    if (sources.length) {
-      gains.forEach((node, j) => node.gain.setTargetAtTime(Number(i === j), context.currentTime, .008));
+  async function resumeAudio() {
+    context ??= new AudioContext();
+    if (context.state !== 'running') await context.resume();
+  }
+
+  function cancelRequest() {
+    if (!pending) return;
+    pending.button.removeAttribute('aria-busy');
+    pending = null;
+    play.setAttribute('aria-label', voice ? 'Pause Last Light' : 'Play Last Light');
+  }
+
+  function fadeOut(when) {
+    if (!voice) return;
+    voice.source.onended = null;
+    voice.gain.cancelScheduledValues(when);
+    voice.gain.setTargetAtTime(0, when, .004);
+    voice.source.stop(when + .024);
+    voice = null;
+  }
+
+  function stop(at) {
+    cancelRequest();
+    if (voice) fadeOut(context.currentTime);
+    position = at;
+    play.classList.remove('playing');
+    play.setAttribute('aria-label', 'Play Last Light');
+    sync();
+  }
+
+  function start(index, buffer) {
+    // Both sides of a switch use the same clock and the same short fade.
+    // The old take keeps playing during the download, even on a slow link.
+    const when = context.currentTime + .004;
+    if (!voice) {
+      if (position >= duration) position = 0;
+      origin = when - position;
+      beat = -1;
     }
-    paintTake();
+    const offset = when - origin;
+    if (offset >= duration) return stop(0);
+    const source = context.createBufferSource();
+    const node = context.createGain();
+    const gain = node.gain;
+    gain.value = 0;
+    gain.setTargetAtTime(1, when, .004);
+    source.buffer = buffer;
+    source.connect(node).connect(context.destination);
+    source.start(when, offset, duration - offset);
+    fadeOut(when);
+    voice = {source, gain};
+    source.onended = () => {
+      if (voice?.source !== source) return;
+      voice = null;
+      stop(0);
+    };
+    choose(index);
+    play.classList.add('playing');
+    play.setAttribute('aria-label', 'Pause Last Light');
+    sync();
+    // The comparison becomes instant after this opportunistic decode.
+    // Failure only matters if the listener actually chooses that take.
+    if (!ready[1 - index]) load(1 - index).catch(() => {});
+  }
+
+  async function request(index) {
+    cancelRequest();
+    status.textContent = '';
+    if (voice && choice === index) return;
+    const button = voice ? takes[index] : play;
+    const intent = pending = {button};
+    button.setAttribute('aria-busy', 'true');
+    if (!voice) play.setAttribute('aria-label', 'Cancel playback');
+    try {
+      // Start the request before opening the audio device, in the click task.
+      const [buffer] = await Promise.all([load(index), resumeAudio()]);
+      if (pending !== intent) return;
+      start(index, buffer);
+    } catch {
+      if (pending !== intent) return;
+      status.textContent = 'Could not play ' + takes[index].textContent + '. Try again.';
+    } finally {
+      if (pending === intent) cancelRequest();
+    }
+  }
+
+  play.addEventListener('click', () => {
+    if (voice || pending) stop(elapsed());
+    else request(choice);
+  });
+  takes.forEach((button, index) => button.addEventListener('click', () => {
+    status.textContent = '';
+    if (!voice) choose(index);
+    if (voice || pending) request(index);
   }));
-  // A drag previews the playhead silently instead of retriggering two audio
-  // buffers on every pointer sample. Keyboard steps still play immediately.
+
+  // Drag silently and resume once at release. Arrow keys seek immediately.
   let dragging = false, resume = false;
   seek.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0) return;
@@ -218,16 +251,14 @@
   });
   seek.addEventListener('lostpointercapture', () => {
     dragging = false;
-    if (resume && !sources.length) start();
+    if (resume && !voice && !pending) request(choice);
     resume = false;
   });
   seek.addEventListener('input', () => {
-    position = Number(seek.value);
-    if (sources.length) {
-      stop();
-      if (!dragging) return start();
-      resume = true;
-    }
-    draw();
+    const playing = voice || pending;
+    stop(Number(seek.value));
+    if (!playing) return;
+    if (dragging) resume = true;
+    else request(choice);
   });
 })();

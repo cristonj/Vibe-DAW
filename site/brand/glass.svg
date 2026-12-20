@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 288 64" preserveAspectRatio="none">
+  <!-- Small, transparent panes. The underlying ink supplies the color. -->
+  <g stroke="#fff" stroke-opacity=".24" stroke-width=".6" stroke-linejoin="round">
+    <path fill="#fff" opacity=".32" d="M0 0H42L16 32Z"/>
+    <path fill="#6254db" opacity=".2" d="M0 0L16 32L0 52Z"/>
+    <path fill="#fff" opacity=".14" d="M0 52L16 32L49 64H0Z"/>
+    <path fill="#560fb0" opacity=".16" d="M16 32L42 0L49 64Z"/>
+    <path fill="#fff" opacity=".3" d="M42 0L86 15L48 47Z"/>
+    <path fill="#ca69ff" opacity=".29" d="M42 0H98L86 15Z"/>
+    <path fill="#ab4af2" opacity=".14" d="M48 47L86 15L69 64H49Z"/>
+    <path fill="#fff" opacity=".19" d="M69 64L86 15L124 64Z"/>
+    <path fill="#400e96" opacity=".13" d="M86 15L98 0L133 41Z"/>
+    <path fill="#fff" opacity=".33" d="M86 15L133 41L124 64Z"/>
+    <path fill="#fff" opacity=".11" d="M98 0H147L133 41Z"/>
+    <path fill="#ff50a6" opacity=".22" d="M124 64L133 41L179 64Z"/>
+    <path fill="#970761" opacity=".12" d="M133 41L147 0L174 25Z"/>
+    <path fill="#fff" opacity=".28" d="M147 0H199L174 25Z"/>
+    <path fill="#fff" opacity=".19" d="M133 41L174 25L179 64Z"/>
+    <path fill="#ff3666" opacity=".14" d="M174 25L199 0L212 51Z"/>
+    <path fill="#73216d" opacity=".14" d="M174 25L212 51L179 64Z"/>
+    <path fill="#fff1ce" opacity=".31" d="M199 0H247L212 51Z"/>
+    <path fill="#fff" opacity=".2" d="M179 64L212 51L243 64Z"/>
+    <path fill="#ff397e" opacity=".2" d="M212 51L247 0L243 64Z"/>
+    <path fill="#fff" opacity=".24" d="M247 0L288 52L243 64Z"/>
+    <path fill="#af1938" opacity=".12" d="M247 0H288L270 30Z"/>
+    <path fill="#ffedac" opacity=".26" d="M288 0V52L270 30Z"/>
+  </g>
+</svg>

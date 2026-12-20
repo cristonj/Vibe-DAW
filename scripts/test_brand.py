@@ -28,6 +28,11 @@ class WordmarkTest(TestCase):
         for part in ("vibe-letter", "vibe-ink", "vibe-flow"):
             self.assertEqual(len(findall(rf'class="{part}[ "]', hero)), len(brand.LETTERS))
         self.assertNotIn("vibe-glow", hero)
+        self.assertEqual(hero.count('class="vibe-glass"'), len(brand.LETTERS))
+        for name in brand.LETTERS:
+            self.assertIn(f'mask="url(#{name}-face)"', hero)
+            self.assertIn(f'mask="url(#{name}-light)"', hero)
+            self.assertIn(f'mask="url(#{name}-shade)"', hero)
 
     def test_nothing_is_filtered_or_scripted_per_frame(self):
         script = (BRAND / "wordmark.js").read_text(encoding="utf-8")

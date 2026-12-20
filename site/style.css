@@ -44,14 +44,6 @@ h2 {
   color:#ff3d93;
   transform-origin:50% 80%;
 }
-@supports (background-clip:text) or (-webkit-background-clip:text) {
-  .ink {
-    background-image:var(--glaze);
-    -webkit-background-clip:text;
-    background-clip:text;
-    color:transparent;
-  }
-}
 
 /* Let the wordmark set the pace. The aurora is three soft, static patches
    of colour. Only their position changes, on the compositor. */
@@ -84,10 +76,10 @@ h2 {
 @keyframes apricot {to {transform:translate3d(-14%,13%,0) scale(1.15)}}
 .vibe-layered {width:min(540px,75vw,59svh)}
 h1 {
-  margin:clamp(30px,5svh,56px) auto var(--button-gap);
+  margin:clamp(30px,5svh,56px) auto calc(var(--button-gap) - .075em);
   font-size:clamp(27px,3.3vw,44px);
   font-weight:500;
-  line-height:1.17;
+  line-height:1.32;
   letter-spacing:-.032em;
 }
 .download,.get {
@@ -159,7 +151,6 @@ h1 {
   border-radius:7px;
   background:#302b42;
 }
-.platform a:hover,.platform a:focus-visible {background:#6439a6}
 .download:has(details[open]) + .detail {visibility:hidden}
 .release-info {display:flex;align-items:center;justify-content:space-between;border-top:1px solid #343045}
 .release-info a {display:flex;align-items:center;min-height:46px;font-size:13px;font-weight:500;color:var(--muted)}
@@ -288,9 +279,17 @@ h1 {
 .play:hover {background:#ffded5}
 .play:active {transform:translateY(1px)}
 .play:not(.playing) path:last-child,.playing path:first-child {display:none}
+.play[aria-busy] svg {display:none}
+.play[aria-busy]::before {content:"";width:14px;height:14px;border-radius:2px;background:currentColor}
+.takes [aria-busy] {color:#ff92bf}
+@media(prefers-reduced-motion:no-preference) {
+  .play[aria-busy]::before,.takes [aria-busy] {animation:waiting .6s ease-in-out infinite alternate}
+  @keyframes waiting {to {opacity:.55}}
+}
 .time {font-variant-numeric:tabular-nums}
-.wave {position:relative;flex:1;height:64px}
+.wave {position:relative;flex:1;height:64px;overflow:hidden}
 .wave > * {position:absolute;inset:0;width:100%;height:100%;margin:0}
+.wave .playhead {border-left:2px solid white;background:#08081170;pointer-events:none}
 .wave input {opacity:0;cursor:pointer}
 .files {gap:32px}
 .files a,.links a {gap:9px;min-height:44px;font-weight:600}
@@ -406,6 +405,57 @@ footer {
 @media(max-width:379px) {
   .views {display:grid;grid-template-columns:repeat(2,auto);gap:6px 32px}
   .views a {justify-content:center}
+}
+
+/* Transparent color panes share one tile. Only the logo needs a moving light. */
+:root {
+  --glass:url("brand/glass.svg");
+  --pearl:linear-gradient(108deg,#c9d9ff 0%,#fffaff 30%,#e3ceff 53%,#ffd5e9 74%,#fff4d9 100%);
+}
+.pearl,.track h2 {display:inline-block;padding:.19em .09em;margin:-.19em -.09em}
+.download,.links .get {
+  background:var(--glass) center/auto 100% repeat-x,var(--glaze);
+  box-shadow:inset 0 1px 0 #ffffffb3,inset 0 -2px 0 #37143559,0 3px 0 #5a204f,0 9px 34px #ff248d35;
+}
+.links .get:hover {background:linear-gradient(#ffffff14,#ffffff14),var(--glass) center/auto 100% repeat-x,var(--glaze)}
+.listen .play {
+  background:var(--glass) 73% center/380% 100%,linear-gradient(135deg,#ffb11a,#ff3d93);
+  box-shadow:inset 0 1px 0 #ffffffad,inset 0 -2px 0 #47153559,0 2px 0 #8f3169;
+}
+.listen .play:hover {background-position:76% center,center}
+.takes [aria-pressed=true],.platform a {
+  background-image:linear-gradient(#180f2ec9,#170d28d1),var(--glass),var(--glaze);
+  background-size:cover,170px 100%,cover;
+  background-repeat:no-repeat;
+  background-position:center;
+  color:#fff6fd;
+  box-shadow:inset 0 1px 0 #ffffff4d,inset 0 -2px 0 #140f34;
+}
+.takes [aria-pressed=true] {background-position:right,68% center,right;background-size:cover,180px 100%,145% 100%}
+.platform a:hover,.platform a:focus-visible {background-color:#8140ed;background-image:linear-gradient(#37115896,#34164ca6),var(--glass),var(--glaze)}
+@media not (forced-colors:active) {
+  @supports (background-clip:text) or (-webkit-background-clip:text) {
+    h1,.pearl,.track h2,.ink,.detail,.hear,.views a[aria-current],.files a,.links a:not(.get) {
+      background-image:var(--glass),var(--pearl);
+      background-size:6.1em 1.38em,100% 100%;
+      background-position:50% 41%,center;
+      -webkit-background-clip:text;
+      background-clip:text;
+      -webkit-text-fill-color:transparent;
+    }
+    .ink {color:transparent;background-image:var(--glass),var(--glaze)}
+    .files a {background-image:var(--glass),linear-gradient(105deg,#c699ff,#ff66ab 52%,#ffac29)}
+    .detail svg,.hear svg,.links a:not(.get) svg {color:#ffe5e8}
+    .detail:hover,.files a:hover,.hear:hover,.links a:not(.get):hover {-webkit-text-fill-color:white}
+    main p,.tools figcaption,.track small,.platform div,.release-info a,.site-links a,.time {
+      background-image:linear-gradient(112deg,#d4dfffbd,#fff2ffc9 38%,#ffe5f1c0 71%,#fff3dec7),var(--glass),var(--pearl);
+      background-size:100% 100%,8em 1.6em,100% 100%;
+      -webkit-background-clip:text;
+      background-clip:text;
+      -webkit-text-fill-color:transparent;
+    }
+    .site-links a:hover,.release-info a:hover {-webkit-text-fill-color:white}
+  }
 }
 
 /* Only keyboard navigation changes the focus treatment. */
