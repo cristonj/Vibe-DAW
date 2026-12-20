@@ -16,35 +16,83 @@
   let sources = [], gains = [];
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
-  function draw() {
+  // Only resize or a change of take needs to paint the individual peaks.
+  // Playback copies two slices of this bitmap and moves a single playhead.
+  const ink = document.createElement('canvas');
+  const brush = ink.getContext('2d');
+  const word = document.querySelector('.vibe-layered');
+  const letters = word.querySelectorAll('.vibe-letter');
+  const cover = player.querySelector('.cover');
+  let beat = -1, second = -1, inView = true;
+  new IntersectionObserver(entries => {
+    inView = entries.at(-1).isIntersecting;
+    if (inView) draw();
+  }).observe(player);
+
+  function paintTake() {
     const {width, height} = canvas;
+    ink.width = width;
+    ink.height = height;
     const wave = peaks[choice];
-    const count = Math.min(wave.length, Math.floor(canvas.clientWidth / 4));
+    const count = Math.min(wave.length, Math.max(1, Math.floor(width / devicePixelRatio / 4)));
     const step = width / count;
-    const progress = position / 22;
-    const paint = pen.createLinearGradient(0, 0, width, 0);
+    const paint = brush.createLinearGradient(0, 0, width, 0);
     paint.addColorStop(0, '#72e5ff');
     paint.addColorStop(.48, '#bd97ff');
     paint.addColorStop(1, '#ff9eaf');
-    pen.clearRect(0, 0, width, height);
-    pen.fillStyle = paint;
+    brush.fillStyle = paint;
     for (let i = 0; i < count; i++) {
       const peak = wave.charCodeAt(Math.floor(i * wave.length / count)) - 65;
       const bar = Math.max(2 * devicePixelRatio, height * peak / 25);
-      pen.globalAlpha = position && i / count > progress ? .42 : 1;
-      pen.fillRect((i + .16) * step, (height - bar) / 2, step * .68, bar);
+      brush.fillRect((i + .16) * step, (height - bar) / 2, step * .68, bar);
     }
-    pen.globalAlpha = 1;
-    pen.fillStyle = 'white';
-    if (position) pen.fillRect(progress * width, 0, 2 * devicePixelRatio, height);
-    time.textContent = '0:' + String(Math.floor(position)).padStart(2, '0') + ' / 0:22';
-    seek.value = position;
+    draw();
+  }
+
+  function draw() {
+    if (!inView || !ink.width || !ink.height) return;
+    const {width, height} = ink;
+    const x = Math.round(width * position / 22);
+    pen.clearRect(0, 0, width, height);
+    if (!x || x === width) {
+      pen.drawImage(ink, 0, 0);
+    } else {
+      pen.drawImage(ink, 0, 0, x, height, 0, 0, x, height);
+      pen.globalAlpha = .42;
+      pen.drawImage(ink, x, 0, width - x, height, x, 0, width - x, height);
+      pen.globalAlpha = 1;
+      pen.fillStyle = 'white';
+      pen.fillRect(x, 0, 2 * devicePixelRatio, height);
+    }
+    if (Math.floor(position) !== second) {
+      second = Math.floor(position);
+      time.textContent = '0:' + String(second).padStart(2, '0') + ' / 0:22';
+    }
+    if (Math.abs(position - Number(seek.value)) >= .05 || position === 0) seek.value = position;
   }
   new ResizeObserver(() => {
     canvas.width = canvas.clientWidth * devicePixelRatio;
     canvas.height = canvas.clientHeight * devicePixelRatio;
-    draw();
+    paintTake();
   }).observe(canvas);
+
+  // The music clock sets the phase, including after a seek. Animate the
+  // whole letter so the outline, gradient and glow travel as one.
+  function accent() {
+    const n = Math.floor(position * 96 / 60);
+    if (n === beat || n >= 32 || reduced.matches || !cover.animate) return;
+    beat = n;
+    const downbeat = n % 4 === 0;
+    if (downbeat && inView) {
+      cover.animate([{scale: 1}, {scale: 1.045, offset: .25}, {scale: 1}],
+        {duration: 410, easing: 'ease-out'});
+    }
+    if (word.dataset.motion === 'running') {
+      const lift = downbeat && choice ? '-6px' : '-3px';
+      letters[n % 4].animate([{translate: '0 0'}, {translate: '0 ' + lift, offset: .3}, {translate: '0 0'}],
+        {duration: 360, easing: 'ease-in-out', composite: 'add'});
+    }
+  }
 
   function stop() {
     cancelAnimationFrame(frame);
@@ -61,6 +109,7 @@
       position = 0;
     } else {
       frame = requestAnimationFrame(tick);
+      accent();
       if (reduced.matches && Math.abs(position - seek.value) < .25) return;
     }
     draw();
@@ -68,6 +117,7 @@
 
   function start() {
     if (position >= 22) position = 0;
+    beat = -1;
     const when = context.currentTime + .01;
     startTime = when - position;
     sources = buffers.map((buffer, i) => {
@@ -117,7 +167,7 @@
     choice = i;
     takes.forEach((take, j) => take.setAttribute('aria-pressed', i === j));
     gains.forEach((node, j) => node.gain.setTargetAtTime(Number(i === j), context.currentTime, .008));
-    draw();
+    paintTake();
   }));
   seek.addEventListener('input', () => {
     position = Number(seek.value);

@@ -22,7 +22,7 @@ Producer can write the parts as individual tracks. Play them together, solo the 
 
 [Open the editable project](https://vibedaw.org/last-light.vibe) · [Get the MIDI](https://vibedaw.org/last-light.mid) · [Hear the sketch](site/sketch.mp3) · [Hear the mix](site/last-light.mp3)
 
-Try selecting the **Glass answer** clip in bar seven. Turn on **Skills → Edit selected clip only** and ask Producer to leave the first two beats empty, then answer the melody with three descending notes. Or draw your own ending in the piano roll.
+Select the **Answer** clip in bar seven on the **Glass answer** track. Turn on **Skills → Edit selected clip only** and ask Producer to leave the first two beats empty, then answer the melody with three descending notes. Or draw your own ending in the piano roll.
 
 ### Bring a second pair of ears
 
@@ -34,20 +34,20 @@ The studio runs locally in Rust. Write, mix and export offline without an accoun
 
 ## Install
 
-Get [Vibe 0.1.5](https://github.com/cristonj/Vibe-DAW/releases/tag/v0.1.5) from GitHub Releases. For a file integrity check, compare the SHA-256 of your download with [SHA256SUMS.txt](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.5/SHA256SUMS.txt).
+Get [Vibe 0.2.0](https://github.com/cristonj/Vibe-DAW/releases/tag/v0.2.0) from GitHub Releases. For a file integrity check, compare the SHA-256 of your download with [SHA256SUMS.txt](https://github.com/cristonj/Vibe-DAW/releases/download/v0.2.0/SHA256SUMS.txt).
 
-**Windows x64** · The [MSI installer](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.5/Vibe-Windows-x64.msi) adds Start menu and desktop shortcuts for your account. The [portable EXE](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.5/Vibe-Windows-x64.exe) runs without installation. Both files are unsigned. In PowerShell, use `Get-FileHash .\Vibe-Windows-x64.msi` to check the installer.
+**Windows x64** · The [MSI installer](https://github.com/cristonj/Vibe-DAW/releases/download/v0.2.0/Vibe-Windows-x64.msi) adds Start menu and desktop shortcuts for your account. The [portable EXE](https://github.com/cristonj/Vibe-DAW/releases/download/v0.2.0/Vibe-Windows-x64.exe) runs without installation. Both files are unsigned. In PowerShell, use `Get-FileHash .\Vibe-Windows-x64.msi` to check the installer.
 
 To pin Vibe, choose **File → Pin to taskbar…** and confirm with Windows. The prompt appears only if Windows allows it. Otherwise, right-click the running app on the taskbar and select **Pin to taskbar**.
 
-**Mac** · [Universal DMG](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.5/Vibe-macOS-universal.dmg) for Apple silicon and Intel, macOS 12 or later. Open the disk image and drag Vibe to Applications. This build has an ad hoc signature and has not been notarized by Apple. macOS may block it on first launch. Review [Apple’s guidance on app security](https://support.apple.com/en-us/102445) before deciding whether to open it.
+**Mac** · [Universal DMG](https://github.com/cristonj/Vibe-DAW/releases/download/v0.2.0/Vibe-macOS-universal.dmg) for Apple silicon and Intel, macOS 12 or later. Open the disk image and drag Vibe to Applications. This build has an ad hoc signature and has not been notarized by Apple. macOS may block it on first launch. Review [Apple’s guidance on app security](https://support.apple.com/en-us/102445) before deciding whether to open it.
 
 **Linux** · Use `uname -m` if you’re unsure which build to choose.
 
 | Processor | Debian or Ubuntu | Other glibc desktops |
 | --- | --- | --- |
-| Intel or AMD (`x86_64`) | [x64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.5/Vibe-Linux-x64.deb) | [x64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.5/Vibe-Linux-x64.tar.gz) |
-| ARM (`aarch64`) | [ARM64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.5/Vibe-Linux-arm64.deb) | [ARM64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.1.5/Vibe-Linux-arm64.tar.gz) |
+| Intel or AMD (`x86_64`) | [x64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.2.0/Vibe-Linux-x64.deb) | [x64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.2.0/Vibe-Linux-x64.tar.gz) |
+| ARM (`aarch64`) | [ARM64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.2.0/Vibe-Linux-arm64.deb) | [ARM64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.2.0/Vibe-Linux-arm64.tar.gz) |
 
 Open the DEB with your software installer. For a portable copy, extract the archive and run `./Vibe/vibe` from the directory where you extracted it. Linux requires glibc 2.35 or newer, ALSA, OpenGL, an X11 or Wayland desktop and a desktop portal for file pickers.
 
@@ -65,6 +65,20 @@ On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS m
 4. **Arrange clips.** Double-click an empty bar to create a clip. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. Use separate tracks to layer parts at the same time.
 5. **Save often.** **Ctrl+S** writes a portable `.vibe` file with embedded samples unless you selected a cloud destination. Vibe checks for unsaved changes before switching projects. There is no crash recovery.
 
+### Record a take
+
+Move the playhead to the punch-in point and click the pink **Record** button beside Play. Choose your microphone or interface, then a mono channel or stereo pair. **Check levels** shows the input meter without saving audio. If your operating system asks, grant microphone access to Vibe.
+
+Enable **Play arrangement while recording** to hear a single pass of the backing track. Use headphones to keep that playback out of the mic. Click **Record**, then **Stop & keep** or press **Space**. Vibe places the 24-bit take on a new audio track. Undo removes the take in one step. If a take extends beyond the loop, Vibe turns repeat off so you can hear the whole performance.
+
+![Recording setup with channel selection, meter and backing-track switch](site/recording.png)
+
+### Change the time signature
+
+Click the signature beside the tempo. For a verse in 7/8 and a chorus in 4/4, apply **7/8** from bar 1, then **4/4** from the first bar of the chorus. Click an existing marker to edit it or choose **Remove change** for any marker after bar 1.
+
+Changing the meter redraws the bar lines. Clips, automation points and lyrics stay at their musical positions. A loop aligned to whole bars follows those bar numbers. The tempo is measured in quarter notes per minute throughout.
+
 ### Notes and drums
 
 Select a clip to open its editor. Click a grid cell to write a note, drag it to change position or pitch, and right-click it to erase it. Drum steps toggle with a click. Scroll to reach all pitches, and click the keyboard to audition a note while stopped. Edit instrument and track settings from the colored track name in the dock.
@@ -79,6 +93,25 @@ Each channel has level, pan, mute and solo, plus low pass, drive, echo and space
 
 Choose **File → Control sounds…** to adjust the clicks for switches and keys and the ticks as a dial or fader moves. Use **Test click** to hear the level. They start at 42% and stay quiet during playback and auditions unless you enable **Also during playback**. Control sounds go only to your speakers or headphones. They stay out of exports and the audio you attach to a Producer message.
 
+### Give a track some movement
+
+Select a track and open **Automation**. Draw a volume swell into the chorus, sweep the low-pass filter or send the last word of a verse into an echo. Each track has lanes for volume, pan, low pass, drive, echo and space.
+
+Click to add a point. Drag it to change the value or timing, holding **Shift** for free timing. Right-click or press **Delete** to erase it. Turn the dial to edit the selected point or write at the playhead. The first and last values hold outside the drawn section. **Bypass** lets you compare the curve with the static mix. Clicking an automated mixer control opens its lane.
+
+![A volume swell, a dip and a fade in the automation editor](site/automation.png)
+
+### Play an instrument or add effects with VST3
+
+Select a track and open **Mixer → + VST3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. **Load** inspects a bundle. **Add** places the chosen instrument or effect on the track.
+
+- A MIDI track can start with one instrument in place of its built-in sound. MIDI and audio tracks can both host effects. The rack holds up to eight inserts in total and feeds the built-in mixer.
+- Pick a slot to search its controls, drag a slider, or double-click to restore its starting value. Use the switch to bypass it. **Earlier** changes the order of the effects.
+- Load only trusted plug-ins. They run inside Vibe and a faulty plug-in can interrupt the app. Save first. This release provides a stereo host and a generic parameter editor. Vendor windows, proprietary preset state and plug-in parameter automation are outside its current scope.
+- Vibe remembers your module locations locally in `~/.vibe/vst3.json`. A project carries the class IDs, rack order, bypass settings and normalized parameter edits. On a different computer, install and locate the same plug-ins or bypass missing ones. An unavailable insert silences its track during playback and blocks an affected WAV render.
+
+Projects using VST3, automation or a non-default meter need Vibe 0.2.0 or newer. Existing projects open directly. Ordinary 4/4 projects without plug-ins or automation remain compatible with 0.1.x.
+
 ### Notes & lyrics
 
 Choose **+ Note** or **+ Lyric** to add a cue at the playhead. Click the time beside a cue to jump there. Drag its **Bar** or **Beat** to reposition it, or type a value and press Enter. Click a cue on the timeline to edit its text.
@@ -88,7 +121,7 @@ Choose **+ Note** or **+ Lyric** to add a cue at the playhead. Click the time be
 ### Export
 
 - **WAV** renders the entire arrangement with mute, solo, effects and effect tails at 48 kHz, 16-bit stereo.
-- **MIDI** includes all notes as written, including muted tracks, without audio, effects or swing.
+- **MIDI** includes all notes as written, including muted tracks, plus the time-signature map. It omits audio, effects, automation and swing.
 
 ### Shortcuts
 
@@ -108,13 +141,15 @@ Choose **+ Note** or **+ Lyric** to add a cue at the playhead. Click the time be
 | Area | Support |
 | --- | --- |
 | Import | WAV, FLAC, MP3, OGG, M4A, MID and MIDI |
-| Song | 4/4, one tempo from 30 to 300 BPM, up to 48 tracks and 1,024 bars |
+| Song | One tempo from 30 to 300 BPM, up to 48 tracks and 4,096 quarter notes (1,024 bars in 4/4) |
+| Time signatures | 1–32 beats per bar, with a denominator of 1, 2, 4, 8 or 16. Changes start on a bar line |
+| Automation | Six lanes per track, up to 4,096 points per lane |
 | Audio | Mono or stereo, up to ten minutes of total decoded audio at 48 kHz |
 | Project file | Up to 256 MiB |
 | MIDI | PPQ format 0 or 1 with sustain. Tempo maps, pitch bends and automation are omitted |
 | Voices | Up to 128 at once on each channel |
 
-An imported MIDI file sets the tempo only when the project is empty, using the first tempo in the file.
+An empty project adopts the first MIDI tempo and bar-aligned time signatures. An existing arrangement keeps its own tempo and meter. Vibe flags unsupported mid-bar signature changes during meter import.
 
 The logo responds to the pointer and follows the beat during playback. It stays still when Windows animation effects are off at launch.
 
@@ -149,7 +184,7 @@ Drag the left edge of Producer to widen it. Pick a provider, then choose a model
 
 The history button opens **Conversations**. Start, rename, switch, save or open chats here. The branch icon continues from a chosen reply. The pencil starts a branch just before that turn and restores the question for editing. While a reply is arriving, type a follow-up to reveal **Queue draft**. The square button stops the active request. Queued drafts wait for you to send them. Use **+** beside the model to attach a mix, mention a track or add a prompt starter.
 
-**Plan** creates a read-only sequence of changes. **Use plan** prepares an Edit request for review. **Ask** is read-only. **Edit** can propose tracks, MIDI clips, note changes, drum patterns, repeated phrases, mix settings, tempo and cues. Review the highlighted clips, use **Audition changes** for a preview, then choose **Keep** or **Discard**. One undo reverses the entire accepted change. Manual edits invalidate outstanding proposals. Responses are data and cannot supply executable code or arbitrary file operations.
+**Plan** creates a read-only sequence of changes. **Use plan** prepares an Edit request for review. **Ask** is read-only. **Edit** can propose tracks, MIDI clips, note changes, drum patterns, repeated phrases, mix settings, automation curves, time signatures, tempo and cues. Review the highlighted clips, use **Audition changes** for a preview, then choose **Keep** or **Discard**. One undo reverses the entire accepted change. Manual edits invalidate outstanding proposals. Responses are data and cannot supply executable code or arbitrary file operations.
 
 **Team** adds up to three independent specialists in composition, rhythm, arrangement, mixing, sound or lyrics. Choose each model and effort separately and give it a brief. To mix providers, connect each one first. Review destinations before sending. Each specialist uses one separate request, then the main Producer receives the advice and makes a single proposal. A stopped specialist can contribute no advice. If all fail, the lead request does not run. Retrying a specialist uses another request.
 
@@ -157,6 +192,7 @@ The history button opens **Conversations**. Start, rename, switch, save or open 
 
 - **Make a surgical edit.** Select a MIDI clip, choose **Skills → Edit selected clip only**, click a note and ask “Move this note up a semitone. Keep the timing and velocity.” Vibe rejects changes outside the selected clip. The rest of the project still supplies musical context.
 - **Sketch a song idea.** Try “Write eight bars of neo-soul with a two-bar keyboard motif. Leave room for vocals and give bar eight a different ending.” Repeated phrases become separate editable clips and require empty space.
+- **Build a transition.** Try “Drop the keys by 6 dB across bar four, then bring them back on the downbeat of bar five.” Automation proposals can write up to 128 points per lane and 512 per request. Points outside the supplied span stay in place.
 - **Check the mix.** Set the playhead, choose **Ask**, then **+ → Attach mix**. Try “In the first four bars, what competes with the bass? Give me one change to audition.”
 
 **Attach mix** is off by default and resets after each send. It sends up to 12 seconds of mono WAV from the position captured when attached, along with its peak and RMS levels. Vibe attaches audio only when the Codex model or Antigravity client advertises audio input. Client versions and model access vary, and a declined attachment stops the request. Producer reviews audio and proposes editable parts. Vibe synthesizes and mixes the sound locally. Treat its mix advice as a starting point and judge the result by ear.
@@ -167,7 +203,7 @@ The history button opens **Conversations**. Start, rename, switch, save or open 
 
 Vibe has no API key field, hosted inference proxy, credential scraping or web automation. An ordinary send starts one user-directed request. Team sends include the confirmed specialist requests. The provider handles its own login, credentials, plan limits, credit charges and data policies. A plan may have additional workspace restrictions. Check your plan before use. Never share an account or credentials.
 
-**What a request sends.** Vibe sends the prompt, the project structure (including names, notes, lyrics and mix settings), the selection and up to three recent exchanges. The score includes up to 4,000 notes, prioritizing complete clips around the selection and playhead. Denser clips can be summarized by count, and rewrites of omitted notes are rejected. Sessions over 200,000 bytes of structured context are declined. Imported audio bytes are excluded from project context. An attached mix is a rendered excerpt and can contain imported audio. Only enable it for material you have permission to share.
+**What a request sends.** Vibe sends the prompt, the project structure (including names, notes, lyrics and mix settings), the selection and up to three recent exchanges. Project context can include the time-signature map, automation points and plug-in display names, instrument flags and bypass states. Vibe excludes module paths and plug-in parameter values. The score includes up to 4,000 notes, prioritizing complete clips around the selection and playhead. Denser clips can be summarized by count, and rewrites of omitted notes are rejected. Sessions over 200,000 bytes of structured context are declined. Imported audio bytes are excluded from project context. An attached mix is a rendered excerpt and can contain imported audio. Only enable it for material you have permission to share.
 
 **What is kept.** Producer remembers your selected provider, model, reasoning level, mode, skill preferences, control sound settings and disconnect choices in `~/.vibe/producer.json`. It never puts credentials, email, audio, chat or drafts in that file. The selected provider is checked on launch. Another provider is checked when selected. A silent check can contact the client without sending your music. Connecting explicitly may open the provider's sign-in flow.
 
