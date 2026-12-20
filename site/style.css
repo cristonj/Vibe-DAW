@@ -8,7 +8,6 @@
 html,body {overflow-x:clip}
 body {margin:0}
 a {color:inherit;text-underline-offset:4px}
-a:focus-visible {outline:2px solid #b58bff;outline-offset:6px}
 
 .hero {
   text-align:center;
@@ -91,7 +90,6 @@ h1 {
   background:#292b3d;
 }
 .platform a:hover,.platform a:focus-visible {background:#633cb1}
-.download :focus-visible {position:relative;outline:2px solid #bd96ff;outline-offset:3px;z-index:3}
 .download:has(details[open]) + .detail {visibility:hidden}
 .detail {
   color:#b3b4c9;
@@ -145,6 +143,36 @@ footer {width:min(1190px,92%);margin:auto;border-top:1px solid #2b2936}
 .site-links a {display:inline-flex;align-items:center;min-height:44px}
 footer a {text-decoration:none}
 footer a:hover {text-decoration:underline}
+
+/* Keyboard focus stays on the face of the focused control. The two halves
+   of the download button keep their shared seam when Escape closes the list. */
+@media not (forced-colors:active) {
+  .download :is(summary,.primary):focus-visible {outline:none}
+  .download :is(summary,.primary):focus-visible:not([data-pointer]) {
+    background:#d6c5ff;
+    box-shadow:inset 0 -3px #7649cc;
+  }
+  .platform a:focus-visible {outline:none;box-shadow:inset 0 -2px #c7a7ff}
+  .detail a:focus-visible,#moving-from-web a:focus-visible,footer .cj-projects a:focus-visible {
+    outline:none;
+    color:#ebdeff;
+    text-decoration:underline 2px #bf9aff;
+    text-underline-offset:4px;
+  }
+  footer .cj-projects a[data-project]:focus-visible {
+    text-decoration:none;
+    box-shadow:inset 0 -2px #bf9aff;
+  }
+  .studio:focus-visible {
+    outline:none;
+    box-shadow:0 -3px #bf9aff,0 3px #bf9aff;
+  }
+}
+@media (forced-colors:active) {
+  a:focus-visible,summary:focus-visible,footer .cj-projects a:focus-visible {
+    outline:2px solid Highlight;outline-offset:2px;
+  }
+}
 @media (max-width:700px) {
   .site-links {gap:0 22px}
   .studio img {border-radius:5px}

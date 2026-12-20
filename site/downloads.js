@@ -31,7 +31,13 @@
   document.addEventListener('click', event => {
     if (!menu.contains(event.target) || event.target.closest('a')) menu.open = false;
   });
+  // Escape restores keyboard focus to the trigger. A click on that same
+  // element can leave :focus-visible latched because focus never moved.
+  toggle.addEventListener('pointerdown', () => toggle.setAttribute('data-pointer', ''));
+  const clearPointer = () => toggle.removeAttribute('data-pointer');
+  toggle.addEventListener('blur', clearPointer);
   document.addEventListener('keydown', event => {
+    clearPointer();
     if (event.key === 'Escape' && menu.open) {
       menu.open = false;
       toggle.focus();
