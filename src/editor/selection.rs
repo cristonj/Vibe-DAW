@@ -195,3 +195,77 @@ impl Studio {
         self.set_clips(ids, None);
     }
 }
+
+impl Studio {
+    pub fn duplicate(&mut self) {
+        if matches!(self.dock, Dock::Cues | Dock::Automation) {
+            return;
+        }
+        if self.clips_selected.len() > 1 {
+            self.duplicate_clips();
+            return;
+        }
+        let Some(mut c) = self.selected().cloned() else {
+            return;
+        };
+        c.id = crate::model::ObjectId::new();
+        c.start = c.end();
+        let t = &mut self.project.tracks[self.track];
+        if !t.fits(c.start, c.length, None) {
+            self.status = if c.end() > MAX_BEATS {
+                "Cannot duplicate past the end of the timeline".into()
+            } else {
+                format!(
+                    "Cannot duplicate · bars {}–{} are occupied",
+                    self.project.meter.bar_at(c.start),
+                    self.project.meter.bar_before(c.end())
+                )
+            };
+            return;
+        }
+        t.clips.push(c);
+        let id = t.clips.len() - 1;
+        self.select(self.track, Some(id));
+        self.status = shortcut!("Duplicated clip · ", "D").into()
+    }
+    pub fn delete_selection(&mut self) {
+        if self.dock == Dock::Automation {
+            self.delete_automation_point();
+            return;
+        }
+        if self.dock == Dock::Cues {
+            if self.selected_cue < self.project.cues.len() {
+                self.project.cues.remove(self.selected_cue);
+            }
+            return;
+        }
+        if self.dock == Dock::Mixer {
+            return;
+        }
+        if self.note.is_some() {
+            let ids = self.note_indices();
+            if let Some(c) = self.selected_mut() {
+                for i in ids.into_iter().rev() {
+                    c.notes.remove(i);
+                }
+            }
+            self.note = None;
+            self.notes_selected.clear();
+            return;
+        }
+        if self.clips_selected.len() > 1 {
+            for (i, j) in std::mem::take(&mut self.clips_selected).into_iter().rev() {
+                self.project.tracks[i].clips.remove(j);
+            }
+            self.clip = None;
+            return;
+        }
+        self.clips_selected.clear();
+        if let Some(i) = self.clip.take()
+            && let Some(t) = self.project.tracks.get_mut(self.track)
+            && i < t.clips.len()
+        {
+            t.clips.remove(i);
+        }
+    }
+}
