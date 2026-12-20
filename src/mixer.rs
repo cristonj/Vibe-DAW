@@ -1,3 +1,5 @@
+//! Draw channel strips and edit track routing, levels, and effects.
+
 use crate::{model::AutomationTarget as Target, skin::*, studio::*};
 use eframe::egui::*;
 
@@ -225,6 +227,104 @@ fn knob(
     ) || automated && hit.clicked()
 }
 impl Studio {
+    fn mixer_effects(
+        &mut self,
+        ui: &mut Ui,
+        fx_width: f32,
+        h: f32,
+        beat: f32,
+    ) -> Option<(usize, Target)> {
+        let mut edit = None;
+        let (fx, _) = ui.allocate_exact_size(vec2(fx_width, h), Sense::hover());
+        let col = color(self.track);
+        let p = ui.painter();
+        p.rect_filled(fx, 7., PANEL.lerp_to_gamma(RAISED, 0.45));
+        icon(p, fx.min + vec2(20., 18.), Icon::Sliders, col);
+        let t = &mut self.project.tracks[self.track];
+        let key = Rect::from_center_size(fx.right_top() + vec2(-37., 17.), vec2(58., 24.));
+        let hit = ui.interact(key, ui.id().with("vst-rack"), Sense::click());
+        let failure = t
+            .inserts
+            .iter()
+            .any(|s| !s.bypass && (s.failed() || crate::plugins::lookup(&s.uid).is_none()));
+        let on = !t.inserts.is_empty();
+        let face = key_face(p, key, &hit, RAISED, on);
+        let caption = if failure {
+            "VST3 !".into()
+        } else if on {
+            format!("VST3 · {}", t.inserts.len())
+        } else {
+            "+ VST3".into()
+        };
+        centered_text(
+            p,
+            face.center(),
+            &caption,
+            bold(11.5),
+            if failure {
+                AMBER
+            } else if on {
+                MINT
+            } else {
+                FG
+            },
+        );
+        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "VST3 plug-ins"));
+        if hit
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Manage VST3 instruments and effects")
+            .clicked()
+        {
+            self.inserts.open(t);
+        }
+        let mut heading = text::LayoutJob::simple_singleline(
+            if fx.width() < 208. {
+                "Effects".into()
+            } else {
+                t.name.clone()
+            },
+            bold(13.),
+            FG,
+        );
+        heading.wrap = text::TextWrapping::truncate_at_width(fx.width() - 108.);
+        let g = p.layout_job(heading);
+        p.galley(ink_origin(&g, fx.min + vec2(37., 17.), Align::Min), g, FG);
+        line(
+            p,
+            fx.left_top() + vec2(10., 34.),
+            fx.right_top() + vec2(-10., 34.),
+            RAISED,
+        );
+        let size = vec2(fx.width() / 2., (h - 36.) / 2.);
+        for (n, (name, val, target, accent)) in [
+            ("Low pass", &mut t.cutoff, Target::Cutoff, ACCENT),
+            ("Drive", &mut t.drive, Target::Drive, PINK),
+            ("Echo", &mut t.delay, Target::Delay, color(3)),
+            ("Space", &mut t.space, Target::Space, MINT),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let r = Rect::from_min_size(
+                fx.min + vec2((n % 2) as f32 * size.x, 35. + (n / 2) as f32 * size.y),
+                size,
+            );
+
+            if knob(
+                ui,
+                r,
+                ui.id().with(("fx", n)),
+                name,
+                val,
+                accent,
+                t.automation.read(target, beat),
+            ) {
+                edit = Some((self.track, target));
+            }
+        }
+        edit
+    }
+
     pub fn mixer(&mut self, ui: &mut Ui) {
         let available = ui.available_size();
         if self.project.tracks.is_empty() {
@@ -238,93 +338,7 @@ impl Studio {
         let beat = self.cursor_beat();
         let mut edit = None;
         ui.horizontal_top(|ui| {
-            let (fx, _) = ui.allocate_exact_size(vec2(fx_width, h), Sense::hover());
-            let col = color(self.track);
-            let p = ui.painter();
-            p.rect_filled(fx, 7., PANEL.lerp_to_gamma(RAISED, 0.45));
-            icon(p, fx.min + vec2(20., 18.), Icon::Sliders, col);
-            let t = &mut self.project.tracks[self.track];
-            let key = Rect::from_center_size(fx.right_top() + vec2(-37., 17.), vec2(58., 24.));
-            let hit = ui.interact(key, ui.id().with("vst-rack"), Sense::click());
-            let failure = t
-                .inserts
-                .iter()
-                .any(|s| !s.bypass && (s.failed() || crate::plugins::lookup(&s.uid).is_none()));
-            let on = !t.inserts.is_empty();
-            let face = key_face(p, key, &hit, RAISED, on);
-            let caption = if failure {
-                "VST3 !".into()
-            } else if on {
-                format!("VST3 · {}", t.inserts.len())
-            } else {
-                "+ VST3".into()
-            };
-            centered_text(
-                p,
-                face.center(),
-                &caption,
-                bold(11.5),
-                if failure {
-                    AMBER
-                } else if on {
-                    MINT
-                } else {
-                    FG
-                },
-            );
-            hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "VST3 plug-ins"));
-            if hit
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Manage VST3 instruments and effects")
-                .clicked()
-            {
-                self.inserts.open(t);
-            }
-            let mut heading = text::LayoutJob::simple_singleline(
-                if fx.width() < 208. {
-                    "Effects".into()
-                } else {
-                    t.name.clone()
-                },
-                bold(13.),
-                FG,
-            );
-            heading.wrap = text::TextWrapping::truncate_at_width(fx.width() - 108.);
-            let g = p.layout_job(heading);
-            p.galley(ink_origin(&g, fx.min + vec2(37., 17.), Align::Min), g, FG);
-            line(
-                p,
-                fx.left_top() + vec2(10., 34.),
-                fx.right_top() + vec2(-10., 34.),
-                RAISED,
-            );
-            let size = vec2(fx.width() / 2., (h - 36.) / 2.);
-            for (n, (name, val)) in [
-                ("Low pass", &mut t.cutoff),
-                ("Drive", &mut t.drive),
-                ("Echo", &mut t.delay),
-                ("Space", &mut t.space),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let r = Rect::from_min_size(
-                    fx.min + vec2((n % 2) as f32 * size.x, 35. + (n / 2) as f32 * size.y),
-                    size,
-                );
-                let target = [Target::Cutoff, Target::Drive, Target::Delay, Target::Space][n];
-                if knob(
-                    ui,
-                    r,
-                    ui.id().with(("fx", n)),
-                    name,
-                    val,
-                    [ACCENT, PINK, color(3), MINT][n],
-                    t.automation.read(target, beat),
-                ) {
-                    edit = Some((self.track, target));
-                }
-            }
+            edit = self.mixer_effects(ui, fx_width, h, beat);
             ScrollArea::horizontal().id_salt("channels").show(ui, |ui| {
                 let (area, _) = ui.allocate_exact_size(
                     vec2(
