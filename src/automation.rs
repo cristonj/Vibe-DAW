@@ -5,6 +5,7 @@ use AutomationPoint as Point;
 use AutomationTarget as Target;
 use eframe::egui::*;
 
+mod lane_menu;
 impl Target {
     fn format(self, value: f32) -> String {
         match self {
@@ -522,14 +523,8 @@ impl Studio {
         } else {
             self.snap
         };
+        self.lane.menu(hit, plot, t, snap, meter);
         let nearest = |pos| plot.nearest(t, pos);
-        if hit.secondary_clicked() {
-            if let Some(point) = hit.interact_pointer_pos().and_then(nearest) {
-                self.lane.select(t, point);
-                self.lane.remove(t);
-            }
-            return;
-        }
         if (hit.clicked() || hit.drag_started_by(PointerButton::Primary))
             && let Some(origin) = ui
                 .input(|i| i.pointer.press_origin())
@@ -699,7 +694,7 @@ impl Studio {
         } else if t.automation.lane(target).is_some_and(|l| l.bypass) {
             "Bypassed   ·   The mixer controls this parameter"
         } else {
-            "Click to add   ·   Drag to move   ·   Shift for free timing   ·   Right-click to erase"
+            "Click to add   ·   Drag to move   ·   Shift for free timing   ·   Right-click for options"
         };
         text(
             ui.painter(),

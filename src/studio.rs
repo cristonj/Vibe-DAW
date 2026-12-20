@@ -362,6 +362,7 @@ pub struct Studio {
     exporting: Option<Receiver<Result<String>>>,
     pub track: usize,
     pub clip: Option<usize>,
+    pub all_notes: bool,
     pub note: Option<usize>,
     pub dock: Dock,
     pub(crate) panes: panes::Panes,
@@ -425,6 +426,7 @@ impl Studio {
             exporting: None,
             track: 0,
             clip: Some(0),
+            all_notes: false,
             note: None,
             dock: Dock::Mixer,
             panes: panes::Panes::default(),
@@ -584,6 +586,7 @@ impl Studio {
                 .get(self.track)
                 .is_some_and(|t| i < t.clips.len())
         });
+        self.all_notes = false;
         self.note = None;
         self.drag = None;
         if let Some(c) = self.selected() {
@@ -793,6 +796,7 @@ impl Studio {
                         .step(&mut self.project, focus, matches!(a, Action::Redo))
                 {
                     self.select(back.track, back.clip);
+                    self.all_notes = false;
                     self.note = back.note;
                     self.changed()
                 }

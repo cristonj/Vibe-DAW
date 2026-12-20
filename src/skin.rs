@@ -1,4 +1,6 @@
 mod action;
+mod value_menu;
+pub(crate) use value_menu::*;
 mod hardware;
 use crate::studio::*;
 pub use action::*;

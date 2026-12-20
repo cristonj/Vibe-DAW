@@ -57,12 +57,15 @@ impl Harness {
         self.click_at(pos)
     }
     fn click_at(&mut self, pos: Pos2) -> FullOutput {
+        self.pointer_click(pos, PointerButton::Primary)
+    }
+    fn pointer_click(&mut self, pos: Pos2, button: PointerButton) -> FullOutput {
         for pressed in [true, false] {
             self.tick(vec![
                 Event::PointerMoved(pos),
                 Event::PointerButton {
                     pos,
-                    button: PointerButton::Primary,
+                    button,
                     pressed,
                     modifiers: Modifiers::NONE,
                 },
@@ -714,4 +717,66 @@ fn automation_aligns_to_the_arrangement_and_edits_only_its_points() {
         h.click("1/32");
         assert_eq!(h.studio.snap, 0.125);
     }
+}
+
+#[test]
+fn mixer_strip_context_menu_changes_only_its_track() {
+    let mut h = Harness::new(1400., 1.);
+    let out = h.tick(vec![]);
+    let pos = Harness::ink(&out, "Round bass").center();
+    let pos = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Round bass" => {
+                Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
+            }
+            _ => None,
+        })
+        .max_by(|a, b| a.y.total_cmp(&b.y))
+        .unwrap_or(pos);
+    h.pointer_click(pos, PointerButton::Secondary);
+    h.click("Mute");
+    assert!(h.studio.project.tracks[1].mute);
+    assert!(!h.studio.project.tracks[0].mute);
+    assert!(h.studio.history.can_undo());
+}
+#[test]
+fn knob_context_menu_resets_drive() {
+    let mut h = Harness::new(1400., 1.);
+    h.studio.project.tracks[0].drive = 0.6;
+    let pos = Harness::ink(&h.tick(vec![]), "Drive").center();
+    h.pointer_click(pos, PointerButton::Secondary);
+    h.click("Reset to default");
+    assert_eq!(h.studio.project.tracks[0].drive, 0.);
+    assert!(h.studio.history.can_undo());
+}
+#[test]
+fn note_context_menu_transposes_without_erasing() {
+    let mut h = Harness::new(1400., 1.);
+    let c = h.studio.selected_mut().unwrap();
+    c.notes.clear();
+    c.add(60, 1., 2., 0.8);
+    h.studio.dock = Dock::Editor;
+    h.studio.pitch_top = 63;
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    let out = h.tick(vec![]);
+    let pitch = crate::model::pitch_name(60);
+    let pos = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == pitch => {
+                Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
+            }
+            _ => None,
+        })
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    h.pointer_click(pos, PointerButton::Secondary);
+    h.click("Transpose +1 semitone");
+    assert_eq!(h.studio.selected().unwrap().notes[0].pitch, 61);
+    assert!(h.studio.history.can_undo());
 }
