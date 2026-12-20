@@ -945,3 +945,112 @@ fn delete_selected_clips_across_tracks() {
     assert_eq!(count(&h.studio), before - 2);
     assert!(h.studio.history.can_undo());
 }
+
+impl Harness {
+    fn wait_for_ghost(&mut self) {
+        for _ in 0..80 {
+            let out = self.tick(vec![]);
+            if out
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="Tab to accept"))
+            {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("no visible autocomplete hint");
+    }
+    fn drum_edit(enabled: bool) -> Self {
+        let mut h = Harness::new(1320., 1.);
+        let mut prefs = h.studio.producer.studio_prefs();
+        prefs.autocomplete[0] = enabled;
+        h.studio.producer.set_studio_prefs(prefs);
+        let mut t = Track::new("Kit", Sound::Drums);
+        let mut c = Clip::new("Test", 0., 8.);
+        for b in [1., 2., 3.] {
+            c.add(36, b, 0.25, 0.8)
+        }
+        t.clips.push(c);
+        h.studio.project.tracks = vec![t];
+        h.studio.select(0, Some(0));
+        h.studio.dock = Dock::Editor;
+        h.studio.panes.collapsed = false;
+        h.studio.show_producer = false;
+        h.tick(vec![]);
+        let kick = Self::ink(&h.tick(vec![]), "Kick");
+        let left = kick.left() + 70.;
+        h.click_at(pos2(left + (h.size.x - left) * 0.53, kick.center().y));
+        assert_eq!(h.studio.selected().unwrap().notes.len(), 4);
+        h
+    }
+}
+
+#[test]
+fn autocomplete_drum_tab_is_one_undo_step() {
+    let mut h = Harness::drum_edit(true);
+    let before = h.studio.project.clone();
+    h.wait_for_ghost();
+    assert_eq!(h.studio.project, before);
+    h.key(Key::Tab);
+    assert!(h.studio.selected().unwrap().notes.len() > 4);
+    let s = h.studio.selection();
+    h.studio
+        .history
+        .step(&mut h.studio.project, s, false)
+        .unwrap();
+    assert_eq!(h.studio.project, before);
+}
+#[test]
+fn autocomplete_escape_and_disabled_drums() {
+    for enabled in [true, false] {
+        let mut h = Harness::drum_edit(enabled);
+        if enabled {
+            h.wait_for_ghost();
+            h.key(Key::Escape)
+        }
+        for _ in 0..8 {
+            h.tick(vec![]);
+        }
+        assert!(!h.studio.ghost.active());
+        assert_eq!(h.studio.selected().unwrap().notes.len(), 4);
+    }
+}
+#[test]
+fn autocomplete_lyric_tab() {
+    let mut h = Harness::new(1000., 1.25);
+    h.studio.dock = Dock::Cues;
+    h.studio.project.cues.clear();
+    h.tick(vec![]);
+    h.tick(vec![]);
+    h.click("+  Lyric");
+    h.tick(vec![]);
+    h.tick(vec![Event::Text(
+        "Follow the light\nInto the night\nFol".into(),
+    )]);
+    h.wait_for_ghost();
+    h.key(Key::Tab);
+    assert!(
+        h.studio.project.cues[0]
+            .text
+            .ends_with("\nFollow the light")
+    );
+}
+
+#[test]
+fn autocomplete_partial_hit_then_escape() {
+    let mut h = Harness::drum_edit(true);
+    h.wait_for_ghost();
+    h.tick(vec![Event::Key {
+        key: Key::ArrowRight,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::CTRL,
+    }]);
+    assert_eq!(h.studio.selected().unwrap().notes.len(), 5);
+    h.wait_for_ghost();
+    h.key(Key::Escape);
+    assert_eq!(h.studio.selected().unwrap().notes.len(), 5);
+    assert!(!h.studio.ghost.active());
+}

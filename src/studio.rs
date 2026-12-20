@@ -1,5 +1,6 @@
 mod caption;
 mod feedback;
+pub(crate) mod ghost;
 mod inserts;
 #[cfg(test)]
 mod interaction;
@@ -341,6 +342,7 @@ pub(crate) enum ProducerSettings {
 }
 
 pub struct Studio {
+    pub(crate) ghost: ghost::Ghost,
     workspace: workspace::Workspace,
     pub project: Project,
     baseline: Option<Project>,
@@ -414,6 +416,7 @@ impl Studio {
             path: None,
             dirty: false,
             history: History::default(),
+            ghost: Default::default(),
             action: None,
             pending: None,
             closing: false,
@@ -592,6 +595,7 @@ impl Studio {
         }
     }
     pub fn select(&mut self, track: usize, clip: Option<usize>) {
+        self.ghost.invalidate();
         self.roll_focus = true;
         self.drum_lanes.clear();
         self.track = track.min(self.project.tracks.len().saturating_sub(1));
@@ -767,6 +771,15 @@ impl Studio {
             }
         }
         self.playing = !self.playing;
+        if !self.playing
+            && self
+                .project
+                .meter
+                .bar_start(self.project.meter.bar_at(self.beat))
+                == self.beat
+        {
+            self.ghost.arrange(self.beat, None, true);
+        }
         self.peak = 0.;
         self.sync();
     }
@@ -1401,6 +1414,7 @@ impl eframe::App for Studio {
         // No hashing draft text on playback-only frames.
         let thread_stamp = (self.show_producer && ctx.input(|i| !i.events.is_empty()))
             .then(|| self.producer.stamp());
+        self.ghost_keys(ctx);
         self.shortcuts(ctx);
         TopBottomPanel::top("header")
             .exact_height(60.)
@@ -1461,7 +1475,8 @@ impl eframe::App for Studio {
             self.plugin_ui(ctx);
         }
         self.recording_ui(ctx);
-        if before != self.project {
+        let changed = before != self.project;
+        if changed {
             match self.project.validate() {
                 Ok(()) => {
                     files::compact(&mut self.project);
@@ -1476,6 +1491,7 @@ impl eframe::App for Studio {
                 }
             }
         }
+        self.ghost_update(ctx, changed);
         self.history.cancel_marker();
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.drag = None;

@@ -72,7 +72,7 @@ const HARMONY: Guide = guide(
 const SAMPLES: Guide = guide(
     "Samples",
     "a part would sound better as a real recording (guitar, piano, acoustic drums, texture), or the musician asks for samples, organic or human sound",
-    "Choose recordings by role, not by name match: a sustained source for pads and swells, a sharp transient for rhythm, a low root for bass. Check the root note and transpose within about an octave so it stays natural. Cut, pitch, reverse and offset hits to make the source feel played and specific to this song. Combine one recorded layer with MIDI support rather than replacing everything. Name what makes the chosen recording right.",
+    "Choose recordings by role, not by name match: a sustained source for pads and swells, a sharp transient for rhythm, a low root for bass. Check the root note and transpose within about an octave so it stays natural. Cut, pitch, reverse and offset hits to make the source feel played and specific to this song. Combine one recorded layer with MIDI support rather than replacing everything. When a sampled part repeats, vary it: change an offset, a pitch, a dropped or added hit, or velocities, instead of pasting identical clips. Name what makes the chosen recording right.",
 );
 const TIME: Guide = guide(
     "Tempo & meter",

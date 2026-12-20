@@ -269,7 +269,11 @@ fn live_prompt_eval() {
             continue;
         }
         let c = selected(Provider::OpenAI);
-        let project = if demo { Project::demo() } else { Project::default() };
+        let project = if demo {
+            Project::demo()
+        } else {
+            Project::default()
+        };
         let request = Request {
             project: project.clone(),
             track: 0,
@@ -289,7 +293,10 @@ fn live_prompt_eval() {
         {
             Ok(Ok(Output::Reply(r))) => r,
             other => {
-                println!("\n### {brief}\nFAILED {:?}", other.err().map(|e| e.to_string()).or(Some("error".into())));
+                println!(
+                    "\n### {brief}\nFAILED {:?}",
+                    other.err().map(|e| e.to_string()).or(Some("error".into()))
+                );
                 continue;
             }
         };
@@ -308,14 +315,26 @@ fn live_prompt_eval() {
                 continue;
             }
             let notes: Vec<_> = track.clips.iter().flat_map(|c| c.notes.iter()).collect();
-            let mut vel: Vec<u32> = notes.iter().map(|n| (n.velocity * 100.).round() as u32).collect();
+            let mut vel: Vec<u32> = notes
+                .iter()
+                .map(|n| (n.velocity * 100.).round() as u32)
+                .collect();
             vel.sort();
             vel.dedup();
             let off_grid = notes
                 .iter()
                 .filter(|n| ((n.start * 2.).fract()).abs() > 1e-3)
                 .count();
-            let clips: Vec<_> = track.clips.iter().map(|c| c.notes.iter().map(|n| (n.pitch, (n.start * 100.) as i32)).collect::<Vec<_>>()).collect();
+            let clips: Vec<_> = track
+                .clips
+                .iter()
+                .map(|c| {
+                    c.notes
+                        .iter()
+                        .map(|n| (n.pitch, (n.start * 100.) as i32))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
             let mut unique = clips.clone();
             unique.sort();
             unique.dedup();

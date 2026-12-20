@@ -40,6 +40,7 @@ pub(crate) struct StudioPrefs {
     pub editor_collapsed: bool,
     pub disable_specialists: bool,
     pub reopen_last: bool,
+    pub autocomplete: [bool; 4],
 }
 impl Default for StudioPrefs {
     fn default() -> Self {
@@ -54,6 +55,7 @@ impl Default for StudioPrefs {
             editor_collapsed: false,
             disable_specialists: false,
             reopen_last: false,
+            autocomplete: [true; 4],
         }
     }
 }
