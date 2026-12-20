@@ -42,6 +42,7 @@ impl Studio {
     }
     pub(super) fn project_strip(&mut self, ctx: &Context) {
         let n = self.project_count();
+        self.advance_tab_menu(ctx);
         let edit_id = Id::new(("project-name", self.workspace.id));
         let editing = ctx.memory(|m| m.has_focus(edit_id));
         let rename = !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::F2));
@@ -170,6 +171,7 @@ impl Studio {
                                         pick.widget_info(|| {
                                             WidgetInfo::labeled(WidgetType::Button, true, name)
                                         });
+                                        self.tab_menu(&pick, i);
                                         pick.on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text(format!(
                                                 "{name} · {} threads{} · Double-click to rename",
