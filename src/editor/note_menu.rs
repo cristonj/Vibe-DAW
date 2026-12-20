@@ -1,0 +1,193 @@
+use super::*;
+pub(super) enum Command {
+    Action(&'static str),
+    Transpose(i16),
+    Velocity(f32),
+}
+use Command::*;
+fn clipboard() -> Id {
+    Id::new("piano clipboard")
+}
+pub(super) fn show(hit: &Response, note: Option<&Note>, out: &mut Option<Command>) {
+    if hit.secondary_clicked()
+        && let Some(pos) = hit.interact_pointer_pos()
+    {
+        hit.ctx
+            .data_mut(|d| d.insert_temp(hit.id.with("here"), pos));
+    }
+    hit.context_menu(|ui| {
+        let empty = ui
+            .data(|d| d.get_temp::<Vec<Note>>(clipboard()).is_none())
+            .then_some("Copy notes first");
+        let items: &[&'static str] = if note.is_some() {
+            &[
+                "Cut",
+                "Copy",
+                "Paste",
+                "Duplicate",
+                "Delete",
+                "Select all",
+                "Quantize",
+                "Legato",
+                "Reverse selection",
+            ]
+        } else {
+            &["Paste here", "Select all", "Audition key"]
+        };
+        for &name in items {
+            if menu_item(
+                ui,
+                name,
+                if name.starts_with("Paste") {
+                    empty
+                } else {
+                    None
+                },
+            ) {
+                *out = Some(Action(name));
+            }
+        }
+        if let Some(n) = note {
+            ui.separator();
+            for (name, delta) in [
+                ("Transpose +1 semitone", 1),
+                ("Transpose −1 semitone", -1),
+                ("Transpose +1 octave", 12),
+                ("Transpose −1 octave", -12),
+            ] {
+                if menu_item(ui, name, None) {
+                    *out = Some(Transpose(delta));
+                }
+            }
+            let mut v = n.velocity;
+            number_entry(ui, "Set velocity…", &mut v, 0.0..=1.);
+            if v != n.velocity {
+                *out = Some(Velocity(v));
+            }
+        }
+    });
+}
+fn bounds(notes: &[Note]) -> (f32, f32) {
+    notes.iter().fold((f32::INFINITY, 0_f32), |(a, b), n| {
+        (a.min(n.start), b.max(n.start + n.duration))
+    })
+}
+fn transform(
+    notes: &mut [Note],
+    indices: std::ops::Range<usize>,
+    cmd: Command,
+    length: f32,
+    quantize: impl Fn(f32) -> f32,
+) {
+    let (a, b) = bounds(&notes[indices.clone()]);
+    for i in indices {
+        let mut n = notes[i];
+        match cmd {
+            Transpose(d) => n.pitch = (n.pitch as i16 + d).clamp(0, 127) as u8,
+            Velocity(v) => n.velocity = v,
+            Action("Quantize") => {
+                n.start = quantize(n.start).clamp(0., (length - n.duration).max(0.))
+            }
+            Action("Reverse selection") => n.start = (a + b - n.start - n.duration).max(0.),
+            Action("Legato") => {
+                if let Some(end) = notes
+                    .iter()
+                    .map(|k| k.start)
+                    .filter(|&x| x > n.start)
+                    .min_by(f32::total_cmp)
+                {
+                    n.duration = (end - n.start).max(MIN_NOTE_BEATS);
+                }
+            }
+            _ => {}
+        }
+        notes[i] = n;
+    }
+}
+impl Studio {
+    pub(super) fn note_command(
+        &mut self,
+        cmd: Command,
+        ctx: &Context,
+        beat: f32,
+        pitch: u8,
+        audition: &mut Option<(u8, f32)>,
+    ) {
+        if matches!(cmd, Action("Audition key")) {
+            *audition = Some((pitch, self.velocity));
+            return;
+        }
+        let snap = self.snap;
+        let meter = self.project.meter.clone();
+        let all = self.all_notes;
+        let selection = self.note;
+        let c = self.selected_mut().unwrap();
+        let notes = &mut c.notes;
+        let indices = if all {
+            0..notes.len()
+        } else if let Some(i) = selection.filter(|&i| i < notes.len()) {
+            i..i + 1
+        } else {
+            0..0
+        };
+        match cmd {
+            Action("Select all") => {
+                let any = !notes.is_empty();
+                self.all_notes = any;
+                self.note = any.then_some(0);
+            }
+            Action(name @ ("Copy" | "Cut" | "Delete")) => {
+                if name != "Delete" {
+                    ctx.data_mut(|d| d.insert_temp(clipboard(), notes[indices.clone()].to_vec()));
+                }
+                if name != "Copy" {
+                    notes.drain(indices);
+                    self.note = None;
+                    self.all_notes = false;
+                }
+            }
+            Action(name @ ("Duplicate" | "Paste" | "Paste here")) => {
+                let mut copy = if name == "Duplicate" {
+                    notes[indices.clone()].to_vec()
+                } else {
+                    ctx.data(|d| d.get_temp::<Vec<Note>>(clipboard()))
+                        .unwrap_or_default()
+                };
+                let (a, b) = bounds(&copy);
+                let at = if name == "Paste here" {
+                    beat
+                } else {
+                    bounds(&notes[indices]).1
+                };
+                if copy.is_empty() || at < 0. || at + b - a > c.length + 0.00001 {
+                    self.status = "Notes do not fit in this clip".into();
+                    return;
+                }
+                for n in &mut copy {
+                    n.start = (n.start - a) + at;
+                }
+                let first = notes.len();
+                notes.extend(copy);
+                self.note = Some(first);
+                self.all_notes = false;
+            }
+            _ => transform(notes, indices, cmd, c.length, |x| {
+                snap_at(&meter, c.start, c.start + x, snap) - c.start
+            }),
+        }
+    }
+}
+#[test]
+fn note_transform_preserves_chords_and_bounds() {
+    let mut notes = [
+        Note::new(120, 0., 0.25, 0.8),
+        Note::new(60, 0., 0.25, 0.8),
+        Note::new(62, 1., 0.5, 0.8),
+    ];
+    transform(&mut notes, 0..3, Action("Legato"), 2., |x| x);
+    assert_eq!(notes[1].duration, 1.);
+    transform(&mut notes, 0..3, Transpose(12), 2., |x| x);
+    assert_eq!(notes[0].pitch, 127);
+    transform(&mut notes, 0..3, Action("Reverse selection"), 2., |x| x);
+    assert_eq!(notes[2].start, 0.);
+}

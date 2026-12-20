@@ -1,6 +1,7 @@
 use crate::{model::AutomationTarget as Target, skin::*, studio::*};
 use eframe::egui::*;
 
+mod strip_menu;
 fn toggle(ui: &mut Ui, id: Id, at: Pos2, caption: &str, active: &mut bool, accent: Color32) {
     let r = Rect::from_center_size(at, vec2(27., 21.));
     if latch(ui, id, r, caption, *active, accent).clicked() {
@@ -28,6 +29,11 @@ fn pan(ui: &mut Ui, id: Id, r: Rect, value: &mut f32, col: Color32, auto: Option
         CursorIcon::ResizeHorizontal,
     );
     let automated = auto.is_some();
+    let mut displayed = auto.unwrap_or(*value);
+    let edit = value_menu(&hit, &mut displayed, -1.0..=1., 0., Some(automated));
+    if !automated {
+        *value = displayed;
+    }
     let t = (auto.unwrap_or(*value) + 1.) * 0.5;
     let v = if automated {
         t
@@ -51,13 +57,13 @@ fn pan(ui: &mut Ui, id: Id, r: Rect, value: &mut f32, col: Color32, auto: Option
     }
     if automated {
         p.circle_filled(r.right_center() + vec2(6., -6.), 2., MINT);
-        return hit.clicked();
+        return edit || hit.clicked();
     }
     hit.on_hover_text(format!(
         "Pan {:+.0} · double-click to center · Shift for precision",
         *value * 100.
     ));
-    false
+    edit
 }
 fn fader(
     ui: &mut Ui,
@@ -66,8 +72,9 @@ fn fader(
     db: &mut f32,
     peak: f32,
     col: Color32,
-    automated: bool,
+    automation: Option<bool>,
 ) -> bool {
+    let automated = automation.unwrap_or(false);
     let p = ui.painter();
     let x = r.center().x - 6.;
     let target = Rect::from_min_max(
@@ -92,7 +99,7 @@ fn fader(
     let pos = |db: f32| r.top() + r.height() * pos(db);
     let y = pos(*db);
     let active = resp.hovered() || resp.dragged();
-    let edit = automated && resp.clicked();
+    let edit = value_menu(&resp, db, -60.0..=12., 0., automation) || automated && resp.clicked();
     if !automated {
         resp.on_hover_text(format!(
             "{:.1} dB · Shift for precision · double-click for unity",
@@ -178,7 +185,7 @@ fn knob(
         } else {
             140.
         };
-        if hit.dragged() || step != 0 {
+        if hit.dragged_by(PointerButton::Primary) || step != 0 {
             norm = (norm + (hit.drag_delta().x - hit.drag_delta().y + step as f32 * 1.4) / scale)
                 .clamp(0., 1.);
             *value = if filter {
@@ -209,7 +216,13 @@ fn knob(
         format!("{:.0}%", *value * 100.)
     };
     centered_text(p, c + vec2(0., radius + 10.), &v, bold(12.), col);
-    automated && hit.clicked()
+    value_menu(
+        &hit,
+        value,
+        if filter { 40.0..=20000. } else { 0.0..=1. },
+        if filter { 18000. } else { 0. },
+        Some(automated),
+    ) || automated && hit.clicked()
 }
 impl Studio {
     pub fn mixer(&mut self, ui: &mut Ui) {
@@ -328,7 +341,14 @@ impl Studio {
                 for i in 0..count {
                     let id = ui.id().with(("channel", i));
                     let master = i == count - 1;
-                    let c = if master { AMBER } else { color(i) };
+                    let c = if master {
+                        AMBER
+                    } else {
+                        self.project.tracks[i]
+                            .strip_color
+                            .map(|[r, g, b]| Color32::from_rgb(r, g, b))
+                            .unwrap_or_else(|| color(i))
+                    };
                     let r = Rect::from_min_size(
                         area.min + vec2(width * i as f32 + 3., 0.),
                         vec2(width - 6., area.height()),
@@ -388,6 +408,7 @@ impl Studio {
                     if hit.clicked() && !master {
                         self.select(i, Some(0))
                     }
+                    self.strip_menu(&hit, i, master);
                     let mut automation = None;
                     let (value, peak) = if master {
                         text(
@@ -443,7 +464,7 @@ impl Studio {
                         value,
                         peak,
                         c,
-                        automated,
+                        (!master).then_some(automated),
                     ) {
                         edit = Some((i, Target::Volume));
                     }

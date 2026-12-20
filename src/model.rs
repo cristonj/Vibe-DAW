@@ -232,6 +232,8 @@ pub struct Track {
     pub name: String,
     pub sound: Sound,
     pub clips: SharedList<Clip>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip_color: Option<[u8; 3]>,
     pub volume_db: f32,
     pub pan: f32,
     pub mute: bool,
@@ -273,6 +275,7 @@ impl Track {
             name: name.into(),
             sound,
             clips: SharedList::default(),
+            strip_color: None,
             volume_db: -6.,
             pan: 0.,
             mute: false,

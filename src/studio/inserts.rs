@@ -2,6 +2,7 @@ use super::*;
 use crate::plugins::{self, Entry, MAX_INSERTS};
 use std::sync::Arc;
 
+mod slot_menu;
 type Entries = Vec<Arc<Entry>>;
 enum Loaded {
     Paths(Vec<PathBuf>),
@@ -244,6 +245,8 @@ impl Inserts {
     }
     fn rack(&mut self, ui: &mut Ui, t: &mut Track, accent: Color32) {
         self.selection = self.selection.min(t.inserts.len() - 1);
+        let mut reset = None;
+        let mut down = None;
         let mut remove = None;
         let mut up = None;
         let mut toggled = None;
@@ -268,7 +271,7 @@ impl Inserts {
                         FG
                     };
                     let name = format!("{}   {}", i + 1, s.name);
-                    if ui
+                    let hit = ui
                         .add_sized(
                             [233., 27.],
                             InkButton::selectable(
@@ -277,9 +280,16 @@ impl Inserts {
                             )
                             .truncate(),
                         )
-                        .on_hover_text(&s.name)
-                        .clicked()
-                    {
+                        .on_hover_text(&s.name);
+                    match slot_menu::action(&hit, t, i) {
+                        Some("Bypass") => toggled = Some(i),
+                        Some("Move up") => up = Some(i),
+                        Some("Move down") => down = Some(i),
+                        Some("Remove") => remove = Some(i),
+                        Some("Reset parameters") => reset = Some(i),
+                        _ => {}
+                    }
+                    if hit.clicked() {
                         self.selection = i;
                         self.search.clear();
                     }
@@ -306,6 +316,13 @@ impl Inserts {
                     }
                 });
             });
+        }
+        if let Some(i) = reset {
+            t.inserts[i].settings.clear();
+        }
+        if let Some(i) = down {
+            t.inserts.swap(i, i + 1);
+            self.selection = i + 1;
         }
         if let Some(i) = toggled {
             t.inserts[i].bypass ^= true;
@@ -389,6 +406,7 @@ impl Inserts {
                             let (rect, hit) =
                                 ui.allocate_exact_size(vec2(220., 27.), Sense::click_and_drag());
                             let rail = rect.shrink2(vec2(8., 0.));
+                            value_menu(&hit, &mut v, 0.0..=1., k.initial as f32, None);
                             let next =
                                 travel(&hit, v, rail.left(), rail.width(), false, k.initial as f32);
                             if next != before {

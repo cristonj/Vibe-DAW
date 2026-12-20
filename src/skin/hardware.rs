@@ -174,7 +174,9 @@ pub fn switch<'a>(on: &'a mut bool, name: &'a str, accent: Color32) -> impl Widg
         let (r, mut hit) =
             ui.allocate_exact_size(vec2(39. + galley.size().x, 23.), Sense::click_and_drag());
         let slot = Rect::from_center_size(r.left_center() + vec2(16., 0.), vec2(31., 15.));
-        let desired = if hit.dragged() {
+        let desired = if let Some(v) = super::switch_menu(&hit, *on) {
+            v
+        } else if hit.dragged_by(PointerButton::Primary) {
             hit.interact_pointer_pos()
                 .is_some_and(|pos| pos.x > slot.center().x)
         } else {
@@ -364,7 +366,7 @@ fn travel_position(
             t
         };
     }
-    if hit.dragged() {
+    if hit.dragged_by(PointerButton::Primary) {
         let id = hit.id.with("grip");
         let start = hit
             .ctx
@@ -429,6 +431,7 @@ pub fn slider_thumb(p: &Painter, r: Rect, t: f32, col: Color32, active: bool, bi
 pub fn velocity_slider(ui: &mut Ui, value: &mut f32, col: Color32) {
     let (r, hit) = ui.allocate_exact_size(vec2(106., 23.), Sense::click_and_drag());
     let lane = r.shrink2(vec2(7., 0.));
+    super::value_menu(&hit, value, 0.0..=1., 0.76, None);
     *value = travel(&hit, *value, lane.left(), lane.width(), false, 0.76);
     slider_thumb(
         ui.painter(),

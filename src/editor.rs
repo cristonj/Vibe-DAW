@@ -3,6 +3,7 @@ use crate::{model::*, studio::*};
 use eframe::egui::*;
 
 mod cues;
+mod note_menu;
 #[cfg(test)]
 mod tests;
 fn on_edge(r: Rect, p: Pos2, width: f32) -> bool {
@@ -276,6 +277,14 @@ impl Studio {
             return;
         }
         if self.dock == Dock::Mixer {
+            return;
+        }
+        if self.all_notes && self.note.is_some() {
+            self.all_notes = false;
+            self.note = None;
+            if let Some(c) = self.selected_mut() {
+                c.notes.clear();
+            }
             return;
         }
         if let Some(i) = self.note.take()
@@ -1157,7 +1166,7 @@ impl Studio {
                     if drums {
                         "Click a step to toggle"
                     } else {
-                        "Click to write · right-click to erase"
+                        "Click to write · right-click for options"
                     },
                 )
             }
@@ -1336,6 +1345,8 @@ impl Studio {
             let mut remove = None;
             let mut edit = None;
             let mut selected = self.note;
+            let mut all = self.all_notes && selected.is_some();
+            let mut command = None;
             let mut drag = self.drag;
             let mut lane_for = [-1_i32; 128];
             for (i, (pitch, _)) in lanes.iter().enumerate() {
@@ -1384,7 +1395,7 @@ impl Studio {
                 if !drums && hit.hover_pos().is_some_and(|p| on_edge(rect, p, 5.)) {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
-                let col = if selected == Some(i) || hit.hovered() {
+                let col = if all || selected == Some(i) || hit.hovered() {
                     FG
                 } else {
                     shade(accent, 0.5 + n.velocity * 0.5)
@@ -1418,9 +1429,15 @@ impl Studio {
                         BASE,
                     )
                 }
-                if hit.secondary_clicked() || drums && hit.clicked() {
+                if hit.secondary_clicked() {
+                    selected = Some(i);
+                }
+                note_menu::show(&hit, Some(n), &mut command);
+                if drums && hit.clicked() {
+                    all = false;
                     remove = Some(i)
-                } else if hit.clicked() || hit.drag_started() {
+                } else if hit.clicked() || hit.drag_started_by(PointerButton::Primary) {
+                    all = false;
                     selected = Some(i);
                     audition = Some((n.pitch, n.velocity));
                     let edge = !drums
@@ -1431,7 +1448,7 @@ impl Studio {
                         });
                     drag = Some((n.start, n.duration, if edge { 255 } else { n.pitch }));
                 }
-                if hit.dragged()
+                if hit.dragged_by(PointerButton::Primary)
                     && let Some((start, duration, pitch)) = drag
                 {
                     let d = ui.input(|i| {
@@ -1477,7 +1494,18 @@ impl Studio {
             }
             self.drag = drag;
             self.note = selected;
-            if let Some(i) = remove {
+            self.all_notes = all;
+            note_menu::show(&response, None, &mut command);
+            if let Some(cmd) = command {
+                let pos = response
+                    .ctx
+                    .data(|d| d.get_temp::<Pos2>(response.id.with("here")))
+                    .unwrap_or(grid.min);
+                let beat =
+                    grid_cell(&meter, origin, origin + (pos.x - x0) / ppb, self.snap).0 - origin;
+                let pitch = pitch_at((((pos.y - r.top()) / row) as usize).min(rows - 1));
+                self.note_command(cmd, &response.ctx, beat, pitch, &mut audition);
+            } else if let Some(i) = remove {
                 self.selected_mut().unwrap().notes.remove(i);
                 self.note = None
             } else if let Some((i, n)) = edit {
@@ -1493,6 +1521,7 @@ impl Studio {
                     let n = pitch_at(lane);
                     let dur = if drums { right - left } else { self.length };
                     let vel = self.velocity;
+                    self.all_notes = false;
                     let c = self.selected_mut().unwrap();
                     c.add(n, b, dur.min(length - b).max(MIN_NOTE_BEATS), vel);
                     self.note = (!drums).then_some(c.notes.len() - 1);
