@@ -3,12 +3,12 @@
   font-family:Inter,"Segoe UI",system-ui,sans-serif;
   background:#080811;
   color:#faf9ff;
-  --subtle:#c6c4d9;
-  --muted:#aba9c4;
+  --subtle:#eeecff;
+  --muted:#c9c6e3;
   --accent:#ffc163;
   --gutter:clamp(20px,6vw,100px);
   --space:clamp(108px,15vw,212px);
-  --glaze:linear-gradient(105deg,#c2a3ff 0%,#ff81b4 50%,#ffc266 100%);
+  --glaze:linear-gradient(105deg,#a567ff 0%,#ff3d93 50%,#ffa119 100%);
   --depth:inset 0 1px 0 #ffffff70,inset 0 -2px 0 #1b0f2e42,0 3px 0 #411a42,0 10px 32px #ff4b9029;
 }
 * {box-sizing:border-box;-webkit-user-select:none;user-select:none}
@@ -30,40 +30,33 @@ h1,h2 {text-wrap:balance}
 h2 {
   font-size:clamp(36px,5vw,70px);
   font-weight:650;
-  line-height:1.08;
-  letter-spacing:-.045em;
+  line-height:1.16;
+  letter-spacing:-.036em;
 }
+/* Paint the full run so shaping and descenders survive fractional zoom.
+   Extra paint space stays outside the line's normal advance. */
 .ink {
   display:inline-block;
-  padding-bottom:.09em;
-  color:#ff99c3;
+  max-width:100%;
+  padding:.14em .12em .22em;
+  margin:-.14em -.12em -.22em;
+  box-sizing:content-box;
+  color:#ff3d93;
+  transform-origin:50% 80%;
 }
-@supports (background-clip:text) {
+@supports (background-clip:text) or (-webkit-background-clip:text) {
   .ink {
     background-image:var(--glaze);
+    -webkit-background-clip:text;
     background-clip:text;
     color:transparent;
-  }
-  .ink:has(span) {
-    position:relative;
-    background:none;
-    white-space:pre;
-  }
-  .ink span {
-    display:inline-block;
-    padding:.08em;
-    margin:-.08em;
-    background-image:var(--glaze);
-    background-clip:text;
-    background-size:var(--run,100%) 100%;
-    background-position:var(--start,0) center;
-    transform-origin:center 90%;
   }
 }
 
 /* Let the wordmark set the pace. The aurora is three soft, static patches
    of colour. Only their position changes, on the compositor. */
 .hero {
+  --button-gap:clamp(30px,4.4svh,50px);
   position:relative;
   display:flex;
   flex-direction:column;
@@ -73,19 +66,6 @@ h2 {
   padding:clamp(64px,8svh,106px) 16px clamp(110px,14svh,146px);
   text-align:center;
 }
-.score {
-  position:absolute;
-  z-index:-1;
-  top:23%;
-  width:100%;
-  height:clamp(160px,18vw,290px);
-  pointer-events:none;
-  stroke-width:6;
-  stroke-linecap:round;
-  opacity:.19;
-  mask-image:linear-gradient(90deg,#000 0%,transparent 30% 70%,#000 100%);
-}
-@media(max-width:900px), (max-height:530px) {.score {display:none}}
 .symbols {position:absolute}
 .aurora {
   pointer-events:none;
@@ -104,7 +84,7 @@ h2 {
 @keyframes apricot {to {transform:translate3d(-14%,13%,0) scale(1.15)}}
 .vibe-layered {width:min(540px,75vw,59svh)}
 h1 {
-  margin:clamp(30px,5svh,56px) auto clamp(34px,5.5svh,58px);
+  margin:clamp(30px,5svh,56px) auto var(--button-gap);
   font-size:clamp(27px,3.3vw,44px);
   font-weight:500;
   line-height:1.17;
@@ -120,7 +100,7 @@ h1 {
   font-size:17px;
   font-weight:650;
   letter-spacing:-.02em;
-  color:#170e22;
+  color:#0b0611;
 }
 .download {z-index:2}
 .download summary,.download .primary,.choose,.get {
@@ -181,19 +161,20 @@ h1 {
 }
 .platform a:hover,.platform a:focus-visible {background:#6439a6}
 .download:has(details[open]) + .detail {visibility:hidden}
+.release-info {display:flex;align-items:center;justify-content:space-between;border-top:1px solid #343045}
+.release-info a {display:flex;align-items:center;min-height:46px;font-size:13px;font-weight:500;color:var(--muted)}
 .detail {
-  display:flex;
-  justify-content:center;
+  display:inline-flex;
   align-items:center;
-  flex-wrap:wrap;
-  row-gap:7px;
-  margin:25px auto 0;
+  gap:6px;
+  margin:calc(var(--button-gap) - 15px) auto 0;
+  min-height:44px;
   color:var(--subtle);
-  font-size:14px;
-  line-height:1.6;
+  font-size:16px;
+  font-weight:500;
 }
-.detail > :not(:first-child)::before {content:"·";margin:0 14px;color:#89809e}
-.detail a:hover,.site-links a:hover,.links a:not(.get):hover,.files a:hover,.hear:hover {color:white}
+.detail:hover svg {transform:translate(1px,-1px)}
+.detail:hover,.release-info a:hover,.site-links a:hover,.links a:not(.get):hover,.files a:hover,.hear:hover {color:white}
 .hear {
   position:absolute;
   bottom:max(3.5svh,16px);
@@ -210,19 +191,15 @@ h1 {
 @keyframes tap {0%,55%,100% {translate:0 0} 70% {translate:0 4px} 85% {translate:0 -1px}}
 .hero:has([data-motion="paused"]) :is(.aurora i,.hear svg) {animation-play-state:paused}
 @media(max-width:485px) {
-  #platform-note:not([hidden]) {order:1;flex-basis:100%}
-  #platform-note::before {display:none}
   .download {font-size:16px}
   .download summary,.download .primary {min-height:52px;padding-inline:16px}
   .primary + details summary {width:46px}
   .formats {padding-inline:14px}
-  .detail {font-size:13px}
 }
 @media(max-height:570px) {
-  .hero {padding-block:34px 82px}
+  .hero {padding-block:34px 82px;--button-gap:26px}
   .vibe-layered {width:min(67vw,43svh)}
   h1 {font-size:clamp(25px,4vw,32px);margin-block:24px 26px}
-  .detail {margin-top:18px}
   .formats {max-height:55svh;overflow-y:auto;overscroll-behavior:contain}
 }
 
@@ -294,7 +271,7 @@ h1 {
 .listen button {font-weight:600;font-size:15px}
 .takes {width:fit-content;gap:2px;background:#151422;border-radius:10px;padding:4px}
 .takes button {color:var(--subtle);min-height:40px;padding:0 20px;border-radius:7px}
-.takes [aria-pressed=true] {color:#ffdaec;background:#46263f;box-shadow:inset 0 0 0 1px #ffbce326}
+.takes [aria-pressed=true] {color:#fff;background:#8d1550;box-shadow:inset 0 0 0 1px #ff409250}
 .takes button:hover {color:white}
 .transport {margin:25px 0 17px;gap:18px}
 .listen .play {
@@ -304,8 +281,8 @@ h1 {
   height:56px;
   padding:0;
   border-radius:50%;
-  background:linear-gradient(135deg,#fff1db,#ff8c9d);
-  color:#1d101c;
+  background:linear-gradient(135deg,#ffb11a,#ff3d93);
+  color:#0b0611;
   box-shadow:inset 0 2px 0 #ffffff9c,0 2px 0 #a35077;
 }
 .play:hover {background:#ffded5}
@@ -317,7 +294,7 @@ h1 {
 .wave input {opacity:0;cursor:pointer}
 .files {gap:32px}
 .files a,.links a {gap:9px;min-height:44px;font-weight:600}
-.files a {color:#ffd3d8;font-size:15px}
+.files a {color:#ff92bf;font-size:15px}
 .files a:hover svg {transform:translateY(2px)}
 @media(scripting:none) {
   .takes,.transport {display:none}
@@ -420,7 +397,7 @@ footer {
   .transport {gap:12px}
   .wave {height:48px}
   .takes button {font-size:14px;padding-inline:15px}
-  h2 {font-size:clamp(28px,9.2vw,36px)}
+  h2 {font-size:clamp(26px,8.65vw,36px)}
   .views a {font-size:14px}
   .tools figcaption {margin-top:26px}
   .links {gap:18px;flex-direction:column}
@@ -457,7 +434,7 @@ footer {
 }
 @media (forced-colors:active) {
   a:focus-visible,button:focus-visible,summary:focus-visible,footer .cj-projects a:focus-visible {outline:2px solid Highlight;outline-offset:2px}
-  .ink,.ink span {color:CanvasText}
+  .ink {color:CanvasText;background:none}
   .wave:has(:focus-visible),.takes [aria-pressed=true] {outline:2px solid Highlight}
 }
 @media(prefers-reduced-motion:reduce) {
@@ -467,5 +444,8 @@ footer {
 @media(prefers-reduced-motion:no-preference) {
   html {scroll-behavior:smooth}
   .jacket::before {transition:opacity .3s}
-  .ink .bop {animation:vibe-bop 640ms linear}
+  @media(hover:hover) {
+    .ink:hover {animation:lift .46s ease-out}
+    @keyframes lift {35% {transform:translateY(-.05em)} 68% {transform:translateY(.009em)}}
+  }
 }
