@@ -2,9 +2,26 @@
 
 use super::*;
 pub(crate) fn menu_item(ui: &mut Ui, name: &str, disabled: Option<&str>) -> bool {
-    let mut button = InkButton::new(name).min_size(vec2(174., 23.));
-    if matches!(name, "Delete" | "Delete point") {
-        button = button.right_text("Del");
+    let key = if matches!(name, "Delete" | "Delete point") {
+        "Del"
+    } else {
+        ""
+    };
+    menu_row(ui, name, key, disabled, vec2(174., 23.))
+}
+
+/// One context-menu row with an optional shortcut. A disabled row explains
+/// why on hover. Returns true, and closes the menu, when the row is clicked.
+pub(crate) fn menu_row(
+    ui: &mut Ui,
+    name: &str,
+    key: &str,
+    disabled: Option<&str>,
+    size: Vec2,
+) -> bool {
+    let mut button = InkButton::new(name).min_size(size);
+    if !key.is_empty() {
+        button = button.right_text(key);
     }
     let hit = ui.add_enabled(disabled.is_none(), button);
     if let Some(reason) = disabled {

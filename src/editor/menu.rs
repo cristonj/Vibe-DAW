@@ -28,20 +28,7 @@ pub(crate) fn snap_spacing(ui: &mut Ui, step: &mut f32, tooltip: Option<&str>, o
 }
 
 pub(crate) fn item(ui: &mut Ui, name: &str, key: &str, disabled: Option<&str>) -> bool {
-    let mut button = InkButton::new(name).min_size(vec2(202., 24.));
-    if !key.is_empty() {
-        button = button.right_text(key)
-    }
-    let hit = ui.add_enabled(disabled.is_none(), button);
-    if let Some(reason) = disabled {
-        hit.on_disabled_hover_text(reason);
-        false
-    } else if hit.clicked() {
-        ui.close();
-        true
-    } else {
-        false
-    }
+    crate::skin::menu_row(ui, name, key, disabled, vec2(202., 24.))
 }
 
 pub(super) fn clicked(ui: &mut Ui, name: &str) -> bool {
