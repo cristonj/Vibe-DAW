@@ -1172,7 +1172,7 @@ impl Studio {
             }
             if source == Source::Recent {
                 ui.horizontal(|ui| {
-                    if button(ui, "Open file…", VIOLET).clicked() {
+                    if button(ui, "Open file…", ACCENT).clicked() {
                         action = Some(Action::Open);
                     }
                     if ui.ink_button("New project").clicked() {
@@ -1262,7 +1262,7 @@ impl Studio {
                     ui.horizontal(|ui| {
                         if !state.link_problem
                             && let Some(link) = &state.link
-                            && button(ui, "Resume", VIOLET).clicked()
+                            && button(ui, "Resume", ACCENT).clicked()
                             && webbrowser::open(&link.url).is_err()
                         {
                             self.error = Some("Could not open your default browser.".into());
@@ -1270,7 +1270,7 @@ impl Studio {
                         if button(
                             ui,
                             "Sign in again",
-                            if state.link_problem { VIOLET } else { DIM },
+                            if state.link_problem { ACCENT } else { DIM },
                         )
                         .clicked()
                             && let Err(e) = state.forget().and_then(|_| state.start())
@@ -1287,7 +1287,7 @@ impl Studio {
                 }
                 if let Some(link) = &state.link {
                     let url = link.url.clone();
-                    ui.label(title(format!("Match this code   {}", link.code), 18.).color(VIOLET));
+                    ui.label(title(format!("Match this code   {}", link.code), 18.).color(ACCENT));
                     label(
                         ui,
                         "Allow the browser to connect to Vibe on this computer. Keep the tab open while syncing.",
@@ -1326,7 +1326,7 @@ impl Studio {
                         } else {
                             "Connect browser"
                         },
-                        VIOLET,
+                        ACCENT,
                     )
                     .clicked()
                         && let Err(e) = state.start()
@@ -1389,7 +1389,7 @@ impl Studio {
                             } else {
                                 "Save to cloud"
                             },
-                            VIOLET,
+                            ACCENT,
                         )
                         .clicked()
                         {

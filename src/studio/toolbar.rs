@@ -33,7 +33,7 @@ fn icon_key(ui: &mut Ui, glyph: Icon, label: &str, selected: bool) -> Response {
     let p = ui.painter();
     let face = quiet_face(p, r, &hit, selected);
     let ink = if selected {
-        VIOLET.lerp_to_gamma(FG, 0.22)
+        ACCENT.lerp_to_gamma(FG, 0.22)
     } else {
         FG
     };
@@ -427,7 +427,7 @@ impl Studio {
                         edit = Some(None);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if button(ui, &format!("Apply {sig}"), VIOLET).clicked() {
+                        if button(ui, &format!("Apply {sig}"), ACCENT).clicked() {
                             edit = Some(Some(sig));
                         }
                     });
@@ -492,7 +492,7 @@ impl Studio {
             (
                 Icon::Loop,
                 "Loop selected bars",
-                if repeat { VIOLET } else { RAISED },
+                if repeat { ACCENT } else { RAISED },
                 if repeat { BASE } else { DIM },
             ),
         ];

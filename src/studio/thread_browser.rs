@@ -165,7 +165,7 @@ fn thread_row(ui: &mut Ui, index: usize, thread: &Producer, selected: bool) -> O
         if thread.favorite() {
             icon(p, pos2(r.left() + 13., y), Icon::Stars, AMBER);
         } else if selected {
-            p.circle_filled(pos2(r.left() + 13., y), 3., VIOLET);
+            p.circle_filled(pos2(r.left() + 13., y), 3., ACCENT);
         }
         let first_line = caption.lines().next().unwrap_or_default();
         clipped(

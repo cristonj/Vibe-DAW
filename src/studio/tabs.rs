@@ -145,7 +145,7 @@ impl Studio {
                                                     vec2(rect.width(), 2.),
                                                 ),
                                                 0.,
-                                                VIOLET,
+                                                ACCENT,
                                             );
                                         }
                                         if let Some(col) = indicator {

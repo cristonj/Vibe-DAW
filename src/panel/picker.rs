@@ -142,7 +142,7 @@ fn picker(ui: &mut Ui, a: &mut Producer) {
                 let hit = ui.add(row).on_hover_text(id);
                 if selected {
                     ui.painter()
-                        .circle_filled(hit.rect.left_center() + vec2(9., 0.), 3., VIOLET);
+                        .circle_filled(hit.rect.left_center() + vec2(9., 0.), 3., ACCENT);
                 }
                 if hit.clicked() {
                     next = Some(id.clone());

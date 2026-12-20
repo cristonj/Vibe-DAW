@@ -560,10 +560,10 @@ impl Producer {
             ui.label(title("Session ideas", 16.));
             if ideas.rows.len() > VISIBLE {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let refresh = ui.add(InkButton::new(title("Refresh", 13.).color(VIOLET.lerp_to_gamma(FG, 0.4))).frame(false));
+                    let refresh = ui.add(InkButton::new(title("Refresh", 13.).color(ACCENT.lerp_to_gamma(FG, 0.4))).frame(false));
                     if refresh.hovered() || refresh.has_focus() {
                         let r = refresh.rect.shrink2(vec2(0., 4.));
-                        line(ui.painter(), r.left_bottom(), r.right_bottom(), VIOLET);
+                        line(ui.painter(), r.left_bottom(), r.right_bottom(), ACCENT);
                     }
                     if refresh.on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text("Show more ideas from this song. Runs locally without using your provider.")

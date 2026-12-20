@@ -88,19 +88,19 @@ impl Studio {
     pub(super) fn sound_options(&mut self, ui: &mut Ui) {
         let mut prefs = self.producer.sound_settings();
         let before = prefs;
-        ui.add(switch(&mut prefs.enabled, "Clicks and dial ticks", VIOLET));
+        ui.add(switch(&mut prefs.enabled, "Clicks and dial ticks", ACCENT));
         ui.add_enabled_ui(prefs.enabled, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Volume");
                 let mut level = prefs.volume.min(100) as f32 / 100.;
-                velocity_slider(ui, &mut level, VIOLET);
+                velocity_slider(ui, &mut level, ACCENT);
                 prefs.volume = (level * 100.).round() as u8;
                 ui.label(format!("{}%", prefs.volume));
             });
             ui.add(switch(
                 &mut prefs.during_playback,
                 "Also during playback",
-                VIOLET,
+                ACCENT,
             ));
         });
         ui.add_space(5.);

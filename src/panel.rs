@@ -568,19 +568,19 @@ fn skills_ui(ui: &mut Ui, a: &mut Producer, note: bool, clip: Option<&str>, capt
     let chosen = a.skills.focus.is_some() || a.skills.style.is_some();
     let skills = ui
         .add(
-            InkButton::new(title("Skills", 13.).color(if chosen || locked { VIOLET } else { DIM }))
+            InkButton::new(title("Skills", 13.).color(if chosen || locked { ACCENT } else { DIM }))
                 .frame(false),
         )
         .on_hover_text("Focus, style and clip restrictions");
     Popup::menu(&skills).gap(5.).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui|{
-            ui.horizontal(|ui|{let(r,_)=ui.allocate_exact_size(vec2(19.,19.),Sense::hover());icon(ui.painter(),r.center(),Icon::Brain,VIOLET);ui.label(title("Producer skills",16.));});
+            ui.horizontal(|ui|{let(r,_)=ui.allocate_exact_size(vec2(19.,19.),Sense::hover());icon(ui.painter(),r.center(),Icon::Brain,ACCENT);ui.label(title("Producer skills",16.));});
             ui.set_width(254.);
             label(ui,"Automatic follows your request. Choose a focus or style for future requests.");
             ui.separator();
             guide_picker(ui,"Focus",TASKS,&mut a.skills.focus);
             guide_picker(ui,"Style",STYLES,&mut a.skills.style);
             ui.separator();
-            ui.add_enabled(a.mode==Mode::Edit && (clip.is_some() || locked),switch(&mut a.skills.clip_only,"Edit selected clip only",VIOLET)).on_hover_text("Restrict edits to the notes of the selected MIDI clip. Project context is still shared.");
+            ui.add_enabled(a.mode==Mode::Edit && (clip.is_some() || locked),switch(&mut a.skills.clip_only,"Edit selected clip only",ACCENT)).on_hover_text("Restrict edits to the notes of the selected MIDI clip. Project context is still shared.");
             if !guides.is_empty() {
                 ui.separator();
                 ui.label(title("Guidance for this request",13.));
@@ -720,7 +720,7 @@ impl Studio {
             }
             if let Some(p)=&a.pending{
                 ui.add_space(5.);
-                frame(BASE,10,10).corner_radius(6.).stroke(Stroke::new(1.0_f32,VIOLET)).show(ui,|ui|{
+                frame(BASE,10,10).corner_radius(6.).stroke(Stroke::new(1.0_f32,ACCENT)).show(ui,|ui|{
                     ui.label(title(if a.outdated {"Earlier version"}else{"Changes to review"},15.));
                     if a.outdated {label(ui,"The song changed during this request. Open the result as a separate project to keep both versions.");}
                     for change in &p.changes{ui.label(RichText::new(change).size(13.));}

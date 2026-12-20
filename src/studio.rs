@@ -38,6 +38,8 @@ pub const BORDER: Color32 = Color32::from_rgb(51, 57, 78);
 pub const FG: Color32 = Color32::from_rgb(246, 248, 255);
 pub const DIM: Color32 = Color32::from_rgb(174, 183, 210);
 pub const VIOLET: Color32 = Color32::from_rgb(165, 103, 255);
+/// The one interface accent. Neutral on purpose: color belongs to tracks, meters and the music.
+pub const ACCENT: Color32 = Color32::from_rgb(232, 234, 240);
 pub const MINT: Color32 = Color32::from_rgb(13, 235, 165);
 pub const AMBER: Color32 = Color32::from_rgb(255, 161, 25);
 pub const PINK: Color32 = Color32::from_rgb(255, 61, 147);
@@ -167,7 +169,7 @@ pub fn aligned_field(
         Stroke::new(
             1.0_f32,
             if response.hovered() || response.has_focus() {
-                VIOLET
+                ACCENT
             } else {
                 BORDER
             },
@@ -252,12 +254,12 @@ fn theme(ctx: &Context) {
     v.widgets.inactive.bg_fill = RAISED;
     v.widgets.open.weak_bg_fill = RAISED;
     v.widgets.inactive.fg_stroke.color = FG;
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(66, 65, 83);
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, VIOLET);
-    v.widgets.active.weak_bg_fill = Color32::from_rgb(78, 68, 106);
-    v.selection.bg_fill = Color32::from_rgb(89, 72, 143);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 55, 68);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(96, 101, 120));
+    v.widgets.active.weak_bg_fill = Color32::from_rgb(62, 66, 82);
+    v.selection.bg_fill = Color32::from_rgb(70, 76, 96);
     v.selection.stroke.color = FG;
-    v.hyperlink_color = VIOLET;
+    v.hyperlink_color = ACCENT;
     v.slider_trailing_fill = true;
     for style in [
         &mut v.widgets.inactive,
@@ -927,7 +929,7 @@ impl Studio {
                 ui.set_width(380.);
                 ui.heading("Vibe");
                 ui.label(message);
-                if button(ui, "OK", VIOLET).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if button(ui, "OK", ACCENT).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     self.error = None
                 }
             });
@@ -998,7 +1000,7 @@ impl Studio {
                         self.projects.cancel_open();
                         self.dropped = None;
                     }
-                    if (self.dirty || temporary_here) && button(ui, "Save", VIOLET).clicked() {
+                    if (self.dirty || temporary_here) && button(ui, "Save", ACCENT).clicked() {
                         self.save(false, Some(action));
                     }
                     if proceed {

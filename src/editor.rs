@@ -525,7 +525,7 @@ impl Studio {
                         }
                         let proposed = index >= self.project.cues.len();
                         let col = if proposed {
-                            VIOLET
+                            ACCENT
                         } else if c.lyric {
                             PINK
                         } else {
@@ -601,7 +601,7 @@ impl Studio {
                             vec2((self.project.loop_end - self.project.loop_start) * ppb, 3.),
                         ),
                         1.,
-                        VIOLET,
+                        ACCENT,
                     );
                 }
                 let hit = ui
@@ -886,7 +886,7 @@ impl Studio {
                 .on_hover_cursor(CursorIcon::ResizeHorizontal)
                 .on_hover_text("Drag to resize track headers · Double-click to reset");
             let active = hit.dragged() || hit.hovered();
-            let ink = if active { VIOLET } else { BORDER };
+            let ink = if active { ACCENT } else { BORDER };
             ui.painter()
                 .vline(x - 0.5, area.y_range(), Stroke::new(1.0_f32, ink));
             let grip =
@@ -895,7 +895,7 @@ impl Studio {
                 grip,
                 1.5,
                 if active {
-                    VIOLET
+                    ACCENT
                 } else {
                     DIM.gamma_multiply(0.55)
                 },
@@ -1079,7 +1079,7 @@ impl Studio {
         let mut draft = original.clone();
         let c = &mut draft;
         ui.horizontal(|ui| {
-            ui.add(switch(&mut c.reverse, "Reverse", VIOLET));
+            ui.add(switch(&mut c.reverse, "Reverse", ACCENT));
             ui.add(switch(&mut c.repeat, "Loop sample", MINT));
         });
         ui.columns(2, |cols| {

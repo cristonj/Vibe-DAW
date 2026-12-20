@@ -126,7 +126,7 @@ pub(super) fn user_message(ui: &mut Ui, message: &str) {
     ui.add_space(6.);
     ui.with_layout(Layout::top_down(Align::Max), |ui| {
         ui.set_max_width(ui.available_width() * 0.9);
-        frame(PANEL.lerp_to_gamma(VIOLET, 0.17), 12, 8)
+        frame(PANEL.lerp_to_gamma(ACCENT, 0.17), 12, 8)
             .corner_radius(12.)
             .show(ui, |ui| {
                 ui.add(message_text(message));

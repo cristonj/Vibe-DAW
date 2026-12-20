@@ -306,7 +306,7 @@ impl Studio {
                     ui.id().with(("fx", n)),
                     name,
                     val,
-                    [VIOLET, PINK, color(3), MINT][n],
+                    [ACCENT, PINK, color(3), MINT][n],
                     t.automation.read(target, beat),
                 ) {
                     edit = Some((self.track, target));

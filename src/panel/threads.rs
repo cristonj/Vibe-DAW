@@ -177,7 +177,7 @@ impl Producer {
         } else if self.error.is_some() {
             Some(("Check", PINK))
         } else if self.unread {
-            Some(("Done", VIOLET))
+            Some(("Done", ACCENT))
         } else {
             None
         }

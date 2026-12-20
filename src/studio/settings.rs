@@ -87,16 +87,16 @@ impl Studio {
                 ui.horizontal(|ui| {
                     let mut tracks = !self.panes.tracks_hidden;
                     let mut editor = !self.panes.collapsed;
-                    ui.add(switch(&mut tracks, "Track headers", VIOLET));
-                    ui.add(switch(&mut editor, "Editor", VIOLET));
-                    ui.add(switch(&mut self.show_producer, "Producer", VIOLET));
+                    ui.add(switch(&mut tracks, "Track headers", ACCENT));
+                    ui.add(switch(&mut editor, "Editor", ACCENT));
+                    ui.add(switch(&mut self.show_producer, "Producer", ACCENT));
                     self.panes.tracks_hidden = !tracks;
                     self.panes.collapsed = !editor;
                 });
                 ui.horizontal(|ui| {
                     ui.label("Zoom");
                     let mut z = (self.zoom.ln() / 8f32.ln() + 1.) / 2.;
-                    velocity_slider(ui, &mut z, VIOLET);
+                    velocity_slider(ui, &mut z, ACCENT);
                     self.zoom = 8f32.powf(z * 2. - 1.).clamp(0.25, 8.);
                     ui.label(format!("{:.0}%", self.zoom * 100.));
                     if ui.ink_button("100%").clicked() {
@@ -152,7 +152,7 @@ impl Studio {
                 });
                 ui.horizontal(|ui| {
                     ui.label("New note velocity");
-                    velocity_slider(ui, &mut self.velocity, VIOLET);
+                    velocity_slider(ui, &mut self.velocity, ACCENT);
                     self.velocity = self.velocity.clamp(0.05, 1.);
                     ui.label(format!("{}", (self.velocity * 127.).round() as u8));
                 });
@@ -170,7 +170,7 @@ impl Studio {
                     .add(switch(
                         &mut prefs.reopen_last,
                         "Reopen last project at launch",
-                        VIOLET,
+                        ACCENT,
                     ))
                     .changed()
                 {

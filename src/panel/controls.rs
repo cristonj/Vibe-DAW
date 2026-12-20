@@ -110,7 +110,7 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
     let mut back = false;
     frame(BASE, 11, 10)
         .corner_radius(6.)
-        .stroke(Stroke::new(1.0_f32, VIOLET))
+        .stroke(Stroke::new(1.0_f32, ACCENT))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(title("Review what you’re sharing", 15.));
@@ -129,7 +129,7 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
                 a.route()
             ));
             if n != 0 {
-                ui.label(title("Specialists", 13.).color(VIOLET));
+                ui.label(title("Specialists", 13.).color(ACCENT));
                 ui.label(a.team.summary(r.audio, &a.accounts()));
                 label(
                     ui,
@@ -431,7 +431,7 @@ fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Respons
     let ink = if stop {
         FG
     } else {
-        VIOLET.lerp_to_gamma(FG, 0.30)
+        ACCENT.lerp_to_gamma(FG, 0.30)
     };
     let fill = if !available {
         BORDER
@@ -581,7 +581,7 @@ pub(super) fn composer(
     let active = ui.memory(|m| m.has_focus(id));
     let fill = Color32::from_rgb(24, 27, 42);
     let border = if active {
-        VIOLET.lerp_to_gamma(BORDER, 0.32)
+        ACCENT.lerp_to_gamma(BORDER, 0.32)
     } else {
         Color32::from_rgb(63, 68, 91)
     };
@@ -680,7 +680,7 @@ pub(super) fn composer(
                             .add_sized(
                                 [63., 29.],
                                 InkButton::new(title("Sign in", 13.).color(BASE))
-                                    .fill(VIOLET.lerp_to_gamma(FG, 0.3))
+                                    .fill(ACCENT.lerp_to_gamma(FG, 0.3))
                                     .corner_radius(7.),
                             )
                             .on_hover_text("Use your subscription through the official CLI")

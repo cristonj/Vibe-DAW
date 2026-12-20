@@ -152,13 +152,13 @@ pub fn quiet_face(p: &Painter, r: Rect, hit: &Response, selected: bool) -> Rect 
         let fill = if hit.is_pointer_button_down_on() {
             BASE
         } else if selected {
-            PANEL.lerp_to_gamma(VIOLET, 0.20)
+            PANEL.lerp_to_gamma(FG, 0.09)
         } else {
             RAISED
         };
         p.rect_filled(r, 5., fill);
         if hit.has_focus() {
-            p.rect_stroke(r, 5., Stroke::new(1.0_f32, VIOLET), StrokeKind::Inside);
+            p.rect_stroke(r, 5., Stroke::new(1.0_f32, ACCENT), StrokeKind::Inside);
         }
     }
     r
