@@ -52,20 +52,20 @@ If you or another thread change the song while a request is running, Vibe stops 
 
 ## Install
 
-Get [Vibe 0.3.3](https://github.com/cristonj/Vibe-DAW/releases/tag/v0.3.3) from GitHub Releases. For a file integrity check, compare the SHA-256 of your download with [SHA256SUMS.txt](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.3/SHA256SUMS.txt).
+Get [Vibe 0.3.4](https://github.com/cristonj/Vibe-DAW/releases/tag/v0.3.4) from GitHub Releases. For a file integrity check, compare the SHA-256 of your download with [SHA256SUMS.txt](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.4/SHA256SUMS.txt).
 
-**Windows x64** · The [MSI installer](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.3/Vibe-Windows-x64.msi) adds Start menu and desktop shortcuts for your account. The [portable EXE](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.3/Vibe-Windows-x64.exe) runs without installation. Both files are unsigned. In PowerShell, use `Get-FileHash .\Vibe-Windows-x64.msi` to check the installer.
+**Windows x64** · The [MSI installer](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.4/Vibe-Windows-x64.msi) adds Start menu and desktop shortcuts for your account. The [portable EXE](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.4/Vibe-Windows-x64.exe) runs without installation. Both files are unsigned. In PowerShell, use `Get-FileHash .\Vibe-Windows-x64.msi` to check the installer.
 
 To pin Vibe, choose **File → Pin to taskbar…** and confirm with Windows. The prompt appears only if Windows allows it. Otherwise, right-click the running app on the taskbar and select **Pin to taskbar**.
 
-**Mac** · [Universal DMG](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.3/Vibe-macOS-universal.dmg) for Apple silicon and Intel, macOS 12 or later. Open the disk image and drag Vibe to Applications. This build has an ad hoc signature and has not been notarized by Apple. macOS may block it on first launch. Review [Apple’s guidance on app security](https://support.apple.com/en-us/102445) before deciding whether to open it.
+**Mac** · [Universal DMG](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.4/Vibe-macOS-universal.dmg) for Apple silicon and Intel, macOS 12 or later. Open the disk image and drag Vibe to Applications. This build has an ad hoc signature and has not been notarized by Apple. macOS may block it on first launch. Review [Apple’s guidance on app security](https://support.apple.com/en-us/102445) before deciding whether to open it.
 
 **Linux** · Use `uname -m` if you’re unsure which build to choose.
 
 | Processor | Debian or Ubuntu | Other glibc desktops |
 | --- | --- | --- |
-| Intel or AMD (`x86_64`) | [x64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.3/Vibe-Linux-x64.deb) | [x64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.3/Vibe-Linux-x64.tar.gz) |
-| ARM (`aarch64`) | [ARM64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.3/Vibe-Linux-arm64.deb) | [ARM64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.3/Vibe-Linux-arm64.tar.gz) |
+| Intel or AMD (`x86_64`) | [x64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.4/Vibe-Linux-x64.deb) | [x64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.4/Vibe-Linux-x64.tar.gz) |
+| ARM (`aarch64`) | [ARM64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.4/Vibe-Linux-arm64.deb) | [ARM64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.3.4/Vibe-Linux-arm64.tar.gz) |
 
 Open the DEB with your software installer. For a portable copy, extract the archive and run `./Vibe/vibe` from the directory where you extracted it. Linux requires glibc 2.35 or newer, ALSA, OpenGL, an X11 or Wayland desktop and a desktop portal for file pickers.
 
@@ -85,7 +85,7 @@ On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS m
 
 ### Make room for the music
 
-The top toolbar doubles as the title bar. Drag empty space beside the transport to move the window. Double-click that space to maximize or restore. On Windows, the maximize button also supports Snap Layouts where the window fits. On Mac, use the usual traffic lights. In a narrow window, the position sits above the tempo and the disk icon saves your project. Open **File** for Undo, Redo and WAV or MIDI export.
+The top toolbar doubles as the title bar. Drag empty space beside the transport to move the window. Double-click that space to maximize or restore. On Windows, click the square beside Close to maximize or restore. Hover over it for Snap Layouts where the window fits. On Mac, use the usual traffic lights. In a narrow window, the position sits above the tempo and the disk icon saves your project. Open **File** for Undo, Redo and WAV or MIDI export.
 
 On Windows 11, if the pointer catches where two displays don’t line up, try **Settings → System → Display → Multiple displays → [Ease cursor movement between displays](https://blogs.windows.com/windows-insider/2022/02/16/announcing-windows-11-insider-preview-build-22557/)**. This setting applies to all apps.
 
