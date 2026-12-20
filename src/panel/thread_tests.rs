@@ -15,6 +15,7 @@ fn sidebar_searches_titles_and_transcripts() {
         worked_secs: None,
         origin: String::new(),
         shared: false,
+        work: Default::default(),
     });
     for term in ["chorus", "cymbals", "overheads"] {
         assert!(a.matches_query(term));
