@@ -64,6 +64,7 @@ pub(super) struct Workspace {
     next_id: u64,
     store: Store<Archive>,
     memory: Memory,
+    pub(super) sidebar: super::thread_browser::Sidebar,
     pub(super) browser: bool,
     pub(super) search: String,
     pub(super) filter: usize,
@@ -80,6 +81,7 @@ impl Workspace {
             next_id: 1,
             store: Store::new(capture),
             memory: Memory::default(),
+            sidebar: Default::default(),
             browser: false,
             search: String::new(),
             filter: 0,
@@ -210,6 +212,18 @@ impl Studio {
         } else {
             let s = &self.workspace.parked[self.workspace.offset(index)];
             (&s.project, &s.producer, s.dirty)
+        }
+    }
+    pub(super) fn thread_owner_mut(&mut self, index: usize) -> &mut Producer {
+        let w = &mut self.workspace;
+        if index == w.active {
+            w.memory.mark();
+            &mut self.producer
+        } else {
+            let i = w.offset(index);
+            let s = &mut w.parked[i];
+            s.memory.mark();
+            &mut s.producer
         }
     }
     pub(crate) fn open_threads(&mut self) {

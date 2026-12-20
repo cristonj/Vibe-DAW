@@ -26,8 +26,8 @@ pub(crate) use settings::StudioPrefs;
 use settings::{Preferences, Settings, slot};
 use std::time::Instant;
 use team::Team;
-pub(crate) use threads::Archive;
 use threads::Permission;
+pub(crate) use threads::{Archive, ThreadEdit};
 
 const MAX_DRAFTS: usize = 8;
 
@@ -79,6 +79,8 @@ pub struct Producer {
     passes: u8,
     remaining: u8,
     starred: bool,
+    archived: bool,
+    updated: u64,
     unread: bool,
     outdated: bool,
     reset_accounts: bool,
@@ -223,6 +225,8 @@ impl Producer {
         self.passes = 1;
         self.remaining = 0;
         self.starred = false;
+        self.archived = false;
+        self.updated = threads::now();
         self.unread = false;
         self.outdated = false;
         self.chain = None;
@@ -610,6 +614,7 @@ impl Studio {
         let capture_permission = self.capture_target("permissions");
         let mut revert = None;
         let mut browse = false;
+        let mut toggle_column = false;
         let mut fork = false;
         let mut new_thread = false;
         let other_busy = (0..self.project_count())
@@ -640,6 +645,8 @@ impl Studio {
         // resizable side panel's saved width on every repaint.
         ui.allocate_ui_with_layout(vec2(w, 30.), Layout::right_to_left(Align::Center), |ui| {
             let chats = tool(ui, Icon::Pen, "Rename, pin or manage threads");
+            toggle_column =
+                tool(ui, Icon::Panel, shortcut!("Toggle thread column · ", "B")).clicked();
             let name = if !a.chat_name.trim().is_empty() {
                 a.chat_name.as_str()
             } else if self.project.name.trim().is_empty() {
@@ -773,6 +780,9 @@ impl Studio {
         a.remember();
         if browse {
             self.open_threads();
+        }
+        if toggle_column {
+            self.toggle_sidebar();
         }
         if new_thread {
             self.queue(Action::NewThread(self.project_index()));

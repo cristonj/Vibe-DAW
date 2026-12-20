@@ -1,5 +1,7 @@
 //! A single, searchable view of the Producer threads in all open songs.
 use super::*;
+mod sidebar;
+pub(super) use sidebar::Sidebar;
 
 fn heading(ui: &mut Ui) -> bool {
     let (r, hit) = ui.allocate_exact_size(vec2(97., 30.), Sense::click());
@@ -249,7 +251,10 @@ impl Studio {
         );
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
-            for (i, name) in ["All", "Working", "Attention"].into_iter().enumerate() {
+            for (i, name) in ["All", "Working", "Attention", "Archived"]
+                .into_iter()
+                .enumerate()
+            {
                 if tab(ui, name, self.workspace.filter == i).clicked() {
                     self.workspace.filter = i;
                     reset = true;
@@ -275,6 +280,8 @@ impl Studio {
                     .into_iter()
                     .flat_map(|star| active.all().filter(move |t| t.favorite() == star))
                     .filter(|t| match self.workspace.filter {
+                        3 => t.archived(),
+                        _ if t.archived() => false,
                         1 => t.is_running(),
                         2 => t.needs_attention(),
                         _ => true,

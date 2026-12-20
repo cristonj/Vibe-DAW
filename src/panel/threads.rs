@@ -12,6 +12,18 @@ pub(super) enum Permission {
     Review,
     AutoEdit,
 }
+pub(crate) enum ThreadEdit {
+    Rename(String),
+    Pin,
+    Archive,
+    Delete,
+}
+pub(super) fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
 pub(super) fn next_id() -> u64 {
     static ID: AtomicU64 = AtomicU64::new(1);
     ID.fetch_add(1, Ordering::Relaxed)
@@ -30,6 +42,7 @@ impl Producer {
     pub(crate) fn fresh(&self) -> Self {
         Self {
             chat_id: next_id(),
+            updated: now(),
             provider: self.provider,
             connection: self.connection.clone(),
             other: self.other.clone(),
@@ -133,6 +146,7 @@ impl Producer {
             || !self.history.is_empty()
             || !self.chat_name.is_empty()
             || self.starred
+            || self.archived
             || self.has_drafts()
             || self.has_work()
             || !self.library_idle()
@@ -236,6 +250,61 @@ impl Producer {
             })
             || self.prompt.to_lowercase().contains(filter)
             || self.sent.to_lowercase().contains(filter)
+    }
+    pub(crate) fn turn_count(&self) -> usize {
+        self.history.len()
+    }
+    pub(crate) fn archived(&self) -> bool {
+        self.archived
+    }
+    pub(crate) fn relative_time(&self) -> String {
+        if self.updated == 0 {
+            return String::from("—");
+        }
+        let age = now().saturating_sub(self.updated);
+        match age {
+            0..60 => "now".into(),
+            60..3600 => format!("{}m", age / 60),
+            3600..86400 => format!("{}h", age / 3600),
+            _ => format!("{}d", age / 86400),
+        }
+    }
+    pub(crate) fn can_delete(&self) -> bool {
+        !self.pinned() && !self.logout && self.waiting_team.is_none() && self.library_idle()
+    }
+    pub(crate) fn list_threads(&self, archived: bool) -> impl Iterator<Item = &Self> {
+        [true, false].into_iter().flat_map(move |pin| {
+            self.all()
+                .filter(move |t| t.archived == archived && t.starred == pin)
+        })
+    }
+    pub(crate) fn edit_thread(&mut self, id: u64, op: ThreadEdit) {
+        if self.chat_id != id {
+            if let Some(i) = self.chats.iter().position(|t| t.chat_id == id) {
+                if matches!(op, ThreadEdit::Delete) {
+                    if self.chats[i].can_delete() {
+                        self.chats.remove(i);
+                    }
+                } else {
+                    self.chats[i].edit_thread(id, op);
+                }
+            }
+            return;
+        }
+        match op {
+            ThreadEdit::Delete => {
+                if self.can_delete() {
+                    let mut next = self.chats.pop().unwrap_or_else(|| self.fresh());
+                    next.chats = std::mem::take(&mut self.chats);
+                    self.exchange(&mut next);
+                }
+                return;
+            }
+            ThreadEdit::Rename(name) => self.chat_name = name.trim().chars().take(100).collect(),
+            ThreadEdit::Pin => self.starred = !self.starred,
+            ThreadEdit::Archive => self.archived = !self.archived,
+        }
+        self.updated = now();
     }
     pub(crate) fn favorite(&self) -> bool {
         self.starred
@@ -360,6 +429,9 @@ impl Producer {
             self.poll(ctx);
         }
         let finished = was_busy && !self.busy();
+        if finished && was_sending {
+            self.updated = now();
+        }
         if finished && was_sending && !visible {
             self.unread = true;
         }
@@ -450,17 +522,20 @@ impl Producer {
 // Session restoration never persists provider handles, audio, executable changes,
 // or permission to send requests. An interrupted run becomes a draft.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct Archive {
     version: u8,
     threads: Vec<Saved>,
 }
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Saved {
     chat: Conversation,
     read_only: bool,
+    #[serde(default)]
     starred: bool,
+    #[serde(default)]
+    archived: bool,
+    #[serde(default)]
+    updated: u64,
     unread: bool,
     google: bool,
     mode: Mode,
@@ -480,6 +555,7 @@ impl Producer {
             self.chats.len(),
             self.history.len(),
             self.starred,
+            self.archived,
             self.permission as u8,
             self.mode as u8,
             self.provider == Provider::Google,
@@ -523,6 +599,8 @@ impl Producer {
                         chat,
                         read_only: a.permission == Permission::ReadOnly,
                         starred: a.starred,
+                        archived: a.archived,
+                        updated: a.updated,
                         unread: a.unread,
                         google: a.provider == Provider::Google,
                         mode: a.mode,
@@ -573,6 +651,8 @@ impl Producer {
             a.restored_model = record.route;
             a.select_restored_model();
             a.starred = record.starred;
+            a.archived = record.archived;
+            a.updated = record.updated;
             a.unread = record.unread;
             a.skills.focus = record.focus.filter(|i| *i < TASKS.len());
             a.skills.style = record.style.filter(|i| *i < STYLES.len());

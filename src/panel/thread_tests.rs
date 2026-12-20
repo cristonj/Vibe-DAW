@@ -3,6 +3,65 @@
 use super::*;
 use crate::model::{History, Selection};
 
+#[test]
+fn sidebar_searches_titles_and_transcripts() {
+    let mut a = Producer::default().fresh();
+    a.chat_name = "Final Chorus".into();
+    a.history.push(Turn {
+        question: "Tame the cymbals".into(),
+        answer: "Lowered the overheads".into(),
+        mode: Mode::Ask,
+        google: false,
+        worked_secs: None,
+        origin: String::new(),
+        shared: false,
+    });
+    for term in ["chorus", "cymbals", "overheads"] {
+        assert!(a.matches_query(term));
+    }
+    assert!(!a.matches_query("bass"));
+}
+
+#[test]
+fn sidebar_pins_first_and_separates_archived_threads() {
+    let mut a = Producer::default().fresh();
+    let other = a.fresh();
+    let id = other.id();
+    a.chats.push(other);
+    a.edit_thread(id, ThreadEdit::Pin);
+    assert_eq!(a.list_threads(false).next().unwrap().id(), id);
+    a.edit_thread(id, ThreadEdit::Archive);
+    assert_eq!(a.list_threads(false).count(), 1);
+    assert_eq!(a.list_threads(true).next().unwrap().id(), id);
+    a.edit_thread(id, ThreadEdit::Archive);
+    assert_eq!(a.list_threads(true).count(), 0);
+}
+
+#[test]
+fn sidebar_metadata_survives_restore_and_older_records() {
+    let mut a = Producer::default().fresh();
+    a.edit_thread(a.id(), ThreadEdit::Rename("  Drum pass  ".into()));
+    a.edit_thread(a.id(), ThreadEdit::Pin);
+    a.edit_thread(a.id(), ThreadEdit::Archive);
+    let mut data = serde_json::to_value(a.archive().unwrap()).unwrap();
+    data["threads"][0]["future"] = true.into();
+    for legacy in [false, true] {
+        if legacy {
+            let record = data["threads"][0].as_object_mut().unwrap();
+            for key in ["starred", "archived", "updated"] {
+                record.remove(key);
+            }
+        }
+        let mut restored = a.fresh();
+        restored
+            .load_threads(serde_json::from_value(data.clone()).unwrap())
+            .unwrap();
+        assert_eq!(restored.caption(), "Drum pass");
+        assert_eq!(restored.favorite(), !legacy);
+        assert_eq!(restored.archived(), !legacy);
+    }
+}
+
 pub(super) type Requests = std::sync::mpsc::Sender<(Request, Reply)>;
 type Reply = std::sync::mpsc::Sender<anyhow::Result<Output>>;
 
