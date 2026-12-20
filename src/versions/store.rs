@@ -1,0 +1,408 @@
+use crate::{files, model::Project};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+const FORMAT: &str = "vibe-versions 1";
+const OBJECT: &str = ".json.zst";
+const AUDIO: &str = ".bin";
+type Refs = BTreeMap<String, String>;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Author {
+    Musician,
+    Producer {
+        thread: String,
+        model: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        turn: String,
+    },
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Checkpoint {
+    pub parents: Vec<String>,
+    pub root: String,
+    pub author: Author,
+    pub summary: String,
+    pub time: String,
+}
+pub struct Store(pub PathBuf);
+
+fn digest(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    fs::create_dir_all(path.parent().context("Missing folder")?)?;
+    files::atomic(path, |f| Ok(f.write_all(bytes)?))
+}
+fn hash(v: &Value) -> Result<&str> {
+    v.as_str().context("Missing history object reference")
+}
+fn list(v: &mut Value) -> Result<&mut Vec<Value>> {
+    v.as_array_mut().context("Invalid history list")
+}
+fn canonical(value: &Value) -> Result<Vec<u8>> {
+    let mut sorted = value.clone();
+    sorted.sort_all_objects();
+    Ok(serde_json::to_vec(&sorted)?)
+}
+impl Store {
+    fn path(&self, h: &str, suffix: &str) -> Result<PathBuf> {
+        ensure!(
+            h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()),
+            "Invalid history hash"
+        );
+        Ok(self
+            .0
+            .join(if suffix == AUDIO { "audio" } else { "objects" })
+            .join(&h[..2])
+            .join(format!("{}{suffix}", &h[2..])))
+    }
+    fn put(&self, data: &[u8], suffix: &str) -> Result<String> {
+        let h = digest(data);
+        let path = self.path(&h, suffix)?;
+        if !path.is_file() {
+            if suffix == AUDIO {
+                atomic(&path, data)?
+            } else {
+                atomic(&path, &zstd::encode_all(data, 3)?)?
+            }
+        }
+        Ok(h)
+    }
+    fn object(&self, v: &Value) -> Result<Value> {
+        Ok(Value::String(self.put(&canonical(v)?, OBJECT)?))
+    }
+    fn bytes(&self, h: &str, suffix: &str) -> Result<Vec<u8>> {
+        let path = self.path(h, suffix)?;
+        let data = if suffix == AUDIO {
+            files::read_limited(&path, files::MAX_FILE)?
+        } else {
+            let mut data = Vec::new();
+            zstd::Decoder::new(fs::File::open(path)?)?
+                .take(files::MAX_FILE + 1)
+                .read_to_end(&mut data)?;
+            ensure!(
+                data.len() as u64 <= files::MAX_FILE,
+                "Oversized history object"
+            );
+            data
+        };
+        ensure!(digest(&data) == h, "Damaged history object");
+        Ok(data)
+    }
+    fn get(&self, h: &str) -> Result<Value> {
+        Ok(serde_json::from_slice(&self.bytes(h, OBJECT)?)?)
+    }
+    fn refs(&self) -> Result<Refs> {
+        let format = self.0.join("FORMAT");
+        let path = self.0.join("versions.json");
+        if format.try_exists()? {
+            ensure!(
+                fs::read_to_string(format)?.trim() == FORMAT,
+                "Unsupported history format"
+            )
+        } else {
+            ensure!(!path.try_exists()?, "Missing history format")
+        }
+        if !path.try_exists()? {
+            return Ok(Refs::from([("HEAD".into(), "Main".into())]));
+        }
+        let refs: Refs = serde_json::from_slice(&files::read_limited(&path, 1024 * 1024)?)?;
+        ensure!(
+            refs.get("HEAD")
+                .is_some_and(|k| k != "HEAD" && refs.contains_key(k)),
+            "Invalid history HEAD"
+        );
+        Ok(refs)
+    }
+    fn snapshot(&self, p: &Project) -> Result<String> {
+        p.validate()?;
+        let samples = p
+            .samples
+            .iter()
+            .map(|s| self.put(&s.source, AUDIO))
+            .collect::<Result<Vec<_>>>()?;
+        // Serialize f32 directly before parsing to avoid widening it to f64 first.
+        let mut root: Value = serde_json::from_slice(&serde_json::to_vec(p)?)?;
+        root["kind"] = json!("project");
+        root["samples"] = json!(samples);
+        for cue in list(&mut root["cues"])? {
+            cue["kind"] = json!("cue");
+            *cue = self.object(cue)?;
+        }
+        for (t, track) in list(&mut root["tracks"])?.iter_mut().zip(&p.tracks) {
+            t["kind"] = json!("track");
+            if let Some(rack) = t.get_mut("inserts") {
+                for (slot, s) in list(rack)?.iter_mut().zip(&track.inserts) {
+                    slot["id"] = json!(s.id)
+                }
+            }
+            if let Some(lanes) = t.get_mut("automation") {
+                for l in list(lanes)? {
+                    l["kind"] = json!("lane");
+                    *l = self.object(l)?;
+                }
+            }
+            for c in list(&mut t["clips"])? {
+                c["kind"] = json!("clip");
+                if let Some(i) = c["sample"].as_u64() {
+                    c["sample"] = json!(samples[i as usize])
+                }
+                let notes = list(&mut c["notes"])?;
+                let mut order: Vec<_> = (0..notes.len()).collect();
+                order.sort_by(|&a, &b| {
+                    notes[a]["start"]
+                        .as_f64()
+                        .partial_cmp(&notes[b]["start"].as_f64())
+                        .unwrap()
+                        .then_with(|| notes[a]["pitch"].as_u64().cmp(&notes[b]["pitch"].as_u64()))
+                });
+                let rows = order
+                    .iter()
+                    .map(|&i| {
+                        let n = &notes[i];
+                        json!([n["pitch"], n["start"], n["duration"], n["velocity"]])
+                    })
+                    .collect();
+                *notes = rows;
+                if !order.is_sorted() {
+                    c["order"] = json!(order)
+                }
+                *c = self.object(c)?;
+            }
+            *t = self.object(t)?;
+        }
+        Ok(hash(&self.object(&root)?)?.into())
+    }
+    pub fn record(
+        &self,
+        p: &Project,
+        author: Author,
+        summary: String,
+    ) -> Result<(String, Checkpoint)> {
+        let mut refs = self.refs()?;
+        if !self.0.join("FORMAT").try_exists()? {
+            atomic(&self.0.join("FORMAT"), FORMAT.as_bytes())?
+        }
+        let head = refs["HEAD"].clone();
+        let parents = refs.get(&head).cloned().into_iter().collect();
+        let cp = Checkpoint {
+            parents,
+            root: self.snapshot(p)?,
+            author,
+            summary,
+            time: OffsetDateTime::now_utc().format(&Rfc3339)?,
+        };
+        let h = hash(&self.object(&serde_json::to_value(&cp)?)?)?.to_owned();
+        refs.insert(head, h.clone());
+        atomic(&self.0.join("versions.json"), &serde_json::to_vec(&refs)?)?;
+        Ok((h, cp))
+    }
+    pub fn timeline(&self) -> Result<Vec<(String, Checkpoint)>> {
+        let refs = self.refs()?;
+        let mut next = refs.get(&refs["HEAD"]).cloned();
+        let mut rows = vec![];
+        while let Some(h) = next {
+            let cp: Checkpoint = serde_json::from_value(self.get(&h)?)?;
+            next = cp.parents.first().cloned();
+            rows.push((h, cp))
+        }
+        Ok(rows)
+    }
+    pub fn restore(&self, h: &str) -> Result<Project> {
+        let cp: Checkpoint = serde_json::from_value(self.get(h)?)?;
+        let mut root = self.get(&cp.root)?;
+        let samples: Vec<String> = serde_json::from_value(root["samples"].take())?;
+        for cue in list(&mut root["cues"])? {
+            *cue = self.get(hash(cue)?)?
+        }
+        let mut ids = vec![];
+        for t in list(&mut root["tracks"])? {
+            *t = self.get(hash(t)?)?;
+            if let Some(rack) = t.get_mut("inserts") {
+                for slot in list(rack)? {
+                    ids.push(serde_json::from_value(
+                        slot.as_object_mut()
+                            .context("Invalid insert")?
+                            .remove("id")
+                            .context("Missing insert id")?,
+                    )?);
+                }
+            }
+            if let Some(lanes) = t.get_mut("automation") {
+                for l in list(lanes)? {
+                    *l = self.get(hash(l)?)?
+                }
+            }
+            for c in list(&mut t["clips"])? {
+                *c = self.get(hash(c)?)?;
+                if let Some(s) = c["sample"].as_str() {
+                    c["sample"] = json!(
+                        samples
+                            .iter()
+                            .position(|h| h == s)
+                            .context("Missing sample")?
+                    )
+                }
+                let order: Option<Vec<usize>> = serde_json::from_value(c["order"].take())?;
+                let notes = list(&mut c["notes"])?;
+                let mut expanded = vec![Value::Null; notes.len()];
+                for (i, n) in notes.iter().enumerate() {
+                    let j = if let Some(order) = &order {
+                        *order.get(i).context("Invalid note order")?
+                    } else {
+                        i
+                    };
+                    *expanded.get_mut(j).context("Invalid note index")? =
+                        json!({"pitch":n[0],"start":n[1],"duration":n[2],"velocity":n[3]});
+                }
+                *notes = expanded;
+            }
+        }
+        let mut p: Project = serde_json::from_value(root)?;
+        for (s, id) in p
+            .tracks
+            .iter_mut()
+            .flat_map(|t| t.inserts.iter_mut())
+            .zip(ids)
+        {
+            s.id = id
+        }
+        let mut left = files::MAX_FRAMES;
+        for h in samples {
+            let s = files::Sample::decode(self.bytes(&h, AUDIO)?, left)?;
+            left -= s.frames.len();
+            p.samples.push(s)
+        }
+        p.validate()?;
+        Ok(p)
+    }
+    pub fn collect(&self, age: Duration) -> Result<()> {
+        let mut queue: Vec<_> = self
+            .refs()?
+            .into_iter()
+            .filter(|(k, _)| k != "HEAD")
+            .map(|(_, v)| v)
+            .collect();
+        let mut live = HashSet::new();
+        while let Some(h) = queue.pop() {
+            if !live.insert(self.path(&h, OBJECT)?) {
+                continue;
+            }
+            let v = self.get(&h)?;
+            if let Some(root) = v.get("root") {
+                queue.push(hash(root)?.into())
+            }
+            for key in ["parents", "tracks", "cues", "clips", "automation"] {
+                if let Some(a) = v.get(key) {
+                    for item in a.as_array().context("Invalid references")? {
+                        queue.push(hash(item)?.into())
+                    }
+                }
+            }
+            if let Some(samples) = v.get("samples") {
+                for item in samples.as_array().context("Invalid samples")? {
+                    live.insert(self.path(hash(item)?, AUDIO)?);
+                }
+            }
+        }
+        for (folder, suffix) in [("objects", OBJECT), ("audio", AUDIO)] {
+            let dir = self.0.join(folder);
+            if !dir.try_exists()? {
+                continue;
+            }
+            for sub in fs::read_dir(dir)? {
+                let sub = sub?;
+                if !sub.file_type()?.is_dir() {
+                    continue;
+                }
+                for file in fs::read_dir(sub.path())? {
+                    let f = file?;
+                    let name = f.file_name();
+                    let Some(tail) = name.to_str().and_then(|s| s.strip_suffix(suffix)) else {
+                        continue;
+                    };
+                    let h = format!("{}{tail}", sub.file_name().to_string_lossy());
+                    if self.path(&h, suffix).is_ok_and(|p| p == f.path())
+                        && f.file_type()?.is_file()
+                        && !live.contains(&f.path())
+                        && f.metadata()?.modified()?.elapsed().is_ok_and(|d| d > age)
+                    {
+                        fs::remove_file(f.path())?
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn count(store: &Store) -> usize {
+        fs::read_dir(store.0.join("objects"))
+            .unwrap()
+            .map(|d| fs::read_dir(d.unwrap().path()).unwrap().count())
+            .sum()
+    }
+    #[test]
+    fn stable_json() -> Result<()> {
+        let a: Value = serde_json::from_str(r#"{"z":1.25000,"a":{"b":1,"a":2}}"#)?;
+        assert_eq!(canonical(&a)?, br#"{"a":{"a":2,"b":1},"z":1.25}"#);
+        Ok(())
+    }
+    #[test]
+    fn one_note_and_collection() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store(dir.path().to_owned());
+        let mut p = Project::demo();
+        let (a, _) = store.record(&p, Author::Musician, "Start".into())?;
+        let n = count(&store);
+        assert_eq!(store.restore(&a)?, p);
+        p.tracks[0].clips[0].notes[0].pitch += 1;
+        let (b, _) = store.record(&p, Author::Musician, "Change".into())?;
+        assert_eq!(count(&store), n + 4);
+        let unused = store.put(b"{}", OBJECT)?;
+        store.collect(Duration::from_secs(30 * 86400))?;
+        assert!(store.path(&unused, OBJECT)?.exists());
+        store.collect(Duration::ZERO)?;
+        assert_eq!(count(&store), n + 4);
+        assert_eq!(store.restore(&b)?, p);
+        assert_ne!(store.restore(&a)?, p);
+        Ok(())
+    }
+    #[test]
+    fn failed_object_write_leaves_head_intact() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store(dir.path().to_owned());
+        let p = Project::demo();
+        let (a, _) = store.record(&p, Author::Musician, "Start".into())?;
+        let mut next = p.clone();
+        next.bpm += 1.;
+        let h = store.snapshot(&next)?;
+        let path = store.path(&h, OBJECT)?;
+        fs::remove_file(&path)?;
+        fs::create_dir(&path)?;
+        assert!(
+            store
+                .record(&next, Author::Musician, "bad".into())
+                .is_err()
+        );
+        assert_eq!(store.timeline()?[0].0, a);
+        assert_eq!(store.restore(&a)?, p);
+        Ok(())
+    }
+}
