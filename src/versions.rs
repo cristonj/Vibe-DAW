@@ -1,3 +1,6 @@
+//! See docs/versions.md, "Checkpoints" and "Interface". Each tab groups edits
+//! into checkpoints. A single background queue serializes sidecar operations
+//! across tabs, and drain waits for queued work at shutdown.
 mod store;
 use crate::model::Project;
 use anyhow::{Result, ensure};
@@ -10,6 +13,9 @@ use std::{
 };
 use store::Store;
 pub use store::{Author, Checkpoint};
+
+const EDIT_IDLE: Duration = Duration::from_millis(700);
+const COLLECTION_GRACE: Duration = Duration::from_secs(30 * 86_400);
 
 type Task = Box<dyn FnOnce() + Send>;
 fn submit(task: impl FnOnce() + Send + 'static) {
@@ -48,6 +54,7 @@ struct Burst {
     after: Project,
     at: Instant,
 }
+/// Per-tab checkpoint state, including pending edits and asynchronous results.
 pub struct Timeline {
     pub uuid: String,
     pub rows: Vec<Row>,
@@ -167,7 +174,7 @@ impl Timeline {
         self.run(|store| Ok(Event::Loaded(store.timeline()?)));
         self.run(|store| {
             if store.0.join("versions.json").try_exists()? {
-                store.collect(Duration::from_secs(30 * 86400))?
+                store.collect(COLLECTION_GRACE)?
             }
             Ok(Event::Done)
         })
@@ -270,7 +277,7 @@ impl Timeline {
                 at: Instant::now(),
             });
             if let Some(ctx) = &self.ctx {
-                ctx.request_repaint_after(Duration::from_millis(700))
+                ctx.request_repaint_after(EDIT_IDLE)
             }
         }
     }
@@ -288,7 +295,7 @@ impl Timeline {
     }
     pub fn poll(&mut self, ctx: &Context, can_restore: bool) -> Result<Option<Project>> {
         if let Some(b) = &self.pending {
-            let remaining = Duration::from_millis(700).saturating_sub(b.at.elapsed());
+            let remaining = EDIT_IDLE.saturating_sub(b.at.elapsed());
             if remaining.is_zero() && !ctx.input(|i| i.pointer.primary_down()) {
                 self.flush()
             } else {
