@@ -1082,7 +1082,8 @@ pub(super) fn composer(
                 if busy {
                     running_actions(ui, a, submit);
                 } else {
-                    send = composer_actions(ui, a, &selection, open_model, target.is_some(), submit);
+                    send =
+                        composer_actions(ui, a, &selection, open_model, target.is_some(), submit);
                 }
             });
         });

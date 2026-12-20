@@ -201,7 +201,7 @@ impl Team {
             match &run.state {
                 State::Done(text) => advice.push(serde_json::json!({
                     "role": role.name,
-                    "source": format!("{} · {}", vendor(run.provider), run.connection.model),
+                    "source": run.source,
                     "heard_mix": run.heard_mix,
                     "advice": text,
                 })),
@@ -251,6 +251,37 @@ fn instructions(role: &Role, request: &Request) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn report_preserves_session_metadata_and_omits_failed_advice() {
+        let run = |state| Run {
+            source: "Google · example".into(),
+            heard_mix: true,
+            started: Instant::now(),
+            elapsed: Duration::ZERO,
+            state,
+        };
+        let mut team = Team {
+            runs: vec![(&ROLES[0], run(State::Failed))],
+        };
+        assert!(team.report().is_none());
+        team.runs
+            .push((&ROLES[1], run(State::Done("Keep the groove.".into()))));
+        let report: serde_json::Value = serde_json::from_str(&team.report().unwrap()).unwrap();
+        assert_eq!(
+            report["specialists_without_advice"],
+            serde_json::json!(["Composer"])
+        );
+        assert_eq!(
+            report["specialist_advice"],
+            serde_json::json!([{
+                "role": "Rhythm",
+                "source": "Google · example",
+                "heard_mix": true,
+                "advice": "Keep the groove.",
+            }])
+        );
+    }
+
     #[test]
     fn automatic_routing() {
         assert!(roles("mix drums", false, false).is_empty());
