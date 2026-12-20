@@ -442,7 +442,7 @@ impl Studio {
             };
             s.history.versions.bind(ctx, s.path.as_deref());
             if let Err(e) = s.history.versions.poll(ctx, false) {
-                s.status = format!("History � {e:#}")
+                s.status = format!("History · {e:#}")
             }
             let (changed, update) = s.producer.drive(
                 ctx,

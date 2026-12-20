@@ -59,6 +59,18 @@ fn canonical(value: &Value) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&sorted)?)
 }
 impl Store {
+    // Serialize publication and pruning across Vibe processes sharing a song.
+    fn lock(&self) -> Result<fs::File> {
+        fs::create_dir_all(&self.0)?;
+        let file = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.0.join(".lock"))?;
+        file.lock()?;
+        Ok(file)
+    }
     fn path(&self, h: &str, suffix: &str) -> Result<PathBuf> {
         ensure!(
             h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()),
@@ -111,7 +123,7 @@ impl Store {
         let path = self.0.join("versions.json");
         if format.try_exists()? {
             ensure!(
-                fs::read_to_string(format)?.trim() == FORMAT,
+                std::str::from_utf8(&files::read_limited(&format, 128)?)?.trim() == FORMAT,
                 "Unsupported history format"
             )
         } else {
@@ -159,7 +171,11 @@ impl Store {
             for c in list(&mut t["clips"])? {
                 c["kind"] = json!("clip");
                 if let Some(i) = c["sample"].as_u64() {
-                    c["sample"] = json!(samples[i as usize])
+                    let index = i as usize;
+                    if samples[..index].contains(&samples[index]) {
+                        c["sample_index"] = json!(index)
+                    }
+                    c["sample"] = json!(samples[index])
                 }
                 let notes = list(&mut c["notes"])?;
                 let mut order: Vec<_> = (0..notes.len()).collect();
@@ -193,11 +209,15 @@ impl Store {
         author: Author,
         summary: String,
     ) -> Result<(String, Checkpoint)> {
+        let _lock = self.lock()?;
         let mut refs = self.refs()?;
         if !self.0.join("FORMAT").try_exists()? {
             atomic(&self.0.join("FORMAT"), FORMAT.as_bytes())?
         }
         let head = refs["HEAD"].clone();
+        if let Some(h) = refs.get(&head) {
+            ensure!(self.path(h, OBJECT)?.is_file(), "Missing parent checkpoint");
+        }
         let parents = refs.get(&head).cloned().into_iter().collect();
         let cp = Checkpoint {
             parents,
@@ -225,11 +245,14 @@ impl Store {
     pub fn restore(&self, h: &str) -> Result<Project> {
         let cp: Checkpoint = serde_json::from_value(self.get(h)?)?;
         let mut root = self.get(&cp.root)?;
+        ensure!(root["kind"] == "project", "Invalid project object");
         let samples: Vec<String> = serde_json::from_value(root["samples"].take())?;
         for cue in list(&mut root["cues"])? {
             *cue = self.get(hash(cue)?)?
         }
         let mut ids = vec![];
+        let mut note_count = 0;
+        let mut clip_count = 0;
         for t in list(&mut root["tracks"])? {
             *t = self.get(hash(t)?)?;
             if let Some(rack) = t.get_mut("inserts") {
@@ -248,17 +271,28 @@ impl Store {
                 }
             }
             for c in list(&mut t["clips"])? {
+                clip_count += 1;
+                ensure!(clip_count <= 4096, "Too many clips");
                 *c = self.get(hash(c)?)?;
                 if let Some(s) = c["sample"].as_str() {
-                    c["sample"] = json!(
+                    let index = if let Some(i) = c["sample_index"].as_u64() {
+                        ensure!(
+                            samples.get(i as usize).is_some_and(|v| v == s),
+                            "Invalid sample index"
+                        );
+                        i as usize
+                    } else {
                         samples
                             .iter()
                             .position(|h| h == s)
                             .context("Missing sample")?
-                    )
+                    };
+                    c["sample"] = json!(index)
                 }
                 let order: Option<Vec<usize>> = serde_json::from_value(c["order"].take())?;
                 let notes = list(&mut c["notes"])?;
+                note_count += notes.len();
+                ensure!(note_count <= 100_000, "Too many notes");
                 let mut expanded = vec![Value::Null; notes.len()];
                 for (i, n) in notes.iter().enumerate() {
                     let j = if let Some(order) = &order {
@@ -291,6 +325,7 @@ impl Store {
         Ok(p)
     }
     pub fn collect(&self, age: Duration) -> Result<()> {
+        let _lock = self.lock()?;
         let mut queue: Vec<_> = self
             .refs()?
             .into_iter()

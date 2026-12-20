@@ -38,6 +38,7 @@ pub fn drain() {
 }
 type Row = (String, Checkpoint);
 enum Event {
+    Done,
     Loaded(Vec<Row>),
     Added(Row),
     Restored(Box<Project>, u64),
@@ -156,13 +157,19 @@ impl Timeline {
             }
         }
     }
+    pub fn reopen(&mut self, uuid: String) {
+        if uuid.len() == 32 && uuid.bytes().all(|c| c.is_ascii_hexdigit()) {
+            self.uuid = uuid;
+            self.start()
+        }
+    }
     fn load(&self) {
+        self.run(|store| Ok(Event::Loaded(store.timeline()?)));
         self.run(|store| {
-            let rows = store.timeline()?;
-            if !rows.is_empty() {
+            if store.0.join("versions.json").try_exists()? {
                 store.collect(Duration::from_secs(30 * 86400))?
             }
-            Ok(Event::Loaded(rows))
+            Ok(Event::Done)
         })
     }
     fn start(&mut self) {
@@ -238,9 +245,8 @@ impl Timeline {
             self.start();
             let p = before.clone();
             self.run(move |s| {
-                let rows = s.timeline()?;
-                if !rows.is_empty() {
-                    return Ok(Event::Loaded(rows));
+                if s.0.join("versions.json").try_exists()? {
+                    return Ok(Event::Done);
                 }
                 Ok(Event::Added(s.record(
                     &p,
@@ -291,6 +297,7 @@ impl Timeline {
         }
         while let Ok(event) = self.rx.try_recv() {
             match event? {
+                Event::Done => {}
                 Event::Loaded(rows) => self.rows = rows,
                 Event::Added(row) => self.rows.insert(0, row),
                 Event::Restored(p, revision) => {
@@ -330,4 +337,96 @@ fn summary(before: &Project, after: &Project) -> String {
         return "Removed track".into();
     }
     format!("Edited {}", after.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        files,
+        model::{AutomationPoint, AutomationTarget, Clip, Sound, Track},
+        plugins,
+    };
+
+    #[test]
+    fn first_save_moves_unsaved_history_and_reopens_all_object_types() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("Song.vibe");
+        let mut t = Track::new("Keys", Sound::Keys);
+        let mut clip = Clip::new("Chord", 0., 4.);
+        clip.add(67, 1., 0.75, 0.82);
+        clip.add(60, 0., 0.25, 0.9);
+        t.clips.push(clip);
+        t.automation
+            .lane_mut(AutomationTarget::Pan)
+            .points
+            .push(AutomationPoint {
+                beat: 1.,
+                value: 0.12,
+            });
+        let mut slot = plugins::Entry {
+            path: PathBuf::new(),
+            uid: "a".repeat(32),
+            name: "Effect".into(),
+            instrument: false,
+            controls: vec![],
+        }
+        .slot();
+        slot.set(5, 0.123456789012345);
+        t.inserts.push(slot);
+        let mut p = Project {
+            tracks: vec![t],
+            ..Default::default()
+        };
+        let audio = dir.path().join("audio.wav");
+        let mut wav = hound::WavWriter::create(
+            &audio,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 44100,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )?;
+        for i in 0..4410 {
+            wav.write_sample(i as i16)?
+        }
+        wav.finalize()?;
+        files::add_audio(&mut p, &audio, 0.)?;
+        files::add_audio(&mut p, &audio, 1.)?;
+        let mut history = Timeline::default();
+        let mut next = p.clone();
+        next.bpm += 1.;
+        history.edit(&p, &next, None);
+        let old = history.writer.clone().unwrap();
+        history.saved(&path, &next);
+        drain();
+        let ctx = Context::default();
+        history.poll(&ctx, true)?;
+        assert!(!old.exists());
+        let mut reopened = Timeline::default();
+        reopened.bind(&ctx, Some(&path));
+        drain();
+        reopened.poll(&ctx, true)?;
+        assert_eq!(reopened.rows.len(), 3);
+        reopened.restore(reopened.rows[2].0.clone());
+        drain();
+        let restored = reopened.poll(&ctx, true)?.unwrap();
+        // Sample equality in the renderer uses allocation identity. A disk
+        // round trip must preserve both the encoded bytes and decoded data.
+        assert_eq!(files::cloud_file(&restored)?, files::cloud_file(&p)?);
+        assert_eq!(restored.samples[0].frames, p.samples[0].frames);
+        let ids = |p: &Project| {
+            let t = &p.tracks[0];
+            (
+                t.inserts[0].id.0,
+                t.automation.lane(AutomationTarget::Pan).unwrap().id.0,
+            )
+        };
+        assert_eq!(ids(&restored), ids(&p));
+        assert_eq!(restored.samples[0].source, p.samples[0].source);
+        files::save(&p, &path)?;
+        assert_eq!(ids(&files::load(&path)?.0), ids(&p));
+        Ok(())
+    }
 }

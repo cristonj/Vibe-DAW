@@ -129,8 +129,8 @@ impl Window {
             );
             next = next.max(t.id + 1);
             let mut p = Session::new(t.id, t.song, t.path, s.producer.fresh());
-            if t.history_id.len() == 32 && t.history_id.bytes().all(|b| b.is_ascii_hexdigit()) {
-                p.history.versions.uuid = t.history_id
+            if p.path.is_none() {
+                p.history.versions.reopen(t.history_id)
             }
             p.dirty = t.dirty;
             if p.dirty {

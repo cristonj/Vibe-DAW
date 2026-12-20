@@ -1273,9 +1273,9 @@ impl Studio {
                     .record(std::mem::replace(&mut self.project, p), focus, false);
                 self.select(0, None);
                 self.changed();
-                self.status = shortcut!("Restored checkpoint � ", "Z", " to undo").into()
+                self.status = shortcut!("Restored checkpoint · ", "Z", " to undo").into()
             }
-            Err(e) => self.status = format!("History � {e:#}"),
+            Err(e) => self.status = format!("History · {e:#}"),
             Ok(None) => {}
         }
         if !self.playing {
@@ -1510,7 +1510,8 @@ impl eframe::App for Studio {
         }
         history::show(ctx, &mut self.history.versions);
         self.recording_ui(ctx);
-        if dock != self.dock {
+        if dock != self.dock || focus.primary.track != self.track || focus.primary.clip != self.clip
+        {
             self.history.versions.flush()
         }
         let changed = before != self.project;

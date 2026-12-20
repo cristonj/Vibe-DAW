@@ -91,6 +91,7 @@ pub struct Producer {
     chat_name: String,
     library: Library,
     current_origin: String,
+    history_thread: Option<u64>,
     chat_id: u64,
     shared: bool,
     failed_prompt: Option<String>,
@@ -219,6 +220,7 @@ impl Producer {
     }
     fn reset_thread(&mut self) {
         self.chat_id = threads::next_id();
+        self.history_thread = None;
         self.ideas = None;
         self.followups.clear();
         self.permission = Permission::Review;
@@ -377,7 +379,11 @@ impl Producer {
             .take(100)
             .collect();
         let author = crate::versions::Author::Producer {
-            thread: self.chat_id.to_string(),
+            thread: format!(
+                "{:016x}",
+                self.history_thread
+                    .get_or_insert_with(|| crate::model::ObjectId::new().0)
+            ),
             model: self
                 .connection
                 .as_ref()

@@ -527,6 +527,8 @@ pub(crate) struct Archive {
 }
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    #[serde(default)]
+    history_thread: Option<u64>,
     chat: Conversation,
     read_only: bool,
     #[serde(default)]
@@ -595,6 +597,7 @@ impl Producer {
                         );
                     }
                     Saved {
+                        history_thread: a.history_thread,
                         chat,
                         read_only: a.permission == Permission::ReadOnly,
                         starred: a.starred,
@@ -647,6 +650,7 @@ impl Producer {
                     Provider::OpenAI
                 };
             }
+            a.history_thread = record.history_thread;
             a.restored_model = record.route;
             a.select_restored_model();
             a.starred = record.starred;
