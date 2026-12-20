@@ -890,7 +890,6 @@ impl Stems {
     }
 
     /// Solo each populated track in turn, retaining its bus routing.
-
     pub fn export(&self, p: &Project, folder: &Path) -> Result<String> {
         let mut song = p.clone();
         let total = p.tracks.iter().filter(|t| !t.clips.is_empty()).count();
