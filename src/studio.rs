@@ -377,6 +377,7 @@ pub struct Studio {
     pub selected_cue: usize,
     pub producer: Producer,
     pub show_producer: bool,
+    pub producer_left: bool,
     settings_open: bool,
     pub(crate) producer_settings: Option<ProducerSettings>,
     credits: bool,
@@ -443,6 +444,7 @@ impl Studio {
                 Producer::default()
             },
             show_producer: true,
+            producer_left: false,
             settings_open: false,
             producer_settings: None,
             credits: false,
@@ -1344,7 +1346,12 @@ impl eframe::App for Studio {
         }
         if self.show_producer {
             let width = (ctx.screen_rect().width() * 0.247).clamp(288., 400.);
-            SidePanel::right("producer")
+            let side = if self.producer_left {
+                panel::Side::Left
+            } else {
+                panel::Side::Right
+            };
+            SidePanel::new(side, "producer")
                 .default_width(width)
                 .width_range(288.0..=(ctx.screen_rect().width() - 698.).clamp(288., 670.))
                 .resizable(true)

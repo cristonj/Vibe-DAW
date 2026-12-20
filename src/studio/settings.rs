@@ -34,6 +34,7 @@ impl Studio {
         self.velocity = p.velocity;
         self.length = p.length;
         self.show_producer = p.show_producer;
+        self.producer_left = p.producer_left;
         self.panes.tracks_hidden = p.tracks_hidden;
         self.panes.collapsed = p.editor_collapsed;
     }
@@ -50,6 +51,7 @@ impl Studio {
             velocity: self.velocity,
             length: self.length,
             show_producer: self.show_producer,
+            producer_left: self.producer_left,
             tracks_hidden: self.panes.tracks_hidden,
             editor_collapsed: self.panes.collapsed,
             reopen_last: old.reopen_last,
@@ -92,6 +94,15 @@ impl Studio {
                     ui.add(switch(&mut self.show_producer, "Producer", ACCENT));
                     self.panes.tracks_hidden = !tracks;
                     self.panes.collapsed = !editor;
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Producer side");
+                    if ui.add(InkButton::selectable(self.producer_left, "Left")).clicked() {
+                        self.producer_left = true;
+                    }
+                    if ui.add(InkButton::selectable(!self.producer_left, "Right")).clicked() {
+                        self.producer_left = false;
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.label("Zoom");

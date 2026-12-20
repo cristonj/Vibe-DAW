@@ -650,12 +650,31 @@ impl Studio {
                 .layout(Layout::right_to_left(Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                if icon_key(ui, Icon::Panel, "Toggle Producer", self.show_producer)
-                    .on_hover_text("Toggle Producer")
-                    .clicked()
-                {
+                let toggle = icon_key(ui, Icon::Panel, "Toggle Producer", self.show_producer)
+                    .on_hover_text("Toggle Producer · Right-click to move");
+                if toggle.clicked() {
                     self.show_producer = !self.show_producer;
                 }
+                toggle.context_menu(|ui| {
+                    if ui
+                        .add(InkButton::selectable(self.show_producer, "Show Producer"))
+                        .clicked()
+                    {
+                        self.show_producer = !self.show_producer;
+                        ui.close();
+                    }
+                    ui.separator();
+                    for (left, name) in [(true, "Dock left"), (false, "Dock right")] {
+                        if ui
+                            .add(InkButton::selectable(self.producer_left == left, name))
+                            .clicked()
+                        {
+                            self.producer_left = left;
+                            self.show_producer = true;
+                            ui.close();
+                        }
+                    }
+                });
                 if icon_key(ui, Icon::Settings, "Settings", self.settings_open)
                     .on_hover_text(shortcut!("Settings · ", ","))
                     .clicked()
