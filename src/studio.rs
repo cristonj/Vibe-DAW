@@ -877,6 +877,10 @@ impl Studio {
             }
             return;
         }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::B)) {
+            self.toggle_sidebar();
+            return;
+        }
         if self.workspace_keys(ctx) {
             return;
         }
@@ -1351,6 +1355,7 @@ impl eframe::App for Studio {
             } else {
                 panel::Side::Right
             };
+            self.thread_sidebar(ctx, side);
             SidePanel::new(side, "producer")
                 .default_width(width)
                 .width_range(288.0..=(ctx.screen_rect().width() - 698.).clamp(288., 670.))
