@@ -290,6 +290,12 @@ Vibe waits up to 10 minutes for the browser to confirm a transfer. If your brows
 
 Vibe does not merge simultaneous edits. The cloud limit is about 900 KB of project metadata, with larger recordings stored separately. Older or interrupted uploads may leave audio in the account.
 
+## History
+
+Open **File → History** or press **Ctrl+H** (**Cmd+H** on macOS) to browse checkpoints. Select a row to read the full summary. Double-click to restore, or right-click for **Restore** and **Copy summary**. Restore keeps later work in the timeline and takes one undo step. **Revert to here** in a Producer work log restores the song as it sounded just after that turn.
+
+Vibe records settled edits, applied proposals and saves locally. Keep `Song.vibe-versions/` beside `Song.vibe` when moving or backing up a song. The folder can contain deleted recordings, thread titles and proposal messages. Sharing the song alone leaves its history private. See the [format guide](docs/versions.md).
+
 ## Moving from the web edition
 
 Use the same sign-in method and browser profile you used for the web studio. Keep that profile and its site data until you have verified your backups.

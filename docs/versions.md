@@ -35,8 +35,7 @@ format is documented so other tools can read and write it.
 
 ## Identity
 
-Merging needs stable identities. Today tracks, clips and cues are addressed by
-position, so deleting track 2 renumbers everything after it.
+Merging needs stable identities. Positional addresses alone would change when a track is deleted.
 
 - **Tracks, clips, cues, automation lanes and inserts** get a permanent 64-bit
   random ID, serialized as a 16-digit hex string (`"id": "9f2c41d07a3b5e10"`).
@@ -96,8 +95,8 @@ Afterglow.vibe                  ← the song, unchanged format
 Afterglow.vibe-versions/        ← history (optional; delete it and the song still opens)
   FORMAT                        ← "vibe-versions 1"
   versions.json                 ← { "Main": "<checkpoint>", "Producer · Brighter hook": "<checkpoint>", "HEAD": "Main" }
-  objects/ab/cdef….json.zst     ← checkpoint, project, track, clip, lane, cue-list objects
-  audio/12/3456….flac           ← audio by SHA-256 of the original bytes, stored once
+  objects/ab/cdef….json.zst     ← checkpoint, project, track, clip, lane, cue objects
+  audio/12/3456….bin            ← original encoded bytes, stored once
 ```
 
 Object kinds, each canonical JSON (sorted keys, shortest round-trip floats),
@@ -126,6 +125,77 @@ objects by hash, so only new objects travel.
 
 **Garbage collection.** Unreachable objects older than 30 days are removed.
 Restore and Combine never delete anything immediately.
+
+## Format 1 implementation
+
+Phase 1 exposes Main in **File → History**. Click for the full summary,
+double-click to restore or right-click for Restore and Copy summary. A restore
+adds before and after checkpoints and one undo step. Producer's Revert to here
+loads the **post-application** checkpoint. Comparison, other versions, combining,
+overlays, history export and cloud transfer remain future work.
+
+### Song compatibility and identity
+
+Song versions 2 and 3 keep their existing selection rules. The track, clip,
+cue and automation lane carry an optional `id`. The document's optional
+`insert_ids` is an array of arrays of IDs indexed by track and then slot.
+Include empty arrays for tracks without inserts when emitting this field.
+Older readers reject extra fields in slots, so the document keeps those IDs
+outside the rack. Older builds may discard IDs when re-saving. History track
+objects include each insert's ID directly. A split preserves the left ID.
+Copying a track also renews its children's IDs. Notes remain unchanged.
+
+Use nonzero random 64-bit IDs, written as exactly 16 lowercase hex digits.
+For missing, zero or repeated IDs, visit tracks in order, each followed by its
+clips, automation lanes and inserts in order, then visit project cues. Use
+zero-based decimal indices. The paths are `track/i`, `track/i/clip/j`,
+`track/i/lane/j`, `track/i/insert/j` and `cue/i`. Hash the 32 raw bytes
+of SHA-256 of the original file concatenated with UTF-8 `path/nonce`. Take
+the first eight bytes of that SHA-256 digest in big-endian order. Start the
+decimal nonce at 0 and increment on zero or collision. Version 1 uses these
+paths after conversion. For cloud input without original bytes, Vibe uses
+the compact JSON encoding of the received value.
+
+### Reading and writing a sidecar
+
+- FORMAT contains the ASCII text `vibe-versions 1`. Read HEAD as a key in
+  versions.json, then follow that key's checkpoint hash. Follow first parents
+  for the timeline. An empty parents array starts history. Each hash is 64
+  lowercase hex characters. The first two form the directory and the other 62
+  form the filename stem.
+- Hash compact UTF-8 JSON with recursively sorted keys, no whitespace or BOM.
+  Use serde_json's escaping and shortest round-trip number formatting. Emit
+  song f32 values at their source precision before parsing into the JSON tree.
+  For example, `{"z":1.2500,"a":2}` becomes `{"a":2,"z":1.25}`. Compress the
+  canonical bytes with zstd. Verify SHA-256 after decompression.
+- Project, track, clip, cue and lane objects have a `kind` equal to the
+  lowercase object name. Start with the corresponding song JSON. Replace
+  project tracks and cues and track clips and automation with ordered arrays
+  of object hashes. Empty automation and inserts may be omitted. Cue and
+  lane fields are otherwise unchanged.
+- Project `samples` lists source hashes. A clip's `sample` is its hash or null.
+  For repeated sources, optional `sample_index` selects a later matching entry.
+  No FLAC encoder is required. The .bin file contains the exact source bytes,
+  including any original container metadata. Hash those bytes directly.
+- Clip notes are sorted stably by start and pitch. Optional `order[i]` gives
+  sorted row i's original zero-based index to recover editor order. Omit the
+  permutation when already sorted.
+- Checkpoints use the schema above without a kind field. Time is UTC RFC 3339.
+  Producer authors also carry `title` and `turn`, a random 16-digit hex key
+  shared with the local work log. Thread IDs are persistent across restarts.
+  A missing sidecar leaves the song playable and the affected turns unavailable.
+- Serialize writes and collection using an exclusive lock on `.lock`. Write
+  each missing object via a synced temporary file and rename it before replacing
+  versions.json the same way. Preserve other version keys. On opening a history,
+  trace all version tips, all parents, roots, song objects and sample hashes.
+  Only unreferenced files older than 30 days qualify for collection.
+
+The background writer consumes shared snapshots. A 700 ms pause outside a
+pointer drag settles an edit burst. Changing editor, track, clip or project,
+applying a proposal, undoing and saving also separate edits. Unsaved songs use
+`~/.vibe/versions/<uuid>/` with a compact UUID v4 retained in workspace
+recovery. First local save moves that history beside the song. Save As copies
+the existing history. Cloud saves retain a local history only.
 
 ## Combine (three-way merge)
 
