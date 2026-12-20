@@ -1,0 +1,196 @@
+use super::*;
+use std::collections::BTreeSet;
+
+pub(super) fn marquee(hit: &Response, p: &Painter) -> Option<Rect> {
+    if !hit.dragged_by(PointerButton::Primary) {
+        return None;
+    }
+    let rect = Rect::from_two_pos(
+        hit.ctx.input(|i| i.pointer.press_origin())?,
+        hit.interact_pointer_pos()?,
+    )
+    .intersect(p.clip_rect());
+    p.rect(
+        rect,
+        0.,
+        ACCENT.gamma_multiply(0.12),
+        Stroke::new(1_f32, ACCENT),
+        StrokeKind::Inside,
+    );
+    Some(rect)
+}
+
+impl Studio {
+    pub(super) fn note_indices(&self) -> Vec<usize> {
+        let len = self.selected().map_or(0, |c| c.notes.len());
+        let Some(i) = self.note else {
+            return (0..len).collect();
+        };
+        if i >= len {
+            return Vec::new();
+        }
+        if self.notes_selected.contains(&i) {
+            self.notes_selected.range(..len).copied().collect()
+        } else {
+            vec![i]
+        }
+    }
+    pub(crate) fn selection_keys(&mut self, ctx: &Context) -> bool {
+        if self.dock != Dock::Editor {
+            return false;
+        }
+        let m = ctx.input(|i| i.modifiers);
+        let key = |k| ctx.input(|i| i.key_pressed(k));
+        if (m.command || m.ctrl) && key(Key::A) && self.selected().is_some() {
+            self.note_command(
+                note_menu::Command::Action("Select all"),
+                ctx,
+                0.,
+                0,
+                &mut None,
+            );
+            return true;
+        }
+        if key(Key::Escape) {
+            self.note = None;
+            self.notes_selected.clear();
+            self.clips_selected.clear();
+            return true;
+        }
+        if self.note.is_none() || m.command || m.ctrl {
+            return false;
+        }
+        let dt = (key(Key::ArrowRight) as i16 - key(Key::ArrowLeft) as i16) as f32 * self.snap;
+        let dp =
+            (key(Key::ArrowUp) as i16 - key(Key::ArrowDown) as i16) * if m.shift { 12 } else { 1 };
+        if dt == 0. && dp == 0 {
+            return false;
+        }
+        self.shift_notes(dt, dp, 0.);
+        true
+    }
+    pub(super) fn shift_notes(&mut self, mut dt: f32, mut dp: i16, mut resize: f32) {
+        let ids = self.note_indices();
+        let Some(c) = self.selected_mut() else { return };
+        for &i in &ids {
+            let n = c.notes[i];
+            let room = (c.length - n.start - n.duration).max(0.);
+            dt = dt.clamp(-n.start, room);
+            dp = dp.clamp(-i16::from(n.pitch), 127 - i16::from(n.pitch));
+            resize = resize.clamp((MIN_NOTE_BEATS - n.duration).min(0.), room);
+        }
+        for i in ids {
+            let n = &mut c.notes[i];
+            n.start += dt;
+            n.pitch = (i16::from(n.pitch) + dp) as u8;
+            n.duration += resize;
+        }
+    }
+    pub(super) fn clip_ids(&self, i: usize, j: usize) -> BTreeSet<(usize, usize)> {
+        if self.clips_selected.contains(&(i, j)) {
+            self.clips_selected.clone()
+        } else {
+            BTreeSet::from([(i, j)])
+        }
+    }
+    pub(super) fn set_clips(
+        &mut self,
+        ids: BTreeSet<(usize, usize)>,
+        primary: Option<(usize, usize)>,
+    ) {
+        if let Some((i, j)) = primary
+            .filter(|k| ids.contains(k))
+            .or_else(|| ids.first().copied())
+        {
+            self.select(i, Some(j));
+        } else {
+            self.select(self.track, None)
+        }
+        self.clips_selected = ids;
+        self.dock = Dock::Editor;
+    }
+    pub(super) fn pick_clip(&mut self, i: usize, j: usize, hit: &Response) {
+        let m = hit.ctx.input(|v| v.modifiers);
+        let mut ids = self
+            .clip
+            .map(|k| self.clip_ids(self.track, k))
+            .unwrap_or_default();
+        let key = (i, j);
+        if hit.clicked() && (m.ctrl || m.command) {
+            if !ids.insert(key) {
+                ids.remove(&key);
+            }
+        } else if hit.clicked()
+            && m.shift
+            && let Some(k) = self.clip
+        {
+            let a = self.project.tracks[self.track].clips[k].start;
+            let b = self.project.tracks[i].clips[j].start;
+            for (t, track) in self
+                .project
+                .tracks
+                .iter()
+                .enumerate()
+                .take(i.max(self.track) + 1)
+                .skip(i.min(self.track))
+            {
+                for (n, c) in track.clips.iter().enumerate() {
+                    if (a.min(b)..=a.max(b)).contains(&c.start) {
+                        ids.insert((t, n));
+                    }
+                }
+            }
+        } else if hit.clicked() || !ids.contains(&key) {
+            ids = BTreeSet::from([key]);
+        }
+        self.set_clips(ids, Some(key));
+    }
+    pub(super) fn move_clips(&mut self, delta: f32) {
+        for &(i, j) in &self.clips_selected {
+            let t = &self.project.tracks[i];
+            let c = &t.clips[j];
+            let start = c.start + delta;
+            if start < 0.
+                || start + c.length > MAX_BEATS
+                || t.clips.iter().enumerate().any(|(k, other)| {
+                    !self.clips_selected.contains(&(i, k))
+                        && other.end() > start
+                        && other.start < start + c.length
+                })
+            {
+                self.status = "Clips need separate time ranges within the timeline".into();
+                return;
+            }
+        }
+        for &(i, j) in &self.clips_selected {
+            self.project.tracks[i].clips[j].start += delta;
+        }
+    }
+    pub(super) fn duplicate_clips(&mut self) {
+        let mut left = f32::INFINITY;
+        let mut right = 0_f32;
+        for &(i, j) in &self.clips_selected {
+            let c = &self.project.tracks[i].clips[j];
+            left = left.min(c.start);
+            right = right.max(c.end());
+        }
+        let mut copies = vec![];
+        for &(i, j) in &self.clips_selected {
+            let t = &self.project.tracks[i];
+            let mut c = t.clips[j].clone();
+            c.start = right + (c.start - left);
+            if !t.fits(c.start, c.length, None) {
+                self.status = "No room for the duplicated clips".into();
+                return;
+            }
+            copies.push((i, c));
+        }
+        let mut ids = BTreeSet::new();
+        for (i, c) in copies {
+            let t = &mut self.project.tracks[i];
+            ids.insert((i, t.clips.len()));
+            t.clips.push(c);
+        }
+        self.set_clips(ids, None);
+    }
+}

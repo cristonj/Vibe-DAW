@@ -560,9 +560,23 @@ pub struct Selection {
     pub note: Option<usize>,
 }
 #[derive(Default)]
+pub struct EditorSelection {
+    pub primary: Selection,
+    pub notes: std::collections::BTreeSet<usize>,
+    pub clips: std::collections::BTreeSet<(usize, usize)>,
+}
+impl From<Selection> for EditorSelection {
+    fn from(primary: Selection) -> Self {
+        Self {
+            primary,
+            ..Default::default()
+        }
+    }
+}
+#[derive(Default)]
 pub struct History {
-    before: Vec<(Project, Selection, Option<u64>)>,
-    after: Vec<(Project, Selection, Option<u64>)>,
+    before: Vec<(Project, EditorSelection, Option<u64>)>,
+    after: Vec<(Project, EditorSelection, Option<u64>)>,
     grouping: bool,
     marker: Option<u64>,
 }
@@ -587,12 +601,13 @@ impl History {
             .map(|n| n + 1)
     }
 
-    pub fn record(&mut self, old: Project, selection: Selection, group: bool) {
+    pub fn record(&mut self, old: Project, selection: impl Into<EditorSelection>, group: bool) {
         if !self.grouping || !group {
             if self.before.len() >= 64 {
                 self.before.remove(0);
             }
-            self.before.push((old, selection, self.marker.take()));
+            self.before
+                .push((old, selection.into(), self.marker.take()));
         }
         self.grouping = group;
         self.after.clear();
@@ -621,9 +636,9 @@ impl History {
     pub fn step(
         &mut self,
         project: &mut Project,
-        selection: Selection,
+        selection: impl Into<EditorSelection>,
         redo: bool,
-    ) -> Option<Selection> {
+    ) -> Option<EditorSelection> {
         self.finish();
         let (from, to) = if redo {
             (&mut self.after, &mut self.before)
@@ -631,7 +646,7 @@ impl History {
             (&mut self.before, &mut self.after)
         };
         let (p, restore, marker) = from.pop()?;
-        to.push((std::mem::replace(project, p), selection, marker));
+        to.push((std::mem::replace(project, p), selection.into(), marker));
         Some(restore)
     }
 }

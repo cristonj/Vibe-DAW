@@ -5,6 +5,7 @@ use eframe::egui::*;
 pub(crate) mod context;
 mod cues;
 mod note_menu;
+mod selection;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tools;
@@ -119,7 +120,7 @@ fn draw_clip(
     } else {
         0.30
     };
-    let outline = if selected { col } else { shade(col, 0.5) };
+    let outline = if selected { ACCENT } else { shade(col, 0.5) };
     let radius = CornerRadius {
         nw: 4,
         ne: 4,
@@ -246,6 +247,10 @@ impl Studio {
         if matches!(self.dock, Dock::Cues | Dock::Automation) {
             return;
         }
+        if self.clips_selected.len() > 1 {
+            self.duplicate_clips();
+            return;
+        }
         let Some(mut c) = self.selected().cloned() else {
             return;
         };
@@ -282,21 +287,25 @@ impl Studio {
         if self.dock == Dock::Mixer {
             return;
         }
-        if self.all_notes && self.note.is_some() {
-            self.all_notes = false;
-            self.note = None;
+        if self.note.is_some() {
+            let ids = self.note_indices();
             if let Some(c) = self.selected_mut() {
-                c.notes.clear();
+                for i in ids.into_iter().rev() {
+                    c.notes.remove(i);
+                }
             }
+            self.note = None;
+            self.notes_selected.clear();
             return;
         }
-        if let Some(i) = self.note.take()
-            && let Some(c) = self.selected_mut()
-            && i < c.notes.len()
-        {
-            c.notes.remove(i);
+        if self.clips_selected.len() > 1 {
+            for (i, j) in std::mem::take(&mut self.clips_selected).into_iter().rev() {
+                self.project.tracks[i].clips.remove(j);
+            }
+            self.clip = None;
             return;
         }
+        self.clips_selected.clear();
         if let Some(i) = self.clip.take()
             && let Some(t) = self.project.tracks.get_mut(self.track)
             && i < t.clips.len()
@@ -639,6 +648,7 @@ impl Studio {
                 ui.set_clip_rect(prev_clip.intersect(body));
                 let header = ui.painter().clone();
                 let view = view.intersect(body);
+                let mut band = None;
                 let p = header.with_clip_rect(header.clip_rect().intersect(view));
                 for i in 0..self.project.tracks.len() {
                     let y = y0 + i as f32 * row;
@@ -735,7 +745,14 @@ impl Studio {
                         );
                     }
                     let lane = Rect::from_min_max(pos2(x0, y), pos2(r.right(), y + row));
-                    let empty = ui.interact(lane.intersect(view), id.with("lane"), Sense::click());
+                    let empty = ui.interact(
+                        lane.intersect(view),
+                        id.with("lane"),
+                        Sense::click_and_drag(),
+                    );
+                    if let Some(rect) = selection::marquee(&empty, &p) {
+                        band = Some(rect);
+                    }
                     menu.grid(&empty, &self.project, i, x0, ppb, self.snap);
                     let t = &mut self.project.tracks[i];
                     if empty.double_clicked()
@@ -779,7 +796,8 @@ impl Studio {
                             c,
                             &self.project,
                             context::tint(c.tint, col),
-                            selected && self.clip == Some(j),
+                            (selected && self.clip == Some(j))
+                                || self.clips_selected.contains(&(i, j)),
                             t.mute || c.muted,
                         );
                         let original = (c.start, c.length, if resize { 1 } else { 0 });
@@ -790,8 +808,11 @@ impl Studio {
                         {
                             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                         }
-                        if response.clicked() || response.drag_started() {
-                            self.select(i, Some(j));
+                        if response.clicked()
+                            || response.drag_started_by(PointerButton::Primary)
+                            || response.secondary_clicked()
+                        {
+                            self.pick_clip(i, j, &response);
                             self.dock = Dock::Editor;
                             if response.drag_started() {
                                 self.drag = Some(original)
@@ -829,7 +850,10 @@ impl Studio {
                                         .min(MAX_BEATS - start),
                                 )
                             };
-                            if t.fits(pos, size, Some(j)) {
+                            if edge == 0 && self.clips_selected.len() > 1 {
+                                let delta = pos - t.clips[j].start;
+                                self.move_clips(delta);
+                            } else if t.fits(pos, size, Some(j)) {
                                 t.clips[j].start = pos;
                                 t.clips[j].length = size;
                             } else {
@@ -837,6 +861,20 @@ impl Studio {
                             }
                         }
                     }
+                }
+                if let Some(b) = band {
+                    let mut ids = std::collections::BTreeSet::new();
+                    for (i, t) in self.project.tracks.iter().enumerate() {
+                        for (j, c) in t.clips.iter().enumerate() {
+                            if b.intersects(Rect::from_min_size(
+                                pos2(x0 + c.start * ppb + 1., y0 + i as f32 * row + 3.),
+                                vec2((c.length * ppb - 2.).max(4.), row - 6.),
+                            )) {
+                                ids.insert((i, j));
+                            }
+                        }
+                    }
+                    self.set_clips(ids, None);
                 }
                 if let Some(proposal) = self.producer.preview() {
                     for (i, t) in proposal.tracks.iter().enumerate() {
@@ -1191,9 +1229,19 @@ impl Studio {
             if let Some(n) = self.selected().and_then(|c| c.notes.get(i))
                 && (dur, vel) != (n.duration, n.velocity)
             {
-                let n = &mut self.selected_mut().unwrap().notes[i];
-                n.duration = dur;
-                n.velocity = vel;
+                let change_duration = dur != n.duration;
+                let change_velocity = vel != n.velocity;
+                let ids = self.note_indices();
+                let clip = self.selected_mut().unwrap();
+                for i in ids {
+                    let n = &mut clip.notes[i];
+                    if change_duration {
+                        n.duration = dur;
+                    }
+                    if change_velocity {
+                        n.velocity = vel;
+                    }
+                }
             }
         } else {
             self.length = dur;
@@ -1251,7 +1299,7 @@ impl Studio {
             let grid = Rect::from_min_max(pos2(fixed + key, top + 19.), r.max);
             let p = keys.with_clip_rect(keys.clip_rect().intersect(grid));
             let response = ui
-                .interact(grid, ui.id().with("write"), Sense::click())
+                .interact(grid, ui.id().with("write"), Sense::click_and_drag())
                 .on_hover_cursor(CursorIcon::Crosshair);
             let pitch_at = |i: usize| {
                 if drums { lanes[i].0 } else { (127 - i) as u8 }
@@ -1364,7 +1412,17 @@ impl Studio {
             let mut remove = None;
             let mut edit = None;
             let mut selected = self.note;
-            let mut all = self.all_notes && selected.is_some();
+            let mut ids = self.notes_selected.clone();
+            if let Some(i) = selected {
+                ids.insert(i);
+            } else {
+                ids.clear();
+            }
+            let band = selection::marquee(&response, &p);
+            if band.is_some() {
+                ids.clear();
+                selected = None;
+            }
             let mut command = None;
             let mut drag = self.drag;
             let mut lane_for = [-1_i32; 128];
@@ -1439,7 +1497,19 @@ impl Studio {
                 if !drums && hit.hover_pos().is_some_and(|p| on_edge(rect, p, 5.)) {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
-                let col = if all || selected == Some(i) || hit.hovered() {
+                if band.is_some_and(|b| b.intersects(rect)) {
+                    ids.insert(i);
+                    selected.get_or_insert(i);
+                }
+                if ids.contains(&i) {
+                    p.rect_stroke(
+                        rect.expand(1.),
+                        0.,
+                        Stroke::new(1.5_f32, ACCENT),
+                        StrokeKind::Outside,
+                    );
+                }
+                let col = if ids.contains(&i) || hit.hovered() {
                     FG
                 } else {
                     shade(accent, 0.5 + n.velocity * 0.5)
@@ -1473,16 +1543,45 @@ impl Studio {
                         BASE,
                     )
                 }
-                if hit.secondary_clicked() {
-                    selected = Some(i);
-                }
-                note_menu::show(&hit, Some(n), &mut command);
-                if drums && hit.clicked() {
-                    all = false;
+                note_menu::show(&hit, Some(n), &mut command, self);
+                let m = ui.input(|i| i.modifiers);
+                if drums && hit.clicked() && !(m.ctrl || m.command || m.shift) {
+                    ids.clear();
                     remove = Some(i)
-                } else if hit.clicked() || hit.drag_started_by(PointerButton::Primary) {
-                    all = false;
-                    selected = Some(i);
+                } else if hit.clicked()
+                    || hit.drag_started_by(PointerButton::Primary)
+                    || hit.secondary_clicked()
+                {
+                    if hit.clicked() && (m.ctrl || m.command) {
+                        if !ids.insert(i) {
+                            ids.remove(&i);
+                        }
+                        selected = Some(i)
+                            .filter(|k| ids.contains(k))
+                            .or_else(|| ids.first().copied());
+                    } else if hit.clicked()
+                        && m.shift
+                        && let Some(anchor) = selected
+                    {
+                        let a = c.notes[anchor].start;
+                        let b = n.start;
+                        ids.extend(
+                            c.notes
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, v)| (a.min(b)..=a.max(b)).contains(&v.start))
+                                .map(|(j, _)| j),
+                        );
+                    } else {
+                        if hit.clicked() || !ids.contains(&i) {
+                            ids.clear();
+                            ids.insert(i);
+                        }
+                        selected = Some(i);
+                    }
+                    if hit.secondary_clicked() {
+                        continue;
+                    }
                     audition = Some((n.pitch, n.velocity));
                     let edge = !drums
                         && ui.input(|i| {
@@ -1538,8 +1637,8 @@ impl Studio {
             }
             self.drag = drag;
             self.note = selected;
-            self.all_notes = all;
-            note_menu::show(&response, None, &mut command);
+            self.notes_selected = ids;
+            note_menu::show(&response, None, &mut command, self);
             if let Some(cmd) = command {
                 let pos = response
                     .ctx
@@ -1553,7 +1652,16 @@ impl Studio {
                 self.selected_mut().unwrap().notes.remove(i);
                 self.note = None
             } else if let Some((i, n)) = edit {
-                self.selected_mut().unwrap().notes[i] = n
+                if self.notes_selected.len() > 1 {
+                    let old = self.selected().unwrap().notes[i];
+                    self.shift_notes(
+                        n.start - old.start,
+                        i16::from(n.pitch) - i16::from(old.pitch),
+                        n.duration - old.duration,
+                    );
+                } else {
+                    self.selected_mut().unwrap().notes[i] = n
+                }
             } else if response.clicked()
                 && let Some(pos) = response.interact_pointer_pos()
             {
@@ -1565,7 +1673,7 @@ impl Studio {
                     let n = pitch_at(lane);
                     let dur = if drums { right - left } else { self.length };
                     let vel = self.velocity;
-                    self.all_notes = false;
+                    self.notes_selected.clear();
                     let c = self.selected_mut().unwrap();
                     c.add(n, b, dur.min(length - b).max(MIN_NOTE_BEATS), vel);
                     self.note = (!drums).then_some(c.notes.len() - 1);
