@@ -1,3 +1,5 @@
+//! Drive complete studio frames with synthetic pointer and keyboard input.
+
 use super::*;
 use eframe::App;
 
@@ -105,7 +107,33 @@ impl Harness {
             }]);
         }
     }
+
+    fn lyrics() -> Self {
+        let mut h = Harness::new(1000., 1.25);
+        h.studio.dock = Dock::Cues;
+        h.studio.project.cues.clear();
+        h.tick(vec![]);
+        h.tick(vec![]);
+        h
+    }
+
+    fn piano_roll(pitches: [u8; 3]) -> Self {
+        let mut h = Harness::new(1400., 1.);
+        let c = h.studio.selected_mut().unwrap();
+        c.notes.clear();
+        for pitch in pitches {
+            c.add(pitch, 1., 2., 0.8);
+        }
+        h.studio.dock = Dock::Editor;
+        h.studio.pitch_top = 63;
+        for _ in 0..3 {
+            h.tick(vec![]);
+        }
+        h
+    }
 }
+
+// Project tabs and workspace dividers
 
 #[test]
 fn a_single_project_tab_accepts_rename_without_a_save_dialog() {
@@ -179,7 +207,7 @@ fn editor_divider_and_collapse_keep_each_views_height() {
         assert!(
             !out.shapes
                 .iter()
-                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text()=="Go to"))
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Go to"))
         );
         h.click("Mixer");
         assert!(!h.studio.panes.collapsed && dock(&h).height() >= 244.);
@@ -211,7 +239,7 @@ fn track_divider_hides_and_restores_without_moving_automation_off_grid() {
             let shown = out
                 .shapes
                 .iter()
-                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text()=="5  TRACKS"));
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "5  TRACKS"));
             assert_ne!(shown, hidden);
             let bars: Vec<_> = out
                 .shapes
@@ -227,6 +255,8 @@ fn track_divider_hides_and_restores_without_moving_automation_off_grid() {
         assert!(!h.studio.dirty);
     }
 }
+
+// Settings, threads and plugin windows
 
 #[test]
 fn settings_shows_workspace_sound_and_provider_controls() {
@@ -346,7 +376,7 @@ fn vst3_browser_and_rack_keep_the_title_clear_and_edits_undoable() {
             !h.tick(vec![])
                 .shapes
                 .iter()
-                .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="Input gain"))
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Input gain"))
         );
     }
 }
@@ -384,6 +414,8 @@ fn project_and_sound_headers_share_the_close_button_midline() {
         }
     }
 }
+
+// Transport, menus and status readouts
 
 #[test]
 fn narrow_window_preserves_project_tempo_and_file_commands() {
@@ -423,7 +455,7 @@ fn narrow_window_preserves_project_tempo_and_file_commands() {
         assert_eq!(
             out.shapes
                 .iter()
-                .filter(|s| matches!(&s.shape,Shape::Text(t) if t.pos.y < 96. && t.galley.text()=="Afterglow"))
+                .filter(|s| matches!(&s.shape, Shape::Text(t) if t.pos.y < 96. && t.galley.text() == "Afterglow"))
                 .count(),
             1
         );
@@ -578,13 +610,12 @@ fn meter_popup_targets_the_selected_bar_at_desktop_scales() {
         assert_eq!(h.studio.project.meter, MeterMap::default());
     }
 }
+
+// Lyrics
+
 #[test]
 fn lyrics_accept_multiline_input_and_empty_delete_is_safe() {
-    let mut h = Harness::new(1000., 1.25);
-    h.studio.dock = Dock::Cues;
-    h.studio.project.cues.clear();
-    h.tick(vec![]);
-    h.tick(vec![]);
+    let mut h = Harness::lyrics();
     let clips = h.studio.project.tracks[0].clips.len();
     h.key(Key::Delete);
     assert_eq!(h.studio.project.tracks[0].clips.len(), clips);
@@ -605,6 +636,9 @@ fn lyrics_accept_multiline_input_and_empty_delete_is_safe() {
     assert!(!h.studio.project.cues[1].lyric);
     assert!(h.studio.project.cues[0].text.ends_with("come up"));
 }
+
+// Arrangement ruler, automation and clip menus
+
 #[test]
 fn ruler_drag_previews_without_retriggering_then_seeks_once() {
     for (dock, ruler_tick) in [(Dock::Mixer, "2"), (Dock::Editor, "1.2")] {
@@ -729,81 +763,6 @@ fn automation_aligns_to_the_arrangement_and_edits_only_its_points() {
 }
 
 #[test]
-fn mixer_strip_context_menu_changes_only_its_track() {
-    let mut h = Harness::new(1400., 1.);
-    let out = h.tick(vec![]);
-    let pos = Harness::ink(&out, "Round bass").center();
-    let pos = out
-        .shapes
-        .iter()
-        .filter_map(|s| match &s.shape {
-            Shape::Text(t) if t.galley.text() == "Round bass" => {
-                Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
-            }
-            _ => None,
-        })
-        .max_by(|a, b| a.y.total_cmp(&b.y))
-        .unwrap_or(pos);
-    h.pointer_click(pos, PointerButton::Secondary);
-    h.click("Mute");
-    assert!(h.studio.project.tracks[1].mute);
-    assert!(!h.studio.project.tracks[0].mute);
-    assert!(h.studio.history.can_undo());
-}
-#[test]
-fn knob_context_menu_resets_drive() {
-    let mut h = Harness::new(1400., 1.);
-    h.studio.project.tracks[0].drive = 0.6;
-    let pos = Harness::ink(&h.tick(vec![]), "Drive").center();
-    h.pointer_click(pos, PointerButton::Secondary);
-    h.click("Reset to default");
-    assert_eq!(h.studio.project.tracks[0].drive, 0.);
-    assert!(h.studio.history.can_undo());
-}
-#[test]
-fn note_context_menu_transposes_without_erasing() {
-    let mut h = Harness::new(1400., 1.);
-    let c = h.studio.selected_mut().unwrap();
-    c.notes.clear();
-    c.add(60, 1., 2., 0.8);
-    c.add(58, 1., 2., 0.8);
-    c.add(55, 1., 2., 0.8);
-    h.studio.dock = Dock::Editor;
-    h.studio.pitch_top = 63;
-    for _ in 0..3 {
-        h.tick(vec![]);
-    }
-    let out = h.tick(vec![]);
-    let pitch = crate::model::pitch_name(60);
-    let pos = out
-        .shapes
-        .iter()
-        .filter_map(|s| match &s.shape {
-            Shape::Text(t) if t.galley.text() == pitch => {
-                Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
-            }
-            _ => None,
-        })
-        .max_by(|a, b| a.x.total_cmp(&b.x))
-        .unwrap();
-    h.studio.note = Some(1);
-    h.studio.notes_selected.extend([0, 1]);
-    h.pointer_click(pos, PointerButton::Secondary);
-    h.click("Transpose +1 semitone");
-    assert_eq!(
-        h.studio
-            .selected()
-            .unwrap()
-            .notes
-            .iter()
-            .map(|n| n.pitch)
-            .collect::<Vec<_>>(),
-        [61, 59, 55]
-    );
-    assert!(h.studio.history.can_undo());
-}
-
-#[test]
 fn arrangement_secondary_click_actions() {
     let mut h = Harness::new(1440., 1.);
     h.studio.project = Project::demo();
@@ -849,18 +808,115 @@ fn arrangement_secondary_click_actions() {
 }
 
 #[test]
-fn roll_marquee_toggle_move_and_tool() {
-    let mut h = Harness::new(1400., 1.);
-    let c = h.studio.selected_mut().unwrap();
-    c.notes.clear();
-    for pitch in [60, 58, 56] {
-        c.add(pitch, 1., 2., 0.8);
-    }
+fn delete_selected_clips_across_tracks() {
+    let mut h = Harness::new(1440., 1.);
+    h.studio.project = Project::demo();
+    h.studio.select(0, Some(0));
     h.studio.dock = Dock::Editor;
-    h.studio.pitch_top = 63;
-    for _ in 0..3 {
-        h.tick(vec![]);
+    h.studio.project.tracks[1].clips[0].name = "Second group clip".into();
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let pos = Harness::ink(&out, "Second group clip").center();
+    h.tick(vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        h.tick(vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::CTRL,
+        }]);
     }
+    assert_eq!(h.studio.clips_selected.len(), 2);
+    let count = |s: &Studio| {
+        s.project
+            .tracks
+            .iter()
+            .map(|t| t.clips.len())
+            .sum::<usize>()
+    };
+    let before = count(&h.studio);
+    h.key(Key::Delete);
+    assert_eq!(count(&h.studio), before - 2);
+    h.studio.perform(Action::Undo).unwrap();
+    assert_eq!(h.studio.clips_selected.len(), 2);
+    h.studio.perform(Action::Redo).unwrap();
+    assert_eq!(count(&h.studio), before - 2);
+    assert!(h.studio.history.can_undo());
+}
+
+// Mixer context menus
+
+#[test]
+fn mixer_strip_context_menu_changes_only_its_track() {
+    let mut h = Harness::new(1400., 1.);
+    let out = h.tick(vec![]);
+    let pos = Harness::ink(&out, "Round bass").center();
+    let pos = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Round bass" => {
+                Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
+            }
+            _ => None,
+        })
+        .max_by(|a, b| a.y.total_cmp(&b.y))
+        .unwrap_or(pos);
+    h.pointer_click(pos, PointerButton::Secondary);
+    h.click("Mute");
+    assert!(h.studio.project.tracks[1].mute);
+    assert!(!h.studio.project.tracks[0].mute);
+    assert!(h.studio.history.can_undo());
+}
+#[test]
+fn knob_context_menu_resets_drive() {
+    let mut h = Harness::new(1400., 1.);
+    h.studio.project.tracks[0].drive = 0.6;
+    let pos = Harness::ink(&h.tick(vec![]), "Drive").center();
+    h.pointer_click(pos, PointerButton::Secondary);
+    h.click("Reset to default");
+    assert_eq!(h.studio.project.tracks[0].drive, 0.);
+    assert!(h.studio.history.can_undo());
+}
+
+// Piano roll
+
+#[test]
+fn note_context_menu_transposes_without_erasing() {
+    let mut h = Harness::piano_roll([60, 58, 55]);
+    let out = h.tick(vec![]);
+    let pitch = crate::model::pitch_name(60);
+    let pos = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == pitch => {
+                Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
+            }
+            _ => None,
+        })
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    h.studio.note = Some(1);
+    h.studio.notes_selected.extend([0, 1]);
+    h.pointer_click(pos, PointerButton::Secondary);
+    h.click("Transpose +1 semitone");
+    assert_eq!(
+        h.studio
+            .selected()
+            .unwrap()
+            .notes
+            .iter()
+            .map(|n| n.pitch)
+            .collect::<Vec<_>>(),
+        [61, 59, 55]
+    );
+    assert!(h.studio.history.can_undo());
+}
+
+#[test]
+fn roll_marquee_toggle_move_and_tool() {
+    let mut h = Harness::piano_roll([60, 58, 56]);
     let out = h.tick(vec![]);
     let at = |pitch| {
         out.shapes
@@ -909,42 +965,8 @@ fn roll_marquee_toggle_move_and_tool() {
     );
     assert!(h.studio.history.can_undo());
 }
-#[test]
-fn delete_selected_clips_across_tracks() {
-    let mut h = Harness::new(1440., 1.);
-    h.studio.project = Project::demo();
-    h.studio.select(0, Some(0));
-    h.studio.dock = Dock::Editor;
-    h.studio.project.tracks[1].clips[0].name = "Second group clip".into();
-    h.tick(vec![]);
-    let out = h.tick(vec![]);
-    let pos = Harness::ink(&out, "Second group clip").center();
-    h.tick(vec![Event::PointerMoved(pos)]);
-    for pressed in [true, false] {
-        h.tick(vec![Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::CTRL,
-        }]);
-    }
-    assert_eq!(h.studio.clips_selected.len(), 2);
-    let count = |s: &Studio| {
-        s.project
-            .tracks
-            .iter()
-            .map(|t| t.clips.len())
-            .sum::<usize>()
-    };
-    let before = count(&h.studio);
-    h.key(Key::Delete);
-    assert_eq!(count(&h.studio), before - 2);
-    h.studio.perform(Action::Undo).unwrap();
-    assert_eq!(h.studio.clips_selected.len(), 2);
-    h.studio.perform(Action::Redo).unwrap();
-    assert_eq!(count(&h.studio), before - 2);
-    assert!(h.studio.history.can_undo());
-}
+
+// Autocomplete
 
 impl Harness {
     fn wait_for_ghost(&mut self) {
@@ -953,7 +975,7 @@ impl Harness {
             if out
                 .shapes
                 .iter()
-                .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="Tab to accept"))
+                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Tab to accept"))
             {
                 return;
             }
@@ -1018,11 +1040,7 @@ fn autocomplete_escape_and_disabled_drums() {
 }
 #[test]
 fn autocomplete_lyric_tab() {
-    let mut h = Harness::new(1000., 1.25);
-    h.studio.dock = Dock::Cues;
-    h.studio.project.cues.clear();
-    h.tick(vec![]);
-    h.tick(vec![]);
+    let mut h = Harness::lyrics();
     h.click("+  Lyric");
     h.tick(vec![]);
     h.tick(vec![Event::Text(
@@ -1054,6 +1072,8 @@ fn autocomplete_partial_hit_then_escape() {
     assert_eq!(h.studio.selected().unwrap().notes.len(), 5);
     assert!(!h.studio.ghost.active());
 }
+
+// History
 
 #[test]
 fn history_shortcut_preview_restore_and_undo() {
