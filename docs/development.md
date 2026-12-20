@@ -1,6 +1,6 @@
 # Developing Vibe
 
-Vibe is one Rust crate built with eframe/egui. The [user guide](../README.md) covers the app itself.
+Vibe is one Rust crate built with eframe/egui. The [user guide](guide.md) covers the app itself.
 
 ## Build and verify
 
@@ -14,9 +14,11 @@ cargo test --release --locked
 python -B scripts/test_package.py
 ```
 
-Normal tests use scripted provider subprocesses. Six ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The other five send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
+Normal tests use scripted provider subprocesses. Seven ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The others send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
 
 To check a real edit, `cargo test --locked live_chatgpt_edit -- --ignored --nocapture` requests two playable parts on the built-in demo. Set `VIBE_SMOKE_AUDIO=1` to include an excerpt. The test prints stage changes, elapsed time and counts. Its five-minute diagnostic limit applies only to the test.
+
+To compare prompt changes, `cargo test --locked live_prompt_eval -- --ignored --nocapture` sends three open-ended briefs and prints Producer's message plus simple signals per track (distinct clips, velocity variety, off-grid notes, samples used). Set `VIBE_EVAL_ONLY=0`, `1` or `2` to run one brief. Run it on both versions of the prompts and compare.
 
 The sample pipeline has two opt-in checks. `cargo test --locked live_sample_retrieval -- --ignored --nocapture` fetches a catalog recording. `cargo test --locked live_sample_production -- --ignored --nocapture` asks your signed-in ChatGPT client for a sampled arrangement, reopens it and exports a WAV. Set `VIBE_SMOKE_OUTPUT` to a fresh directory to keep both files. The default test suite uses the embedded guitar and fixtures. See [sample sources and credits](samples.md).
 
