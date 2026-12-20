@@ -1,3 +1,8 @@
+mod automation;
+mod meter;
+pub use automation::*;
+pub use meter::*;
+
 use crate::files::Sample;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -235,8 +240,18 @@ pub struct Track {
     pub drive: f32,
     pub delay: f32,
     pub space: f32,
+    #[serde(default, skip_serializing_if = "Automation::is_empty")]
+    pub automation: Automation,
+    #[serde(default, skip_serializing_if = "rack_empty")]
+    pub inserts: SharedList<crate::plugins::Slot>,
+}
+fn rack_empty(rack: &SharedList<crate::plugins::Slot>) -> bool {
+    rack.is_empty()
 }
 impl Track {
+    pub(crate) fn channel_id(&self) -> u64 {
+        self.id.0
+    }
     pub fn same_identity(&self, other: &Self) -> bool {
         self.id.0 == other.id.0
     }
@@ -266,6 +281,8 @@ impl Track {
             drive: 0.,
             delay: 0.,
             space: 0.,
+            automation: Automation::default(),
+            inserts: SharedList::default(),
         }
     }
 }
@@ -280,6 +297,8 @@ pub struct Cue {
 pub struct Project {
     pub name: String,
     pub bpm: f32,
+    #[serde(default)]
+    pub meter: MeterMap,
     pub key: String,
     pub swing: f32,
     pub repeat: bool,
@@ -296,6 +315,7 @@ impl Default for Project {
         Self {
             name: "Untitled".into(),
             bpm: 100.,
+            meter: MeterMap::default(),
             key: "C major".into(),
             swing: 0.,
             repeat: false,
@@ -314,9 +334,10 @@ impl Project {
             .iter()
             .flat_map(|t| &t.clips)
             .map(Clip::end)
-            .fold(4., f32::max)
+            .fold(self.meter.bar_start(2), f32::max)
     }
     pub fn validate(&self) -> Result<()> {
+        self.meter.validate()?;
         ensure!(
             self.name.len() <= 256 && self.key.len() <= 64,
             "Title or key too long"
@@ -346,6 +367,8 @@ impl Project {
         let mut notes = 0;
         let mut clips = 0;
         for track in &self.tracks {
+            track.automation.validate()?;
+            crate::plugins::validate(track)?;
             ensure!(
                 track.name.len() <= 256
                     && (-60.0..=12.).contains(&track.volume_db)
@@ -371,7 +394,7 @@ impl Project {
                         && c.start >= 0.
                         && c.length >= 0.01
                         && c.end() <= MAX_BEATS,
-                    "Invalid clip or beyond bar 1024"
+                    "Invalid clip or beyond 4096 quarter notes"
                 );
                 ensure!(
                     (track.sound == Sound::Audio) == c.sample.is_some(),

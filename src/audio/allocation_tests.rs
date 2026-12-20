@@ -47,6 +47,44 @@ fn check(f: impl FnOnce()) {
 }
 
 #[test]
+fn changing_automation_looping_and_seeking_do_not_allocate_or_free() {
+    let mut song = Project::demo();
+    song.repeat = true;
+    song.loop_end = 0.25;
+    let mut r = Renderer::new(&song, 48_000, true);
+    for edit in 0..3 {
+        let mut next = song.clone();
+        for target in AutomationTarget::ALL {
+            let automation = &mut next.tracks[0].automation;
+            if edit == 2 {
+                automation.clear(target);
+            } else {
+                automation.lane_mut(target).points = vec![
+                    AutomationPoint {
+                        beat: 0.,
+                        value: target.value(0.1),
+                    },
+                    AutomationPoint {
+                        beat: 0.02,
+                        value: target.value(0.9 - edit as f32 * 0.5),
+                    },
+                ]
+                .into();
+            }
+        }
+        let mut patch = live::Compiler::default().prepare(&song, &next, 48_000);
+        check(|| {
+            patch.apply(&mut r);
+            r.seek(0.249);
+            for _ in 0..1024 {
+                std::hint::black_box(r.next().unwrap());
+            }
+        });
+        song = next;
+    }
+}
+
+#[test]
 fn applying_edits_rendering_and_filling_the_device_never_touch_the_heap() {
     let mut p = Project::demo();
     p.repeat = true;

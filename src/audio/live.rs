@@ -5,22 +5,32 @@ use super::*;
 
 pub(super) struct Mix {
     pub(super) audible: bool,
-    pub(super) gain: Frame,
-    pub(super) alpha: f32,
-    pub(super) drive: f32,
-    pub(super) delay: f32,
-    pub(super) space: f32,
+    pub(super) levels: automation::Levels,
+    pub(super) motion: Option<Box<automation::Motion>>,
     pub(super) buffer: Vec<Frame>,
 }
 
-fn wet(t: &Track) -> bool {
-    t.delay > 0. || t.space > 0.
+pub(super) fn needs_tail(t: &Track) -> bool {
+    wet(t) || t.inserts.iter().any(|slot| !slot.bypass)
+}
+
+pub(super) fn wet(t: &Track) -> bool {
+    [AutomationTarget::Delay, AutomationTarget::Space]
+        .into_iter()
+        .any(|target| {
+            t.automation
+                .active()
+                .find(|lane| lane.target == target)
+                .map_or_else(
+                    || target.base(t) > 0.,
+                    |lane| lane.points.iter().any(|p| p.value > 0.),
+                )
+        })
 }
 
 impl Mix {
-    pub(super) fn prepare(t: &Track, rate: u32, audible: bool, was_wet: bool) -> Self {
-        let pan = (1. + t.pan) * FRAC_PI_4;
-        let g = if audible { db(t.volume_db) } else { 0. };
+    pub(super) fn prepare(t: &Track, rate: u32, spb: f64, audible: bool, was_wet: bool) -> Self {
+        let base = AutomationTarget::ALL.map(|target| target.base(t));
         // The maximum tap is three quarters of a beat at 30 BPM. Reserve
         // once when an effect is enabled. No resizing during tempo drags.
         let buffer = if wet(t) && !was_wet {
@@ -30,11 +40,8 @@ impl Mix {
         };
         Self {
             audible,
-            gain: [g * pan.cos(), g * pan.sin()],
-            alpha: 1. - (-TAU * t.cutoff / rate as f32).exp(),
-            drive: t.drive,
-            delay: t.delay,
-            space: t.space,
+            levels: automation::levels(base, rate, audible),
+            motion: automation::Motion::prepare(t, base, spb, audible),
             buffer,
         }
     }
@@ -203,6 +210,7 @@ mod tests {
 struct TrackEdit {
     index: usize,
     score: Option<Vec<Event>>,
+    rack: rack::Update,
     mix: Mix,
 }
 pub(super) struct Edit {
@@ -283,11 +291,14 @@ impl Compiler {
                             .iter()
                             .any(|c| !c.muted && c.notes.iter().any(|note| swung(note.start)))
                     }));
-            if score_changed || old != t || was_solo != solo {
+            let plugin_clock_changed =
+                !t.inserts.is_empty() && (before.bpm != after.bpm || before.meter != after.meter);
+            if score_changed || old != t || was_solo != solo || plugin_clock_changed {
                 changes.push(TrackEdit {
                     index,
+                    rack: rack::Update::prepare(old, t, after, rate, spb, plugin_clock_changed),
                     score: score_changed.then(|| Channel::score(t, after, rate, spb)),
-                    mix: Mix::prepare(t, rate, audible, wet(old)),
+                    mix: Mix::prepare(t, rate, spb, audible, wet(old)),
                 });
             }
         }
@@ -310,7 +321,7 @@ impl Compiler {
                 })
                 .collect()
         });
-        let tail = if after.tracks.iter().any(wet) {
+        let tail = if after.tracks.iter().any(needs_tail) {
             2 * rate as u64
         } else {
             0
@@ -364,6 +375,7 @@ impl Edit {
             } else if waking {
                 ch.seek(engine.position, true);
             }
+            e.rack.install(ch, engine.position);
             ch.mix(&mut e.mix, rate);
         }
     }

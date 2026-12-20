@@ -14,6 +14,7 @@ pub struct Prompt {
     pub instructions: String,
     pub data: String,
     omitted: HashSet<(usize, usize)>,
+    omitted_lanes: HashSet<(usize, AutomationTarget)>,
     target: Option<(usize, usize)>,
 }
 
@@ -25,6 +26,7 @@ impl Prompt {
             request.ask,
             self.target,
             &self.omitted,
+            &self.omitted_lanes,
         )
     }
     pub fn combined(&self) -> String {
@@ -124,6 +126,32 @@ impl Request {
         if !omitted.is_empty() {
             instructions.push_str("\nSome dense clips have notes_omitted. Never infer their pitches or rewrite them. Ask for a smaller passage when necessary.")
         }
+        // Share complete curves or summarize and protect them. Give the
+        // selected track first use of the point budget, as with clip notes.
+        let mut omitted_lanes = HashSet::new();
+        let mut points_left = AUTOMATION_BUDGET;
+        for (i, t) in p
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i == self.track)
+            .chain(
+                p.tracks
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != self.track),
+            )
+        {
+            for target in AutomationTarget::ALL {
+                if let Some(lane) = t.automation.lane(target) {
+                    if lane.points.len() > points_left {
+                        omitted_lanes.insert((i, target));
+                    } else {
+                        points_left -= lane.points.len();
+                    }
+                }
+            }
+        }
         let solo = p.tracks.iter().any(|t| t.solo);
         let tracks:Vec<_>=p.tracks.iter().enumerate().map(|(i,t)|{
             let clips:Vec<_>=t.clips.iter().enumerate().map(|(j,c)|{
@@ -137,12 +165,32 @@ impl Request {
                 }
                 row
             }).collect();
-            json!({"track":i,"name":t.name,"sound":t.sound,"next_clip":t.clips.len(),"clips":clips,
+            let mut row = json!({"track":i,"name":t.name,"sound":t.sound,"next_clip":t.clips.len(),"clips":clips,
                 "mute":t.mute,"solo":t.solo,"active":!t.mute&&(!solo||t.solo),"volume_db":t.volume_db,
-                "pan":t.pan,"cutoff":t.cutoff,"drive":t.drive,"delay":t.delay,"space":t.space})
+                "pan":t.pan,"cutoff":t.cutoff,"drive":t.drive,"delay":t.delay,"space":t.space});
+            if !t.automation.is_empty() {
+                row["automation"] = Value::Array(AutomationTarget::ALL.into_iter().filter_map(|target| {
+                    let lane = t.automation.lane(target)?;
+                    let mut curve = json!({"target":target, "bypass":lane.bypass,
+                        "at_playhead":lane.at(self.beat)});
+                    if omitted_lanes.contains(&(i, target)) {
+                        curve["points_omitted"] = json!(lane.points.len());
+                    } else {
+                        curve["points"] = json!(lane.points.iter().map(|k| (k.beat, k.value)).collect::<Vec<_>>());
+                    }
+                    Some(curve)
+                }).collect());
+            }
+            if !t.inserts.is_empty() {
+                // Never serialize native identifiers or plug-in settings into a prompt.
+                row["vst3"] = Value::Array(t.inserts.iter().map(|s| {
+                    json!({"name":s.name,"instrument":s.instrument,"bypass":s.bypass})
+                }).collect());
+            }
+            row
         }).collect();
         let data = serde_json::to_string(&json!({
-            "session":{"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,
+            "session":{"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,"meter":p.meter,
               "loop":{"enabled":p.repeat,"start":p.loop_start,"end":p.loop_end},
               "next_track":p.tracks.len(),"tracks":tracks,"cues":p.cues},
             "selection":{"track":track.map(|_|self.track),"clip":clip.and(self.clip),"note":note,
@@ -159,6 +207,7 @@ impl Request {
             data,
             target,
             omitted,
+            omitted_lanes,
         })
     }
 }

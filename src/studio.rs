@@ -1,9 +1,11 @@
 mod feedback;
+mod inserts;
 #[cfg(test)]
 mod interaction;
 mod link;
 mod projects;
 mod recent;
+mod recording;
 mod storage;
 pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};
 #[cfg(windows)]
@@ -250,6 +252,7 @@ fn studio_palette_survives_a_light_desktop_and_theme_changes() {
 pub enum Dock {
     Editor,
     Mixer,
+    Automation,
     Cues,
 }
 #[derive(Clone, Copy)]
@@ -292,6 +295,9 @@ pub struct Studio {
     pub clip: Option<usize>,
     pub note: Option<usize>,
     pub dock: Dock,
+    pub lane: crate::automation::LaneEditor,
+    recording: recording::Recorder,
+    pub(crate) inserts: inserts::Inserts,
     pub snap: f32,
     pub zoom: f32,
     pub pitch_top: i32,
@@ -346,6 +352,9 @@ impl Studio {
             clip: Some(0),
             note: None,
             dock: Dock::Mixer,
+            lane: Default::default(),
+            recording: Default::default(),
+            inserts: Default::default(),
             snap: 0.25,
             zoom: 1.,
             pitch_top: 65,
@@ -388,6 +397,12 @@ impl Studio {
                 Ok("projects") => s.projects.open = true,
                 Ok("cloud") => s.projects.example(),
                 Ok("sounds") => s.sounds.open = true,
+                Ok("record") => s.recording.example(),
+                Ok("plugins") => s.inserts.open(&s.project.tracks[0]),
+                Ok("automation") => {
+                    s.automation_example();
+                    s.baseline = Some(s.project.clone());
+                }
                 Ok("roll") => s.dock = Dock::Editor,
                 Ok("drums") => {
                     s.select(2, Some(0));
@@ -529,6 +544,7 @@ impl Studio {
     }
     fn note_preview(source: &Track, pitch: u8, velocity: f32, master_db: f32) -> Project {
         let mut t = Track::new("", source.sound);
+        t.inserts = source.inserts.clone();
         t.cutoff = source.cutoff;
         t.drive = source.drive;
         t.volume_db = source.volume_db;
@@ -602,6 +618,8 @@ impl Studio {
         self.select(self.track, self.clip);
         self.dock = Dock::Editor;
         self.zoom = 1.;
+        self.lane = Default::default();
+        self.inserts = Default::default();
         self.stop();
         self.status.clear();
     }
@@ -691,7 +709,8 @@ impl Studio {
         Ok(())
     }
     fn shortcuts(&mut self, ctx: &Context) {
-        if self.projects.open
+        if self.recording.open
+            || self.projects.open
             || self.pending.is_some()
             || self.error.is_some()
             || self.file_job.as_ref().is_some_and(|j| j.reading)
@@ -856,6 +875,14 @@ impl Studio {
                 job.label.to_owned()
             } else if self.exporting.is_some() {
                 "Rendering WAV…".to_owned()
+            } else if let Some((track, slot)) = self.project.tracks.iter().find_map(|track| {
+                track
+                    .inserts
+                    .iter()
+                    .find(|s| !s.bypass && s.failed())
+                    .map(|s| (track, s))
+            }) {
+                format!("{} muted · Check {} in Mixer → VST3", track.name, slot.name)
             } else if self.status_until.is_some() {
                 self.status.clone()
             } else if let Some(t) = self.project.tracks.get(self.track) {
@@ -864,7 +891,7 @@ impl Studio {
                         "{}   /   {}   ·   {:.2} bars",
                         t.name,
                         c.name,
-                        c.length / 4.
+                        self.project.meter.bars_between(c.start, c.end())
                     )
                 } else {
                     format!("{}   ·   {} clips", t.name, t.clips.len())
@@ -1040,7 +1067,9 @@ impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.poll(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing {
-            if self.dirty
+            if self.recording.open {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            } else if self.dirty
                 || self.exporting.is_some()
                 || self.file_job.is_some()
                 || self.projects.saving()
@@ -1099,6 +1128,10 @@ impl eframe::App for Studio {
                 self.scrubbing = None;
             }
         }
+        if !self.recording.open {
+            self.plugin_ui(ctx);
+        }
+        self.recording_ui(ctx);
         if before != self.project {
             match self.project.validate() {
                 Ok(()) => {
@@ -1118,7 +1151,7 @@ impl eframe::App for Studio {
             self.drag = None;
             self.history.finish()
         }
-        if self.pending.is_none() && self.error.is_none() {
+        if self.pending.is_none() && self.error.is_none() && !self.recording.open {
             if let Some(path) =
                 ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
             {

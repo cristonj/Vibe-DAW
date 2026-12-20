@@ -7,7 +7,6 @@ use std::{borrow::Cow, ops::Range};
 
 const TEXT_LIMIT: usize = 4096;
 const CUE_LIMIT: usize = 4096;
-const LAST_BAR: u32 = MAX_BEATS as u32 / 4 + 1;
 const HEAD: f32 = 30.;
 const GAP: f32 = 10.;
 const ROW: f32 = 36.;
@@ -23,6 +22,7 @@ enum Act {
 /// View state between frames. It lives in egui memory and is never saved.
 #[derive(Clone, Default)]
 struct Workspace {
+    meter: MeterMap,
     cues: SharedList<Cue>,
     order: Vec<usize>,
     /// A position field is being typed in or dragged, so rows hold still.
@@ -99,27 +99,35 @@ fn fit(s: &str, max: usize) -> &str {
     &s[..end]
 }
 /// Project beats count from zero. People count bars and beats from one.
-fn bar_beat(start: f32) -> (u32, f64) {
-    let n = (f64::from(start.clamp(0., MAX_BEATS)) * 1000.).round() as u32;
-    (n / 4000 + 1, f64::from(n % 4000 + 1000) / 1000.)
-}
-fn start_at(bar: u32, beat: f64) -> f32 {
-    let n = f64::from(bar.saturating_sub(1)) * 4. + (beat - 1.).clamp(0., 3.999);
-    ((n * 1000.).round() / 1000.).clamp(0., f64::from(MAX_BEATS)) as f32
-}
-/// Bar and beat, plus the sixteenth when it falls between beats. Matches the
-/// transport display.
-fn place(start: f32) -> String {
-    let (bar, beat) = bar_beat(start);
-    let part = beat.fract();
-    if part < 0.0005 {
-        format!("{bar}.{beat}")
+fn bar_beat(meter: &MeterMap, start: f32) -> (u32, f64) {
+    let q = start.clamp(0., MAX_BEATS);
+    let bar = meter.bar_at(q);
+    let sig = meter.signature_at(q);
+    let units = f64::from((q - meter.bar_start(bar)) / sig.unit());
+    let steps = (units * 1000.).round() as u32;
+    if steps == u32::from(sig.numerator) * 1000 {
+        (bar + 1, 1.)
     } else {
-        format!("{bar}.{}.{}", beat as u32, (part * 4.) as u32 + 1)
+        (bar, f64::from(steps + 1000) / 1000.)
     }
 }
-fn spoken(start: f32) -> String {
-    let (bar, beat) = bar_beat(start);
+fn start_at(meter: &MeterMap, bar: u32, beat: f64) -> f32 {
+    let start = meter.bar_start(bar);
+    let sig = meter.signature_at(start);
+    let offset = (beat - 1.).clamp(0., f64::from(sig.numerator) - 0.001);
+    (start + offset as f32 * sig.unit()).min(MAX_BEATS)
+}
+/// Bar and beat, plus the sixteenth when it falls between beats.
+fn place(meter: &MeterMap, start: f32) -> String {
+    let (bar, beat, part) = meter.parts(start);
+    if (start - meter.bar_start(bar)) % meter.signature_at(start).unit() == 0. {
+        format!("{bar}.{beat}")
+    } else {
+        format!("{bar}.{beat}.{part}")
+    }
+}
+fn spoken(meter: &MeterMap, start: f32) -> String {
+    let (bar, beat) = bar_beat(meter, start);
     format!("bar {bar}, beat {beat}")
 }
 fn accent(lyric: bool) -> Color32 {
@@ -138,6 +146,7 @@ impl Studio {
         let mut view = ui.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<Workspace>(id)));
         // A shared snapshot: no text is copied.
         let cues = self.project.cues.clone();
+        view.meter = self.project.meter.clone();
         view.arrange(&cues);
         self.selected_cue = self.selected_cue.min(cues.len().saturating_sub(1));
         let index = self.selected_cue;
@@ -190,10 +199,9 @@ impl Studio {
         if let Some(act) = act {
             match act {
                 Act::Add { lyric } => {
-                    let (bar, beat) = bar_beat(self.beat);
                     self.selected_cue = self.project.cues.len();
                     self.project.cues.push(Cue {
-                        start: start_at(bar, beat),
+                        start: self.beat.clamp(0., MAX_BEATS),
                         text: String::new(),
                         lyric,
                     });
@@ -240,7 +248,10 @@ fn cue_list(
         if head
             .add_enabled(cues.len() < CUE_LIMIT, add)
             .on_hover_ui(|ui| {
-                ui.label(format!("Add at the playhead, {}", spoken(playhead)));
+                ui.label(format!(
+                    "Add at the playhead, {}",
+                    spoken(&view.meter, playhead)
+                ));
             })
             .on_disabled_hover_text("This project has the maximum number of cues")
             .clicked()
@@ -248,14 +259,17 @@ fn cue_list(
             *act = Some(Act::Add { lyric })
         }
     }
-    text(
-        ui.painter(),
-        top.right_center() - vec2(8., 0.),
-        Align2::RIGHT_CENTER,
-        format!("at {}", place(playhead)),
-        12.,
-        DIM,
-    );
+    let position = format!("at {}", place(&view.meter, playhead));
+    if head.available_width() >= position.len() as f32 * 7. + 8. {
+        text(
+            ui.painter(),
+            top.right_center() - vec2(8., 0.),
+            Align2::RIGHT_CENTER,
+            position,
+            12.,
+            DIM,
+        );
+    }
 
     let body = Rect::from_min_max(pos2(r.left(), top.bottom() + GAP), r.max);
     if cues.is_empty() {
@@ -289,14 +303,21 @@ fn cue_list(
             let first = (visible.top() / ROW).max(0.) as usize;
             let last = ((visible.bottom() / ROW).ceil().max(0.) as usize).min(order.len());
             for (n, &i) in order.iter().enumerate().take(last).skip(first) {
-                if let Some(a) = cue_row(ui, row(n), i, &cues[i], i == selected) {
+                if let Some(a) = cue_row(ui, row(n), i, &cues[i], i == selected, &view.meter) {
                     *act = Some(a)
                 }
             }
         });
 }
 
-fn cue_row(ui: &mut Ui, r: Rect, index: usize, cue: &Cue, selected: bool) -> Option<Act> {
+fn cue_row(
+    ui: &mut Ui,
+    r: Rect,
+    index: usize,
+    cue: &Cue,
+    selected: bool,
+    meter: &MeterMap,
+) -> Option<Act> {
     let col = accent(cue.lyric);
     let kind = if cue.lyric { "Lyric" } else { "Note" };
     let id = ui.id().with(("cue row", index));
@@ -311,18 +332,20 @@ fn cue_row(ui: &mut Ui, r: Rect, index: usize, cue: &Cue, selected: bool) -> Opt
             selected,
             format!(
                 "{kind}, {}, {}",
-                spoken(cue.start),
+                spoken(meter, cue.start),
                 fit(first.unwrap_or("empty"), 240)
             ),
         )
     });
     // Above the row, so a single click on the time also moves the playhead.
-    let slot = Rect::from_min_size(r.min + vec2(30., 0.), vec2(54., r.height()));
+    let place = place(meter, cue.start);
+    let width = if place.len() > 7 { 76. } else { 54. };
+    let slot = Rect::from_min_size(r.min + vec2(30., 0.), vec2(width, r.height()));
     let time = ui
         .interact(slot, id.with("time"), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_ui(|ui| {
-            ui.label(format!("Go to {}", spoken(cue.start)));
+            ui.label(format!("Go to {}", spoken(meter, cue.start)));
         });
 
     let p = ui.painter();
@@ -339,7 +362,7 @@ fn cue_row(ui: &mut Ui, r: Rect, index: usize, cue: &Cue, selected: bool) -> Opt
     centered_text(
         p,
         slot.center(),
-        &place(cue.start),
+        &place,
         bold(13.),
         if time.hovered() {
             col
@@ -436,7 +459,8 @@ fn cue_editor(
         edited.get_or_insert_with(|| cue.clone()).lyric = lyric
     }
     head.add_space(6.);
-    let at = bar_beat(cue.start);
+    let meter = &view.meter;
+    let at = bar_beat(meter, cue.start);
     let (mut bar, mut beat) = at;
     let adjusting = head
         .scope(|ui| {
@@ -457,7 +481,7 @@ fn cue_editor(
             let a = ui
                 .add(
                     DragValue::new(&mut bar)
-                        .range(1..=LAST_BAR)
+                        .range(1..=meter.bar_at(MAX_BEATS))
                         .speed(0.05)
                         .update_while_editing(false),
                 )
@@ -466,7 +490,10 @@ fn cue_editor(
             let b = ui
                 .add(
                     DragValue::new(&mut beat)
-                        .range(1.0..=4.999)
+                        .range(
+                            1.0..=f64::from(meter.signature_at(meter.bar_start(bar)).numerator)
+                                + 0.999,
+                        )
                         .speed(0.02)
                         .max_decimals(3)
                         .update_while_editing(false),
@@ -481,7 +508,7 @@ fn cue_editor(
     }
     view.adjusting = adjusting;
     if (bar, beat) != at {
-        edited.get_or_insert_with(|| cue.clone()).start = start_at(bar, beat)
+        edited.get_or_insert_with(|| cue.clone()).start = start_at(meter, bar, beat)
     }
     if head
         .add(
@@ -588,33 +615,46 @@ mod tests {
 
     #[test]
     fn positions_count_bars_and_beats_from_one() {
-        assert_eq!(bar_beat(0.), (1, 1.));
-        assert_eq!(bar_beat(8.), (3, 1.));
-        assert_eq!(bar_beat(9.5), (3, 2.5));
-        assert_eq!(bar_beat(3.9999), (2, 1.));
-        assert_eq!(bar_beat(MAX_BEATS), (LAST_BAR, 1.));
-        assert_eq!(bar_beat(-3.), (1, 1.));
-        assert_eq!(start_at(1, 1.), 0.);
-        assert_eq!(start_at(3, 2.5), 9.5);
-        assert_eq!(start_at(0, 0.), 0.);
-        assert_eq!(start_at(LAST_BAR, 4.5), MAX_BEATS);
+        let map = MeterMap::default();
+        assert_eq!(bar_beat(&map, 0.), (1, 1.));
+        assert_eq!(bar_beat(&map, 8.), (3, 1.));
+        assert_eq!(bar_beat(&map, 9.5), (3, 2.5));
+        assert_eq!(bar_beat(&map, 3.9999), (2, 1.));
+        assert_eq!(bar_beat(&map, MAX_BEATS), (1025, 1.));
+        assert_eq!(bar_beat(&map, -3.), (1, 1.));
+        assert_eq!(start_at(&map, 1, 1.), 0.);
+        assert_eq!(start_at(&map, 3, 2.5), 9.5);
+        assert_eq!(start_at(&map, 0, 0.), 0.);
+        assert_eq!(start_at(&map, 1025, 4.5), MAX_BEATS);
     }
     #[test]
     fn positions_survive_a_round_trip() {
+        let map = MeterMap::default();
         for n in 0..=4096 * 16 {
             let start = n as f32 / 16.;
-            let (bar, beat) = bar_beat(start);
+            let (bar, beat) = bar_beat(&map, start);
             assert!((1.0..5.).contains(&beat));
-            assert!((start_at(bar, beat) - start).abs() < 0.001, "{start}");
+            assert!((start_at(&map, bar, beat) - start).abs() < 0.001, "{start}");
         }
     }
     #[test]
     fn places_match_the_transport() {
-        assert_eq!(place(0.), "1.1");
-        assert_eq!(place(9.), "3.2");
-        assert_eq!(place(9.5), "3.2.3");
-        assert_eq!(place(11.75), "3.4.4");
-        assert_eq!(spoken(9.333), "bar 3, beat 2.333");
+        let map = MeterMap::default();
+        assert_eq!(place(&map, 0.), "1.1");
+        assert_eq!(place(&map, 9.), "3.2");
+        assert_eq!(place(&map, 9.5), "3.2.3");
+        assert_eq!(place(&map, 11.75), "3.4.4");
+        assert_eq!(spoken(&map, 9.333), "bar 3, beat 2.333");
+    }
+    #[test]
+    fn meter_cue_positions_use_the_beat_unit_at_the_target_bar() {
+        let map = MeterMap::from_starts([(4., Signature::new(7, 8)), (7.5, Signature::new(3, 4))])
+            .unwrap();
+        assert_eq!(bar_beat(&map, 7.25), (2, 7.5));
+        assert_eq!(place(&map, 7.25), "2.7.2");
+        assert_eq!(start_at(&map, 2, 7.5), 7.25);
+        assert_eq!(start_at(&map, 3, 2.5), 9.);
+        assert!(start_at(&map, 3, 7.5) < map.bar_start(4));
     }
     #[test]
     fn text_limit_counts_bytes_without_splitting_characters() {

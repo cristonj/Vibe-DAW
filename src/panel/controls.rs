@@ -424,7 +424,7 @@ pub(super) fn composer(
                 let seconds = crate::audio::preview_seconds(project, a.audio_beat);
                 let mix = format!(
                     "Mix · Bar {} · {seconds:.1}s  ×",
-                    (a.audio_beat / 4.) as u32 + 1
+                    project.meter.bar_at(a.audio_beat)
                 );
                 if ui
                     .add(InkButton::new(title(mix, 12.).color(MINT)))

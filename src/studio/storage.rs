@@ -152,7 +152,11 @@ impl Studio {
                 self.dock = Dock::Editor;
                 self.changed();
                 self.status = if midi {
-                    "Imported MIDI · fixed tempo and 4/4 grid"
+                    if index == 0 {
+                        "Imported MIDI · one tempo, time signatures preserved"
+                    } else {
+                        "Imported MIDI · kept this project’s tempo and time signatures"
+                    }
                 } else {
                     "Added audio at the playhead"
                 }

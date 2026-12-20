@@ -1,0 +1,456 @@
+use super::*;
+use crate::plugins::{self, Entry, MAX_INSERTS};
+use std::sync::Arc;
+
+type Entries = Vec<Arc<Entry>>;
+enum Loaded {
+    Paths(Vec<PathBuf>),
+    Classes(Entries),
+}
+
+#[derive(Default)]
+pub(crate) struct Inserts {
+    channel: Option<u64>,
+    selection: usize,
+    browsing: bool,
+    search: String,
+    paths: Vec<PathBuf>,
+    choices: Entries,
+    busy: Option<Receiver<Result<Loaded>>>,
+    note: Option<String>,
+}
+
+impl Inserts {
+    pub(crate) fn open(&mut self, t: &Track) {
+        self.channel = Some(t.channel_id());
+        self.selection = 0;
+        self.browsing = t.inserts.is_empty();
+        self.search.clear();
+        self.note = None;
+        self.choices.clear();
+        self.busy = None;
+    }
+
+    fn work(&mut self, f: impl FnOnce() -> Result<Loaded> + Send + 'static) {
+        let (tx, rx) = mpsc::channel();
+        self.busy = Some(rx);
+        self.note = None;
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+    }
+    fn poll(&mut self, ctx: &Context) {
+        let Some(rx) = &self.busy else { return };
+        let result = match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(30));
+                return;
+            }
+            Err(_) => Err(anyhow::anyhow!("Plug-in scan stopped")),
+            Ok(v) => v,
+        };
+        self.busy = None;
+        match result {
+            Ok(Loaded::Paths(paths)) => {
+                self.choices.clear();
+                if paths.is_empty() {
+                    self.note =
+                        Some("No VST3 bundles found. Choose a file or a custom folder.".into());
+                }
+                self.paths = paths;
+            }
+            Ok(Loaded::Classes(classes)) => {
+                self.choices = classes;
+                self.search.clear();
+            }
+            Err(e) => self.note = Some(e.to_string()),
+        }
+    }
+    fn select(&mut self, t: &mut Track, entry: Arc<Entry>) -> Result<()> {
+        if entry.instrument && t.sound == Sound::Audio {
+            anyhow::bail!("Select a MIDI track for an instrument")
+        }
+        let mut slot = entry.slot();
+        if let Some(i) = t
+            .inserts
+            .iter()
+            .position(|s| s.uid == entry.uid && (s.failed() || plugins::lookup(&s.uid).is_none()))
+        {
+            plugins::authorize(entry)?;
+            // Keep the song's parameter edits when locating a missing module.
+            slot.settings = t.inserts[i].settings.clone();
+            slot.bypass = true;
+            t.inserts[i] = slot;
+            self.selection = i;
+            self.note = Some("Located. Switch on the insert to hear it.".into());
+        } else {
+            if t.inserts.len() >= MAX_INSERTS {
+                anyhow::bail!("This track has eight inserts already")
+            }
+            if entry.instrument && t.inserts.first().is_some_and(|s| s.instrument) {
+                anyhow::bail!("Remove the existing instrument to replace it")
+            }
+            if plugins::lookup(&entry.uid)
+                .as_ref()
+                .is_none_or(|e| !Arc::ptr_eq(e, &entry))
+            {
+                plugins::authorize(entry)?;
+            }
+            self.selection = if slot.instrument { 0 } else { t.inserts.len() };
+            t.inserts.insert(self.selection, slot);
+            self.note = None;
+        }
+        self.browsing = false;
+        self.search.clear();
+        self.choices.clear();
+        Ok(())
+    }
+    fn browser(&mut self, ui: &mut Ui, t: &mut Track) {
+        let available = ui.available_width();
+        label(
+            ui,
+            "Only load VST3 plug-ins you trust. They run inside Vibe.",
+        );
+        let mut file = None;
+        let mut folder = None;
+        ui.add_enabled_ui(self.busy.is_none(), |ui| {
+            ui.horizontal(|ui| {
+                if button(ui, "Scan installed", MINT).clicked() {
+                    self.work(|| Ok(Loaded::Paths(plugins::scan(None)?)));
+                }
+                if ui.add(InkButton::new("Choose file…")).clicked() {
+                    file = FileDialog::new().add_filter("VST3", &["vst3"]).pick_file();
+                }
+                if ui.add(InkButton::new("Choose folder…")).clicked() {
+                    folder = FileDialog::new().pick_folder();
+                }
+                if !t.inserts.is_empty() && tab(ui, "Back to rack", false).clicked() {
+                    self.browsing = false;
+                    self.search.clear();
+                }
+            });
+        });
+        if let Some(path) = folder {
+            if path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("vst3"))
+            {
+                file = Some(path)
+            } else {
+                self.work(move || Ok(Loaded::Paths(plugins::scan(Some(&path))?)))
+            }
+        }
+        if self.busy.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                label(ui, "Checking plug-ins…");
+            });
+            return;
+        }
+        ui.add_space(4.);
+        let mut selected = None;
+        let list = if self.choices.is_empty() {
+            plugins::approved()
+        } else {
+            self.choices.clone()
+        };
+        let filter = self.search.to_lowercase();
+        if list.len() + self.paths.len() > 5 {
+            ui.add(
+                TextEdit::singleline(&mut self.search)
+                    .hint_text("Find a plug-in")
+                    .desired_width(available),
+            );
+        }
+        ScrollArea::vertical()
+            .id_salt("plugins")
+            .max_height(247.)
+            .show(ui, |ui| {
+                ui.set_min_width(available - 16.);
+                if !self.choices.is_empty() {
+                    ui.horizontal(|ui| {
+                        label(ui, "Choose a plug-in from this bundle");
+                        if tab(ui, "Show library", false).clicked() {
+                            self.choices.clear();
+                        }
+                    });
+                } else if !list.is_empty() {
+                    label(ui, "Library");
+                }
+                for entry in list {
+                    if !entry.name.to_lowercase().contains(&filter) {
+                        continue;
+                    }
+                    let kind = if entry.instrument {
+                        "Instrument"
+                    } else {
+                        "Effect"
+                    };
+                    ui.horizontal(|ui| {
+                        let relink = t.inserts.iter().any(|s| {
+                            s.uid == entry.uid && (s.failed() || plugins::lookup(&s.uid).is_none())
+                        });
+                        if ui
+                            .add_enabled(
+                                !entry.instrument || t.sound != Sound::Audio,
+                                InkButton::new(if relink { "Locate" } else { "Add" })
+                                    .min_size(vec2(60., 27.)),
+                            )
+                            .clicked()
+                        {
+                            selected = Some(entry.clone());
+                        }
+                        ui.add_sized(
+                            [available - 184., 27.],
+                            Label::new(RichText::new(&entry.name).strong())
+                                .truncate()
+                                .halign(Align::Min),
+                        )
+                        .on_hover_text(entry.path.display().to_string());
+                        label(ui, kind);
+                    });
+                }
+                if self.choices.is_empty() && !self.paths.is_empty() {
+                    label(ui, "Installed bundles");
+                    for path in &self.paths {
+                        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                        if !name.to_lowercase().contains(&filter) {
+                            continue;
+                        }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(InkButton::new("Load").min_size(vec2(60., 27.)))
+                                .clicked()
+                            {
+                                file = Some(path.clone());
+                            }
+                            ui.add_sized(
+                                [available - 92., 27.],
+                                Label::new(name.as_ref()).truncate().halign(Align::Min),
+                            )
+                            .on_hover_text(path.display().to_string());
+                        });
+                    }
+                }
+            });
+        if let Some(path) = file {
+            self.work(move || Ok(Loaded::Classes(plugins::inspect(&path)?)));
+        }
+        if let Some(entry) = selected
+            && let Err(e) = self.select(t, entry)
+        {
+            self.note = Some(e.to_string());
+        }
+    }
+    fn rack(&mut self, ui: &mut Ui, t: &mut Track, accent: Color32) {
+        self.selection = self.selection.min(t.inserts.len() - 1);
+        let mut remove = None;
+        let mut up = None;
+        let mut toggled = None;
+        for (i, s) in t.inserts.iter().enumerate() {
+            ui.push_id(i, |ui| {
+                ui.horizontal(|ui| {
+                    let mut on = !s.bypass;
+                    if ui
+                        .add(switch(&mut on, "", accent))
+                        .on_hover_text("Enable or bypass")
+                        .changed()
+                    {
+                        toggled = Some(i)
+                    }
+                    let kind = if s.instrument { "Instrument" } else { "FX" };
+                    let missing = s.failed() || plugins::lookup(&s.uid).is_none();
+                    let c = if missing {
+                        AMBER
+                    } else if s.bypass {
+                        DIM
+                    } else {
+                        FG
+                    };
+                    let name = format!("{}   {}", i + 1, s.name);
+                    if ui
+                        .add_sized(
+                            [233., 27.],
+                            InkButton::selectable(
+                                self.selection == i,
+                                RichText::new(name).color(c),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&s.name)
+                        .clicked()
+                    {
+                        self.selection = i;
+                        self.search.clear();
+                    }
+                    ui.add_sized(
+                        [75., 27.],
+                        Label::new(
+                            RichText::new(if missing { "Unavailable" } else { kind })
+                                .color(if missing { AMBER } else { DIM })
+                                .size(12.),
+                        ),
+                    );
+                    if ui
+                        .add_enabled(
+                            i > 0 && !t.inserts[i - 1].instrument,
+                            InkButton::new("Earlier"),
+                        )
+                        .on_hover_text("Move before the previous effect")
+                        .clicked()
+                    {
+                        up = Some(i)
+                    }
+                    if ui.add(InkButton::new("Remove")).clicked() {
+                        remove = Some(i)
+                    }
+                });
+            });
+        }
+        if let Some(i) = toggled {
+            t.inserts[i].bypass ^= true;
+            self.note = None;
+        }
+        if let Some(i) = up {
+            t.inserts.swap(i - 1, i);
+            self.selection = i - 1;
+        }
+        if let Some(i) = remove {
+            t.inserts.remove(i);
+            self.note = None;
+            self.search.clear();
+            return;
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    t.inserts.len() < MAX_INSERTS
+                        || t.inserts
+                            .iter()
+                            .any(|s| s.failed() || plugins::lookup(&s.uid).is_none()),
+                    InkButton::new("+ Add plug-in"),
+                )
+                .clicked()
+            {
+                self.browsing = true;
+                self.search.clear();
+                self.note = None;
+            }
+            ui.add(
+                TextEdit::singleline(&mut self.search)
+                    .desired_width(242.)
+                    .hint_text("Find a parameter"),
+            );
+            if tab(ui, "Reset controls", false).clicked() {
+                t.inserts[self.selection].settings.clear();
+            }
+        });
+        let slots = t.inserts.len();
+        let slot = &mut t.inserts[self.selection];
+        let Some(entry) = plugins::lookup(&slot.uid) else {
+            label(
+                ui,
+                "Add this plug-in from your computer to restore its settings, or bypass it.",
+            );
+            return;
+        };
+        if slot.failed() {
+            ui.colored_label(
+                AMBER,
+                "Plug-in unavailable. Locate its bundle again or bypass it.",
+            );
+        }
+        let filter = self.search.to_lowercase();
+        let controls: Vec<_> = entry
+            .controls
+            .iter()
+            .filter(|k| filter.is_empty() || k.name.to_lowercase().contains(&filter))
+            .collect();
+        if controls.is_empty() {
+            label(ui, "No matching controls.");
+            return;
+        }
+        ScrollArea::vertical()
+            .id_salt(("controls", self.selection))
+            .max_height((361. - slots as f32 * 33.).max(80.))
+            .show_rows(ui, 28., controls.len(), |ui, rows| {
+                for i in rows {
+                    let k = controls[i];
+                    ui.push_id(k.id, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add_sized(
+                                [201., 28.],
+                                Label::new(k.name.as_str()).truncate().halign(Align::Min),
+                            )
+                            .on_hover_text(&k.name);
+                            let mut v = slot.value(k.id).unwrap_or(k.initial) as f32;
+                            let before = v;
+                            let (rect, hit) =
+                                ui.allocate_exact_size(vec2(220., 27.), Sense::click_and_drag());
+                            let rail = rect.shrink2(vec2(8., 0.));
+                            let next =
+                                travel(&hit, v, rail.left(), rail.width(), false, k.initial as f32);
+                            if next != before {
+                                v = if k.steps > 0 {
+                                    (next * k.steps as f32).round() / k.steps as f32
+                                } else {
+                                    next
+                                };
+                                if before != v {
+                                    slot.set(k.id, v as f64);
+                                }
+                            }
+                            slider_thumb(
+                                ui.painter(),
+                                rail,
+                                v,
+                                accent,
+                                hit.dragged() || hit.has_focus(),
+                                false,
+                            );
+                            hit.on_hover_cursor(CursorIcon::ResizeHorizontal)
+                                .on_hover_text(
+                                    "Drag to adjust · Shift for precision · double-click to reset",
+                                );
+                            label(ui, &format!("{:.1}%", v * 100.));
+                        });
+                    });
+                }
+            });
+    }
+}
+
+impl Studio {
+    pub(super) fn plugin_ui(&mut self, ctx: &Context) {
+        let rack = &mut self.inserts;
+        let Some(id) = rack.channel else { return };
+        let Some(index) = self
+            .project
+            .tracks
+            .iter()
+            .position(|t| t.channel_id() == id)
+        else {
+            rack.channel = None;
+            return;
+        };
+        let t = &mut self.project.tracks[index];
+        rack.poll(ctx);
+        let mut open = true;
+        let heading = format!("{}  /  VST3", t.name.chars().take(22).collect::<String>());
+        studio_window(ctx, &heading, &mut open, 522., |ui| {
+            if t.inserts.is_empty() || rack.browsing {
+                rack.browser(ui, t);
+            } else {
+                rack.rack(ui, t, color(index));
+            }
+            if let Some(note) = &rack.note {
+                ui.add_space(4.);
+                ui.colored_label(AMBER, note);
+            }
+        });
+        if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
+            rack.channel = None;
+        }
+    }
+}

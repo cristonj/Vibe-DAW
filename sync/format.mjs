@@ -71,14 +71,14 @@ function dataSize(data) {
 
 async function pack(file) {
   const { project, samples } = file
-  if (file.format !== 'vibe-project' || file.version !== 2 ||
+  if (file.format !== 'vibe-project' || ![2, 3].includes(file.version) ||
       typeof project?.name !== 'string' || !Number.isFinite(project.bpm) ||
       !Array.isArray(project.tracks) || !Array.isArray(samples) || samples.length > MAX_SAMPLES) {
     throw new Error('Expected a native Vibe project.')
   }
   if (project.name.length > 200) throw new Error('Shorten the cloud project name to 200 characters.')
   const nonce = crypto.randomUUID()
-  const serialize = entries => PREFIX + JSON.stringify({ nonce, project, samples: entries })
+  const serialize = entries => PREFIX + JSON.stringify({ nonce, version: file.version, project, samples: entries })
   let data = serialize([])
   let size = dataSize(data)
   for (const sample of samples) {
@@ -116,9 +116,10 @@ async function pack(file) {
 }
 
 async function unpack(data, download) {
-  const { project, samples } = JSON.parse(data.slice(PREFIX.length))
+  const { version = 2, project, samples } = JSON.parse(data.slice(PREFIX.length))
+  if (![2, 3].includes(version)) throw new Error('Unsupported project version.')
   if (!Array.isArray(samples) || samples.length > MAX_SAMPLES) throw new Error('Invalid audio index.')
-  const file = { format: 'vibe-project', version: 2, project, samples: [] }
+  const file = { format: 'vibe-project', version, project, samples: [] }
   let size = encoder.encode(JSON.stringify(file)).length
   const cache = new Map()
   for (const entry of samples) {

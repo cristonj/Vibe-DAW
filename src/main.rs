@@ -12,6 +12,7 @@ macro_rules! shortcut {
 }
 
 mod audio;
+mod automation;
 mod editor;
 mod files;
 mod midi;
@@ -20,6 +21,7 @@ mod model;
 mod panel;
 #[cfg(test)]
 mod performance;
+mod plugins;
 mod producer;
 #[cfg(test)]
 mod provider_smoke;

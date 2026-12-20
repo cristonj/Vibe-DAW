@@ -14,8 +14,8 @@ use symphonia::core::{
     io::MediaSourceStream, meta::MetadataOptions, probe::Hint,
 };
 
-const MAX_FILE: u64 = 256 * 1024 * 1024;
-const MAX_FRAMES: usize = 48_000 * 60 * 10;
+pub(crate) const MAX_FILE: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_FRAMES: usize = 48_000 * 60 * 10;
 #[derive(Debug)]
 pub struct Sample {
     pub rate: u32,
@@ -35,6 +35,9 @@ fn max_abs(frames: &[[f32; 2]]) -> f32 {
         .fold(0., f32::max)
 }
 impl Sample {
+    pub(crate) fn encoded_len(&self) -> usize {
+        self.source.len()
+    }
     pub fn peak(&self, start: usize, end: usize) -> f32 {
         if end - start <= 128 {
             return max_abs(&self.frames[start..end]);
@@ -48,7 +51,7 @@ impl Sample {
     pub fn seconds(&self) -> f32 {
         self.frames.len() as f32 / self.rate as f32
     }
-    fn decode(data: Vec<u8>, limit: usize) -> Result<Arc<Self>> {
+    pub(crate) fn decode(data: Vec<u8>, limit: usize) -> Result<Arc<Self>> {
         ensure!(
             !data.is_empty() && data.len() as u64 <= MAX_FILE / 2,
             "Empty or oversized audio"
@@ -154,7 +157,17 @@ fn document(p: &Project) -> Result<Document> {
         .collect();
     Ok(Document {
         format: "vibe-project".into(),
-        version: 2,
+        // A 0.1.x build would silently discard automation, the insert rack and
+        // meter changes on the next save. Keep simple sessions interoperable.
+        version: if p.meter != MeterMap::default()
+            || p.tracks
+                .iter()
+                .any(|t| !t.inserts.is_empty() || !t.automation.is_empty())
+        {
+            3
+        } else {
+            2
+        },
         project: p.clone(),
         samples,
     })
@@ -186,7 +199,7 @@ pub fn load(path: &Path) -> Result<(Project, bool)> {
     ensure!(h.format == "vibe-project", "Not a Vibe project");
     match h.version {
         1 => restore(legacy(serde_json::from_slice(&data)?)?, true),
-        2 => restore_document(serde_json::from_slice(&data)?),
+        2 | 3 => restore_document(serde_json::from_slice(&data)?),
         _ => bail!("Unsupported Vibe file version"),
     }
 }
@@ -195,7 +208,7 @@ pub fn from_cloud(value: Value) -> Result<(Project, bool)> {
     ensure!(value["format"] == "vibe-project", "Not a Vibe project");
     match value["version"].as_u64() {
         Some(1) => restore(legacy(value)?, true),
-        Some(2) => restore_document(serde_json::from_value(value)?),
+        Some(2 | 3) => restore_document(serde_json::from_value(value)?),
         _ => bail!("Unsupported Vibe file version"),
     }
 }

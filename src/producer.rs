@@ -9,6 +9,9 @@ pub use context::Prompt;
 pub mod skills;
 pub use skills::Skills;
 
+const AUTOMATION_BUDGET: usize = 512;
+const POINTS_PER_EDIT: usize = 128;
+
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Reply {
@@ -53,6 +56,11 @@ enum Edit {
         clip: usize,
         notes: Vec<Note>,
     },
+    Automation {
+        track: usize,
+        target: AutomationTarget,
+        points: Vec<(f32, f32)>,
+    },
     Mix {
         track: usize,
         volume_db: Option<f32>,
@@ -61,6 +69,11 @@ enum Edit {
         drive: Option<f32>,
         delay: Option<f32>,
         space: Option<f32>,
+    },
+    Meter {
+        bar: u32,
+        numerator: u8,
+        denominator: u8,
     },
     Tempo {
         bpm: f32,
@@ -71,13 +84,18 @@ enum Edit {
         lyric: bool,
     },
 }
-fn grid(name: &str, start: f32, lanes: BTreeMap<String, String>) -> Result<Clip> {
+fn grid(name: &str, start: f32, lanes: BTreeMap<String, String>, meter: &MeterMap) -> Result<Clip> {
     let steps = lanes.values().next().context("Missing drum lanes")?.len();
-    ensure!(
-        (16..=256).contains(&steps) && steps.is_multiple_of(16),
-        "Drum grid requires 16 steps per bar"
-    );
     let mut c = Clip::new(name, start, steps as f32 * 0.25);
+    let first = meter.bar_at(start);
+    let last = meter.bar_before(c.end());
+    ensure!(
+        (1..=256).contains(&steps)
+            && (first..first + 16).contains(&last)
+            && meter.bar_start(first) == start
+            && meter.bar_start(last + 1) == c.end(),
+        "Use 1–16 complete bars on the project grid, up to 256 sixteenth steps"
+    );
     for (key, lane) in lanes {
         let pitch = key
             .parse::<u8>()
@@ -111,7 +129,7 @@ pub struct Proposal {
 impl Proposal {
     #[cfg(test)]
     pub fn parse(raw: &str, source: &Project, ask: bool) -> Result<Self> {
-        Self::parse_scoped(raw, source, ask, None, &HashSet::new())
+        Self::parse_scoped(raw, source, ask, None, &HashSet::new(), &HashSet::new())
     }
     fn parse_scoped(
         raw: &str,
@@ -119,6 +137,7 @@ impl Proposal {
         ask: bool,
         target: Option<(usize, usize)>,
         omitted: &HashSet<(usize, usize)>,
+        omitted_lanes: &HashSet<(usize, AutomationTarget)>,
     ) -> Result<Self> {
         let raw = raw.trim().trim_start_matches("\u{feff}");
         let raw = raw
@@ -146,6 +165,8 @@ impl Proposal {
         let mut p = source.clone();
         let mut changes = vec![];
         let mut touched = HashSet::new();
+        let mut written_lanes = HashSet::new();
+        let mut points_left = AUTOMATION_BUDGET;
         for edit in reply.edits {
             if let Edit::Patch { track, clip, .. } | Edit::Notes { track, clip, .. } = &edit {
                 let id = (*track, *clip);
@@ -190,8 +211,8 @@ impl Proposal {
                     let label = format!(
                         "{} · {name} · bars {}–{} · {} notes",
                         t.name,
-                        ((start / 4.) as usize).saturating_add(1),
-                        ((start + length) / 4.).ceil() as usize,
+                        p.meter.bar_at(start),
+                        p.meter.bar_before(start + length),
                         notes.len()
                     );
                     let mut c = Clip::new(&name, start, length);
@@ -216,8 +237,8 @@ impl Proposal {
                         "{} / {} · bars {}–{} · remove {} · add {}",
                         t.name,
                         c.name,
-                        (c.start / 4.) as usize + 1,
-                        (c.end() / 4.).ceil() as usize,
+                        p.meter.bar_at(c.start),
+                        p.meter.bar_before(c.end()),
                         ids.len(),
                         add.len()
                     );
@@ -238,7 +259,7 @@ impl Proposal {
                 } => {
                     let t = p.tracks.get_mut(track).context("Missing drum track")?;
                     ensure!(t.sound == Sound::Drums, "Step patterns need a drum track");
-                    let c = grid(&name, start, lanes)?;
+                    let c = grid(&name, start, lanes, &p.meter)?;
                     ensure!(
                         t.fits(start, c.length, None),
                         "No open space on {} for this drum pattern.",
@@ -247,8 +268,8 @@ impl Proposal {
                     let label = format!(
                         "{} / {name} · bars {}–{} · {} hits",
                         t.name,
-                        ((start / 4.) as usize).saturating_add(1),
-                        (c.end() / 4.).ceil() as usize,
+                        p.meter.bar_at(start),
+                        p.meter.bar_before(c.end()),
                         c.notes.len()
                     );
                     t.clips.push(c);
@@ -273,8 +294,8 @@ impl Proposal {
                         "{} / {} · bars {}–{} · {count} copies",
                         t.name,
                         c.name,
-                        ((start / 4.) as usize).saturating_add(1),
-                        (end / 4.).ceil() as usize
+                        p.meter.bar_at(start),
+                        p.meter.bar_before(end)
                     );
                     for i in 0..count {
                         c.start = start + i as f32 * c.length;
@@ -293,12 +314,70 @@ impl Proposal {
                         "{} · {track_name} / {} · bars {}–{} · replace {} notes with {}",
                         track + 1,
                         c.name,
-                        (c.start / 4.) as usize + 1,
-                        (c.end() / 4.).ceil() as usize,
+                        p.meter.bar_at(c.start),
+                        p.meter.bar_before(c.end()),
                         c.notes.len(),
                         notes.len()
                     );
                     c.notes = notes.into();
+                    label
+                }
+                Edit::Automation {
+                    track,
+                    target,
+                    points,
+                } => {
+                    ensure!(
+                        written_lanes.insert((track, target)),
+                        "Repeated automation rewrite"
+                    );
+                    ensure!(
+                        !omitted_lanes.contains(&(track, target)),
+                        "Cannot rewrite unseen automation"
+                    );
+                    ensure!(
+                        (1..=POINTS_PER_EDIT).contains(&points.len())
+                            && points.len() <= points_left,
+                        "Too many or too few automation points"
+                    );
+                    points_left -= points.len();
+                    ensure!(
+                        points.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                            && points.iter().all(|&(beat, value)| {
+                                (0.0..=MAX_BEATS).contains(&beat) && target.range().contains(&value)
+                            }),
+                        "Invalid automation point order, time or value"
+                    );
+                    let t = p
+                        .tracks
+                        .get_mut(track)
+                        .context("Missing automation track")?;
+                    let lane = t.automation.lane_mut(target);
+                    ensure!(
+                        !lane.bypass,
+                        "Enable {} automation before editing it",
+                        target.label()
+                    );
+                    let start = points[0].0;
+                    let end = points[points.len() - 1].0;
+                    let label = format!(
+                        "{} · {} automation · {} points · {} – {}",
+                        t.name,
+                        target.label(),
+                        points.len(),
+                        p.meter.position(start),
+                        p.meter.position(end)
+                    );
+                    // Restrict replacements to the proposed time span. Other
+                    // points, other parameters and the mixer base stay intact.
+                    let first = lane.points.partition_point(|k| k.beat < start);
+                    let after = lane.points.partition_point(|k| k.beat <= end);
+                    lane.points.splice(
+                        first..after,
+                        points
+                            .into_iter()
+                            .map(|(beat, value)| AutomationPoint { beat, value }),
+                    );
                     label
                 }
                 Edit::Mix {
@@ -312,27 +391,42 @@ impl Proposal {
                 } => {
                     let t = p.tracks.get_mut(track).context("Missing mixer channel")?;
                     let mut label = t.name.clone();
-                    for (key, src, dst) in [
+                    for (target, (key, src, dst)) in AutomationTarget::ALL.into_iter().zip([
                         ("dB", volume_db, &mut t.volume_db),
                         ("pan", pan, &mut t.pan),
                         ("Hz", cutoff, &mut t.cutoff),
                         ("drive", drive, &mut t.drive),
                         ("delay", delay, &mut t.delay),
                         ("space", space, &mut t.space),
-                    ] {
+                    ]) {
                         if let Some(x) = src {
+                            ensure!(
+                                !t.automation.active().any(|lane| lane.target == target),
+                                "{} is automated on {}. Propose points instead.",
+                                target.label(),
+                                t.name
+                            );
                             *dst = x;
                             label.push_str(&format!(" · {key} {x}"))
                         }
                     }
                     label
                 }
+                Edit::Meter {
+                    bar,
+                    numerator,
+                    denominator,
+                } => {
+                    let signature = Signature::new(numerator, denominator);
+                    p.set_meter(bar, Some(signature))?;
+                    format!("Time signature · {signature} from bar {bar}")
+                }
                 Edit::Tempo { bpm } => {
                     p.bpm = bpm;
                     format!("Tempo · {bpm} BPM")
                 }
                 Edit::Cue { start, text, lyric } => {
-                    let label = format!("Beat {start} · {text}");
+                    let label = format!("{} · {text}", p.meter.position(start));
                     p.cues.push(Cue { start, text, lyric });
                     label
                 }

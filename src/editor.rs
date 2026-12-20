@@ -8,9 +8,75 @@ mod tests;
 fn on_edge(r: Rect, p: Pos2, width: f32) -> bool {
     p.x > r.right() - width.min(r.width() / 3.)
 }
-fn snap(n: f32, step: f32) -> f32 {
-    (n / step).round() * step
+// Reset the edit grid at each downbeat. In a 7/8 bar, for example, a
+// quarter-note grid has three full cells and a final eighth-note cell.
+fn grid_cell(meter: &MeterMap, origin: f32, quarter: f32, step: f32) -> (f32, f32) {
+    let q = quarter.clamp(origin, MAX_BEATS);
+    let bar = meter.bar_at(q);
+    let start = meter.bar_start(bar).max(origin);
+    let left = start + ((q - start) / step).floor() * step;
+    (left, (left + step).min(meter.bar_end(bar)))
 }
+
+pub(crate) fn snap_at(meter: &MeterMap, origin: f32, quarter: f32, step: f32) -> f32 {
+    let (a, b) = grid_cell(meter, origin, quarter, step);
+    if quarter - a < b - quarter { a } else { b }
+}
+
+pub(crate) fn timeline_grid(p: &Painter, meter: &MeterMap, r: Rect, ppb: f32, label_y: f32) {
+    let x0 = r.left();
+    let first = meter.bar_at((p.clip_rect().left() - x0) / ppb);
+    let last = meter.bar_before((p.clip_rect().right().min(r.right()) - x0) / ppb);
+    let mut label_end = p.clip_rect().left() - 1.;
+    for bar in first..=last {
+        let start = meter.bar_start(bar);
+        let sig = meter.signature_at(start);
+        let x = x0 + start * ppb;
+        let change = (bar > 1 || sig != Signature::new(4, 4))
+            && meter
+                .changes()
+                .binary_search_by_key(&bar, |m| m.bar)
+                .is_ok();
+        if x >= label_end {
+            let name = if change && sig.length() * ppb >= 43. {
+                format!("{bar}  {sig}")
+            } else {
+                bar.to_string()
+            };
+            label_end = x + 11. + name.len() as f32 * 6.5;
+            text(
+                p,
+                pos2(x + 6., label_y),
+                Align2::LEFT_CENTER,
+                name,
+                11.,
+                if change { MINT } else { DIM },
+            );
+        }
+        for i in 0..sig.numerator {
+            let x = x + i as f32 * sig.unit() * ppb;
+            let color = if i == 0 {
+                if change {
+                    MINT.gamma_multiply(0.5)
+                } else {
+                    BORDER
+                }
+            } else if sig.unit() * ppb >= 4. {
+                Color32::from_rgb(25, 30, 44)
+            } else {
+                break;
+            };
+            line(p, pos2(x, r.top()), pos2(x, r.bottom()), color);
+        }
+    }
+}
+
+fn pattern(meter: &MeterMap, quarter: f32) -> Clip {
+    let bar = meter.bar_at(quarter).min(meter.bar_before(MAX_BEATS));
+    let start = meter.bar_start(bar);
+    Clip::new("Pattern", start, meter.bar_end(bar) - start)
+}
+
 fn shade(accent: Color32, strength: f32) -> Color32 {
     BASE.lerp_to_gamma(accent, strength)
 }
@@ -142,8 +208,14 @@ impl Studio {
     /// Re-seeking at UI refresh rate loops a few milliseconds of the same attack.
     fn ruler_input(&mut self, hit: &Response, x0: f32, ppb: f32, start: f32) {
         let position = || {
-            hit.interact_pointer_pos()
-                .map(|p| (start + snap((p.x - x0) / ppb, self.snap)).clamp(0., MAX_BEATS))
+            hit.interact_pointer_pos().map(|p| {
+                snap_at(
+                    self.transport_meter(),
+                    start,
+                    start + (p.x - x0) / ppb,
+                    self.snap,
+                )
+            })
         };
         if hit.clicked() {
             if let Some(beat) = position() {
@@ -161,14 +233,13 @@ impl Studio {
             return;
         }
         let mut t = Track::new(sound.name(), sound);
-        let start = (self.beat / 4.).floor() * 4.;
-        t.clips.push(Clip::new("Pattern", start, 4.));
+        t.clips.push(pattern(&self.project.meter, self.beat));
         self.project.tracks.push(t);
         self.select(self.project.tracks.len() - 1, Some(0));
         self.dock = Dock::Editor;
     }
     pub fn duplicate(&mut self) {
-        if self.dock == Dock::Cues {
+        if matches!(self.dock, Dock::Cues | Dock::Automation) {
             return;
         }
         let Some(mut c) = self.selected().cloned() else {
@@ -182,8 +253,8 @@ impl Studio {
             } else {
                 format!(
                     "Cannot duplicate · bars {}–{} are occupied",
-                    (c.start / 4.) as usize + 1,
-                    (c.end() / 4.).ceil() as usize
+                    self.project.meter.bar_at(c.start),
+                    self.project.meter.bar_before(c.end())
                 )
             };
             return;
@@ -194,6 +265,10 @@ impl Studio {
         self.status = shortcut!("Duplicated clip · ", "D").into()
     }
     pub fn delete_selection(&mut self) {
+        if self.dock == Dock::Automation {
+            self.delete_automation_point();
+            return;
+        }
         if self.dock == Dock::Cues {
             if self.selected_cue < self.project.cues.len() {
                 self.project.cues.remove(self.selected_cue);
@@ -217,7 +292,27 @@ impl Studio {
             t.clips.remove(i);
         }
     }
+    // Both editors use the same horizontal clock, so a node stays directly
+    // below its clip through zoom, meter changes and scrolling.
+    pub(crate) fn arrangement_scale(&self, width: f32) -> (f32, f32, f32) {
+        let left = if width < 790. { 165. } else { 204. };
+        let visible = self.producer.preview().unwrap_or(&self.project);
+        let meter = self.transport_meter();
+        let end = visible
+            .tracks
+            .iter()
+            .map(|t| t.automation.end())
+            .fold(visible.beats().max(self.project.loop_end), f32::max);
+        let last = meter
+            .bar_before(end)
+            .max(meter.changes().last().map_or(1, |m| m.bar))
+            .max(8);
+        let quarters = meter.bar_end(last);
+        let ppb = ((width - left) / quarters).max(12.) * self.zoom;
+        (left, ppb, (left + quarters * ppb).max(width))
+    }
     pub fn arrangement(&mut self, ui: &mut Ui) {
+        let meter = self.project.meter.clone();
         ui.horizontal(|ui| {
             ui.label(title("Arrangement", 16.));
             ui.add_space(7.);
@@ -264,58 +359,50 @@ impl Studio {
                 if tool(ui, Icon::Minus, "Zoom out").clicked() {
                     self.zoom = (self.zoom / 1.4).max(0.5)
                 }
-                ui.ink_menu_button(
-                    format!(
-                        "Bars {} – {}",
-                        (self.project.loop_start / 4.) as u32 + 1,
-                        (self.project.loop_end / 4.).ceil() as u32
-                    ),
-                    |ui| {
-                        ui.add(switch(&mut self.project.repeat, "Loop playback", MINT));
-                        let mut first = (self.project.loop_start / 4.).floor() as u32 + 1;
-                        let mut last = (self.project.loop_end / 4.).ceil() as u32;
-                        ui.horizontal(|ui| {
-                            label(ui, "Bars");
-                            let mut change =
-                                ui.add(DragValue::new(&mut first).range(1..=last)).changed();
-                            label(ui, "to");
-                            change |= ui
-                                .add(DragValue::new(&mut last).range(first..=1024))
-                                .changed();
-                            if change {
-                                self.project.loop_start = (first - 1) as f32 * 4.;
-                                self.project.loop_end = last as f32 * 4.;
-                            }
-                        });
-                        if ui.ink_button("Fit whole song").clicked() {
-                            self.project.loop_start = 0.;
-                            self.project.loop_end = (self.project.beats() / 4.).ceil() * 4.;
-                            ui.close()
+                let mut first = meter.bar_at(self.project.loop_start);
+                let mut last = meter.bar_before(self.project.loop_end);
+                ui.ink_menu_button(format!("Bars {first} – {last}"), |ui| {
+                    ui.add(switch(&mut self.project.repeat, "Loop playback", MINT));
+                    ui.horizontal(|ui| {
+                        label(ui, "Bars");
+                        let mut change =
+                            ui.add(DragValue::new(&mut first).range(1..=last)).changed();
+                        label(ui, "to");
+                        change |= ui
+                            .add(
+                                DragValue::new(&mut last)
+                                    .range(first..=meter.bar_before(MAX_BEATS)),
+                            )
+                            .changed();
+                        if change {
+                            self.project.loop_start = meter.bar_start(first);
+                            self.project.loop_end = meter.bar_end(last);
                         }
-                        let mut swing = self.project.swing * 100.;
-                        inspector(ui, "Swing %", &mut swing, 0.0..=100., 0.3);
-                        if (swing / 100. - self.project.swing).abs() > 0.0001 {
-                            self.project.swing = swing / 100.
-                        }
-                    },
-                );
+                    });
+                    if ui.ink_button("Fit whole song").clicked() {
+                        self.project.loop_start = 0.;
+                        self.project.loop_end =
+                            meter.bar_end(meter.bar_before(self.project.beats()));
+                        ui.close()
+                    }
+                    let mut swing = self.project.swing * 100.;
+                    inspector(ui, "Swing %", &mut swing, 0.0..=100., 0.3);
+                    if (swing / 100. - self.project.swing).abs() > 0.0001 {
+                        self.project.swing = swing / 100.
+                    }
+                });
             });
         });
         let width = ui.available_width() - 10.;
         let height = ui.available_height() - 4.;
-        let left = if width < 790. { 165. } else { 204. };
+        let (left, ppb, w) = self.arrangement_scale(width);
         let visible = self.producer.preview().unwrap_or(&self.project);
-        let bars = (visible.beats().max(self.project.loop_end) / 4.)
-            .ceil()
-            .max(8.);
-        let bar_width = ((width - left) / bars).max(48.) * self.zoom;
-        let ppb = bar_width / 4.;
-        let w = (left + bars * bar_width).max(width);
         let cue_h = if visible.cues.is_empty() { 0. } else { 24. };
         let row = ((height - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
         let h = height.max(32. + cue_h + row * visible.tracks.len() as f32);
-        ScrollArea::both()
+        let scroll = ScrollArea::both()
             .id_salt("lanes")
+            .horizontal_scroll_offset(self.lane.offset)
             .auto_shrink([false, false])
             .show_viewport(ui, |ui, viewport| {
                 let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
@@ -441,32 +528,13 @@ impl Studio {
                         }
                     }
                 }
-                for i in 0..((w - left) / ppb).ceil() as usize {
-                    let x = x0 + i as f32 * ppb;
-                    if x < ui.clip_rect().left() - 2. || x > ui.clip_rect().right() {
-                        continue;
-                    }
-                    if i % 4 == 0 {
-                        text(
-                            &p,
-                            pos2(x + 6., pinned.y + 14. + cue_h),
-                            Align2::LEFT_CENTER,
-                            i / 4 + 1,
-                            11.,
-                            DIM,
-                        );
-                    }
-                    line(
-                        &p,
-                        pos2(x, lane_top),
-                        pos2(x, r.bottom()),
-                        if i % 4 == 0 {
-                            BORDER
-                        } else {
-                            Color32::from_rgb(25, 30, 44)
-                        },
-                    );
-                }
+                timeline_grid(
+                    &p,
+                    self.transport_meter(),
+                    Rect::from_min_max(pos2(x0, lane_top), r.max),
+                    ppb,
+                    pinned.y + 14. + cue_h,
+                );
                 if self.project.repeat {
                     let x = x0 + self.project.loop_start * ppb;
                     p.rect_filled(
@@ -583,9 +651,9 @@ impl Studio {
                         && t.sound != Sound::Audio
                         && let Some(pos) = empty.interact_pointer_pos()
                     {
-                        let start = ((pos.x - x0) / bar_width).floor() * 4.;
-                        if t.fits(start, 4., None) {
-                            t.clips.push(Clip::new("Pattern", start, 4.));
+                        let clip = pattern(&meter, (pos.x - x0) / ppb);
+                        if t.fits(clip.start, clip.length, None) {
+                            t.clips.push(clip);
                             let n = t.clips.len() - 1;
                             self.select(i, Some(n));
                             self.dock = Dock::Editor;
@@ -651,7 +719,8 @@ impl Studio {
                             let t = &mut self.project.tracks[i];
                             let (pos, size) = if edge == 0 {
                                 (
-                                    snap(start + dx / ppb, self.snap).clamp(0., MAX_BEATS - len),
+                                    snap_at(&meter, 0., start + dx / ppb, self.snap)
+                                        .clamp(0., MAX_BEATS - len),
                                     len,
                                 )
                             } else {
@@ -662,7 +731,8 @@ impl Studio {
                                     .fold(0.25, f32::max);
                                 (
                                     start,
-                                    snap(len + dx / ppb, self.snap)
+                                    (snap_at(&meter, start, start + len + dx / ppb, self.snap)
+                                        - start)
                                         .max(min)
                                         .min(MAX_BEATS - start),
                                 )
@@ -731,6 +801,7 @@ impl Studio {
                     r.bottom(),
                 )
             });
+        self.lane.offset = scroll.state.offset.x;
     }
     pub fn dock_ui(&mut self, ui: &mut Ui) {
         let sound = self.project.tracks.get(self.track).map(|t| t.sound);
@@ -743,6 +814,7 @@ impl Studio {
             for (d, name) in [
                 (Dock::Editor, editor),
                 (Dock::Mixer, "Mixer"),
+                (Dock::Automation, "Automation"),
                 (Dock::Cues, "Notes & lyrics"),
             ] {
                 let active = self.dock == d;
@@ -819,13 +891,14 @@ impl Studio {
                                     ui.close()
                                 }
                             }
-                            if ui.ink_button("Add clip here").clicked() {
-                                if !t.fits(self.beat, 4., None) {
+                            if ui.ink_button("Add clip in this bar").clicked() {
+                                let clip = pattern(&self.project.meter, self.beat);
+                                if !t.fits(clip.start, clip.length, None) {
                                     self.status = "Move the playhead to an empty bar".into();
                                     ui.close();
                                     return;
                                 }
-                                t.clips.push(Clip::new("Pattern", self.beat, 4.));
+                                t.clips.push(clip);
                                 let n = t.clips.len() - 1;
                                 self.select(self.track, Some(n));
                                 self.dock = Dock::Editor;
@@ -845,6 +918,7 @@ impl Studio {
         match self.dock {
             Dock::Cues => self.cues(ui),
             Dock::Mixer => self.mixer(ui),
+            Dock::Automation => self.automation_ui(ui),
             Dock::Editor => match self.selected() {
                 None => {
                     ui.centered_and_justified(|ui| {
@@ -994,7 +1068,8 @@ impl Studio {
             self.roll_focus = false;
         }
         let mut audition = None;
-        let start = self.selected().unwrap().start;
+        let origin = self.selected().unwrap().start;
+        let meter = self.transport_meter().clone();
         let result = scroll.show_viewport(ui, |ui, viewport| {
             let (outer, _) =
                 ui.allocate_exact_size(vec2(w, row * rows as f32 + 19.), Sense::hover());
@@ -1071,35 +1146,47 @@ impl Studio {
                     },
                 );
             }
-            let first = ((p.clip_rect().left() - x0) / (self.snap * ppb)).max(0.) as usize;
-            let last = ((ui.clip_rect().right() - x0) / (self.snap * ppb)).ceil() as usize;
-            for step in first..=last.min((length / self.snap) as usize) {
-                let b = step as f32 * self.snap;
-                let x = x0 + ppb * b;
-                if drums {
-                    for i in 0..rows {
-                        p.rect_filled(
-                            Rect::from_min_size(
-                                pos2(x + 2., r.top() + row * i as f32 + 2.),
-                                vec2(ppb * self.snap - 4., row - 4.),
-                            ),
-                            0.,
-                            if b as usize % 2 == 1 { BORDER } else { RAISED },
-                        );
-                    }
-                } else {
-                    line(
-                        &p,
-                        pos2(x, r.top()),
-                        pos2(x, r.bottom()),
-                        if b % 4. == 0. {
-                            DIM
-                        } else if b.fract() == 0. {
+            let left = origin + ((p.clip_rect().left() - x0) / ppb).max(0.);
+            let right = origin + ((p.clip_rect().right() - x0) / ppb).min(length);
+            let bars = meter.bar_at(left)..=meter.bar_before(right);
+            for bar in bars.clone() {
+                let start = meter.bar_start(bar);
+                let from = start.max(origin);
+                let end = meter.bar_end(bar).min(origin + length);
+                let unit = meter.signature_at(start).unit();
+                let first = ((left - from) / self.snap).max(0.) as u32;
+                let last = ((right.min(end) - from) / self.snap).ceil() as u32;
+                for step in first..last {
+                    let q = from + step as f32 * self.snap;
+                    let x = x0 + ppb * (q - origin);
+                    if drums {
+                        let size = ppb * self.snap.min(end - q);
+                        let shade = if ((q - start) / unit) as u32 % 2 == 1 {
                             BORDER
                         } else {
                             RAISED
-                        },
-                    )
+                        };
+                        let inset = 2_f32.min(size / 4.);
+                        for i in 0..rows {
+                            p.rect_filled(
+                                Rect::from_min_size(
+                                    pos2(x + inset, r.top() + row * i as f32 + 2.),
+                                    vec2(size - 2. * inset, row - 4.),
+                                ),
+                                0.,
+                                shade,
+                            );
+                        }
+                    } else {
+                        let shade = if q == start {
+                            DIM
+                        } else if (q - start) % unit == 0. {
+                            BORDER
+                        } else {
+                            RAISED
+                        };
+                        line(&p, pos2(x, r.top()), pos2(x, r.bottom()), shade);
+                    }
                 }
             }
             let c = self.selected().unwrap();
@@ -1130,8 +1217,14 @@ impl Studio {
                     continue;
                 }
                 let x = x0 + n.start * ppb;
-                let box_w =
-                    (if drums { self.snap } else { n.duration }).min(length - n.start) * ppb;
+                let box_w = (if drums {
+                    self.snap
+                        .min(meter.bar_end(meter.bar_at(origin + n.start)) - (origin + n.start))
+                } else {
+                    n.duration
+                })
+                .min(length - n.start)
+                    * ppb;
                 let rect = Rect::from_min_size(
                     pos2(x + 1., r.top() + row * lane as f32 + 1.),
                     vec2((box_w - 2.).max(3.), row - 2.),
@@ -1214,15 +1307,19 @@ impl Studio {
                         new.duration = if vertical {
                             duration
                         } else {
-                            snap(duration + d.x / ppb, self.snap)
-                                .max(self.snap)
+                            let q = origin + n.start;
+                            let next = grid_cell(&meter, origin, q, self.snap).1;
+                            let end = snap_at(&meter, origin, q + duration + d.x / ppb, self.snap);
+                            (end.max(next) - q)
                                 .min(length - n.start)
+                                .max(MIN_NOTE_BEATS)
                         };
                     } else {
                         new.start = if vertical {
                             start
                         } else {
-                            snap(start + d.x / ppb, self.snap)
+                            (snap_at(&meter, origin, origin + start + d.x / ppb, self.snap)
+                                - origin)
                                 .clamp(0., (length - self.snap.min(duration)).max(0.))
                         };
                         if !drums {
@@ -1246,11 +1343,13 @@ impl Studio {
             } else if response.clicked()
                 && let Some(pos) = response.interact_pointer_pos()
             {
-                let b = ((pos.x - x0) / ppb / self.snap).floor() * self.snap;
+                let (left, right) =
+                    grid_cell(&meter, origin, origin + (pos.x - x0) / ppb, self.snap);
+                let b = left - origin;
                 let lane = ((pos.y - r.top()) / row) as usize;
                 if lane < rows && b >= 0. && b < length {
                     let n = pitch_at(lane);
-                    let dur = if drums { self.snap } else { self.length };
+                    let dur = if drums { right - left } else { self.length };
                     let vel = self.velocity;
                     let c = self.selected_mut().unwrap();
                     c.add(n, b, dur.min(length - b).max(MIN_NOTE_BEATS), vel);
@@ -1267,32 +1366,45 @@ impl Studio {
                 0.,
                 PANEL,
             );
-            for i in
-                (viewport.left() / ppb).max(0.) as usize..=(viewport.right() / ppb).ceil() as usize
-            {
-                let x = x0 + i as f32 * ppb;
-                if x < ruler.left() {
-                    continue;
-                }
-                if x > r.right() - 26. {
-                    break;
-                }
-                line(p, pos2(x, top + 11.), pos2(x, top + 19.), BORDER);
-                if ppb > 27. || i % 4 == 0 {
+            let mut label_end = ruler.left() - 1.;
+            for bar in bars {
+                let start = meter.bar_start(bar);
+                let sig = meter.signature_at(start);
+                let spacing = sig.unit() * ppb;
+                for beat in 0..sig.numerator {
+                    let x = x0 + (start - origin) * ppb + beat as f32 * spacing;
+                    if x < ruler.left() || x >= r.right() {
+                        continue;
+                    }
+                    line(
+                        p,
+                        pos2(x, top + 11.),
+                        pos2(x, top + 19.),
+                        if beat == 0 { DIM } else { BORDER },
+                    );
+                    if x < label_end {
+                        continue;
+                    }
+                    let value = format!("{bar}.{}", beat + 1);
+                    let width = (value.len() as f32 * 6.5 + 5.).max(26.);
+                    if x + width > r.right() || (spacing < width && beat != 0) {
+                        continue;
+                    }
                     text(
                         p,
                         pos2(x + 3., top + 8.),
                         Align2::LEFT_CENTER,
-                        format!("{}.{}", i / 4 + 1, i % 4 + 1),
+                        value,
                         10.5,
-                        if i % 4 == 0 { FG } else { DIM },
-                    )
+                        if beat == 0 { FG } else { DIM },
+                    );
+                    label_end = x + width - 1.;
                 }
             }
             let hit = ui
                 .interact(ruler, ui.id().with("roll ruler"), Sense::click_and_drag())
                 .on_hover_cursor(CursorIcon::PointingHand);
-            self.ruler_input(&hit, x0, ppb, start);
+            self.ruler_input(&hit, x0, ppb, origin);
         });
         if !drums {
             self.pitch_top = (127 - (result.state.offset.y / row).round() as i32).clamp(0, 127)

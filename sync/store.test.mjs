@@ -54,6 +54,18 @@ const native = (samples = []) => ({
   project: { name: 'Song', bpm: 96, tracks: [{ sound: 'Audio', clips: samples.map((_, sample) => ({ sample })) }] },
 })
 
+test('preserves the native project version, meter and channel data on cloud save', async () => {
+  const db = fixture()
+  const file = native()
+  file.version = 3
+  file.project.meter = [{ bar: 1, start: 0, numerator: 7, denominator: 8 }]
+  file.project.tracks[0].automation = [{ target: 'pan', points: [{ beat: 1, value: 0.25 }] }]
+  const saved = await db.save({ ...fresh, file })
+  assert.deepEqual(await db.open(saved.id, saved.revision), file)
+  file.version = 4
+  await assert.rejects(db.save({ ...fresh, file }), /native Vibe project/)
+})
+
 test('small audio stays inline, identical saves advance the revision and stale edits fail', async () => {
   const db = fixture()
   const file = native([wav().toString('base64')])

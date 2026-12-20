@@ -19,6 +19,36 @@ fn song() -> Project {
     }
 }
 #[test]
+fn portable_versions_keep_classic_projects_compatible_and_protect_new_data() -> Result<()> {
+    let mut p = song();
+    let mut file = files::cloud_file(&p)?;
+    assert_eq!(file["version"], 2);
+    file["project"].as_object_mut().unwrap().remove("meter");
+    assert_eq!(files::from_cloud(file)?.0, p);
+    p.set_meter(1, Some(Signature::new(7, 8)))?;
+    let file = files::cloud_file(&p)?;
+    assert_eq!(file["version"], 3);
+    assert_eq!(files::from_cloud(file)?.0, p);
+    p.set_meter(1, Some(Signature::new(4, 4)))?;
+    p.tracks[0]
+        .automation
+        .lane_mut(AutomationTarget::Pan)
+        .points
+        .push(AutomationPoint {
+            beat: 1.,
+            value: 0.25,
+        });
+    assert_eq!(files::cloud_file(&p)?["version"], 3);
+    p.tracks[0].automation.clear(AutomationTarget::Pan);
+    let slot = serde_json::json!({"uid":"11111111111111111111111111111111","name":"Piano","instrument":true,"bypass":true,"settings":[[5,0.75]]});
+    p.tracks[0].inserts.push(serde_json::from_value(slot)?);
+    let file = files::cloud_file(&p)?;
+    assert_eq!(file["version"], 3);
+    assert_eq!(files::from_cloud(file)?.0, p);
+    Ok(())
+}
+
+#[test]
 fn playback_and_export_match_and_ignore_transport_loop() -> Result<()> {
     let mut p = song();
     p.repeat = true;

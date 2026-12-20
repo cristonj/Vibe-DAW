@@ -153,6 +153,40 @@ fn compact_drums_and_repeats_write_exact_bars() -> Result<()> {
     Ok(())
 }
 #[test]
+fn meter_edit_is_reviewable_bounded_and_obeys_clip_lock() -> Result<()> {
+    let mut r = request("Switch to 7/8 from bar 3");
+    let raw =
+        r#"{"message":"Odd turn","edits":[{"op":"meter","bar":3,"numerator":7,"denominator":8}]}"#;
+    let proposal = r.prepare(None)?.parse(raw, &r)?;
+    assert!(proposal.changes[0].contains("7/8 from bar 3"));
+    assert_eq!(proposal.project.meter.bar_start(4), 11.5);
+    assert_eq!(r.project.meter.bar_start(4), 12.);
+    assert!(Proposal::parse(&raw.replace(":8", ":9"), &r.project, false).is_err());
+    assert!(Proposal::parse(raw, &r.project, true).is_err());
+    r.skills.clip_only = true;
+    assert!(r.prepare(None)?.parse(raw, &r).is_err());
+    Ok(())
+}
+#[test]
+fn meter_context_and_drum_bars_follow_signature_changes() -> Result<()> {
+    let mut r = request("Write a two-bar beat");
+    r.project = Project::default();
+    r.project.set_meter(1, Some(Signature::new(3, 4)))?;
+    r.project.set_meter(2, Some(Signature::new(7, 8)))?;
+    let prompt = r.prepare(None)?;
+    let data: Value = serde_json::from_str(&prompt.data)?;
+    let second = &data["session"]["meter"][1];
+    assert_eq!(second["start"], 3.);
+    assert_eq!(second["numerator"], 7);
+    assert_eq!(second["denominator"], 8);
+    let raw = r#"{"message":"Two bars","edits":[{"op":"track","name":"Kit","sound":"drums"},{"op":"drums","track":0,"name":"Pocket","start":0,"lanes":{"36":"X.......x...X.......x....."}}]}"#;
+    let result = Proposal::parse(raw, &r.project, false)?;
+    assert_eq!(result.project.loop_end, 6.5);
+    assert!(result.changes[1].contains("bars 1–2"));
+    assert!(Proposal::parse(&raw.replace("x.....\"", "x....\""), &r.project, false).is_err());
+    Ok(())
+}
+#[test]
 fn dense_context_prioritizes_selected_clip_and_protects_omitted_notes() -> Result<()> {
     let mut r = request("Change this ending");
     r.project.tracks[0].clips[0].notes = vec![Note::new(51, 0., 1., 0.75); 4000].into();
@@ -179,5 +213,117 @@ fn listening_context_is_bounded_by_the_actual_render() -> Result<()> {
     assert!(prompt.instructions.contains("Listening guidance"));
     r.audio = false;
     assert!(r.prepare(Some(&wav)).is_err());
+    Ok(())
+}
+
+#[test]
+fn producer_automation_edits_are_bounded_to_the_visible_lane_and_passage() -> Result<()> {
+    let mut r = request("Automate a fade in the middle of the keys");
+    let target = AutomationTarget::Volume;
+    r.project.tracks[0].automation.lane_mut(target).points = vec![
+        AutomationPoint {
+            beat: 0.,
+            value: -6.,
+        },
+        AutomationPoint {
+            beat: 12.,
+            value: -3.,
+        },
+        AutomationPoint {
+            beat: 32.,
+            value: -9.,
+        },
+    ]
+    .into();
+    let prompt = r.prepare(None)?;
+    let data: Value = serde_json::from_str(&prompt.data)?;
+    let curve = &data["session"]["tracks"][0]["automation"][0];
+    assert_eq!(curve["target"], "volume");
+    assert_eq!(curve["at_playhead"], -4.);
+    assert_eq!(curve["points"][1][0], 12.);
+    assert!(prompt.instructions.contains("Mix guidance"));
+    let raw = r#"{"message":"Fade on the keys","edits":[{"op":"automation","track":0,"target":"volume","points":[[8,-4],[16,-15]]}]}"#;
+    let result = prompt.parse(raw, &r)?;
+    let points = &result.project.tracks[0]
+        .automation
+        .lane(target)
+        .unwrap()
+        .points;
+    assert_eq!(
+        points.iter().map(|p| p.beat).collect::<Vec<_>>(),
+        [0., 8., 16., 32.]
+    );
+    assert_eq!(points[3].value, -9.);
+    assert_eq!(r.project.tracks[0].automation.read(target, 12.), Some(-3.));
+    assert!(result.changes[0].contains("Volume automation"));
+    for bad in [
+        "[]",
+        "[[8,-61]]",
+        "[[8,0],[8,1]]",
+        "[[16,0],[8,0]]",
+        "[[4097,1]]",
+    ] {
+        assert!(
+            prompt
+                .parse(&raw.replace("[[8,-4],[16,-15]]", bad), &r)
+                .is_err()
+        );
+    }
+    assert!(
+        prompt
+            .parse(
+                r#"{"message":"Hidden mix","edits":[{"op":"mix","track":0,"volume_db":0}]}"#,
+                &r
+            )
+            .is_err()
+    );
+    r.skills.clip_only = true;
+    assert!(r.prepare(None)?.parse(raw, &r).is_err());
+    r.skills.clip_only = false;
+    r.ask = true;
+    assert!(r.prepare(None)?.parse(raw, &r).is_err());
+    r.ask = false;
+    r.project.tracks[0].automation.lane_mut(target).bypass = true;
+    assert!(r.prepare(None)?.parse(raw, &r).is_err());
+    Ok(())
+}
+
+#[test]
+fn producer_automation_protects_unseen_points_and_omits_private_plugin_data() -> Result<()> {
+    let mut r = request("Review the keys");
+    r.project.tracks[0]
+        .automation
+        .lane_mut(AutomationTarget::Pan)
+        .points = (0..=AUTOMATION_BUDGET)
+        .map(|i| AutomationPoint {
+            beat: i as f32 / 32.,
+            value: 0.2,
+        })
+        .collect::<Vec<_>>()
+        .into();
+    let id = "abcdfedcabcdfedcabcdfedcabcdfedc";
+    let insert: crate::plugins::Slot = serde_json::from_value(serde_json::json!({
+        "uid":id,"name":"My keys","instrument":true,"bypass":false,"settings":[[45158,0.162718]]
+    }))?;
+    r.project.tracks[0].inserts.push(insert);
+    r.project.validate()?;
+    let prompt = r.prepare(None)?;
+    let data: Value = serde_json::from_str(&prompt.data)?;
+    let channel = &data["session"]["tracks"][0];
+    assert_eq!(
+        channel["automation"][0]["points_omitted"],
+        AUTOMATION_BUDGET + 1
+    );
+    assert_eq!(
+        channel["vst3"][0],
+        serde_json::json!({"name":"My keys","instrument":true,"bypass":false})
+    );
+    assert!(!prompt.data.contains(id) && !prompt.data.contains("45158"));
+    for raw in [
+        r#"{"message":"Pan","edits":[{"op":"automation","track":0,"target":"pan","points":[[8,0]]}]}"#,
+        r#"{"message":"Load","edits":[{"op":"vst3","track":0,"name":"Other"}]}"#,
+    ] {
+        assert!(prompt.parse(raw, &r).is_err());
+    }
     Ok(())
 }

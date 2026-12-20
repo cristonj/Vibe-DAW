@@ -18,12 +18,12 @@ const fn guide(title: &'static str, triggers: &'static str, advice: &'static str
 const PHRASE: Guide = guide(
     "Composition",
     "melody|chords|chord|riff|motif|hook|countermelody|harmony|progression|loop|compose|bassline|arpeggio|chorale|voicing|beat|song",
-    "Find the chord rhythm in the actual pitches before adding a melody. Sketch a one- or two-bar cell with a distinct rhythm and a rest. Land important attacks on chord tones, let a passing tone resolve and answer the cell with a different ending. Keep shared tones and move inner voices by small intervals. Use articulation and velocity to phrase repeated notes. An eight-bar loop is 32 beats. Leave the last pickup room to turn back to beat one.",
+    "Find the chord rhythm in the actual pitches before adding a melody. Sketch a one- or two-bar cell with a distinct rhythm and a rest. Land important attacks on chord tones, let a passing tone resolve and answer the cell with a different ending. Keep shared tones and move inner voices by small intervals. Use articulation and velocity to phrase repeated notes. Count bars from the meter map, including changes within a phrase. Leave the last pickup room to turn back to beat one.",
 );
 const GROOVE: Guide = guide(
     "Groove",
     "beat|beatmaking|drum|drums|kick|snare|hats|hat|breakbeat|bass|bassline|808|percussion|groove|swing|rhythm|backbeat|drumbeat|fill",
-    "Choose straight, swung or half-time from tempo and phrasing. In 16 steps, beats 2 and 4 land on steps 4 and 12 (....X.......X...), a half-time backbeat on step 8 (........X.......). Establish kick and backbeat first. Let a sparse ghost note anticipate an accent. Vary hat intensity and leave a gap before a fill. For sub bass, follow the actual chords in octaves 1–2, use intentional gaps around kick attacks, and shorten the previous note before moving roots. Write just the requested parts.",
+    "Choose straight, swung or half-time from tempo and phrasing. In 4/4 with 16 steps, beats 2 and 4 land on steps 4 and 12 (....X.......X...), a half-time backbeat on step 8 (........X.......). In other meters count sixteenths, choose a grouping such as 2+2+3 in 7/8 and shape accents around it. Establish kick and backbeat first. Let a sparse ghost note anticipate an accent. Vary hat intensity and leave a gap before a fill. For sub bass, follow the actual chords in octaves 1–2, use intentional gaps around kick attacks, and shorten the previous note before moving roots. Write just the requested parts.",
 );
 const FORM: Guide = guide(
     "Arrangement",
@@ -32,7 +32,7 @@ const FORM: Guide = guide(
 );
 const BALANCE: Guide = guide(
     "Mix",
-    "mix|mastering|master|levels|level|gain|balance|harsh|muddy|boomy|eq|thin|clipping|louder|loud|quieter|quiet|masking|punch|punchier|mixdown|dynamics|low end|sidechain",
+    "mix|mastering|master|levels|level|gain|balance|harsh|muddy|boomy|eq|thin|clipping|louder|loud|quieter|quiet|masking|punch|punchier|mixdown|dynamics|low end|sidechain|automation|automate|fade|swell|pan|panning",
     "Locate the symptom on a named channel and passage. Separate audible evidence, meter data and hypotheses. Check mute, solo, overlapping registers, transients and effect tails. Test one small, reversible change first. Prefer trimming a competing source to raising every fader. Keep low end centered unless asked. Preserve the composition. For a selected note, adjust its velocity instead of the channel. Give a level-matched A/B cue. Never infer clipping, LUFS or a precise EQ frequency from settings.",
 );
 const PATCH: Guide = guide(

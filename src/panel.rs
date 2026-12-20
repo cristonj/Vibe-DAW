@@ -125,18 +125,40 @@ impl Producer {
         self.pending.as_ref().map(|p| &p.project)
     }
     pub fn first_change(&self, before: &Project) -> Option<f32> {
-        self.preview()?
+        let preview = self.preview()?;
+        let end = preview.beats();
+        preview
             .tracks
             .iter()
             .enumerate()
             .flat_map(|(i, t)| {
-                t.clips.iter().enumerate().filter_map(move |(j, c)| {
+                let clips = t.clips.iter().enumerate().filter_map(move |(j, c)| {
                     if before.tracks.get(i).and_then(|t| t.clips.get(j)) != Some(c) {
                         Some(c.start)
                     } else {
                         None
                     }
-                })
+                });
+                let curves = t.automation.active().filter_map(move |lane| {
+                    let old = before
+                        .tracks
+                        .get(i)
+                        .and_then(|t| t.automation.lane(lane.target));
+                    if old == Some(lane) {
+                        return None;
+                    }
+                    // The ramp into a changed point starts at its previous anchor.
+                    let common = old.map_or(0, |v| {
+                        v.points
+                            .iter()
+                            .zip(&lane.points)
+                            .take_while(|(a, b)| a == b)
+                            .count()
+                    });
+                    let beat = lane.points[common.saturating_sub(1)].beat;
+                    (beat < end).then_some(beat)
+                });
+                clips.chain(curves)
             })
             .min_by(f32::total_cmp)
     }
@@ -944,6 +966,19 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn audition_starts_at_the_proposed_automation_ramp() {
+        let source = Project::demo();
+        let pending = Some(Proposal::parse(
+            r#"{"message":"Fade","edits":[{"op":"automation","track":0,"target":"volume","points":[[12,-6],[16,-24]]}]}"#,
+            &source, false,
+        ).unwrap());
+        let producer = Producer {
+            pending,
+            ..Default::default()
+        };
+        assert_eq!(producer.first_change(&source), Some(12.));
     }
     #[test]
     fn review_discard_keep_and_undo() {

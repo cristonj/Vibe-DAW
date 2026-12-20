@@ -78,6 +78,61 @@ impl Harness {
 }
 
 #[test]
+fn vst3_browser_and_rack_keep_the_title_clear_and_edits_undoable() {
+    use crate::plugins::{self, Entry, Knob};
+    let gain = std::sync::Arc::new(Entry {
+        path: std::env::current_dir().unwrap().join("TestOnly.vst3"),
+        name: "Stereo trim".into(),
+        uid: "f".repeat(32),
+        instrument: false,
+        controls: vec![Knob {
+            id: 4,
+            name: "Input gain".into(),
+            initial: 0.7,
+            steps: 0,
+        }],
+    });
+    plugins::authorize(gain.clone()).unwrap();
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut h = Harness::new(1000., scale);
+        h.click("+ VST3");
+        for _ in 0..3 {
+            h.tick(vec![]);
+        }
+        let out = h.tick(vec![]);
+        let title = Harness::ink(&out, "Velvet keys  /  VST3");
+        let scan = Harness::ink(&out, "Scan installed");
+        assert!(scan.top() > title.bottom() + 20.);
+        for caption in ["Choose file…", "Choose folder…"] {
+            let adjacent = Harness::ink(&out, caption);
+            assert!((adjacent.center().y - scan.center().y).abs() * scale <= 1.5);
+        }
+        h.click("Add");
+        for _ in 0..3 {
+            h.tick(vec![]);
+        }
+        let out = h.tick(vec![]);
+        let rack = Harness::ink(&out, "1   Stereo trim");
+        let title = Harness::ink(&out, "Velvet keys  /  VST3");
+        assert!(title.bottom() + 10. < rack.top());
+        let value = Harness::ink(&out, "Input gain");
+        assert!(value.top() > rack.bottom());
+        assert_eq!(h.studio.project.tracks[0].inserts.len(), 1);
+        h.click("Remove");
+        assert!(h.studio.project.tracks[0].inserts.is_empty());
+        h.studio.perform(Action::Undo).unwrap();
+        assert_eq!(h.studio.project.tracks[0].inserts.len(), 1);
+        h.key(Key::Escape);
+        assert!(
+            !h.tick(vec![])
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="Input gain"))
+        );
+    }
+}
+
+#[test]
 fn project_and_sound_headers_share_the_close_button_midline() {
     for scale in [1., 1.25, 1.5, 2.] {
         for caption in ["Projects", "Control sounds"] {
@@ -162,6 +217,37 @@ fn tempo_still_accepts_click_and_keyboard_entry() {
     assert!(Harness::ink(&out, "128.25").right() < Harness::ink(&out, "BPM").left());
 }
 #[test]
+fn meter_popup_targets_the_selected_bar_at_desktop_scales() {
+    for (width, scale) in [(1000., 1.), (1000., 1.25), (1440., 2.)] {
+        let mut h = Harness::new(width, scale);
+        h.studio.beat = 5.;
+        h.click("4/4");
+        let out = h.tick(vec![]);
+        let title = Harness::ink(&out, "Time signature");
+        let from = Harness::ink(&out, "From bar");
+        assert!(title.right() < from.left() && title.top() > 40.);
+        let mut right = 0.;
+        let mid = Harness::ink(&out, "7/8").center().y;
+        for label in ["3/4", "5/4", "6/8", "7/8", "12/8"] {
+            let ink = Harness::ink(&out, label);
+            assert!(ink.left() > right && ink.right() < width);
+            assert!((ink.center().y - mid).abs() * scale < 1.5);
+            right = ink.right();
+        }
+        h.click("7/8");
+        h.click("Apply 7/8");
+        assert_eq!(h.studio.project.meter.position(5.), "002.3.1");
+        assert_eq!(h.studio.project.meter.bar_start(3), 7.5);
+        assert_eq!(
+            h.studio.project.meter.signature_at(0.),
+            Signature::new(4, 4)
+        );
+        h.click("7/8");
+        h.click("Remove change");
+        assert_eq!(h.studio.project.meter, MeterMap::default());
+    }
+}
+#[test]
 fn lyrics_accept_multiline_input_and_empty_delete_is_safe() {
     let mut h = Harness::new(1000., 1.25);
     h.studio.dock = Dock::Cues;
@@ -221,5 +307,92 @@ fn ruler_drag_previews_without_retriggering_then_seeks_once() {
         h.key(Key::Escape);
         h.tick(vec![press(target, false)]);
         assert_eq!(h.studio.beat, 0., "Escape must cancel scrubbing");
+    }
+}
+
+#[test]
+fn automation_aligns_to_the_arrangement_and_edits_only_its_points() {
+    for (width, scale) in [(1000., 1.), (1000., 1.25), (1440., 2.)] {
+        let mut h = Harness::new(width, scale);
+        let clips = h.studio.project.tracks[0].clips.clone();
+        h.click("Automation");
+        let out = h.tick(vec![]);
+        let mid = Harness::ink(&out, "Volume").center().y;
+        let mut right = 0.;
+        for label in [
+            "Volume", "Pan", "Low pass", "Drive", "Echo", "Space", "1/16", "Bypass",
+        ] {
+            let ink = Harness::ink(&out, label);
+            assert!(ink.left() > right, "{label} overlaps at {scale}");
+            assert!(
+                (ink.center().y - mid).abs() * scale < 1.5,
+                "{label}: {ink:?} vs {mid}"
+            );
+            right = ink.right();
+        }
+        let positions: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == "3" => {
+                    Some(t.galley.mesh_bounds.left() + t.pos.x)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(positions.len(), 2);
+        assert!((positions[0] - positions[1]).abs() * scale <= 1.);
+        let pos = pos2(positions[0] - 6., Harness::ink(&out, "-24.0 dB").center().y);
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        h.tick(vec![Event::PointerMoved(pos), press(pos, true)]);
+        h.tick(vec![press(pos, false)]);
+        let target = AutomationTarget::Volume;
+        let lane = h.studio.project.tracks[0].automation.lane(target).unwrap();
+        assert_eq!(lane.points.len(), 2);
+        assert_eq!(lane.points[1].beat, 8.);
+        assert!((lane.points[1].value + 24.).abs() < 1.);
+        let end = pos + vec2(47., 12.);
+        h.tick(vec![Event::PointerMoved(pos), press(pos, true)]);
+        h.tick(vec![Event::PointerMoved(end)]);
+        h.tick(vec![press(end, false)]);
+        let lane = h.studio.project.tracks[0].automation.lane(target).unwrap();
+        assert_eq!(lane.points.len(), 2);
+        assert!(lane.points[1].beat > 8. && lane.points[1].value < -24.);
+        h.click("Bypass");
+        assert!(
+            h.studio.project.tracks[0]
+                .automation
+                .read(target, 8.)
+                .is_none()
+        );
+        h.key(Key::Delete);
+        assert_eq!(
+            h.studio.project.tracks[0]
+                .automation
+                .lane(target)
+                .unwrap()
+                .points
+                .len(),
+            1
+        );
+        assert_eq!(h.studio.project.tracks[0].clips, clips);
+        h.studio.perform(Action::Undo).unwrap();
+        assert_eq!(
+            h.studio.project.tracks[0]
+                .automation
+                .lane(target)
+                .unwrap()
+                .points
+                .len(),
+            2
+        );
+        h.click("1/16");
+        h.click("1/32");
+        assert_eq!(h.studio.snap, 0.125);
     }
 }

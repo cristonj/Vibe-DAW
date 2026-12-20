@@ -41,7 +41,44 @@ fn note(pitch: u8, start: u64, vel: u8, end: u64, ppq: f32) -> Note {
         vel as f32 / 127.,
     )
 }
-pub fn import(p: &mut Project, bytes: &[u8]) -> Result<()> {
+fn import_meter(smf: &Smf<'_>, ppq: f32) -> Result<Option<MeterMap>> {
+    let mut changes = BTreeMap::new();
+    for track in &smf.tracks {
+        let mut tick = 0u64;
+        for event in track {
+            tick += u64::from(event.delta.as_int());
+            if let TrackEventKind::Meta(MetaMessage::TimeSignature(n, power, _, _)) = event.kind {
+                ensure!(
+                    power <= 4,
+                    "MIDI time signatures require denominators up to 16"
+                );
+                let signature = Signature::new(n, 1 << power);
+                ensure!(
+                    changes
+                        .insert(tick, signature)
+                        .is_none_or(|old| old == signature),
+                    "Conflicting MIDI time signatures at the same tick"
+                );
+            }
+        }
+    }
+    if changes.is_empty() {
+        return Ok(None);
+    }
+    // A legal boundary is an exact multiple of one sixteenth. Check ticks
+    // before converting to f32 so a very late off-grid event cannot round in.
+    let mut starts = Vec::with_capacity(changes.len());
+    for (tick, signature) in changes {
+        ensure!(
+            (tick * 4).is_multiple_of(ppq as u64),
+            "MIDI time signature falls inside a bar"
+        );
+        starts.push(((tick * 4 / ppq as u64) as f32 * 0.25, signature));
+    }
+    Ok(Some(MeterMap::from_starts(starts)?))
+}
+
+pub fn import(project: &mut Project, bytes: &[u8]) -> Result<()> {
     let smf = Smf::parse(bytes)?;
     let Timing::Metrical(ppq) = smf.header.timing else {
         bail!("Use a beat-based MIDI file")
@@ -51,9 +88,13 @@ pub fn import(p: &mut Project, bytes: &[u8]) -> Result<()> {
         smf.header.format != Format::Sequential && ppq > 0.,
         "Use format 0 or 1 MIDI with PPQ timing"
     );
+    let mut p = project.clone();
     let mut tempo = None;
     let empty = p.tracks.is_empty();
     let old = p.tracks.len();
+    if empty && let Some(meter) = import_meter(&smf, ppq)? {
+        p.meter = meter;
+    }
     for events in smf.tracks {
         let mut name = String::new();
         let mut channels = BTreeMap::<u8, Channel>::new();
@@ -124,7 +165,11 @@ pub fn import(p: &mut Project, bytes: &[u8]) -> Result<()> {
                 .iter()
                 .map(|n| n.start + n.duration)
                 .fold(0., f32::max);
-            let mut clip = Clip::new(&track.name, 0., (end / 4.).ceil() * 4.);
+            ensure!(
+                end <= MAX_BEATS,
+                "MIDI notes extend beyond the end of the timeline"
+            );
+            let mut clip = Clip::new(&track.name, 0., p.meter.bar_end(p.meter.bar_before(end)));
             clip.notes = ch.notes.into();
             track.clips.push(clip);
             p.tracks.push(track);
@@ -135,7 +180,9 @@ pub fn import(p: &mut Project, bytes: &[u8]) -> Result<()> {
         p.bpm = tempo.unwrap_or(p.bpm);
         p.loop_end = p.beats()
     }
-    p.validate()
+    p.validate()?;
+    *project = p;
+    Ok(())
 }
 pub fn export(p: &Project, path: &Path) -> Result<()> {
     const PPQ: u16 = 480;
@@ -144,13 +191,25 @@ pub fn export(p: &Project, path: &Path) -> Result<()> {
         delta: 0.into(),
         kind: TrackEventKind::Meta(m),
     };
-    smf.tracks.push(vec![
-        meta(MetaMessage::Tempo(u24::new(
-            (60_000_000. / p.bpm).round() as u32
-        ))),
-        meta(MetaMessage::TimeSignature(4, 2, 24, 8)),
-        meta(MetaMessage::EndOfTrack),
-    ]);
+    let mut conductor = vec![meta(MetaMessage::Tempo(u24::new(
+        (60_000_000. / p.bpm).round() as u32,
+    )))];
+    let mut prev = 0;
+    for marker in p.meter.changes() {
+        let tick = (marker.start * PPQ as f32) as u32;
+        let sig = marker.signature;
+        let mut change = meta(MetaMessage::TimeSignature(
+            sig.numerator,
+            sig.denominator.trailing_zeros() as u8,
+            96 / sig.denominator,
+            8,
+        ));
+        change.delta = (tick - prev).into();
+        conductor.push(change);
+        prev = tick;
+    }
+    conductor.push(meta(MetaMessage::EndOfTrack));
+    smf.tracks.push(conductor);
     let mut channels = (0..16).filter(|n| *n != 9).cycle();
     for t in &p.tracks {
         if t.sound == Sound::Audio {
@@ -219,4 +278,61 @@ pub fn export(p: &Project, path: &Path) -> Result<()> {
         smf.write_std(f)?;
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meter_midi_round_trip_preserves_fractional_downbeats_and_local_project_grid() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("seven.mid");
+        let mut source = Project::default();
+        source.set_meter(1, Some(Signature::new(7, 8)))?;
+        source.set_meter(2, Some(Signature::new(3, 4)))?;
+        source.set_meter(3, Some(Signature::new(9, 16)))?;
+        let mut track = Track::new("Keys", Sound::Keys);
+        let mut clip = Clip::new("Phrase", 0., 8.75);
+        clip.add(64, 7., 0.5, 0.9);
+        track.clips.push(clip);
+        source.tracks.push(track);
+        export(&source, &path)?;
+        let bytes = std::fs::read(path)?;
+        let mut p = Project::default();
+        import(&mut p, &bytes)?;
+        assert_eq!(p.meter, source.meter);
+        assert_eq!(p.loop_end, 8.75);
+        assert_eq!(p.tracks[0].clips[0].length, 8.75);
+        assert_eq!(p.tracks[0].clips[0].notes[0].start, 7.);
+
+        p.meter = MeterMap::default();
+        p.bpm = 126.;
+        import(&mut p, &bytes)?;
+        assert_eq!(p.meter, MeterMap::default());
+        assert_eq!(p.bpm, 126.);
+        assert_eq!(p.tracks[1].clips[0].length, 8.);
+        Ok(())
+    }
+
+    #[test]
+    fn meter_import_rejects_unrepresentable_midi_without_partial_edits() -> Result<()> {
+        let mut smf = Smf::new(Header::new(
+            Format::SingleTrack,
+            Timing::Metrical(480.into()),
+        ));
+        for (tick, n, power) in [(960, 3, 2), (1, 3, 2), (0, 0, 2), (0, 4, 250)] {
+            smf.tracks = vec![vec![TrackEvent {
+                delta: tick.into(),
+                kind: TrackEventKind::Meta(MetaMessage::TimeSignature(n, power, 24, 8)),
+            }]];
+            let mut bytes = Vec::new();
+            smf.write_std(&mut bytes)?;
+            let mut p = Project::default();
+            let error = import(&mut p, &bytes).unwrap_err();
+            assert!(error.to_string().contains("time signature"), "{error}");
+            assert_eq!(p, Project::default());
+        }
+        Ok(())
+    }
 }

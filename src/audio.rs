@@ -13,21 +13,26 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        atomic::{
+            AtomicBool, AtomicU32, AtomicU64,
+            Ordering::{Acquire, Relaxed, Release},
+        },
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[cfg(test)]
 mod allocation_tests;
+mod automation;
 #[cfg(test)]
 mod continuity_tests;
 mod feedback;
 mod live;
 #[cfg(target_os = "macos")]
 mod mac_timing;
+mod rack;
 #[cfg(target_os = "macos")]
 use mac_timing::wait as audio_wait;
 #[cfg(not(target_os = "macos"))]
@@ -235,8 +240,14 @@ impl<const N: usize> Gain<N> {
         if self.target == target {
             return;
         }
+        self.ramp(target, (rate / 250).max(1));
+    }
+    fn ramp(&mut self, target: [f32; N], frames: u32) {
+        if self.left == 0 && self.now == target {
+            return;
+        }
         self.target = target;
-        self.left = (rate / 250).max(1);
+        self.left = frames;
         self.delta = std::array::from_fn(|i| (target[i] - self.now[i]) / self.left as f32);
     }
     fn next(&mut self) -> [f32; N] {
@@ -274,6 +285,8 @@ struct Channel {
     splice: Vec<Frame>,
     fade: usize,
     gain: Gain<2>,
+    motion: Option<Box<automation::Motion>>,
+    rack: Option<Box<rack::Rack>>,
     audible: bool,
     sound: Sound,
     filter: Frame,
@@ -377,6 +390,8 @@ impl Channel {
             splice: vec![[0.; 2]; (sr / 250).max(1) as usize],
             fade: 0,
             gain: Gain::new([0.; 2]),
+            motion: None,
+            rack: rack::Rack::prepare(t, p, sr, spb),
             audible,
             sound: t.sound,
             filter: [0.; 2],
@@ -388,22 +403,43 @@ impl Channel {
             early: (sr as f32 * 0.037) as usize,
             late: (sr as f32 * 0.073) as usize,
         };
-        channel.mix(&mut Mix::prepare(t, sr, audible, false), sr);
+        channel.mix(&mut Mix::prepare(t, sr, spb, audible, false), sr);
         channel.gain = Gain::new(channel.gain.target);
         channel.fx = Gain::new(channel.fx.target);
+        channel.locate_motion(0);
         channel
     }
     fn mix(&mut self, m: &mut Mix, sr: u32) {
         self.audible = m.audible;
-        self.gain.set(m.gain, sr);
-        self.fx.set([m.alpha, m.drive, m.delay, m.space], sr);
+        // Retired curves follow the edit back to the compiler for drop.
+        std::mem::swap(&mut self.motion, &mut m.motion);
+        let (gain, fx) = match &mut self.motion {
+            Some(motion) => motion.live_target(self.next_frame, sr),
+            None => m.levels,
+        };
+        self.gain.set(gain, sr);
+        self.fx.set(fx, sr);
         if !m.buffer.is_empty() && self.buffer.is_empty() {
             std::mem::swap(&mut self.buffer, &mut m.buffer);
             self.index = 0;
             self.valid = 0;
         }
     }
+    fn locate_motion(&mut self, f: u64) {
+        if let Some(motion) = &mut self.motion {
+            let (gain, fx) = motion.locate(f, self.rate as u32);
+            self.gain = Gain::new(gain);
+            self.fx = Gain::new(fx);
+        }
+    }
     fn seek(&mut self, f: u64, clear: bool) {
+        self.locate_motion(f);
+        self.seek_events(f, clear)
+    }
+    fn seek_events(&mut self, f: u64, clear: bool) {
+        if let Some(rack) = &mut self.rack {
+            rack.reset();
+        }
         self.active.clear();
         self.next_frame = f;
         self.fade = 0;
@@ -430,13 +466,20 @@ impl Channel {
         }
     }
     fn install_score(&mut self, events: &mut Vec<Event>, position: u64, waking: bool) {
+        if self.rack.is_some() {
+            // A plug-in may already have consumed the next input quantum.
+            // Its active voices do not describe the frame at the playhead.
+            std::mem::swap(events, &mut self.events);
+            self.seek_events(position, waking);
+            return;
+        }
         let time = self.next_frame;
         let pending_splice = self.fade != 0 && self.fade == self.splice.len();
         let mut active = [Voice::default(); 128];
         let previous = &mut active[..self.active.len()];
         previous.copy_from_slice(&self.active);
         std::mem::swap(events, &mut self.events);
-        self.seek(position, waking);
+        self.seek_events(position, waking);
         if waking || !self.audible {
             return;
         }
@@ -507,8 +550,7 @@ impl Channel {
         }
         mix
     }
-    fn frame(&mut self, f: u64, sr: f64) -> Frame {
-        self.next_frame = f + 1;
+    fn source(&mut self, f: u64, sr: f64) -> Frame {
         self.active.retain(|v| self.events[v.event].end > f);
         while self.events.get(self.cursor).is_some_and(|e| e.start <= f) {
             if self.active.len() == 128 {
@@ -527,6 +569,20 @@ impl Channel {
             let old = self.splice[i];
             mix = std::array::from_fn(|k| old[k] + (mix[k] - old[k]) * t);
             self.fade -= 1;
+        }
+        mix
+    }
+    fn frame(&mut self, f: u64, sr: f64) -> Frame {
+        self.next_frame = f + 1;
+        let mut mix = if self.rack.is_some() {
+            self.plugin_frame(f, sr)
+        } else {
+            self.source(f, sr)
+        };
+        if let Some(motion) = &mut self.motion
+            && f >= motion.next
+        {
+            motion.advance(f, sr as u32, &mut self.gain, &mut self.fx);
         }
         let [alpha, drive, delay, space] = self.fx.next();
         let len = if delay == 0. && space == 0. {
@@ -603,7 +659,7 @@ impl Renderer {
                 }),
         );
         let frame = |beat: f32| (beat as f64 * spb).round() as u64;
-        let tail = if p.tracks.iter().any(|t| t.delay > 0. || t.space > 0.) {
+        let tail = if p.tracks.iter().any(live::needs_tail) {
             sr as u64 * 2
         } else {
             0
@@ -675,6 +731,7 @@ fn wav<W: Write + Seek>(
     mono: bool,
 ) -> Result<()> {
     let mut engine = Renderer::new(p, sr, false);
+    engine.check_plugins()?;
     engine.seek(beat);
     ensure!(
         engine.position < engine.end,
@@ -700,6 +757,7 @@ fn wav<W: Write + Seek>(
             w.write_sample((right * 32767.).round() as i16)?;
         }
     }
+    engine.check_plugins()?;
     w.finalize()?;
     Ok(())
 }
@@ -751,6 +809,9 @@ struct Block {
 }
 struct Meter {
     feedback: feedback::Trigger,
+    clock: Instant,
+    started_ns: AtomicU64,
+    started_generation: AtomicU32,
     levels: [AtomicU32; MAX_TRACKS],
     generation: AtomicU32,
     beat: AtomicU32,
@@ -771,6 +832,9 @@ impl Default for Meter {
     fn default() -> Self {
         Self {
             feedback: feedback::Trigger::new(48_000),
+            clock: Instant::now(),
+            started_ns: 0.into(),
+            started_generation: u32::MAX.into(),
             levels: std::array::from_fn(|_| 0.into()),
             generation: 0.into(),
             beat: 0.into(),
@@ -802,7 +866,26 @@ pub struct Player {
     tx: Control,
     meter: Arc<Meter>,
 }
+/// A one-shot timestamp for aligning the first input frame with real playback.
+/// Scheduled commands can be early by multiple driver periods while priming.
+pub(crate) struct PlaybackStart {
+    meter: Arc<Meter>,
+    generation: u32,
+}
+impl PlaybackStart {
+    pub(crate) fn time(&self) -> Option<Instant> {
+        let m = &self.meter;
+        (m.started_generation.load(Acquire) == self.generation)
+            .then(|| m.clock + Duration::from_nanos(m.started_ns.load(Relaxed)))
+    }
+}
 impl Player {
+    pub(crate) fn next_playback(&self) -> PlaybackStart {
+        PlaybackStart {
+            meter: self.meter.clone(),
+            generation: self.meter.generation.load(Relaxed).wrapping_add(1),
+        }
+    }
     pub fn open() -> Result<Self> {
         let device = cpal::default_host()
             .default_output_device()
@@ -894,24 +977,33 @@ fn stream<T: SizedSample + FromSample<f32> + 'static>(
 ) -> Result<cpal::Stream> {
     let channels = cfg.channels as usize;
     let fail = meter.clone();
-    let mut fill = device_writer(channels, rx, meter);
+    let mut fill = timed_device_writer(channels, rx, meter);
     Ok(device.build_output_stream(
         cfg,
-        move |buf: &mut [T], _| fill(buf),
+        move |buf: &mut [T], info| fill(buf, Some(info)),
         move |_| fail.failed.store(true, Relaxed),
         None,
     )?)
 }
+#[cfg(test)]
 fn device_writer<T: SizedSample + FromSample<f32>>(
+    channels: usize,
+    rx: rtrb::Consumer<Block>,
+    meter: Arc<Meter>,
+) -> impl FnMut(&mut [T]) {
+    let mut fill = timed_device_writer(channels, rx, meter);
+    move |buf| fill(buf, None)
+}
+fn timed_device_writer<T: SizedSample + FromSample<f32>>(
     channels: usize,
     mut rx: rtrb::Consumer<Block>,
     meter: Arc<Meter>,
-) -> impl FnMut(&mut [T]) {
+) -> impl FnMut(&mut [T], Option<&cpal::OutputCallbackInfo>) {
     let mut playing = None;
     let mut current = None::<Block>;
     let mut index = 0;
     let mut clicks = feedback::Monitor::new(&meter.feedback);
-    move |buf: &mut [T]| {
+    move |buf: &mut [T], info| {
         clicks.begin(&meter.feedback);
         let generation = meter.generation.load(Relaxed);
         let requested = buf.len().div_ceil(channels) as u32;
@@ -976,6 +1068,14 @@ fn device_writer<T: SizedSample + FromSample<f32>>(
                         return;
                     }
                 }
+                // Publish exactly once per start, after the priming checks pass.
+                let latency = info
+                    .map(cpal::OutputCallbackInfo::timestamp)
+                    .and_then(|t| t.playback.duration_since(&t.callback))
+                    .unwrap_or_default();
+                let start = meter.clock.elapsed() + latency.min(Duration::from_secs(1));
+                meter.started_ns.store(start.as_nanos() as u64, Relaxed);
+                meter.started_generation.store(generation, Release);
                 playing = Some(generation);
             }
             let count = (BLOCK - index).min(remaining.len().div_ceil(channels));
@@ -1016,6 +1116,10 @@ fn callback_handles_mismatched_device_buffers_underflow_and_seek() {
     });
     let (mut tx, rx) = rtrb::RingBuffer::new(4);
     let mut write = device_writer(2, rx, meter.clone());
+    let onset = PlaybackStart {
+        meter: meter.clone(),
+        generation: 1,
+    };
     let block = |generation, value, finished| Block {
         frames: [[value, -value]; BLOCK],
         beat: 1.,
@@ -1034,8 +1138,10 @@ fn callback_handles_mismatched_device_buffers_underflow_and_seek() {
         assert!(buf.iter().all(|&v| v == 0.));
     }
     assert_eq!(meter.missing.load(Relaxed), 0);
+    assert!(onset.time().is_none());
     assert!(tx.push(block(1, 0.25, false)).is_ok());
     write(&mut buf);
+    assert!(onset.time().is_some());
     assert!(
         buf.as_chunks::<2>()
             .0

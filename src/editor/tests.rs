@@ -87,3 +87,20 @@ fn cannot_add_a_track_past_the_meter_capacity() {
     assert_eq!(s.project.tracks.len(), MAX_TRACKS);
     assert_eq!(s.track, 0);
 }
+
+#[test]
+fn meter_changes_reset_clip_and_step_grids_even_with_a_coarse_snap() {
+    let mut p = Project::default();
+    p.set_meter(1, Some(Signature::new(7, 8))).unwrap();
+    p.set_meter(3, Some(Signature::new(3, 4))).unwrap();
+    let m = &p.meter;
+    assert_eq!(grid_cell(m, 0., 3.25, 1.), (3., 3.5));
+    assert_eq!(grid_cell(m, 0., 3.5, 1.), (3.5, 4.5));
+    assert_eq!(snap_at(m, 0., 3.4, 1.), 3.5);
+    assert_eq!(snap_at(m, 0., 3.6, 1.), 3.5);
+    assert_eq!(snap_at(m, 0., 6.8, 1.), 7.);
+    assert_eq!(grid_cell(m, 1.25, 2., 1.), (1.25, 2.25));
+    assert_eq!(pattern(m, 6.75), Clip::new("Pattern", 3.5, 3.5));
+    assert_eq!(pattern(m, 7.), Clip::new("Pattern", 7., 3.));
+    assert_eq!(pattern(m, MAX_BEATS).end(), MAX_BEATS);
+}

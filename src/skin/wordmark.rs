@@ -87,8 +87,8 @@ fn transform(r: Rect, displacement: f32, scale: Vec2) -> Rect {
 }
 // One understated wave per bar. Amplitude comes from the existing master
 // meter. It cannot trigger a repaint or run independently of the transport.
-fn downbeat(beat: f32, peak: f32, i: usize) -> f32 {
-    let t = ((beat.rem_euclid(4.) - i as f32 * 0.075) / 0.64).clamp(0., 1.);
+fn downbeat(since_bar: f32, peak: f32, i: usize) -> f32 {
+    let t = ((since_bar - i as f32 * 0.075) / 0.64).clamp(0., 1.);
     let accent = ((peak - 0.025) * 1.8).clamp(0., 1.);
     1.45 * accent * 16. * t * t * (1. - t) * (1. - t)
 }
@@ -215,7 +215,7 @@ mod tests {
         assert!(downbeat(0.16, 1., 0) > downbeat(0.16, 1., 2));
         for i in 0..4 {
             assert_eq!(downbeat(1., 1., i), 0.);
-            assert!((downbeat(4.32, 1., i) - downbeat(0.32, 1., i)).abs() < 1e-4);
+            assert_eq!(downbeat(4.32, 1., i), 0., "no extra bounce in 5/4");
             for n in 0..400 {
                 assert!((0.0..=1.46).contains(&downbeat(n as f32 * 0.01, 1., i)));
             }

@@ -96,7 +96,7 @@ Maintainer: Criston Jackson <35309695+cristonj@users.noreply.github.com>
 Section: sound
 Priority: optional
 Homepage: https://vibedaw.org/
-Depends: libc6 (>= 2.35), libgcc-s1, libasound2 | libasound2t64, libegl1, libgl1, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, xdg-desktop-portal
+Depends: libc6 (>= 2.35), libgcc-s1, libasound2 | libasound2t64, libegl1, libgl1, libx11-6, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, xdg-desktop-portal
 Recommends: xdg-utils
 Description: Vibe desktop music studio
  Arrange audio and MIDI, play instruments and mix songs locally.
@@ -141,6 +141,7 @@ def macos(work, arm, intel):
         "CFBundleShortVersionString": version, "CFBundleVersion": version,
         "LSMinimumSystemVersion": "12.0", "NSHighResolutionCapable": True,
         "LSApplicationCategoryType": "public.app-category.music",
+        "NSMicrophoneUsageDescription": "Vibe uses your selected input to check levels and record audio tracks.",
         "NSHumanReadableCopyright": "Criston Jackson",
     }
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))

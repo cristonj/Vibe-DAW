@@ -62,7 +62,7 @@ The individual logo and glow share an alpha mask on the portal. A translated col
 
 For the native control icons, check out [Shared Icons v1.0.0](https://github.com/cristonj/shared-icons/tree/v1.0.0) next to this checkout or set `SHARED_ICONS_DIR` to its absolute path. With Node and sharp installed locally, run `node scripts/native-icons.mjs`. The generated alpha sheets are embedded at compile time. Ordinary Cargo builds have no Node dependency.
 
-After installing, use `python scripts/screenshots.py` with Pillow and 125% Windows display scaling. It runs the installed executable in capture mode using only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows `site/studio.png`. The guide also uses `site/piano.png`, `site/drums.png`, `site/lyrics.png` and `site/projects.png`. The crops retain native pixels and the script checks the dimensions before writing. Inspect them after layout changes.
+After installing, use `python scripts/screenshots.py` with Pillow and 125% Windows display scaling. It runs the installed executable in capture mode using only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows `site/studio.png`. The guide also uses piano, drum, lyric, project, automation and recording views. Capture mode uses a fictitious input and never opens the microphone. The crops retain native pixels and the script checks the dimensions before writing. Inspect them after layout changes.
 
 ## Audio engine
 
@@ -70,6 +70,17 @@ After installing, use `python scripts/screenshots.py` with Pillow and 125% Windo
 - **Worker.** It prepares the latest edit, recompiles affected tracks and reclaims old scores and samples.
 - **Render thread.** It swaps changes between blocks. Windows requests Pro Audio scheduling. macOS requests a latency-critical activity during playback and adapts the render lead to both timer delays and clusters of device requests. An ordinary callback leaves the original latency target unchanged.
 - **Background jobs.** File decoding, project saves and WAV renders run independently of the editor.
+- **Input.** The CPAL callback routes selected input channels through a bounded ring. A worker encodes a 24-bit WAV. The input and output device timestamps anchor an overdub to its playhead. Check levels opens the stream without keeping a take. The capture tests feed synthetic samples into that same path.
+- **Musical time.** Positions are measured in quarter notes. Bar numbers are one-based and meter markers carry both the bar number and its quarter-note position. Changing the grid leaves audio and notes in place. MIDI imports use the file’s grid only for an empty project.
+- **Automation.** Six per-track curves share the same evaluation path in live and offline rendering. A bypassed lane uses the manual control. Interpolation is linear in mixer units except for the logarithmic filter.
+- **Plug-ins.** A filesystem scan lists paths without loading code. Choosing a bundle loads its VST3 classes in-process for inspection. Vibe stores approved module paths locally in `~/.vibe/vst3.json`. Only class IDs, names, routing, bypass flags and normalized parameter edits are saved with a song. The compiler prepares racks, then the renderer processes 128-frame quanta before built-in channel effects. Missing or failed inserts silence that track in playback and stop an affected export. Select or bypass the insert to recover.
+- **Compatibility.** A plain desktop project stays at format 2. Mixed meters, non-default signatures, plug-ins or automation require format 3. Both the local file reader and cloud bridge accept formats 2 and 3. Legacy web imports still use format 1.
+
+### Plug-in integration tests
+
+Build the `gain` cdylib example from the Rust `vst3` crate and give it the standard VST3 extension or bundle structure for the test platform. Set `VIBE_TEST_GAIN` to its absolute path, then run `cargo test --release --locked real_vst3_gain -- --ignored --nocapture`. This checks a real controller, live parameter changes, saved settings and WAV output. The optional `gate_fixture` test accepts a zero-latency instrument at `VIBE_TEST_GATE` that sends 0.5 on both channels while a note is held and silence otherwise. It verifies note timing and the release and chase of held notes on seek. Only use trusted local test modules.
+
+### Playback scheduling
 
 Playback starts with at least two blocks ready unless the song ends sooner. The renderer budgets 25 ms of scheduling slack plus the largest observed output request, rounded up to whole blocks and bounded by the ring capacity. At 48 kHz a 480-frame device request sets a target of seven blocks (37.3 ms). The renderer temporarily adds headroom under pressure and sheds the extra blocks as timing stabilizes. The lead adds latency to live edits. The footer reports missed frames during playback.
 
