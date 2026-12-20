@@ -137,7 +137,16 @@ impl Producer {
                 vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()],
             )],
         });
-        self.history.push(Turn{work:Default::default(),mode:Mode::Ask,google:false,worked_secs:Some(18),origin:"gpt-6.3-astra · high".into(),question:"How can the chorus feel wider without turning it up?".into(),answer:"Keep the kick and bass centered. Double the high keys on the last two beats of bar 8, then let the sides open up on the downbeat.".into(),shared:false});
+        self.history.push(Turn {
+            work: Default::default(),
+            mode: Mode::Ask,
+            google: false,
+            worked_secs: Some(18),
+            origin: "gpt-6.3-astra · high".into(),
+            question: "How can the chorus feel wider without turning it up?".into(),
+            answer: "Keep the kick and bass centered. Double the high keys on the last two beats of bar 8, then let the sides open up on the downbeat.".into(),
+            shared: false,
+        });
         self.chat_name = "Widen the chorus".into();
         self.prompt = "Try it. Keep the verse intimate.".into();
     }
@@ -446,7 +455,7 @@ impl Producer {
         match job.result.try_recv() {
             Ok(Ok(Output::Connected(mut c))) => {
                 if !self.prefs.select(self.provider, &mut c) {
-                    self.error=Some("A saved model or reasoning level is unavailable. Review the current selection before sending.".into());
+                    self.error = Some("A saved model or reasoning level is unavailable. Review the current selection before sending.".into());
                 }
                 self.prefs.disconnected[slot(self.provider)] = false;
                 self.connection = Some(c);
@@ -600,6 +609,43 @@ fn guide_picker(ui: &mut Ui, title: &str, entries: &[Guide], chosen: &mut Option
     });
 }
 
+fn skills_menu(ui: &mut Ui, a: &mut Producer, clip: Option<&str>, locked: bool, guides: &[Guide]) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(19., 19.), Sense::hover());
+        icon(ui.painter(), r.center(), Icon::Brain, ACCENT);
+        ui.label(title("Producer skills", 16.));
+    });
+    ui.set_width(254.);
+    label(
+        ui,
+        "Producer picks the skills each request needs. Pin a focus or style to always include it.",
+    );
+    ui.separator();
+    guide_picker(ui, "Focus", TASKS, &mut a.skills.focus);
+    guide_picker(ui, "Style", STYLES, &mut a.skills.style);
+    ui.separator();
+    ui.add_enabled(
+        a.mode == Mode::Edit && (clip.is_some() || locked),
+        switch(&mut a.skills.clip_only, "Edit selected clip only", ACCENT),
+    )
+    .on_hover_text(
+        "Restrict edits to the notes of the selected MIDI clip. Project context is still shared.",
+    );
+    if !guides.is_empty() {
+        ui.separator();
+        ui.label(title("Always included", 13.));
+        for g in guides {
+            ui.label(RichText::new(g.title).color(MINT))
+                .on_hover_text(g.advice);
+        }
+    }
+    ui.separator();
+    if ui.ink_button("Unpin all").clicked() {
+        a.skills = Skills::default();
+        ui.close()
+    }
+}
+
 fn skills_ui(ui: &mut Ui, a: &mut Producer, note: bool, clip: Option<&str>, capture: bool) {
     let guides = a.active_skills().guides(&a.prompt, note, a.audio);
     let locked = a.active_skills().clip_only;
@@ -610,29 +656,166 @@ fn skills_ui(ui: &mut Ui, a: &mut Producer, note: bool, clip: Option<&str>, capt
                 .frame(false),
         )
         .on_hover_text("Focus, style and clip restrictions");
-    Popup::menu(&skills).gap(5.).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui|{
-            ui.horizontal(|ui|{let(r,_)=ui.allocate_exact_size(vec2(19.,19.),Sense::hover());icon(ui.painter(),r.center(),Icon::Brain,ACCENT);ui.label(title("Producer skills",16.));});
-            ui.set_width(254.);
-            label(ui,"Producer picks the skills each request needs. Pin a focus or style to always include it.");
-            ui.separator();
-            guide_picker(ui,"Focus",TASKS,&mut a.skills.focus);
-            guide_picker(ui,"Style",STYLES,&mut a.skills.style);
-            ui.separator();
-            ui.add_enabled(a.mode==Mode::Edit && (clip.is_some() || locked),switch(&mut a.skills.clip_only,"Edit selected clip only",ACCENT)).on_hover_text("Restrict edits to the notes of the selected MIDI clip. Project context is still shared.");
-            if !guides.is_empty() {
-                ui.separator();
-                ui.label(title("Always included",13.));
-                for g in &guides {
-                    ui.label(RichText::new(g.title).color(MINT)).on_hover_text(g.advice);
-                }
-            }
-            ui.separator();
-            if ui.ink_button("Unpin all").clicked(){a.skills=Skills::default();ui.close()}
+    Popup::menu(&skills)
+        .gap(5.)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            skills_menu(ui, a, clip, locked, &guides);
         });
     if capture {
         Popup::open_id(ui.ctx(), Popup::default_response_id(&skills));
     }
 }
+fn queued_prompts(ui: &mut Ui, a: &mut Producer, focus: &mut bool) {
+    if !a.followups.is_empty() && !a.can_chain() {
+        ui.label(title("Paused follow-ups", 13.));
+        let mut restore = None;
+        let mut delete = None;
+        for (i, s) in a.followups.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if tool(ui, Icon::Trash, "Remove follow-up").clicked() {
+                    delete = Some(i);
+                }
+                if ui
+                    .add_enabled(
+                        !a.pinned() && a.prompt.is_empty(),
+                        InkButton::new(s).truncate(),
+                    )
+                    .on_hover_text("Move to the empty composer")
+                    .clicked()
+                {
+                    restore = Some(i);
+                }
+            });
+        }
+        if let Some(i) = restore {
+            a.prompt = a.followups.remove(i);
+            *focus = true;
+        } else if let Some(i) = delete {
+            a.followups.remove(i);
+        }
+    }
+    if !a.queue.is_empty() {
+        let mut use_draft = None;
+        let mut delete = None;
+        ui.label(title("Queued drafts", 13.));
+        for (i, s) in a.queue.iter().enumerate() {
+            ui.horizontal(|ui| {
+                if tool(ui, Icon::Trash, "Remove draft").clicked() {
+                    delete = Some(i)
+                }
+                if ui
+                    .add_enabled(!a.pinned(), InkButton::new(s).truncate())
+                    .on_hover_text(s)
+                    .clicked()
+                {
+                    use_draft = Some(i)
+                }
+            });
+        }
+        if let Some(i) = delete {
+            a.queue.remove(i);
+        }
+        if let Some(i) = use_draft {
+            std::mem::swap(&mut a.prompt, &mut a.queue[i]);
+            if a.queue[i].is_empty() {
+                a.queue.remove(i);
+            }
+            *focus = true;
+        }
+    }
+}
+
+fn request_error(ui: &mut Ui, a: &mut Producer) {
+    if let Some(err) = &a.error {
+        ui.colored_label(AMBER, err);
+        if a.failed_prompt.is_some() {
+            let room = a.can_restore();
+            if ui
+                .add_enabled(room, InkButton::new("Restore stopped request"))
+                .clicked()
+            {
+                a.restore_stopped();
+            }
+            if !room {
+                label(
+                    ui,
+                    "Clear the composer or remove one queued draft to restore.",
+                );
+            }
+        }
+        if a.connection.is_none() {
+            ui.hyperlink_to("Official CLI setup", a.provider.install());
+        }
+    }
+}
+
+#[derive(Default)]
+struct ProposalActions {
+    preview: bool,
+    fork: bool,
+    apply: bool,
+    discard: bool,
+}
+
+fn proposal_controls(ui: &mut Ui, a: &Producer, auditioning: bool) -> ProposalActions {
+    let mut actions = ProposalActions::default();
+    if let Some(p) = &a.pending {
+        ui.add_space(5.);
+        frame(BASE, 10, 10).corner_radius(6.).stroke(Stroke::new(1.0_f32, ACCENT)).show(ui, |ui| {
+            ui.label(title(if a.outdated { "Earlier version" } else { "Changes to review" }, 15.));
+            if a.outdated {
+                label(ui, "The song changed during this request. Open the result as a separate project to keep both versions.");
+            }
+            for change in &p.changes {
+                ui.label(RichText::new(change).size(13.));
+            }
+            ui.separator();
+            actions.preview = control(
+                ui,
+                if auditioning { Icon::Stop } else { Icon::Play },
+                if auditioning { "Stop preview" } else { "Audition changes" },
+                "Preview without editing the song",
+                RAISED,
+                PINK,
+            )
+            .clicked();
+            ui.horizontal(|ui| {
+                if a.outdated {
+                    actions.fork = ui.ink_button("Fork result").clicked();
+                } else {
+                    actions.apply = control(ui, Icon::Check, "Keep", "Apply as one undo step", MINT, BASE).clicked();
+                }
+                actions.discard = ui.ink_button("Discard").clicked();
+            });
+        });
+    }
+
+    actions
+}
+
+fn composer_height(a: &Producer) -> f32 {
+    const RUNNING: f32 = 147.;
+    const FOLLOWUPS: f32 = 37.;
+    const IDLE: f32 = 179.;
+    const ATTACHMENTS: f32 = 34.;
+    if a.review.is_some() || a.pending.is_some() {
+        9.
+    } else if a.busy() {
+        if a.can_chain() && !a.followups.is_empty() {
+            RUNNING + FOLLOWUPS
+        } else {
+            RUNNING
+        }
+    } else {
+        IDLE + if a.audio || a.active_skills().clip_only {
+            ATTACHMENTS
+        } else {
+            0.
+        }
+    }
+}
+
 impl Studio {
     pub fn producer_ui(&mut self, ui: &mut Ui) {
         if self.thread_browser(ui) {
@@ -650,12 +833,12 @@ impl Studio {
         let mut revert = None;
         let mut browse = false;
         let mut toggle_column = false;
-        let mut fork = false;
+        let mut proposal = ProposalActions::default();
         let mut new_thread = false;
         let other_busy = (0..self.project_count())
             .any(|i| self.project_at(i).1.all().any(|a| a.sending || a.logout));
         let a = &mut self.producer;
-        let (mut apply, mut discard, mut preview) = (false, false, false);
+
         let w = ui.available_width();
         ui.horizontal(|ui| {
             controls::account_header(ui, a, &mut self.status, capture_setup, other_busy);
@@ -706,92 +889,36 @@ impl Studio {
             }
         });
         ui.separator();
-        let reserve = if a.review.is_some() || a.pending.is_some() {
-            9.
-        } else if a.busy() {
-            if a.can_chain() && !a.followups.is_empty() {
-                184.
-            } else {
-                147.
-            }
-        } else {
-            179. + if a.audio || a.active_skills().clip_only {
-                34.
-            } else {
-                0.
-            }
-        };
+        let reserve = composer_height(a);
         let h = (ui.available_height() - reserve).max(42.);
-        ScrollArea::vertical().id_salt(("producer_chat",a.chat_id)).auto_shrink([false,false]).max_height(h).stick_to_bottom(!a.history.is_empty()||a.pinned()||a.error.is_some()).show(ui,|ui|{
-            ui.set_width(w-10.);
-            if a.history.is_empty()&&a.error.is_none()&&!a.pinned(){
-                ui.add_space((h*0.06).clamp(1.,32.));
-                self.focus_prompt |= a.session_ideas(ui, &self.project, self.track, self.clip, self.note);
-            }
+        ScrollArea::vertical()
+            .id_salt(("producer_chat", a.chat_id))
+            .auto_shrink([false, false])
+            .max_height(h)
+            .stick_to_bottom(!a.history.is_empty() || a.pinned() || a.error.is_some())
+            .show(ui, |ui| {
+                ui.set_width(w - 10.);
+                if a.history.is_empty() && a.error.is_none() && !a.pinned() {
+                    ui.add_space((h * 0.06).clamp(1., 32.));
+                    self.focus_prompt |=
+                        a.session_ideas(ui, &self.project, self.track, self.clip, self.note);
+                }
 
-            if a.transcript(ui,&self.history,&mut revert){self.focus_prompt=true;}
-            if a.sending{
-                conversations::user_message(ui,&a.sent);
-            }
-            a.team.activity(ui);
-            if a.busy() {
-                activity::show(ui, a);
-            }
-            if !a.followups.is_empty() && !a.can_chain(){
-                ui.label(title("Paused follow-ups",13.));
-                let mut restore=None;
-                let mut delete=None;
-                for(i,s) in a.followups.iter().enumerate(){
-                    ui.horizontal(|ui|{
-                        if tool(ui,Icon::Trash,"Remove follow-up").clicked(){delete=Some(i);}
-                        if ui.add_enabled(!a.pinned() && a.prompt.is_empty(),InkButton::new(s).truncate()).on_hover_text("Move to the empty composer").clicked(){restore=Some(i);}
-                    });
+                if a.transcript(ui, &self.history, &mut revert) {
+                    self.focus_prompt = true;
                 }
-                if let Some(i)=restore{a.prompt=a.followups.remove(i);self.focus_prompt=true;}
-                else if let Some(i)=delete{a.followups.remove(i);}
-            }
-            if !a.queue.is_empty(){
-                let mut use_draft=None;
-                let mut delete=None;
-                ui.label(title("Queued drafts",13.));
-                for(i,s)in a.queue.iter().enumerate(){
-                    ui.horizontal(|ui|{
-                        if tool(ui,Icon::Trash,"Remove draft").clicked(){delete=Some(i)}
-                        if ui.add_enabled(!a.pinned(),InkButton::new(s).truncate()).on_hover_text(s).clicked(){use_draft=Some(i)}
-                    });
+                if a.sending {
+                    conversations::user_message(ui, &a.sent);
                 }
-                if let Some(i)=delete{a.queue.remove(i);}
-                if let Some(i)=use_draft{std::mem::swap(&mut a.prompt,&mut a.queue[i]);if a.queue[i].is_empty(){a.queue.remove(i);}self.focus_prompt=true;}
-            }
-            if let Some(p)=&a.pending{
-                ui.add_space(5.);
-                frame(BASE,10,10).corner_radius(6.).stroke(Stroke::new(1.0_f32,ACCENT)).show(ui,|ui|{
-                    ui.label(title(if a.outdated {"Earlier version"}else{"Changes to review"},15.));
-                    if a.outdated {label(ui,"The song changed during this request. Open the result as a separate project to keep both versions.");}
-                    for change in &p.changes{ui.label(RichText::new(change).size(13.));}
-                    ui.separator();
-                    preview=control(ui,if self.auditioning{Icon::Stop}else{Icon::Play},if self.auditioning{"Stop preview"}else{"Audition changes"},"Preview without editing the song",RAISED,PINK).clicked();
-                    ui.horizontal(|ui|{
-                        if a.outdated{fork=ui.ink_button("Fork result").clicked();}
-                        else{apply=control(ui,Icon::Check,"Keep","Apply as one undo step",MINT,BASE).clicked();}
-                        discard=ui.ink_button("Discard").clicked();
-                    });
-                });
-            }
-
-            if let Some(err)=&a.error{
-                ui.colored_label(AMBER,err);
-                if a.failed_prompt.is_some(){
-                    let room=a.can_restore();
-                    if ui.add_enabled(room,InkButton::new("Restore stopped request")).clicked(){
-                        a.restore_stopped();
-                    }
-                    if !room {label(ui,"Clear the composer or remove one queued draft to restore.");}
+                a.team.activity(ui);
+                if a.busy() {
+                    activity::show(ui, a);
                 }
-                if a.connection.is_none(){ui.hyperlink_to("Official CLI setup",a.provider.install());}
-            }
-            controls::confirm(ui,a);
-        });
+                queued_prompts(ui, a, &mut self.focus_prompt);
+                proposal = proposal_controls(ui, a, self.auditioning);
+                request_error(ui, a);
+                controls::confirm(ui, a);
+            });
         if a.pending.is_none() && a.review.is_none() {
             controls::composer(
                 ui,
@@ -803,7 +930,6 @@ impl Studio {
                     note: self.note,
                     beat: self.beat,
                     capture_skills,
-
                     capture_model,
                     capture_insert,
                     capture_permission,
@@ -822,6 +948,12 @@ impl Studio {
         if new_thread {
             self.queue(Action::NewThread(self.project_index()));
         }
+        let ProposalActions {
+            preview,
+            fork,
+            apply,
+            discard,
+        } = proposal;
         if fork {
             self.queue(Action::ForkResult);
         }
@@ -1140,10 +1272,14 @@ mod tests {
     #[test]
     fn audition_starts_at_the_proposed_automation_ramp() {
         let source = Project::demo();
-        let pending = Some(Proposal::parse(
-            r#"{"message":"Fade","edits":[{"op":"automation","track":0,"target":"volume","points":[[12,-6],[16,-24]]}]}"#,
-            &source, false,
-        ).unwrap());
+        let pending = Some(
+            Proposal::parse(
+                r#"{"message":"Fade","edits":[{"op":"automation","track":0,"target":"volume","points":[[12,-6],[16,-24]]}]}"#,
+                &source,
+                false,
+            )
+            .unwrap(),
+        );
         let producer = Producer {
             pending,
             ..Default::default()
@@ -1163,7 +1299,12 @@ mod tests {
         s.project.name.push_str(" (copy)");
         let baseline = s.project.clone();
         let preview = |p: &Project| {
-            Proposal::parse(r#"{"message":"New voicing","edits":[{"op":"notes","track":0,"clip":1,"notes":[{"pitch":54,"start":0,"duration":1,"velocity":0.8}]}]}"#,p,false).unwrap()
+            Proposal::parse(
+                r#"{"message":"New voicing","edits":[{"op":"notes","track":0,"clip":1,"notes":[{"pitch":54,"start":0,"duration":1,"velocity":0.8}]}]}"#,
+                p,
+                false,
+            )
+            .unwrap()
         };
         s.producer.connection = Some(Connected {
             model: "test".into(),
