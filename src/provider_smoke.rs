@@ -252,3 +252,84 @@ fn live_sample_production() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// Prints what Producer proposes for a few open-ended briefs so prompt changes can
+/// be compared by ear and by simple signals of generic output. Asserts nothing about taste.
+#[test]
+#[ignore = "sends three creative briefs through the signed-in ChatGPT plan"]
+fn live_prompt_eval() {
+    let briefs: [(&str, bool); 3] = [
+        ("Make a dark trap beat.", false),
+        ("Write a lo-fi loop with a jazzy feel.", false),
+        ("The hook feels generic. Make it more interesting.", true),
+    ];
+    let only = std::env::var("VIBE_EVAL_ONLY").ok();
+    for (i, (brief, demo)) in briefs.into_iter().enumerate() {
+        if only.as_deref().is_some_and(|o| o != i.to_string()) {
+            continue;
+        }
+        let c = selected(Provider::OpenAI);
+        let project = if demo { Project::demo() } else { Project::default() };
+        let request = Request {
+            project: project.clone(),
+            track: 0,
+            clip: None,
+            note: None,
+            skills: Default::default(),
+            beat: 0.,
+            audio: false,
+            ask: false,
+            history: vec![],
+            prompt: brief.into(),
+        };
+        let started = Instant::now();
+        let reply = match Job::start(Provider::OpenAI, Some(request), Some(c))
+            .result
+            .recv_timeout(Duration::from_secs(600))
+        {
+            Ok(Ok(Output::Reply(r))) => r,
+            other => {
+                println!("\n### {brief}\nFAILED {:?}", other.err().map(|e| e.to_string()).or(Some("error".into())));
+                continue;
+            }
+        };
+        let p = &reply.project;
+        println!(
+            "\n### {brief}\n{:.0}s · {} changes · {} BPM (was {}) · meter {:?}\n> {}",
+            started.elapsed().as_secs_f32(),
+            reply.changes.len(),
+            p.bpm,
+            project.bpm,
+            p.meter,
+            reply.message.replace('\n', "\n> ")
+        );
+        for (t, track) in p.tracks.iter().enumerate() {
+            if project.tracks.get(t) == Some(track) {
+                continue;
+            }
+            let notes: Vec<_> = track.clips.iter().flat_map(|c| c.notes.iter()).collect();
+            let mut vel: Vec<u32> = notes.iter().map(|n| (n.velocity * 100.).round() as u32).collect();
+            vel.sort();
+            vel.dedup();
+            let off_grid = notes
+                .iter()
+                .filter(|n| ((n.start * 2.).fract()).abs() > 1e-3)
+                .count();
+            let clips: Vec<_> = track.clips.iter().map(|c| c.notes.iter().map(|n| (n.pitch, (n.start * 100.) as i32)).collect::<Vec<_>>()).collect();
+            let mut unique = clips.clone();
+            unique.sort();
+            unique.dedup();
+            println!(
+                "- {} ({:?}): {} clips ({} distinct), {} notes, {} velocities, {} off the 8th grid, samples {}",
+                track.name,
+                track.sound,
+                track.clips.len(),
+                unique.len(),
+                notes.len(),
+                vel.len(),
+                off_grid,
+                track.clips.iter().filter(|c| c.sample.is_some()).count()
+            );
+        }
+    }
+}
