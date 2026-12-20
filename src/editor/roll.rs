@@ -2,6 +2,10 @@
 
 use super::*;
 
+// MIDI pitches stop at 127, leaving this drag marker unambiguous.
+const RESIZE_PITCH: u8 = 255;
+const RESIZE_WIDTH: f32 = 5.;
+
 impl Studio {
     pub(super) fn roll(&mut self, ui: &mut Ui, drums: bool) {
         let accent = color(self.track);
@@ -339,7 +343,11 @@ impl Studio {
                         Sense::click_and_drag(),
                     )
                     .on_hover_cursor(CursorIcon::Grab);
-                if !drums && hit.hover_pos().is_some_and(|p| on_edge(rect, p, 5.)) {
+                if !drums
+                    && hit
+                        .hover_pos()
+                        .is_some_and(|p| on_edge(rect, p, RESIZE_WIDTH))
+                {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
                 if band.is_some_and(|b| b.intersects(rect)) {
@@ -393,37 +401,8 @@ impl Studio {
                 if drums && hit.clicked() && !(m.ctrl || m.command || m.shift) {
                     ids.clear();
                     remove = Some(i)
-                } else if hit.clicked()
-                    || hit.drag_started_by(PointerButton::Primary)
-                    || hit.secondary_clicked()
-                {
-                    if hit.clicked() && (m.ctrl || m.command) {
-                        if !ids.insert(i) {
-                            ids.remove(&i);
-                        }
-                        selected = Some(i)
-                            .filter(|k| ids.contains(k))
-                            .or_else(|| ids.first().copied());
-                    } else if hit.clicked()
-                        && m.shift
-                        && let Some(anchor) = selected
-                    {
-                        let a = c.notes[anchor].start;
-                        let b = n.start;
-                        ids.extend(
-                            c.notes
-                                .iter()
-                                .enumerate()
-                                .filter(|(_, v)| (a.min(b)..=a.max(b)).contains(&v.start))
-                                .map(|(j, _)| j),
-                        );
-                    } else {
-                        if hit.clicked() || !ids.contains(&i) {
-                            ids.clear();
-                            ids.insert(i);
-                        }
-                        selected = Some(i);
-                    }
+                } else if selection::starts_selection(&hit) {
+                    selected = selection::pick_note(&mut ids, i, selected, &hit, &c.notes);
                     if hit.secondary_clicked() {
                         continue;
                     }
@@ -432,9 +411,13 @@ impl Studio {
                         && ui.input(|i| {
                             i.pointer
                                 .press_origin()
-                                .is_some_and(|a| on_edge(rect, a, 5.))
+                                .is_some_and(|a| on_edge(rect, a, RESIZE_WIDTH))
                         });
-                    drag = Some((n.start, n.duration, if edge { 255 } else { n.pitch }));
+                    drag = Some((
+                        n.start,
+                        n.duration,
+                        if edge { RESIZE_PITCH } else { n.pitch },
+                    ));
                 }
                 if hit.dragged_by(PointerButton::Primary)
                     && let Some((start, duration, pitch)) = drag
@@ -450,7 +433,7 @@ impl Studio {
                     // A pitch-only gesture must preserve human timing, even
                     // for a pickup or a note closer to the end than one step.
                     let vertical = d.x.abs() < (self.snap * ppb * 0.5).clamp(3., 6.);
-                    if pitch == 255 {
+                    if pitch == RESIZE_PITCH {
                         new.duration = if vertical {
                             duration
                         } else {
@@ -483,14 +466,14 @@ impl Studio {
             self.drag = drag;
             self.note = selected;
             self.notes_selected = ids;
+            let cell_at = |x: f32| grid_cell(&meter, origin, origin + (x - x0) / ppb, self.snap);
             note_menu::show(&response, None, &mut command, self);
             if let Some(cmd) = command {
                 let pos = response
                     .ctx
                     .data(|d| d.get_temp::<Pos2>(response.id.with("here")))
                     .unwrap_or(grid.min);
-                let beat =
-                    grid_cell(&meter, origin, origin + (pos.x - x0) / ppb, self.snap).0 - origin;
+                let beat = cell_at(pos.x).0 - origin;
                 let pitch = pitch_at((((pos.y - r.top()) / row) as usize).min(rows - 1));
                 self.note_command(cmd, &response.ctx, beat, pitch, &mut audition);
             } else if let Some(i) = remove {
@@ -513,8 +496,7 @@ impl Studio {
             } else if response.clicked()
                 && let Some(pos) = response.interact_pointer_pos()
             {
-                let (left, right) =
-                    grid_cell(&meter, origin, origin + (pos.x - x0) / ppb, self.snap);
+                let (left, right) = cell_at(pos.x);
                 let b = left - origin;
                 let lane = ((pos.y - r.top()) / row) as usize;
                 if lane < rows && b >= 0. && b < length {

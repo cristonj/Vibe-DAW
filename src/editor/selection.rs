@@ -1,6 +1,59 @@
 use super::*;
 use std::collections::BTreeSet;
 
+pub(super) fn starts_selection(hit: &Response) -> bool {
+    hit.clicked() || hit.drag_started_by(PointerButton::Primary) || hit.secondary_clicked()
+}
+
+/// A plain click replaces the selection. A drag or context click inside it
+/// keeps the group intact so the ensuing command can act on every member.
+fn pick<K: Ord + Copy>(
+    ids: &mut BTreeSet<K>,
+    key: K,
+    anchor: Option<K>,
+    hit: &Response,
+    extend: impl FnOnce(&mut BTreeSet<K>, K),
+) -> Option<K> {
+    let modifiers = hit.ctx.input(|i| i.modifiers);
+    if hit.clicked() && (modifiers.ctrl || modifiers.command) {
+        if !ids.insert(key) {
+            ids.remove(&key);
+            return ids.first().copied();
+        }
+    } else if hit.clicked()
+        && modifiers.shift
+        && let Some(start) = anchor
+    {
+        extend(ids, start);
+        return anchor;
+    } else if hit.clicked() || !ids.contains(&key) {
+        ids.clear();
+        ids.insert(key);
+    }
+    Some(key)
+}
+
+pub(super) fn pick_note(
+    ids: &mut BTreeSet<usize>,
+    index: usize,
+    anchor: Option<usize>,
+    hit: &Response,
+    notes: &[Note],
+) -> Option<usize> {
+    pick(ids, index, anchor, hit, |ids, start| {
+        let a = notes[start].start;
+        let b = notes[index].start;
+        let range = a.min(b)..=a.max(b);
+        ids.extend(
+            notes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| range.contains(&n.start))
+                .map(|(i, _)| i),
+        );
+    })
+}
+
 pub(super) fn marquee(hit: &Response, p: &Painter) -> Option<Rect> {
     if !hit.dragged_by(PointerButton::Primary) {
         return None;
@@ -110,20 +163,13 @@ impl Studio {
         self.dock = Dock::Editor;
     }
     pub(super) fn pick_clip(&mut self, i: usize, j: usize, hit: &Response) {
-        let m = hit.ctx.input(|v| v.modifiers);
         let mut ids = self
             .clip
             .map(|k| self.clip_ids(self.track, k))
             .unwrap_or_default();
         let key = (i, j);
-        if hit.clicked() && (m.ctrl || m.command) {
-            if !ids.insert(key) {
-                ids.remove(&key);
-            }
-        } else if hit.clicked()
-            && m.shift
-            && let Some(k) = self.clip
-        {
+        let anchor = self.clip.map(|k| (self.track, k));
+        pick(&mut ids, key, anchor, hit, |ids, (_, k)| {
             let a = self.project.tracks[self.track].clips[k].start;
             let b = self.project.tracks[i].clips[j].start;
             for (t, track) in self
@@ -140,9 +186,7 @@ impl Studio {
                     }
                 }
             }
-        } else if hit.clicked() || !ids.contains(&key) {
-            ids = BTreeSet::from([key]);
-        }
+        });
         self.set_clips(ids, Some(key));
     }
     pub(super) fn move_clips(&mut self, delta: f32) {

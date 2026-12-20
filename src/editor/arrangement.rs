@@ -2,6 +2,8 @@
 
 use super::*;
 
+const RESIZE_WIDTH: f32 = 7.;
+
 use super::clip::draw_clip;
 impl Studio {
     pub(super) fn add_track(&mut self, sound: Sound) {
@@ -496,7 +498,7 @@ impl Studio {
                         let resize = ui.input(|i| {
                             i.pointer
                                 .press_origin()
-                                .is_some_and(|pos| on_edge(rect, pos, 7.))
+                                .is_some_and(|pos| on_edge(rect, pos, RESIZE_WIDTH))
                         });
                         draw_clip(
                             &p,
@@ -511,7 +513,7 @@ impl Studio {
                         let original = (c.start, c.length, if resize { 1 } else { 0 });
                         if response
                             .hover_pos()
-                            .is_some_and(|pos| on_edge(rect, pos, 7.))
+                            .is_some_and(|pos| on_edge(rect, pos, RESIZE_WIDTH))
                             || response.dragged() && self.drag.is_some_and(|d| d.2 == 1)
                         {
                             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
@@ -522,10 +524,7 @@ impl Studio {
                         {
                             self.ghost.arrange(c.start + old_length, None, false);
                         }
-                        if response.clicked()
-                            || response.drag_started_by(PointerButton::Primary)
-                            || response.secondary_clicked()
-                        {
+                        if selection::starts_selection(&response) {
                             self.pick_clip(i, j, &response);
                             self.dock = Dock::Editor;
                             if response.drag_started() {
