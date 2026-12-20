@@ -318,7 +318,7 @@ mod tests {
         Ok(())
     }
     #[test]
-    fn opening_a_download_goes_through_the_unsaved_changes_dialog() -> Result<()> {
+    fn opening_a_download_preserves_the_unsaved_project_in_its_tab() -> Result<()> {
         let mut s = studio();
         let (tx, rx) = mpsc::channel();
         tx.send(Ok((Project::default(), false)))
@@ -334,8 +334,12 @@ mod tests {
         let _ = ctx.run(RawInput::default(), |ctx| {
             eframe::App::update(&mut s, ctx, &mut frame)
         });
-        assert!(matches!(s.pending, Some(Action::OpenCloud)));
+        assert!(s.pending.is_none());
+        assert_eq!(s.project_count(), 2);
+        assert!(s.projects.linked());
+        s.switch_project(0);
         assert_eq!(s.project.name, "Keep this edit");
+        assert!(s.dirty && !s.projects.linked());
         Ok(())
     }
 }
@@ -373,7 +377,24 @@ pub(super) struct Projects {
     notice: String,
     query: String,
 }
+#[derive(Default)]
+pub(super) struct Binding(Option<(String, Song)>);
 impl Projects {
+    pub(super) fn exchange(&mut self, b: &mut Binding) {
+        let old = self
+            .linked
+            .take()
+            .map(|song| (self.uid.clone(), song))
+            .or_else(|| self.detached.take());
+        if let Some((owner, song)) = b.0.take() {
+            if !owner.is_empty() && self.uid == owner && !self.local_only {
+                self.linked = Some(song);
+            } else {
+                self.detached = Some((owner, song));
+            }
+        }
+        b.0 = old;
+    }
     pub(super) fn new(capture: bool) -> Self {
         Self {
             recent: if capture {
@@ -390,8 +411,8 @@ impl Projects {
         self.source = Source::Cloud;
         for (name, bpm, legacy) in [
             ("Afterglow", 96., false),
-            ("Kitchen table demo", 112., true),
-            ("First light", 80., true),
+            ("Sunday on tape", 112., true),
+            ("Last Light", 96., false),
         ] {
             self.items.push(Song {
                 id: name.into(),
@@ -576,10 +597,19 @@ impl Studio {
             .ready
             .take()
             .ok_or_else(|| anyhow::anyhow!("Reconnect to open this project."))?;
-        self.reset(project, None);
+        let key = thread_store::Key::cloud(&self.projects.uid, &song.id);
+        if !song.legacy
+            && let Some(index) = self.key_in_use(&key)
+        {
+            self.switch_project(index);
+            self.workspace.browser = false;
+            return Ok(());
+        }
+        self.open_project(project, None);
         if song.legacy {
             self.legacy_notice();
         } else {
+            self.bind_threads(key, true);
             self.projects.linked = Some(song);
             self.status = "Cloud project · Save as to work locally".into();
         }
@@ -665,6 +695,7 @@ impl Studio {
                         self.project.name.clone_from(&song.name);
                     }
                     snapshot.name.clone_from(&song.name);
+                    let key = thread_store::Key::cloud(&state.uid, &song.id);
                     state.linked = Some(song);
                     self.baseline = Some(*snapshot);
                     self.path = None;
@@ -676,6 +707,7 @@ impl Studio {
                         shortcut!("Saved. ", "S", " now updates this cloud project.")
                     }
                     .into();
+                    self.bind_threads(key, false);
                     if !saved_target && let Some(next) = then {
                         self.queue(next);
                     }

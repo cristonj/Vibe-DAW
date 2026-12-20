@@ -8,9 +8,13 @@ mod recent;
 mod recording;
 mod storage;
 pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};
+mod tabs;
 #[cfg(windows)]
 mod taskbar;
+mod thread_browser;
+mod thread_store;
 mod toolbar;
+mod workspace;
 use crate::skin::*;
 use crate::{audio, files, midi, model::*, panel::Producer};
 use anyhow::Result;
@@ -258,6 +262,13 @@ pub enum Dock {
 #[derive(Clone, Copy)]
 pub enum Action {
     New,
+    SwitchProject(usize),
+    CloseProject,
+    NewThread(usize),
+    Thread(usize, u64),
+    StopThread(usize, u64),
+    Fork,
+    ForkResult,
     Demo,
     OpenCloud,
     Open,
@@ -271,6 +282,7 @@ pub enum Action {
     Close,
 }
 pub struct Studio {
+    workspace: workspace::Workspace,
     pub project: Project,
     baseline: Option<Project>,
     path: Option<PathBuf>,
@@ -328,6 +340,7 @@ impl Studio {
         let capture = std::env::var_os("VIBE_SCREENSHOT").map(PathBuf::from);
         let demo = Project::demo();
         let mut s = Self {
+            workspace: workspace::Workspace::new(capture.is_some()),
             project: demo.clone(),
             baseline: Some(demo),
             path: None,
@@ -393,7 +406,23 @@ impl Studio {
             cc.egui_ctx.style_mut(|style| style.animation_time = 0.);
             match std::env::var("VIBE_VIEW").as_deref() {
                 Ok("producer") => s.producer.example(),
+                Ok("auto") => s.producer.example_auto(),
                 Ok("busy") => s.producer.example_busy(),
+                Ok("threads") | Ok("tabs") => {
+                    s.producer.example_threads();
+                    s.workspace_action(Action::New);
+                    s.project.name = "Last Light".into();
+                    s.producer.example_busy();
+                    s.workspace_action(Action::New);
+                    s.project.name = "Sunday on tape".into();
+                    s.producer.example();
+                    s.producer.example_title("Tape delay on the Rhodes");
+                    s.switch_project(0);
+                    if std::env::var("VIBE_VIEW").as_deref() == Ok("threads") {
+                        s.open_threads();
+                        s.workspace.focus_search = false;
+                    }
+                }
                 Ok("projects") => s.projects.open = true,
                 Ok("cloud") => s.projects.example(),
                 Ok("sounds") => s.sounds.open = true,
@@ -403,9 +432,34 @@ impl Studio {
                     s.automation_example();
                     s.baseline = Some(s.project.clone());
                 }
-                Ok("roll") => s.dock = Dock::Editor,
+                Ok("roll") => {
+                    let keys = &mut s.project.tracks[0].clips[0];
+                    keys.notes.clear();
+                    // A two-bar broken Fm9, with a softer answer in the second bar.
+                    for (step, pitch, length, velocity) in [
+                        (0, 53, 6, 0.8),
+                        (2, 60, 5, 0.65),
+                        (4, 63, 4, 0.74),
+                        (6, 65, 3, 0.84),
+                        (9, 63, 2, 0.52),
+                        (11, 60, 4, 0.66),
+                        (14, 56, 3, 0.52),
+                        (16, 53, 7, 0.76),
+                        (18, 56, 5, 0.54),
+                        (20, 60, 4, 0.72),
+                        (23, 63, 3, 0.78),
+                        (24, 65, 3, 0.68),
+                        (27, 60, 3, 0.58),
+                        (30, 55, 2, 0.53),
+                    ] {
+                        keys.add(pitch, step as f32 * 0.25, length as f32 * 0.25, velocity);
+                    }
+                    s.select(0, Some(0));
+                    s.pitch_top = 65;
+                    s.dock = Dock::Editor
+                }
                 Ok("drums") => {
-                    s.select(2, Some(0));
+                    s.select(2, Some(2));
                     s.dock = Dock::Editor
                 }
                 Ok("cues") => s.dock = Dock::Cues,
@@ -413,7 +467,7 @@ impl Studio {
                     s.dock = Dock::Cues;
                     s.selected_cue = 1;
                     s.project.cues[1].lyric = true;
-                    s.project.cues[1].text="We left a little light on\nBy the record player\nIf the street goes quiet\nLet the last note hang in the air".into();
+                    s.project.cues[1].text="One more side\nLet the needle find the groove\nYour shoes are by the door\nBut they’re still keeping time".into();
                     s.baseline = Some(s.project.clone());
                 }
                 _ => {}
@@ -604,6 +658,7 @@ impl Studio {
             0.
         })
     }
+    #[cfg(test)]
     fn reset(&mut self, p: Project, path: Option<PathBuf>) {
         self.project = p;
         self.baseline = Some(self.project.clone());
@@ -612,7 +667,7 @@ impl Studio {
         self.dirty = false;
         self.history = History::default();
         self.selected_cue = 0;
-        self.producer.clear();
+        self.producer.clear_project();
         self.select(0, None);
         self.repair_selection();
         self.select(self.track, self.clip);
@@ -630,7 +685,7 @@ impl Studio {
             if self.auditioning {
                 self.preview_changes(false)
             }
-            self.status = "Project changed · previous Producer preview cleared".into()
+            self.status = "Project changed · earlier Producer edits stay separate".into()
         }
         if self.playing
             && let Some(player) = &self.player
@@ -667,8 +722,15 @@ impl Studio {
                     self.open(&path)
                 }
             }
-            Action::New => self.reset(Project::default(), None),
-            Action::Demo => self.reset(Project::demo(), None),
+            Action::New
+            | Action::SwitchProject(_)
+            | Action::CloseProject
+            | Action::Thread(..)
+            | Action::NewThread(_)
+            | Action::StopThread(..)
+            | Action::Demo
+            | Action::Fork
+            | Action::ForkResult => self.workspace_action(a),
             Action::Save | Action::SaveAs => {
                 self.save(matches!(a, Action::SaveAs), None);
             }
@@ -715,6 +777,9 @@ impl Studio {
             || self.error.is_some()
             || self.file_job.as_ref().is_some_and(|j| j.reading)
         {
+            return;
+        }
+        if self.workspace_keys(ctx) {
             return;
         }
         let pressed = |k| ctx.input(|i| i.key_pressed(k));
@@ -787,21 +852,59 @@ impl Studio {
             });
         } else if let Some(action) = self.pending {
             Modal::new("unsaved".into()).show(ctx, |ui| {
-                ui.set_width(360.);
-                ui.heading("Save changes?");
-                ui.label(format!(
-                    "You have unsaved changes in {}.",
-                    self.project.name
-                ));
+                ui.set_width(414.);
+                let all = matches!(action, Action::Close);
+                let (dirty, working, temporary) = self.close_details(all);
+                ui.heading(if all { "Close Vibe?" } else { "Close project?" });
+                if dirty > 0 {
+                    ui.label(format!("Unsaved changes in {}.", self.project.name));
+                    if dirty > 1 {
+                        let others = (0..self.project_count())
+                            .filter(|&i| i != self.project_index() && self.project_at(i).2)
+                            .map(|i| self.project_at(i).0.name.as_str())
+                            .collect::<Vec<_>>();
+                        ui.colored_label(AMBER, format!("Also unsaved · {}", others.join(", ")));
+                    }
+                }
+                if working > 0 {
+                    ui.label(format!(
+                        "Closing will stop {working} running Producer request(s)."
+                    ));
+                }
+                let temporary_here = self.temporary_threads(self.project_index());
+                if temporary_here {
+                    ui.label(format!(
+                        "Save {} to keep its Producer threads on this device.",
+                        self.project.name
+                    ));
+                }
+                if temporary > usize::from(temporary_here) {
+                    ui.colored_label(AMBER, "Other projects have unsaved threads, too.");
+                }
+                if self.producer.has_work()
+                    || (all && (0..self.project_count()).any(|i| self.project_at(i).1.has_work()))
+                {
+                    label(ui, "Unapplied previews close with the project.");
+                }
                 ui.horizontal(|ui| {
-                    let proceed = ui.ink_button("Discard changes").clicked();
+                    let proceed = ui
+                        .ink_button(if dirty > 1 {
+                            "Discard all and quit"
+                        } else if dirty > 0 {
+                            "Discard changes"
+                        } else if all {
+                            "Close Vibe"
+                        } else {
+                            "Close project"
+                        })
+                        .clicked();
                     if ui.ink_button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape))
                     {
                         self.pending = None;
                         self.projects.cancel_open();
                         self.dropped = None;
                     }
-                    if button(ui, "Save", VIOLET).clicked() {
+                    if (self.dirty || temporary_here) && button(ui, "Save", VIOLET).clicked() {
                         self.save(false, Some(action));
                     }
                     if proceed {
@@ -942,7 +1045,7 @@ impl Studio {
         self.pin.poll(ctx, &mut self.status);
         self.poll_files(ctx);
         self.poll_projects(ctx);
-        self.producer.poll(ctx);
+        self.thread_tick(ctx);
         if !self.playing {
             self.levels.fill(0.);
             self.levels_master = 0.
@@ -1069,7 +1172,7 @@ impl eframe::App for Studio {
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing {
             if self.recording.open {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            } else if self.dirty
+            } else if self.closing_work(true)
                 || self.exporting.is_some()
                 || self.file_job.is_some()
                 || self.projects.saving()
@@ -1082,11 +1185,15 @@ impl eframe::App for Studio {
         }
         let before = self.project.clone();
         let focus = self.selection();
+        // No hashing draft text on playback-only frames.
+        let thread_stamp = (self.show_producer && ctx.input(|i| !i.events.is_empty()))
+            .then(|| self.producer.stamp());
         self.shortcuts(ctx);
         TopBottomPanel::top("header")
             .exact_height(60.)
             .frame(frame(PANEL, 14, 0))
             .show(ctx, |ui| self.toolbar(ui));
+        self.project_strip(ctx);
         if self.show_footer(ctx) {
             TopBottomPanel::bottom("footer")
                 .exact_height(31.)
@@ -1100,8 +1207,12 @@ impl eframe::App for Studio {
                 .width_range(288.0..=(ctx.screen_rect().width() - 698.).clamp(288., 670.))
                 .resizable(true)
                 .frame(frame(PANEL, 15, 12))
-                .show(ctx, |ui| self.producer_ui(ui));
+                .show(ctx, |ui| {
+                    let id = self.workspace.id;
+                    ui.push_id(("session", id), |ui| self.producer_ui(ui));
+                });
         }
+        self.after_threads(ctx, thread_stamp);
         CentralPanel::default()
             .frame(frame(BASE, 0, 0))
             .show(ctx, |ui| {
@@ -1111,13 +1222,17 @@ impl eframe::App for Studio {
                 } else {
                     (height * 0.41).clamp(244., 390.)
                 };
-                TopBottomPanel::bottom("dock")
+                TopBottomPanel::bottom(Id::new(("dock", self.workspace.id)))
                     .exact_height(dock)
                     .frame(frame(PANEL, 12, 8))
                     .show_inside(ui, |ui| self.dock_ui(ui));
                 CentralPanel::default()
                     .frame(frame(BASE, 10, 9))
-                    .show_inside(ui, |ui| self.arrangement(ui));
+                    .show_inside(ui, |ui| {
+                        ui.push_id(("arrangement", self.workspace.id), |ui| {
+                            self.arrangement(ui)
+                        });
+                    });
             });
         if let Some(target) = self.scrubbing {
             if ctx.input(|i| !i.focused || i.key_pressed(Key::Escape)) {
@@ -1176,17 +1291,13 @@ impl eframe::App for Studio {
                     self.projects.show_pending_save();
                 } else if matches!(a, Action::Close) && self.exporting.is_some() {
                     self.error = Some("Wait for the WAV export to finish before closing.".into())
-                } else if self.dirty
-                    && matches!(
-                        a,
-                        Action::New
-                            | Action::Open
-                            | Action::OpenCloud
-                            | Action::Demo
-                            | Action::Close
-                    )
+                } else if matches!(a, Action::Close | Action::CloseProject)
+                    && self.closing_work(matches!(a, Action::Close))
                 {
-                    self.pending = Some(a)
+                    if matches!(a, Action::Close) {
+                        self.prepare_close();
+                    }
+                    self.pending = Some(a);
                 } else if let Err(e) = self.perform(a) {
                     self.error = Some(e.to_string())
                 }
@@ -1214,7 +1325,18 @@ impl eframe::App for Studio {
         self.dialogs(ctx);
         self.play_control_sound(ctx);
         self.capture(ctx);
+        if self.workspace.switched {
+            self.workspace.switched = false;
+            Popup::close_all(ctx);
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id)
+                }
+            });
+            ctx.request_repaint();
+        }
         if self.closing {
+            self.flush_threads();
             ctx.send_viewport_cmd(ViewportCommand::Close)
         }
     }

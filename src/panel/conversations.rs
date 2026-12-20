@@ -19,13 +19,13 @@ pub(super) struct Turn {
 #[derive(Default, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Conversation {
-    title: String,
-    draft: String,
-    history: Vec<Turn>,
+    pub(super) title: String,
+    pub(super) draft: String,
+    pub(super) history: Vec<Turn>,
     #[serde(default)]
-    queue: Vec<String>,
+    pub(super) queue: Vec<String>,
 }
-fn caption<'a>(title: &'a str, history: &'a [Turn], draft: &'a str) -> &'a str {
+pub(super) fn caption<'a>(title: &'a str, history: &'a [Turn], draft: &'a str) -> &'a str {
     if !title.trim().is_empty() {
         title
     } else if let Some(first) = history.first() {
@@ -52,7 +52,7 @@ fn parse(mut input: impl Read) -> anyhow::Result<Conversation> {
     }
     Ok(chat)
 }
-fn validate_chat(chat: &Conversation) -> anyhow::Result<()> {
+pub(super) fn validate_chat(chat: &Conversation) -> anyhow::Result<()> {
     ensure!(
         chat.title.chars().count() <= 100
             && chat.draft.chars().count() <= 4000
@@ -71,7 +71,6 @@ fn validate_chat(chat: &Conversation) -> anyhow::Result<()> {
 type Transfer = anyhow::Result<Option<Conversation>>;
 #[derive(Default)]
 pub(super) struct Library {
-    filter: String,
     older: usize,
     deletion: bool,
     transfer: Option<mpsc::Receiver<Transfer>>,
@@ -202,7 +201,7 @@ pub(super) fn assistant_message(ui: &mut Ui, mode: Mode, origin: &str, message: 
 }
 
 impl Producer {
-    fn snapshot(&self) -> Conversation {
+    pub(super) fn snapshot(&self) -> Conversation {
         Conversation {
             title: self.chat_name.clone(),
             draft: self.prompt.clone(),
@@ -211,25 +210,14 @@ impl Producer {
         }
     }
     fn swap_thread(&mut self, next: Conversation) {
-        if !self.history.is_empty()
-            || !self.prompt.is_empty()
-            || !self.queue.is_empty()
-            || !self.chat_name.is_empty()
-        {
-            self.chats.push(Conversation {
-                title: std::mem::take(&mut self.chat_name),
-                draft: std::mem::take(&mut self.prompt),
-                history: std::mem::take(&mut self.history),
-                queue: std::mem::take(&mut self.queue),
-            });
-        }
-        self.reset_thread();
-        self.chat_name = next.title;
-        self.prompt = next.draft;
-        self.history = next.history;
-        self.queue = next.queue;
+        let mut thread = self.fresh();
+        thread.chat_name = next.title;
+        thread.prompt = next.draft;
+        thread.history = next.history;
+        thread.queue = next.queue;
+        self.push_thread(thread);
     }
-    pub(super) fn new_chat(&mut self) {
+    pub(crate) fn new_chat(&mut self) {
         self.swap_thread(Conversation::default());
     }
     pub(super) fn library_idle(&self) -> bool {
@@ -251,36 +239,26 @@ impl Producer {
         self.library.transfer = None;
     }
     pub(super) fn thread_picker(&mut self, ui: &mut Ui) {
-        ui.set_width(266.);
-        ui.label(title("Conversations", 16.));
-        label(
-            ui,
-            "Kept for this project session. Save a chat to reopen it later.",
-        );
-        let current = caption(&self.chat_name, &self.history, &self.prompt)
-            .chars()
-            .take(36)
-            .collect::<String>();
+        ui.set_width(260.);
+        ui.label(title("Thread name", 14.));
+        let hint = self.caption().chars().take(40).collect::<String>();
         ui.add(
             TextEdit::singleline(&mut self.chat_name)
-                .hint_text(current)
+                .hint_text(hint)
                 .desired_width(f32::INFINITY)
                 .char_limit(100),
         );
         ui.horizontal(|ui| {
-            if ui.ink_button("New chat").clicked() {
-                self.new_chat();
-                ui.close();
-            }
-            if ui.ink_button("Open…").clicked() {
-                self.library.transfer(None, ui.ctx().clone());
+            if ui
+                .ink_button(if self.starred { "Unpin" } else { "Pin thread" })
+                .clicked()
+            {
+                self.starred = !self.starred;
                 ui.close();
             }
             if ui
-                .ink_button("Save…")
-                .on_hover_text(
-                    "Save messages and drafts as plain text JSON, without credentials or audio.",
-                )
+                .add_enabled(!self.busy(), InkButton::new("Export chat…"))
+                .on_hover_text("Messages and drafts as plain JSON. No credentials or audio.")
                 .clicked()
             {
                 self.library
@@ -288,65 +266,39 @@ impl Producer {
                 ui.close();
             }
         });
-        if !self.chats.is_empty() {
-            ui.separator();
-            if self.chats.len() > 4 {
-                ui.add(
-                    TextEdit::singleline(&mut self.library.filter)
-                        .hint_text("Search conversations"),
-                );
-            }
-            let filter = self.library.filter.to_lowercase();
-            let mut open = None;
-            let mut remove = None;
-            ScrollArea::vertical()
-                .id_salt("saved_threads")
-                .max_height(208.)
-                .show(ui, |ui| {
-                    for (i, c) in self.chats.iter().enumerate().rev() {
-                        let name = caption(&c.title, &c.history, &c.draft);
-                        if !filter.is_empty()
-                            && !name.to_lowercase().contains(&filter)
-                            && !c.history.iter().any(|t| {
-                                t.question.to_lowercase().contains(&filter)
-                                    || t.answer.to_lowercase().contains(&filter)
-                            })
-                        {
-                            continue;
-                        }
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_sized([217., 27.], InkButton::new(name).truncate())
-                                .on_hover_text(name)
-                                .clicked()
-                            {
-                                open = Some(i);
-                            }
-                            if tool(ui, Icon::Trash, "Remove conversation from this session")
-                                .clicked()
-                            {
-                                remove = Some(i);
-                            }
-                        });
-                    }
-                });
-            if let Some(i) = open {
-                let next = self.chats.remove(i);
-                self.swap_thread(next);
-                ui.close();
-            }
-            if let Some(i) = remove {
-                self.chats.remove(i);
-            }
+        if ui
+            .add_enabled(!self.pinned(), InkButton::new("Import chat…"))
+            .clicked()
+        {
+            self.library.transfer(None, ui.ctx().clone());
+            ui.close();
         }
         ui.separator();
         if self.library.deletion {
-            if ui.ink_button("Confirm clear all local chats").clicked() {
-                self.clear();
+            label(ui, "Remove all remembered threads for this project?");
+            if ui.ink_button("Clear this project’s threads").clicked() {
+                self.clear_project();
                 ui.close();
             }
-        } else if ui.ink_button("Clear all session chats…").clicked() {
-            self.library.deletion = true
+        } else {
+            if ui
+                .add_enabled(!self.pinned(), InkButton::new("Delete thread"))
+                .on_disabled_hover_text("Stop this thread or finish review first.")
+                .clicked()
+            {
+                self.reset_thread();
+                if let Some(last) = self.chats.last() {
+                    self.choose_thread(last.chat_id);
+                }
+                ui.close();
+            }
+            if ui
+                .add_enabled(!self.has_work(), InkButton::new("Clear project threads…"))
+                .on_disabled_hover_text("Finish running threads and reviews first.")
+                .clicked()
+            {
+                self.library.deletion = true;
+            }
         }
     }
     pub(super) fn transcript(&mut self, ui: &mut Ui) -> bool {
@@ -410,8 +362,13 @@ impl Producer {
                 },
                 queue: vec![],
             };
-            self.mode = if use_plan { Mode::Edit } else { turn.mode };
+            let mode = if use_plan { Mode::Edit } else { turn.mode };
             self.swap_thread(next);
+            self.mode = if self.permission == Permission::ReadOnly && mode == Mode::Edit {
+                Mode::Ask
+            } else {
+                mode
+            };
             return true;
         }
         false
@@ -431,10 +388,10 @@ mod tests {
         a.new_chat();
         assert!(a.prompt.is_empty() && !a.audio);
         a.prompt = "drums".into();
-        let c = a.chats.remove(0);
-        a.swap_thread(c);
+        let id = a.chats[0].chat_id;
+        a.choose_thread(id);
         assert_eq!(a.prompt, "chords");
-        assert_eq!(a.chats[0].draft, "drums");
+        assert_eq!(a.chats[0].prompt, "drums");
         assert_eq!(a.queue, ["later"]);
     }
     #[test]

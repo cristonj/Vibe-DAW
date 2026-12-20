@@ -115,8 +115,12 @@ impl Studio {
         let hit = menu_trigger(ui, "File", 54., false);
         self.capture_menu(&hit, "file");
         Popup::menu(&hit).gap(6.).show(|ui| {
-            ui.set_width(224.);
+            ui.set_width(241.);
             ui.spacing_mut().item_spacing.y = 2.;
+            if action_item(ui, "Threads…", shortcut!("", "P")) {
+                self.open_threads();
+                ui.close();
+            }
             if action_item(ui, "Projects…", shortcut!("", "Shift+O")) {
                 self.projects.open = true;
                 ui.close();
@@ -125,6 +129,8 @@ impl Studio {
             for (name, shortcut, a) in [
                 ("New project", shortcut!("", "N"), Action::New),
                 ("Open…", shortcut!("", "O"), Action::Open),
+                ("Fork project", shortcut!("", "Shift+N"), Action::Fork),
+                ("Close project", shortcut!("", "W"), Action::CloseProject),
                 ("Save", shortcut!("", "S"), Action::Save),
                 ("Save as…", shortcut!("", "Shift+S"), Action::SaveAs),
                 ("Import audio or MIDI…", shortcut!("", "I"), Action::Import),
@@ -463,7 +469,7 @@ impl Studio {
                 let (line, _) = ui.allocate_exact_size(vec2(7., 22.), Sense::hover());
                 divider(ui.painter(), line.center());
                 let width = (ui.available_width() - 68.).clamp(66., 220.);
-                let id = ui.id().with("project-name");
+                let id = ui.id().with(("project-name", self.workspace.id));
                 let editing = ui.memory(|m| m.has_focus(id));
                 let name = ui
                     .scope(|ui| {

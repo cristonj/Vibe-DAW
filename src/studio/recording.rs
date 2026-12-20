@@ -40,6 +40,7 @@ impl Recorder {
     pub(super) fn example(&mut self) {
         self.open = true;
         self.backing = true;
+        self.peak = 0.32; // Fixture level. Demo captures never open the microphone.
         self.inputs = vec![Input {
             name: "Studio microphone".into(),
             config: cpal::SupportedStreamConfig::new(

@@ -257,6 +257,17 @@ impl Drop for Job {
     }
 }
 impl Job {
+    #[cfg(test)]
+    pub(crate) fn fixture() -> (Self, std::sync::mpsc::Sender<Result<Output>>) {
+        let (tx, result) = std::sync::mpsc::channel();
+        (
+            Self {
+                result,
+                shared: Arc::new(Shared::default()),
+            },
+            tx,
+        )
+    }
     pub fn start(
         provider: Provider,
         request: Option<Request>,

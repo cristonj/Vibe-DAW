@@ -15,11 +15,16 @@ mod conversations;
 mod picker;
 mod settings;
 mod team;
+#[cfg(test)]
+mod thread_tests;
+mod threads;
 use conversations::{Conversation, Library, Turn};
 use serde::{Deserialize, Serialize};
 use settings::{Preferences, Settings, slot};
 use std::time::Instant;
 use team::Team;
+pub(crate) use threads::Archive;
+use threads::Permission;
 
 const MAX_DRAFTS: usize = 8;
 
@@ -45,6 +50,8 @@ pub struct Producer {
     connection: Option<Connected>,
     other: Option<Connected>,
     job: Option<Job>,
+    #[cfg(test)]
+    fixture: Option<thread_tests::Requests>,
     sending: bool,
     prompt: String,
     skills: Skills,
@@ -62,7 +69,19 @@ pub struct Producer {
     team: Team,
     waiting_team: Option<Request>,
     review: Option<Request>,
-    chats: Vec<Conversation>,
+    // Only the selected thread owns the flat list of its siblings.
+    chats: Vec<Producer>,
+    permission: Permission,
+    passes: u8,
+    remaining: u8,
+    starred: bool,
+    unread: bool,
+    outdated: bool,
+    reset_accounts: bool,
+    followups: Vec<String>,
+    chain: Option<threads::Chain>,
+    ready: bool,
+    restored_model: Option<(String, Option<String>)>,
     chat_name: String,
     library: Library,
     current_origin: String,
@@ -109,12 +128,24 @@ impl Producer {
             )],
         });
         self.history.push(Turn{mode:Mode::Ask,google:false,origin:"gpt-6.3-astra · high".into(),question:"How can the chorus feel wider without turning it up?".into(),answer:"Keep the kick and bass centered. Double the high keys on the last two beats of bar 8, then let the sides open up on the downbeat.".into(),shared:false});
+        self.chat_name = "Widen the chorus".into();
         self.prompt = "Try it. Keep the verse intimate.".into();
+    }
+    pub(crate) fn example_auto(&mut self) {
+        self.example();
+        self.history.clear();
+        self.chat_name = "Open up the chorus".into();
+        self.permission = Permission::AutoEdit;
+        self.passes = 3;
+    }
+    pub(crate) fn example_title(&mut self, title: &str) {
+        self.chat_name = title.into();
     }
     pub fn example_busy(&mut self) {
         self.example();
         self.history.clear();
         self.demo_reply = true;
+        self.chat_name = "Second verse groove".into();
         self.sent = "Can you bring the drums in a little later?".into();
         self.current_origin = self.route();
         self.sending = true;
@@ -169,6 +200,10 @@ impl Producer {
         self.busy() || self.pending.is_some() || self.review.is_some()
     }
     pub fn clear(&mut self) {
+        self.reset_accounts = true;
+        self.revoke_session();
+    }
+    pub(crate) fn clear_project(&mut self) {
         self.job = None;
         self.sending = false;
         self.sent.clear();
@@ -177,7 +212,17 @@ impl Producer {
         self.reset_thread();
     }
     fn reset_thread(&mut self) {
-        self.chat_id = self.chat_id.wrapping_add(1);
+        self.chat_id = threads::next_id();
+        self.followups.clear();
+        self.permission = Permission::Review;
+        self.passes = 1;
+        self.remaining = 0;
+        self.starred = false;
+        self.unread = false;
+        self.outdated = false;
+        self.chain = None;
+        self.ready = false;
+        self.demo_reply = false;
         self.team = Team::default();
         self.waiting_team = None;
         self.review = None;
@@ -194,23 +239,32 @@ impl Producer {
         self.library.reset();
     }
     pub fn invalidate(&mut self) -> bool {
-        let pending = self.pending.take().is_some();
-        let review = self.review.take().is_some();
-        if pending && let Some(turn) = self.history.last_mut() {
-            turn.answer
-                .push_str("\n\nPreview expired after a project change.");
+        let mut changed = self.expire();
+        for a in &mut self.chats {
+            changed |= a.expire();
         }
-        if self.sending {
-            self.cancel();
-            self.error = Some("Project changed. Request cancelled.".into());
+        changed
+    }
+    fn expire(&mut self) -> bool {
+        if self.review.take().is_some() {
+            self.error = Some("Project changed. Check the request again before sharing.".into());
             return true;
         }
-        if review {
-            self.error = Some("Project changed. Check the request again before sharing.".into());
+        if (self.sending || self.pending.is_some() || self.ready) && !self.outdated {
+            self.outdated = true;
+            self.chain = None;
+            return true;
         }
-        pending || review
+        false
     }
     fn lead(&mut self, request: Request) {
+        #[cfg(test)]
+        if let Some(mock) = &self.fixture {
+            let (job, reply) = Job::fixture();
+            assert!(mock.send((request, reply)).is_ok());
+            self.job = Some(job);
+            return;
+        }
         self.job = Some(Job::start(
             self.provider,
             Some(request),
@@ -218,6 +272,10 @@ impl Producer {
         ));
     }
     fn submit(&mut self, request: Request) {
+        if self.permission == Permission::ReadOnly && (!request.ask || self.mode == Mode::Edit) {
+            self.error = Some("Read only · Choose Ask or Plan.".into());
+            return;
+        }
         self.review = None;
         self.error = None;
         self.failed_prompt = None;
@@ -226,6 +284,14 @@ impl Producer {
             self.error = Some("Reconnect before sending.".into());
             return;
         }
+        self.outdated = false;
+        self.ready = false;
+        self.chain = self.chain_for(&request);
+        self.remaining = if self.chain.is_some() {
+            self.passes.clamp(1, 3) - 1
+        } else {
+            0
+        };
         let assistants = self.team.count();
         if assistants != 0 {
             let accounts = self.accounts();
@@ -249,6 +315,10 @@ impl Producer {
     }
     fn request(&mut self, mut request: Request) {
         if self.pinned() || self.connection.is_none() || request.prompt.trim().is_empty() {
+            return;
+        }
+        if self.permission == Permission::ReadOnly && (self.mode == Mode::Edit || !request.ask) {
+            self.error = Some("Read only · Choose Ask or Plan.".into());
             return;
         }
         let recent = &self.history[self.history.len().saturating_sub(3)..];
@@ -307,13 +377,15 @@ impl Producer {
                 self.failed_prompt = Some(std::mem::take(&mut self.sent))
             }
         }
+        self.chain = None;
+        self.remaining = 0;
+        self.ready = false;
         self.error = Some(msg);
         self.sending = false;
         self.waiting_team = None;
         self.job = None;
     }
     pub fn poll(&mut self, ctx: &Context) {
-        self.poll_library();
         if self.waiting_team.is_some() {
             if !self.team.poll(ctx) {
                 return;
@@ -342,6 +414,7 @@ impl Producer {
                 }
                 self.prefs.disconnected[slot(self.provider)] = false;
                 self.connection = Some(c);
+                self.select_restored_model();
             }
             Ok(Ok(Output::SignedOut)) => {
                 self.connection = None;
@@ -358,9 +431,13 @@ impl Producer {
                     google: self.provider == Provider::Google,
                     shared: self.shared,
                 });
-                if !reply.changes.is_empty() {
-                    self.pending = Some(reply)
+                if !reply.changes.is_empty()
+                    && self.permission != Permission::ReadOnly
+                    && self.mode == Mode::Edit
+                {
+                    self.pending = Some(reply);
                 }
+                self.ready = true;
                 self.advance_queue();
             }
             Ok(Err(e)) => self.fail(if self.logout {
@@ -546,6 +623,9 @@ fn suggestion(ui: &mut Ui, i: Icon, name: &str, col: Color32) -> bool {
 }
 impl Studio {
     pub fn producer_ui(&mut self, ui: &mut Ui) {
+        if self.thread_browser(ui) {
+            return;
+        }
         let capture_skills = self.capture_target("skills");
         let capture_model = self.capture_target("models");
         let capture_insert = self.capture_target("insert");
@@ -553,43 +633,69 @@ impl Studio {
         let capture_setup = self.capture_target("setup");
         let capture_team = self.capture_target("team");
         let capture_threads = self.capture_target("chats");
+        let capture_permission = self.capture_target("permissions");
+        let mut browse = false;
+        let mut fork = false;
+        let mut new_thread = false;
+        let other_busy = (0..self.project_count())
+            .any(|i| self.project_at(i).1.all().any(|a| a.sending || a.logout));
         let a = &mut self.producer;
         let (mut apply, mut discard, mut preview) = (false, false, false);
         let w = ui.available_width();
         ui.horizontal(|ui| {
-            controls::account_header(ui, a, &mut self.status, capture_setup);
+            controls::account_header(ui, a, &mut self.status, capture_setup, other_busy);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if tool(ui, Icon::Close, "Hide Producer").clicked() {
                     self.show_producer = false;
                 }
-                ui.add_enabled_ui(!a.pinned() && a.library_idle(), |ui| {
-                    if tool(ui, Icon::NewChat, "New conversation").clicked() {
-                        a.new_chat();
-                        self.focus_prompt = true;
-                    }
-                    let chats = tool(ui, Icon::History, "Conversations · open or save a chat");
-                    Popup::menu(&chats)
-                        .gap(4.)
-                        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-                        .show(|ui| a.thread_picker(ui));
-                    if capture_threads {
-                        Popup::open_id(ui.ctx(), Popup::default_response_id(&chats));
-                    }
-                });
+                new_thread = tool(ui, Icon::NewChat, shortcut!("New thread · ", "T")).clicked();
+                let threads = ui.add(
+                    InkButton::new(title("Threads", 13.).color(DIM)).frame_when_inactive(false),
+                );
+                if let Some(col) = a.indicator() {
+                    ui.painter()
+                        .circle_filled(threads.rect.right_top() + vec2(-2., 5.), 3., col);
+                }
+                browse = threads
+                    .on_hover_text(shortcut!("All project threads · ", "P"))
+                    .clicked();
             });
+        });
+        ui.horizontal(|ui| {
+            let name = if !a.chat_name.trim().is_empty() {
+                a.chat_name.as_str()
+            } else if self.project.name.trim().is_empty() {
+                "Untitled"
+            } else {
+                self.project.name.as_str()
+            };
+            let details = ui.add_sized(
+                [ui.available_width() - 32., 24.],
+                InkButton::new(RichText::new(name).size(12.5).color(DIM))
+                    .frame_when_inactive(false)
+                    .truncate(),
+            );
+            browse |= details.on_hover_text(a.caption()).clicked();
+            let chats = tool(ui, Icon::Pen, "Rename, pin or manage threads");
+            Popup::menu(&chats)
+                .gap(4.)
+                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| a.thread_picker(ui));
+            if capture_threads {
+                Popup::open_id(ui.ctx(), Popup::default_response_id(&chats));
+            }
         });
         ui.separator();
         let reserve = if a.review.is_some() || a.pending.is_some() {
             9.
         } else if a.busy() {
-            123.
+            147.
         } else {
-            155. + if a.connection.is_some() { 24. } else { 0. }
-                + if a.audio || a.active_skills().clip_only {
-                    34.
-                } else {
-                    0.
-                }
+            179. + if a.audio || a.active_skills().clip_only {
+                34.
+            } else {
+                0.
+            }
         };
         let h = (ui.available_height() - reserve).max(42.);
         ScrollArea::vertical().id_salt(("producer_chat",a.chat_id)).auto_shrink([false,false]).max_height(h).stick_to_bottom(!a.history.is_empty()||a.pinned()||a.error.is_some()).show(ui,|ui|{
@@ -605,7 +711,7 @@ impl Studio {
                     (Icon::Ear,"Review the mix","How would you improve the balance of this mix?",MINT,true)
                 ]{
                     if suggestion(ui,i,name,col){
-                        a.prompt=prompt.into();a.mode=if ask{Mode::Ask}else{Mode::Edit};self.focus_prompt=true
+                        a.prompt=prompt.into();a.mode=if ask || a.permission==Permission::ReadOnly{Mode::Ask}else{Mode::Edit};self.focus_prompt=true
                     }
                 }
             }
@@ -621,6 +727,20 @@ impl Studio {
                 }else if demo_busy{
                     conversations::assistant_message(ui,a.mode,&a.current_origin,"I’m leaving the first four bars sparse, with a muted guitar and a low bass pulse. The drums come in on bar five, just behind the beat.");
                 }
+            }
+            if !a.followups.is_empty(){
+                let running=a.can_chain();
+                ui.label(title(if running {"Sending next"}else{"Paused follow-ups"},13.));
+                let mut restore=None;
+                let mut delete=None;
+                for(i,s) in a.followups.iter().enumerate(){
+                    ui.horizontal(|ui|{
+                        if tool(ui,Icon::Trash,"Remove follow-up").clicked(){delete=Some(i);}
+                        if ui.add_enabled(!a.pinned() && a.prompt.is_empty(),InkButton::new(s).truncate()).on_hover_text("Move to the empty composer").clicked(){restore=Some(i);}
+                    });
+                }
+                if let Some(i)=restore{a.prompt=a.followups.remove(i);self.focus_prompt=true;}
+                else if let Some(i)=delete{a.followups.remove(i);}
             }
             if !a.queue.is_empty(){
                 let mut use_draft=None;
@@ -638,12 +758,14 @@ impl Studio {
             if let Some(p)=&a.pending{
                 ui.add_space(5.);
                 frame(BASE,10,10).corner_radius(6.).stroke(Stroke::new(1.0_f32,VIOLET)).show(ui,|ui|{
-                    ui.label(title("Changes to review",15.));
+                    ui.label(title(if a.outdated {"Earlier version"}else{"Changes to review"},15.));
+                    if a.outdated {label(ui,"The song changed during this request. Open the result as a separate project to keep both versions.");}
                     for change in &p.changes{ui.label(RichText::new(change).size(13.));}
                     ui.separator();
                     preview=control(ui,if self.auditioning{Icon::Stop}else{Icon::Play},if self.auditioning{"Stop preview"}else{"Audition changes"},"Preview without editing the song",RAISED,PINK).clicked();
                     ui.horizontal(|ui|{
-                        apply=control(ui,Icon::Check,"Keep","Apply as one undo step",MINT,BASE).clicked();
+                        if a.outdated{fork=ui.ink_button("Fork result").clicked();}
+                        else{apply=control(ui,Icon::Check,"Keep","Apply as one undo step",MINT,BASE).clicked();}
                         discard=ui.ink_button("Discard").clicked();
                     });
                 });
@@ -676,15 +798,27 @@ impl Studio {
                     capture_team,
                     capture_model,
                     capture_insert,
+                    capture_permission,
                 },
                 &mut self.focus_prompt,
             );
         }
         a.remember();
+        if browse {
+            self.open_threads();
+        }
+        if new_thread {
+            self.queue(Action::NewThread(self.project_index()));
+        }
+        if fork {
+            self.queue(Action::ForkResult);
+        }
         if preview {
             self.preview_changes(!self.auditioning)
         }
-        if apply || discard {
+        if (apply && !self.producer.outdated && self.producer.permission != Permission::ReadOnly)
+            || discard
+        {
             if self.auditioning {
                 self.preview_changes(false)
             }
@@ -897,6 +1031,18 @@ mod tests {
                 });
                 s.producer.audio = true;
                 s.producer.prompt = "Write a lo-fi bassline".into();
+                if menu == "Account" {
+                    s.producer.set_permission(Permission::AutoEdit);
+                    s.producer.passes = 3;
+                    s.producer.history.push(Turn {
+                        mode: Mode::Ask,
+                        google: true,
+                        origin: "old account".into(),
+                        question: "A".into(),
+                        answer: "B".into(),
+                        shared: false,
+                    });
+                }
             }
             let size = vec2(1000., 680.);
             let mut tick = |events| {
@@ -962,7 +1108,12 @@ mod tests {
                         ]);
                     }
                     assert!(s.producer.connection.is_none());
-                    assert!(s.producer.prompt.is_empty() && !s.producer.audio);
+                    // The local thread survives sign-out, its permissions do not.
+                    assert_eq!(s.producer.prompt, "Write a lo-fi bassline");
+                    assert!(s.producer.prefs.disconnected[slot(Provider::Google)]);
+                    assert!(!s.producer.audio && s.producer.permission == Permission::Review);
+                    assert_eq!(s.producer.passes, 1);
+                    assert!(s.producer.history[0].shared && s.producer.needs_review());
                 }
             }
         }

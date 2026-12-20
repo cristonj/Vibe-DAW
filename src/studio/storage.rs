@@ -53,6 +53,11 @@ impl Studio {
         self.error = Some(message);
     }
     pub(super) fn open(&mut self, path: &Path) {
+        if let Some(i) = self.key_in_use(&thread_store::Key::local(path)) {
+            self.switch_project(i);
+            self.workspace.browser = false;
+            return;
+        }
         let path = path.to_owned();
         self.file_job("Opening project…", true, move |_| {
             let (p, legacy) = files::load(&path)?;
@@ -70,6 +75,13 @@ impl Studio {
             self.path.clone()
         };
         if let Some(path) = dest {
+            if self
+                .key_in_use(&thread_store::Key::local(&path))
+                .is_some_and(|i| i != self.project_index())
+            {
+                self.error = Some("That file is open in another tab. Choose another name.".into());
+                return;
+            }
             if save_as && self.projects.saving() {
                 self.stop_waiting();
             }
@@ -129,6 +141,7 @@ impl Studio {
                 self.status = format!("Saved · {}", path.display());
                 self.projects.unlink();
                 self.projects.recent.remember(&path);
+                self.bind_threads(thread_store::Key::local(&path), false);
                 self.path = Some(path);
                 self.baseline = Some(job.snapshot);
                 self.dirty = self.baseline.as_ref() != Some(&self.project);
@@ -139,7 +152,7 @@ impl Studio {
             }
             Ok(Finished::Opened(p, path, legacy)) => {
                 self.projects.recent.remember(&path);
-                self.reset(p, (!legacy).then_some(path));
+                self.open_project(p, (!legacy).then_some(path));
                 if legacy {
                     self.legacy_notice();
                 }
@@ -218,14 +231,22 @@ mod tests {
         assert!(s.dirty && !s.closing && matches!(s.action.take(), Some(Action::Close)));
         assert_eq!(files::load(&path)?.0.bpm, 96.);
         s.open(&path);
+        assert!(s.file_job.is_none() && s.dirty && s.project.bpm == 128.);
+        let copy = dir.path().join("another.vibe");
+        std::fs::copy(&path, &copy)?;
+        s.open(&copy);
         s.project.bpm = 141.;
         finish(&mut s, &ctx);
         assert!(s.error.take().is_some());
         assert_eq!(s.project.bpm, 141.);
-        s.open(&path);
+        s.open(&copy);
         finish(&mut s, &ctx);
         assert_eq!(s.project.bpm, 96.);
         assert!(!s.dirty);
+        s.open(&path);
+        assert!(s.dirty && s.file_job.is_none());
+        assert_eq!(s.project.bpm, 141.);
+        assert_eq!(s.project_count(), 2);
         Ok(())
     }
 }

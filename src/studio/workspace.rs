@@ -1,0 +1,652 @@
+//! One audio device and one project library per window. Switching moves the
+//! selected document into the existing editor. Inactive documents have no UI
+//! layout or audio work, but their Producer channels continue to be serviced.
+use super::thread_store::{Key as ProjectKey, Store};
+use super::*;
+use crate::panel::Archive;
+use std::time::Instant;
+
+#[derive(Default)]
+struct Memory {
+    key: Option<ProjectKey>,
+    loading: Option<Receiver<Result<Option<Archive>>>>,
+    due: Option<Instant>,
+}
+impl Memory {
+    fn mark(&mut self) {
+        if self.key.is_some() {
+            self.due = Some(Instant::now() + Duration::from_millis(350));
+        }
+    }
+    fn flush(&mut self, store: &Store<Archive>, a: &Producer) {
+        if self.due.is_some()
+            && self.loading.is_none()
+            && let Some(k) = &self.key
+        {
+            store.save(k.clone(), a.archive());
+            self.due = None;
+        }
+    }
+    fn tick(&mut self, store: &Store<Archive>, a: &mut Producer, ctx: &Context) -> Result<()> {
+        if let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(40));
+                    return Ok(());
+                }
+                result => {
+                    self.loading = None;
+                    if let Some(archive) = result?? {
+                        a.load_threads(archive)?;
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        }
+        if let Some(due) = self.due {
+            let delay = due.saturating_duration_since(Instant::now());
+            if delay.is_zero() {
+                self.flush(store, a);
+            } else {
+                ctx.request_repaint_after(delay);
+            }
+        }
+        Ok(())
+    }
+}
+pub(super) struct Workspace {
+    parked: Vec<Session>,
+    active: usize,
+    pub(super) id: u64,
+    next_id: u64,
+    store: Store<Archive>,
+    memory: Memory,
+    pub(super) browser: bool,
+    pub(super) search: String,
+    pub(super) filter: usize,
+    pub(super) focus_search: bool,
+    pub(super) switched: bool,
+}
+impl Workspace {
+    pub(super) fn new(capture: bool) -> Self {
+        Self {
+            parked: vec![],
+            active: 0,
+            id: 0,
+            next_id: 1,
+            store: Store::new(capture),
+            memory: Memory::default(),
+            browser: false,
+            search: String::new(),
+            filter: 0,
+            focus_search: false,
+            switched: false,
+        }
+    }
+    fn offset(&self, n: usize) -> usize {
+        n - usize::from(n > self.active)
+    }
+}
+struct Session {
+    id: u64,
+    memory: Memory,
+    cloud: projects::Binding,
+    project: Project,
+    baseline: Option<Project>,
+    path: Option<PathBuf>,
+    dirty: bool,
+    history: History,
+    producer: Producer,
+    beat: f32,
+    status: String,
+    track: usize,
+    clip: Option<usize>,
+    note: Option<usize>,
+    selected_cue: usize,
+    dock: Dock,
+    lane: crate::automation::LaneEditor,
+    inserts: inserts::Inserts,
+    snap: f32,
+    zoom: f32,
+    pitch_top: i32,
+    velocity: f32,
+    length: f32,
+    roll_focus: bool,
+    drum_lanes: Vec<(u8, String)>,
+}
+impl Session {
+    fn new(id: u64, project: Project, path: Option<PathBuf>, producer: Producer) -> Self {
+        let baseline = Some(project.clone());
+        let clip = project
+            .tracks
+            .first()
+            .and_then(|t| (!t.clips.is_empty()).then_some(0));
+        Self {
+            id,
+            memory: Memory::default(),
+            cloud: Default::default(),
+            project,
+            baseline,
+            path,
+            dirty: false,
+            history: History::default(),
+            producer,
+            beat: 0.,
+            status: String::new(),
+            track: 0,
+            clip,
+            note: None,
+            selected_cue: 0,
+            dock: Dock::Editor,
+            lane: Default::default(),
+            inserts: Default::default(),
+            snap: 0.25,
+            zoom: 1.,
+            pitch_top: 65,
+            velocity: 0.76,
+            length: 0.5,
+            roll_focus: true,
+            drum_lanes: vec![],
+        }
+    }
+    fn exchange(&mut self, studio: &mut Studio) {
+        use std::mem::swap;
+        swap(&mut self.id, &mut studio.workspace.id);
+        swap(&mut self.memory, &mut studio.workspace.memory);
+        studio.projects.exchange(&mut self.cloud);
+        studio.producer.exchange(&mut self.producer);
+        macro_rules! exchange { ($($k:ident),*)=>{$(swap(&mut self.$k,&mut studio.$k);)*} }
+        exchange!(
+            project,
+            baseline,
+            path,
+            dirty,
+            history,
+            beat,
+            status,
+            track,
+            clip,
+            note,
+            selected_cue,
+            dock,
+            lane,
+            inserts,
+            snap,
+            zoom,
+            pitch_top,
+            velocity,
+            length,
+            roll_focus,
+            drum_lanes
+        );
+        studio.levels.fill(0.);
+        studio.levels_master = 0.;
+        studio.peak = 0.;
+        studio.auditioning = false;
+        studio.playing = false;
+        studio.scrubbing = None;
+        studio.drag = None;
+        studio.last_status.clear();
+        studio.status_until = None;
+        studio.focus_prompt = false;
+        studio.workspace.switched = true;
+        studio.sync();
+    }
+}
+impl Studio {
+    pub(crate) fn project_index(&self) -> usize {
+        self.workspace.active
+    }
+    pub(crate) fn project_count(&self) -> usize {
+        self.workspace.parked.len() + 1
+    }
+    pub(crate) fn project_at(&self, index: usize) -> (&Project, &Producer, bool) {
+        if index == self.workspace.active {
+            (&self.project, &self.producer, self.dirty)
+        } else {
+            let s = &self.workspace.parked[self.workspace.offset(index)];
+            (&s.project, &s.producer, s.dirty)
+        }
+    }
+    pub(crate) fn open_threads(&mut self) {
+        self.workspace.browser = true;
+        self.workspace.search.clear();
+        self.workspace.filter = 0;
+        self.workspace.focus_search = true;
+        self.show_producer = true;
+    }
+    pub(super) fn mark_threads(&mut self) {
+        self.workspace.memory.mark();
+    }
+    pub(super) fn key_in_use(&self, key: &ProjectKey) -> Option<usize> {
+        if self.workspace.memory.key.as_ref() == Some(key) {
+            return Some(self.project_index());
+        }
+        self.workspace
+            .parked
+            .iter()
+            .position(|s| s.memory.key.as_ref() == Some(key))
+            .map(|n| n + usize::from(n >= self.project_index()))
+    }
+    pub(super) fn bind_threads(&mut self, key: ProjectKey, load: bool) {
+        let w = &mut self.workspace;
+        if w.memory.key.as_ref() == Some(&key) {
+            return;
+        }
+        w.memory.flush(&w.store, &self.producer);
+        w.memory = Memory {
+            key: Some(key.clone()),
+            loading: load.then(|| w.store.load(key)),
+            due: None,
+        };
+        if !load {
+            w.memory.mark();
+        }
+    }
+    pub(super) fn open_project(&mut self, p: Project, path: Option<PathBuf>) {
+        let path_is_file = path.is_some();
+        let key = path.as_deref().map(ProjectKey::local);
+        if let Some(i) = key.as_ref().and_then(|key| self.key_in_use(key)) {
+            self.switch_project(i);
+            return;
+        }
+        let mut session = Session::new(self.workspace.next_id, p, path, self.producer.fresh());
+        self.workspace.next_id += 1;
+        let initial = path_is_file
+            && self.workspace.id == 0
+            && self.workspace.parked.is_empty()
+            && !self.dirty
+            && !self.history.can_undo()
+            && !self.history.can_redo()
+            && self.workspace.memory.key.is_none()
+            && !self.producer.has_content()
+            && !self.playing;
+        session.exchange(self);
+        if !initial {
+            self.workspace.parked.insert(self.workspace.active, session);
+            self.workspace.active = self.workspace.parked.len();
+        }
+        self.workspace.browser = false;
+        self.select(0, self.clip);
+        if let Some(key) = key {
+            self.bind_threads(key, true);
+        }
+    }
+    pub(super) fn switch_project(&mut self, index: usize) {
+        if index == self.project_index() || index >= self.project_count() {
+            return;
+        }
+        let mut next = self.workspace.parked.remove(self.workspace.offset(index));
+        next.exchange(self);
+        self.workspace.parked.insert(
+            self.workspace.active - usize::from(index < self.workspace.active),
+            next,
+        );
+        self.workspace.active = index;
+        self.repair_selection();
+    }
+    pub(super) fn close_project(&mut self) {
+        self.workspace
+            .memory
+            .flush(&self.workspace.store, &self.producer);
+        let n = self
+            .workspace
+            .active
+            .min(self.workspace.parked.len().saturating_sub(1));
+        let mut next = if self.workspace.parked.is_empty() {
+            self.workspace.next_id += 1;
+            Session::new(
+                self.workspace.next_id - 1,
+                Project::default(),
+                None,
+                self.producer.fresh(),
+            )
+        } else {
+            self.workspace.parked.remove(n)
+        };
+        next.exchange(self);
+        self.workspace.active = n;
+        self.workspace.browser = false;
+        self.repair_selection();
+    }
+    pub(super) fn workspace_action(&mut self, a: Action) {
+        match a {
+            Action::New | Action::Demo | Action::Fork | Action::ForkResult => {
+                let mut p = match a {
+                    Action::New => Project::default(),
+                    Action::Demo => Project::demo(),
+                    Action::ForkResult => {
+                        let Some(p) = self.producer.preview() else {
+                            return;
+                        };
+                        p.clone()
+                    }
+                    _ => self.project.clone(),
+                };
+                let fork = matches!(a, Action::Fork | Action::ForkResult);
+                if fork {
+                    p.name = format!("{} · Take 2", p.name.chars().take(48).collect::<String>());
+                }
+                let base = p.name.clone();
+                let mut n = 2;
+                while (0..self.project_count()).any(|i| self.project_at(i).0.name == p.name) {
+                    p.name = format!("{base} {n}");
+                    n += 1;
+                }
+                self.open_project(p, None);
+                if fork {
+                    self.dirty = true;
+                    self.baseline = None;
+                }
+            }
+            Action::SwitchProject(i) => self.switch_project(i),
+            Action::CloseProject => self.close_project(),
+            Action::NewThread(i) | Action::Thread(i, _) if i < self.project_count() => {
+                self.switch_project(i);
+                if self.auditioning {
+                    self.preview_changes(false);
+                }
+                match a {
+                    Action::NewThread(_) => {
+                        self.producer.new_chat();
+                        self.focus_prompt = true;
+                    }
+                    Action::Thread(_, id) => self.producer.choose_thread(id),
+                    _ => unreachable!(),
+                }
+                self.workspace.browser = false;
+                self.show_producer = true;
+                self.mark_threads();
+            }
+            Action::StopThread(i, id) if i < self.project_count() => {
+                if i == self.project_index() {
+                    self.producer.stop_thread(id);
+                    self.mark_threads();
+                } else {
+                    let offset = self.workspace.offset(i);
+                    let s = &mut self.workspace.parked[offset];
+                    s.producer.stop_thread(id);
+                    s.memory.mark();
+                }
+            }
+            _ => {}
+        }
+    }
+    pub(super) fn thread_tick(&mut self, ctx: &Context) {
+        let focus = self.selection();
+        let foreground = self.show_producer && !self.workspace.browser;
+        let apply = self.pending.is_none()
+            && self.error.is_none()
+            && !self.recording.open
+            && !self.auditioning
+            && !self.file_job.as_ref().is_some_and(|j| j.reading)
+            && !ctx.input(|i| i.pointer.primary_down());
+        let (changed, update) = self.producer.drive(
+            ctx,
+            &mut self.project,
+            &mut self.history,
+            focus,
+            foreground,
+            apply,
+        );
+        if update {
+            self.mark_threads();
+        }
+        if changed {
+            self.dirty = self.baseline.as_ref() != Some(&self.project);
+            self.repair_selection();
+            self.status = shortcut!("Producer applied changes · ", "Z", " to undo").into();
+            if self.playing
+                && let Some(player) = &self.player
+            {
+                player.refresh(&self.project, self.beat, false);
+            }
+        }
+        let w = &mut self.workspace;
+        let mut failure = w.store.error();
+        if let Err(e) = w.memory.tick(&w.store, &mut self.producer, ctx) {
+            failure = Some(e.to_string());
+        }
+        for s in &mut w.parked {
+            let focus = Selection {
+                track: s.track,
+                clip: s.clip,
+                note: s.note,
+            };
+            let (changed, update) = s.producer.drive(
+                ctx,
+                &mut s.project,
+                &mut s.history,
+                focus,
+                false,
+                self.pending.is_none(),
+            );
+            if changed {
+                s.dirty = s.baseline.as_ref() != Some(&s.project);
+                s.status = shortcut!("Producer applied changes · ", "Z", " to undo").into();
+            }
+            if update {
+                s.memory.mark();
+            }
+            if let Err(e) = s.memory.tick(&w.store, &mut s.producer, ctx) {
+                failure = Some(e.to_string());
+            }
+        }
+        if let Some(msg) = failure {
+            self.error = Some(format!("Local Producer history · {msg}"));
+        }
+    }
+    pub(super) fn after_threads(&mut self, ctx: &Context, before: Option<u64>) {
+        let w = &mut self.workspace;
+        if self.producer.wants_reset() {
+            for s in &mut w.parked {
+                s.producer.forget_accounts();
+                s.memory.mark();
+            }
+            w.memory.mark();
+        }
+        if before.is_some_and(|stamp| self.producer.stamp() != stamp) {
+            w.memory.mark();
+        }
+        if w.memory.due.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(360));
+        }
+    }
+    pub(super) fn temporary_threads(&self, i: usize) -> bool {
+        let memory = if i == self.project_index() {
+            &self.workspace.memory
+        } else {
+            &self.workspace.parked[self.workspace.offset(i)].memory
+        };
+        memory.key.is_none() && self.project_at(i).1.has_content()
+    }
+    pub(super) fn closing_work(&self, all: bool) -> bool {
+        (0..self.project_count()).any(|i| {
+            if !all && i != self.project_index() {
+                return false;
+            }
+            let (_, p, dirty) = self.project_at(i);
+            dirty || p.has_work() || self.temporary_threads(i)
+        })
+    }
+    pub(super) fn close_details(&self, all: bool) -> (usize, usize, usize) {
+        let mut dirty = 0;
+        let mut running = 0;
+        let mut temporary = 0;
+        for i in 0..self.project_count() {
+            if !all && i != self.project_index() {
+                continue;
+            }
+            let (_, p, d) = self.project_at(i);
+            dirty += d as usize;
+            running += p.all().filter(|a| a.is_running()).count();
+            temporary += self.temporary_threads(i) as usize;
+        }
+        (dirty, running, temporary)
+    }
+    pub(super) fn prepare_close(&mut self) {
+        if self.dirty {
+            return;
+        }
+        let projects = 0..self.project_count();
+        if let Some(n) = projects
+            .clone()
+            .find(|&i| self.project_at(i).2)
+            .or_else(|| projects.into_iter().find(|&i| self.temporary_threads(i)))
+        {
+            self.switch_project(n);
+        }
+    }
+    pub(super) fn flush_threads(&mut self) {
+        let w = &mut self.workspace;
+        w.memory.flush(&w.store, &self.producer);
+        for s in &mut w.parked {
+            s.memory.flush(&w.store, &s.producer);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::App;
+    fn studio(ctx: &Context) -> Studio {
+        Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()))
+    }
+    fn step(s: &mut Studio, ctx: &Context, mods: Modifiers, key: Option<Key>) {
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
+            modifiers: mods,
+            ..Default::default()
+        };
+        if let Some(key) = key {
+            for pressed in [true, false] {
+                input.events.push(Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: mods,
+                });
+            }
+        }
+        let _ = ctx.run(input, |ctx| s.update(ctx, &mut frame));
+    }
+    #[test]
+    fn tabs_keep_order_editor_and_dirty_state_through_every_switch() {
+        let ctx = Context::default();
+        let mut s = studio(&ctx);
+        s.select(2, Some(0));
+        s.zoom = 2.;
+        s.beat = 13.;
+        s.dock = Dock::Cues;
+        s.history.record(s.project.clone(), s.selection(), false);
+        s.project.name = "Unsaved original".into();
+        s.changed();
+        s.producer.example_busy();
+        let id = s.producer.id();
+        for _ in 0..3 {
+            s.workspace_action(Action::New);
+        }
+        let names = ["Unsaved original", "Untitled", "Untitled 2", "Untitled 3"];
+        for n in [2, 0, 1, 3, 0, 3, 2, 1, 0] {
+            s.switch_project(n);
+            assert_eq!(s.project_index(), n);
+            for (i, name) in names.iter().enumerate() {
+                assert_eq!(s.project_at(i).0.name, *name);
+            }
+        }
+        assert_eq!(s.track, 2);
+        assert!(s.dirty && s.history.can_undo() && s.dock == Dock::Cues);
+        assert_eq!((s.zoom, s.beat), (2., 13.));
+        assert_eq!(s.producer.id(), id);
+        assert!(s.producer.is_running());
+        s.switch_project(2);
+        s.close_project();
+        assert_eq!(s.project.name, "Untitled 3");
+        assert!(s.closing_work(true) && !s.closing_work(false));
+        s.prepare_close();
+        assert_eq!(s.project.name, "Unsaved original");
+        assert!(s.dirty && s.producer.is_running());
+    }
+    #[test]
+    fn keyboard_new_fork_switch_and_close_do_not_lose_work() {
+        let ctx = Context::default();
+        let mut s = studio(&ctx);
+        step(&mut s, &ctx, Modifiers::NONE, None);
+        step(
+            &mut s,
+            &ctx,
+            Modifiers::COMMAND | Modifiers::SHIFT,
+            Some(Key::N),
+        );
+        assert_eq!(s.project_count(), 2);
+        assert!(s.dirty && s.path.is_none() && s.project.name.contains("Take 2"));
+        let old = s.project.tracks[0].clips[0].notes[0].pitch;
+        s.project.tracks[0].clips[0].notes[0].pitch = old + 1;
+        step(&mut s, &ctx, Modifiers::COMMAND, Some(Key::Tab));
+        assert_eq!(s.project_index(), 0);
+        assert_eq!(s.project.tracks[0].clips[0].notes[0].pitch, old);
+        step(&mut s, &ctx, Modifiers::COMMAND, Some(Key::W));
+        assert_eq!(s.project_count(), 1);
+        assert!(s.dirty);
+        step(&mut s, &ctx, Modifiers::COMMAND, Some(Key::W));
+        assert!(matches!(s.pending, Some(Action::CloseProject)));
+        step(&mut s, &ctx, Modifiers::NONE, Some(Key::Escape));
+        assert!(s.dirty && s.pending.is_none() && !s.closing);
+    }
+    #[test]
+    fn completed_thread_on_untitled_song_needs_save_even_without_song_edits() {
+        let ctx = Context::default();
+        let mut s = studio(&ctx);
+        s.producer.example_title("Alternate bridge");
+        assert!(!s.dirty && !s.producer.has_drafts() && !s.producer.has_work());
+        assert!(s.closing_work(false));
+        s.workspace_action(Action::New);
+        assert!(!s.closing_work(false) && s.closing_work(true));
+        s.prepare_close();
+        assert_eq!(s.project_index(), 0);
+        assert_eq!(s.close_details(true), (0, 0, 1));
+        s.workspace.memory.key = Some(ProjectKey::local(std::path::Path::new("test.vibe")));
+        assert!(!s.closing_work(true));
+    }
+    #[test]
+    fn restart_recovers_only_the_matching_saved_projects_threads() -> Result<()> {
+        let ctx = Context::default();
+        let dir = tempfile::tempdir()?;
+        let first = dir.path().join("a.vibe");
+        let second = dir.path().join("b.vibe");
+        let folder = dir.path().join("threads");
+        {
+            let mut s = studio(&ctx);
+            s.workspace.store = Store::open(Some(folder.clone()));
+            s.producer.example();
+            s.bind_threads(ProjectKey::local(&first), false);
+            s.workspace_action(Action::New);
+            s.producer.example_auto();
+            s.bind_threads(ProjectKey::local(&second), false);
+            s.flush_threads();
+        }
+        let mut s = studio(&ctx);
+        s.workspace.store = Store::open(Some(folder));
+        for (path, title) in [
+            (&second, "Open up the chorus"),
+            (&first, "Widen the chorus"),
+        ] {
+            s.open_project(Project::default(), Some(path.clone()));
+            for _ in 0..200 {
+                s.thread_tick(&ctx);
+                if s.workspace.memory.loading.is_none() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(s.error.is_none());
+            assert_eq!(s.producer.caption(), title);
+            assert!(!s.producer.is_running());
+        }
+        assert_eq!(s.project_count(), 2);
+        Ok(())
+    }
+}
