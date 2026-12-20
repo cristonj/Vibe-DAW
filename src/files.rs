@@ -1,3 +1,9 @@
+//! The .vibe envelope uses the same JSON fields on disk and in the cloud.
+//! Version 1 imports web songs as copies. Version 2 is the desktop baseline.
+//! Version 3 protects meter changes, inserts and automation from older readers
+//! that would silently drop them. Write version 2 whenever those features are absent.
+//! Missing and duplicate IDs are repaired from the original file bytes on disk
+//! or the serialized JSON value in the cloud. Keep these inputs distinct.
 use crate::model::*;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -16,6 +22,7 @@ use symphonia::core::{
 
 pub(crate) const MAX_FILE: u64 = 256 * 1024 * 1024;
 pub(crate) const MAX_FRAMES: usize = 48_000 * 60 * 10;
+/// Decoded stereo frames and the original encoded bytes used when saving.
 #[derive(Debug)]
 pub struct Sample {
     pub rate: u32,
@@ -141,6 +148,11 @@ pub fn add_audio(p: &mut Project, path: &Path, start: f32) -> Result<()> {
     p.tracks.push(t);
     p.validate()
 }
+const FORMAT: &str = "vibe-project";
+const WEB: u8 = 1;
+const DESKTOP: u8 = 2;
+const EXTENDED: u8 = 3;
+
 #[derive(Serialize, Deserialize)]
 struct Document {
     format: String,
@@ -158,17 +170,15 @@ fn document(p: &Project) -> Result<Document> {
         .map(|s| STANDARD.encode(&s.source))
         .collect();
     Ok(Document {
-        format: "vibe-project".into(),
-        // A 0.1.x build would silently discard automation, the insert rack and
-        // meter changes on the next save. Keep simple sessions interoperable.
+        format: FORMAT.into(),
         version: if p.meter != MeterMap::default()
             || p.tracks
                 .iter()
                 .any(|t| !t.inserts.is_empty() || !t.automation.is_empty())
         {
-            3
+            EXTENDED
         } else {
-            2
+            DESKTOP
         },
         insert_ids: if p.tracks.iter().any(|t| !t.inserts.is_empty()) {
             p.tracks
@@ -213,26 +223,39 @@ pub fn load(path: &Path) -> Result<(Project, bool)> {
         version: u8,
     }
     let h: Header = serde_json::from_slice(&data)?;
-    ensure!(h.format == "vibe-project", "Not a Vibe project");
-    let result = match h.version {
-        1 => restore(legacy(serde_json::from_slice(&data)?)?, true),
-        2 | 3 => restore_document(serde_json::from_slice(&data)?),
-        _ => bail!("Unsupported Vibe file version"),
-    }?;
-    identify(result, &data)
+    ensure!(h.format == FORMAT, "Not a Vibe project");
+    restore(
+        Some(h.version),
+        &data,
+        &mut serde_json::Deserializer::from_slice(&data),
+    )
 }
 
 pub fn from_cloud(value: Value) -> Result<(Project, bool)> {
-    ensure!(value["format"] == "vibe-project", "Not a Vibe project");
+    ensure!(value["format"] == FORMAT, "Not a Vibe project");
     let data = serde_json::to_vec(&value)?;
-    let result = match value["version"].as_u64() {
-        Some(1) => restore(legacy(value)?, true),
-        Some(2 | 3) => restore_document(serde_json::from_value(value)?),
-        _ => bail!("Unsupported Vibe file version"),
-    }?;
-    identify(result, &data)
+    let version = value["version"].as_u64().and_then(|v| u8::try_from(v).ok());
+    restore(version, &data, value)
 }
-fn restore_document(d: Document) -> Result<(Project, bool)> {
+
+fn restore<'de>(
+    version: Option<u8>,
+    bytes: &[u8],
+    input: impl serde::Deserializer<'de, Error = serde_json::Error>,
+) -> Result<(Project, bool)> {
+    let imported = version == Some(WEB);
+    let mut project = match version {
+        Some(WEB) => legacy(Value::deserialize(input)?)?,
+        Some(DESKTOP | EXTENDED) => restore_document(Document::deserialize(input)?)?,
+        _ => bail!("Unsupported Vibe file version"),
+    };
+    project.validate()?;
+    compact(&mut project);
+    project.identify(bytes, imported);
+    Ok((project, imported))
+}
+
+fn restore_document(d: Document) -> Result<Project> {
     let mut p = d.project;
     for (t, ids) in p.tracks.iter_mut().zip(d.insert_ids) {
         for (s, id) in t.inserts.iter_mut().zip(ids) {
@@ -245,14 +268,10 @@ fn restore_document(d: Document) -> Result<(Project, bool)> {
         left -= s.frames.len();
         p.samples.push(s);
     }
-    restore(p, false)
+    Ok(p)
 }
-fn restore(mut p: Project, legacy: bool) -> Result<(Project, bool)> {
-    p.validate()?;
-    compact(&mut p);
-    Ok((p, legacy))
-}
-// A deleted recording must not travel with a subsequently shared session.
+
+/// A deleted recording must not travel with a subsequently shared session.
 pub fn compact(p: &mut Project) {
     if p.samples.is_empty() {
         return;
@@ -414,7 +433,34 @@ fn legacy(root: Value) -> Result<Project> {
     Ok(p)
 }
 
-fn identify((mut p, legacy): (Project, bool), data: &[u8]) -> Result<(Project, bool)> {
-    p.identify(data, legacy);
-    Ok((p, legacy))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_document_bytes_are_stable() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("song.vibe");
+        let mut song = Project::default();
+        for (version, numerator) in [(2, 4), (3, 3)] {
+            song.meter = MeterMap::from_starts([(0., Signature::new(numerator, 4))])?;
+            let expected = concat!(
+                r#"{"format":"vibe-project","version":VERSION,"project":{"name":"Untitled","#,
+                r#""bpm":100.0,"meter":[{"bar":1,"start":0.0,"numerator":BEATS,"denominator":4}],"#,
+                r#""key":"C major","swing":0.0,"repeat":false,"loop_start":0.0,"loop_end":16.0,"#,
+                r#""master_db":0.0,"tracks":[],"cues":[]},"samples":[]}"#,
+            )
+            .replace("VERSION", &version.to_string())
+            .replace("BEATS", &numerator.to_string());
+
+            save(&song, &path)?;
+            assert_eq!(fs::read_to_string(&path)?, expected);
+            let (loaded, imported) = load(&path)?;
+            assert!(!imported);
+            assert_eq!(from_cloud(cloud_file(&song)?)?, (loaded.clone(), false));
+            save(&loaded, &path)?;
+            assert_eq!(fs::read_to_string(&path)?, expected);
+        }
+        Ok(())
+    }
 }

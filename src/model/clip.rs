@@ -1,0 +1,126 @@
+use super::*;
+
+pub fn drum_rows(clip: &Clip) -> Vec<(u8, String)> {
+    let mut rows: Vec<_> = DRUMS.iter().map(|(k, s)| (*k, s.to_string())).collect();
+    let mut present = [false; 256];
+    for &(pitch, _) in &DRUMS {
+        present[pitch as usize] = true;
+    }
+    for n in &clip.notes {
+        if !present[n.pitch as usize] {
+            present[n.pitch as usize] = true;
+            rows.push((
+                n.pitch,
+                match n.pitch {
+                    35 => "Kick 2".into(),
+                    40 => "Snare 2".into(),
+                    47 => "Perc".into(),
+                    51 => "Ride".into(),
+                    70 => "Shaker".into(),
+                    n => format!("Hit {n}"),
+                },
+            ));
+        }
+    }
+    rows
+}
+pub const DRUMS: [(u8, &str); 8] = [
+    (36, "Kick"),
+    (38, "Snare"),
+    (39, "Clap"),
+    (42, "Hat"),
+    (46, "Open hat"),
+    (45, "Tom"),
+    (37, "Rim"),
+    (49, "Crash"),
+];
+pub fn pitch_name(n: u8) -> String {
+    format!(
+        "{}{}",
+        [
+            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+        ][n as usize % 12],
+        n as i16 / 12 - 1
+    )
+}
+
+/// A MIDI pitch with clip-relative start and duration in quarter notes.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Note {
+    pub pitch: u8,
+    pub start: f32,
+    pub duration: f32,
+    pub velocity: f32,
+}
+
+impl Note {
+    pub fn new(pitch: u8, start: f32, duration: f32, velocity: f32) -> Self {
+        Self {
+            pitch,
+            start,
+            duration,
+            velocity,
+        }
+    }
+}
+
+/// A region in absolute quarter notes. A sample index refers to the owning project's sample pool.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Clip {
+    #[serde(default)]
+    pub id: ObjectId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<[u8; 3]>,
+    pub name: String,
+    pub start: f32,
+    pub length: f32,
+    #[serde(default)]
+    pub notes: SharedList<Note>,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub sample: Option<usize>,
+    #[serde(default)]
+    pub offset: f32,
+    #[serde(default)]
+    pub reverse: bool,
+    #[serde(default)]
+    pub repeat: bool,
+    #[serde(default)]
+    pub gain_db: f32,
+    #[serde(default)]
+    pub semitones: f32,
+    #[serde(default)]
+    pub fade_in: f32,
+    #[serde(default)]
+    pub fade_out: f32,
+}
+
+impl Clip {
+    pub fn new(name: &str, start: f32, length: f32) -> Self {
+        Self {
+            id: ObjectId::new(),
+            tint: None,
+            name: name.into(),
+            start,
+            length,
+            notes: SharedList::default(),
+            muted: false,
+            sample: None,
+            offset: 0.,
+            reverse: false,
+            repeat: false,
+            gain_db: 0.,
+            semitones: 0.,
+            fade_in: 0.,
+            fade_out: 0.,
+        }
+    }
+    pub fn end(&self) -> f32 {
+        self.start + self.length
+    }
+    pub fn add(&mut self, pitch: u8, start: f32, duration: f32, velocity: f32) {
+        self.notes.push(Note::new(pitch, start, duration, velocity))
+    }
+}

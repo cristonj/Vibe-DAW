@@ -1,3 +1,6 @@
+//! Implements "Objects and storage" and "Format 1 implementation" in docs/versions.md.
+//! See "Reading and writing a sidecar" for reference updates and collection,
+//! and "Song compatibility and identity" for reconstructing a playable project.
 use crate::{files, model::Project};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -17,6 +20,7 @@ const OBJECT: &str = ".json.zst";
 const AUDIO: &str = ".bin";
 type Refs = BTreeMap<String, String>;
 
+/// Origin of a checkpoint, including the producer conversation when applicable.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Author {
@@ -30,6 +34,7 @@ pub enum Author {
         turn: String,
     },
 }
+/// Immutable history node referencing its parent hashes and song root.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Checkpoint {
     pub parents: Vec<String>,
@@ -38,6 +43,7 @@ pub struct Checkpoint {
     pub summary: String,
     pub time: String,
 }
+/// Root directory of one song's version sidecar.
 pub struct Store(pub PathBuf);
 
 fn digest(data: &[u8]) -> String {

@@ -4,6 +4,7 @@ use super::{MAX_BEATS, Project, SharedList};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
+/// A bar contains numerator beats, each spanning 4 / denominator quarter notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signature {
     pub numerator: u8,
@@ -38,6 +39,7 @@ impl std::fmt::Display for Signature {
     }
 }
 
+/// A signature starting at a one-based bar and its absolute quarter-note position.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MeterChange {
     pub bar: u32,

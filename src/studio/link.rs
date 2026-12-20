@@ -24,6 +24,9 @@ const MAX_CONTROL: usize = 64 * 1024;
 const MAX_BODY: usize = 256 * 1024 * 1024 + MAX_CONTROL;
 const IDLE: Duration = Duration::from_secs(120);
 const SIGN_IN_OR_TRANSFER: Duration = Duration::from_secs(600);
+const SOCKET_TIMEOUT: Duration = Duration::from_secs(3);
+const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
+const BODY_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_secs(12);
 
 type Commands = SyncSender<Result<Vec<u8>>>;
@@ -271,7 +274,7 @@ impl Session {
                 (len, true)
             }
         };
-        reader.get_mut().deadline = Instant::now() + Duration::from_secs(60);
+        reader.get_mut().deadline = Instant::now() + BODY_TIMEOUT;
         let mut body = Vec::new();
         body.try_reserve_exact(len)?;
         body.resize(len, 0);
@@ -467,12 +470,12 @@ struct Peer {
 impl Peer {
     fn new(socket: TcpStream, alive: Weak<Commands>) -> io::Result<Self> {
         socket.set_nonblocking(false)?;
-        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
-        socket.set_write_timeout(Some(Duration::from_secs(3)))?;
+        socket.set_read_timeout(Some(SOCKET_TIMEOUT))?;
+        socket.set_write_timeout(Some(SOCKET_TIMEOUT))?;
         Ok(Self {
             socket,
             alive,
-            deadline: Instant::now() + Duration::from_secs(5),
+            deadline: Instant::now() + HEADER_TIMEOUT,
         })
     }
 
