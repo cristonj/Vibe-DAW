@@ -24,15 +24,14 @@ a {color:inherit;text-underline-offset:4px}
   margin:0;
 }
 h1 {
-  margin:clamp(24px,3.8svh,42px) auto 0;
+  margin:clamp(24px,3.8svh,42px) auto clamp(26px,3.5svh,36px);
   font-size:clamp(28px,4vw,48px);
   line-height:1.12;
   font-weight:550;
   letter-spacing:-.034em;
   text-wrap:balance;
 }
-.hero p {max-width:55ch;margin-top:16px}
-.hero p,.tools p,.closing p {text-wrap:balance}
+.tools p,.closing p {text-wrap:balance}
 main p {
   max-width:58ch;
   margin:20px auto 26px;
