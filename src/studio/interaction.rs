@@ -970,7 +970,10 @@ fn roll_marquee_toggle_move_and_tool() {
 
 impl Harness {
     fn wait_for_ghost(&mut self) {
-        for _ in 0..80 {
+        // Suggestions arrive from a worker thread after a short debounce.
+        // Shared CI runners can take far longer than a desktop.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
             let out = self.tick(vec![]);
             if out
                 .shapes
@@ -979,7 +982,7 @@ impl Harness {
             {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("no visible autocomplete hint");
     }
