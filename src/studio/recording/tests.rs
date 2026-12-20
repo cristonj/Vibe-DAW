@@ -1,3 +1,5 @@
+//! Check recording state and take handling without a live input device.
+
 use super::*;
 use eframe::App;
 

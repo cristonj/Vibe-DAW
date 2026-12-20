@@ -1,3 +1,5 @@
+//! Align painted button labels to visible glyph bounds.
+
 use eframe::egui::*;
 
 /// Position the visible glyphs at a vertical midline and a horizontal anchor.

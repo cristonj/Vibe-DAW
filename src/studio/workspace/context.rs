@@ -1,3 +1,5 @@
+//! Route project context menu choices to workspace actions.
+
 use super::*;
 use crate::editor::context::item;
 

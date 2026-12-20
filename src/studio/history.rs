@@ -1,3 +1,5 @@
+//! Browse project snapshots and request a restore.
+
 use super::*;
 use crate::versions::{Author, Timeline};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};

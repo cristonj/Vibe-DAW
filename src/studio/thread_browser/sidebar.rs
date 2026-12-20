@@ -1,3 +1,5 @@
+//! Render the Producer thread list and its sidebar controls.
+
 use super::*;
 use crate::panel::ThreadEdit;
 

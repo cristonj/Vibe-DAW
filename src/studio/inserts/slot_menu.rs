@@ -1,3 +1,5 @@
+//! Context actions for an individual insert slot.
+
 use super::*;
 impl Inserts {
     pub(crate) fn add_effect(&mut self, t: &Track) {

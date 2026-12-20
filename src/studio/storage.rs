@@ -1,3 +1,5 @@
+//! Coordinate file dialogs, background project I/O and save completion.
+
 use super::workspace::recovery::{Stamp, stamp};
 use super::*;
 use anyhow::ensure;

@@ -1,3 +1,5 @@
+//! Interaction and geometry checks for console controls.
+
 use super::*;
 
 fn gesture(

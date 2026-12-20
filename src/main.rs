@@ -1,3 +1,5 @@
+//! Native application entry point and platform shortcut labels.
+
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 // egui maps the Command modifier to the platform's primary shortcut key.
