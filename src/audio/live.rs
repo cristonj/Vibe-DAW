@@ -217,6 +217,7 @@ pub(super) struct Edit {
     spb: f64,
     end: u64,
     cycle: Option<(u64, u64)>,
+    graph: Vec<(usize, Routing, f32)>,
     master: f32,
     changes: Vec<TrackEdit>,
     // New channels go in, retired ones come out via the same allocation. It
@@ -265,15 +266,15 @@ impl Compiler {
     pub(super) fn prepare(&mut self, before: &Project, after: &Project, rate: u32) -> Edit {
         let spb = rate as f64 * 60. / after.bpm as f64;
         let frame = |beat: f32| (beat as f64 * spb).round() as u64;
-        let solo = after.tracks.iter().any(|t| t.solo);
-        let was_solo = before.tracks.iter().any(|t| t.solo);
+        let active = audibility(after);
+        let previous = audibility(before);
         let mut changes = Vec::with_capacity(after.tracks.len());
         let mut channels = Vec::new();
         let samples_changed = before.samples != after.samples;
         let from = survivors(&before.tracks, &after.tracks);
         self.swing = from.map(|old| old.and_then(|i| self.swing[i]));
         for (index, t) in after.tracks.iter().enumerate() {
-            let audible = !t.mute && (!solo || t.solo);
+            let audible = active[index];
             let Some(old) = from[index].map(|i| &before.tracks[i]) else {
                 channels.push((index, Channel::new(t, after, rate, spb, audible)));
                 continue;
@@ -293,7 +294,11 @@ impl Compiler {
                     }));
             let plugin_clock_changed =
                 !t.inserts.is_empty() && (before.bpm != after.bpm || before.meter != after.meter);
-            if score_changed || old != t || was_solo != solo || plugin_clock_changed {
+            if score_changed
+                || old != t
+                || previous[from[index].unwrap()] != audible
+                || plugin_clock_changed
+            {
                 changes.push(TrackEdit {
                     index,
                     rack: rack::Update::prepare(old, t, after, rate, spb, plugin_clock_changed),
@@ -332,6 +337,7 @@ impl Compiler {
             cycle: after
                 .repeat
                 .then(|| (frame(after.loop_start), frame(after.loop_end))),
+            graph: graph(after, rate),
             master: db(after.master_db),
             changes,
             channels,
@@ -350,6 +356,7 @@ impl Edit {
         }
         engine.cycle = self.cycle;
         engine.end = self.end;
+        std::mem::swap(&mut engine.graph, &mut self.graph);
         engine.master.set([self.master], rate);
         // Put channels in their new order first. Changes use the new indices.
         // Both lists already have the capacity, so this only moves memory.

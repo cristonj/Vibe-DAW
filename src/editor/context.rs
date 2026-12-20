@@ -64,6 +64,97 @@ fn split(c: &mut Clip, at: f32, offset: Option<f32>) -> Clip {
     }
     right
 }
+fn slice(p: &mut Project, at: f32) {
+    for t in &mut p.tracks {
+        for j in 0..t.clips.len() {
+            let c = &t.clips[j];
+            if at - c.start < 0.01 || c.end() - at < 0.01 {
+                continue;
+            }
+            let offset = c.sample.map(|k| {
+                let pos = c.offset + (at - c.start) * 60. / p.bpm * 2f32.powf(c.semitones / 12.);
+                if c.repeat {
+                    pos % p.samples[k].seconds()
+                } else {
+                    pos
+                }
+            });
+            if offset.is_some_and(|v| v > 8192.) {
+                continue;
+            }
+            let right = split(&mut t.clips[j], at, offset);
+            t.clips.push(right);
+        }
+    }
+}
+fn group(t: &Track, j: usize) -> Result<Vec<usize>, &'static str> {
+    let c = &t.clips[j];
+    if c.sample.is_some() {
+        return Err("Audio consolidation requires a bounce");
+    }
+    let mut indices: Vec<_> = (0..t.clips.len()).collect();
+    indices.sort_by(|&a, &b| t.clips[a].start.total_cmp(&t.clips[b].start));
+    let mut run = Vec::new();
+    let mut end = -1.;
+    for i in indices {
+        let other = &t.clips[i];
+        if other.start > end {
+            if run.contains(&j) {
+                break;
+            }
+            run.clear();
+        }
+        run.push(i);
+        end = other.end().max(end);
+    }
+    if run.len() < 2 {
+        return Err("Select adjacent or overlapping MIDI clips");
+    }
+    if run.iter().any(|&i| t.clips[i].muted != c.muted) {
+        return Err("Match clip mute settings first");
+    }
+    Ok(run)
+}
+fn consolidate(t: &mut Track, run: Vec<usize>) -> usize {
+    let mut merged = t.clips[run[0]].clone();
+    merged.notes.clear();
+    for &i in &run {
+        let c = &t.clips[i];
+        merged.length = merged.length.max(c.end() - merged.start);
+        for mut n in c.notes.iter().copied() {
+            n.start += c.start - merged.start;
+            merged.notes.push(n)
+        }
+    }
+    let mut k = 0;
+    t.clips.retain(|_| {
+        k += 1;
+        !run.contains(&(k - 1))
+    });
+    t.clips.push(merged);
+    t.clips.len() - 1
+}
+pub(crate) fn actions(ui: &mut Ui, s: &mut Studio) {
+    if clicked(ui, "Slice all at playhead") {
+        slice(&mut s.project, s.beat)
+    }
+    let run = s
+        .clip
+        .and_then(|j| {
+            s.project
+                .tracks
+                .get(s.track)
+                .filter(|t| j < t.clips.len())
+                .map(|t| group(t, j))
+        })
+        .unwrap_or(Err("Select a MIDI clip"));
+    if item(ui, "Consolidate", "", run.as_ref().err().copied())
+        && let Ok(run) = run
+    {
+        let j = consolidate(&mut s.project.tracks[s.track], run);
+        open(s, s.track, j)
+    }
+}
 impl Menus {
     pub(super) fn apply(self, s: &mut Studio) {
         if let Some(f) = self.0 {
@@ -221,6 +312,18 @@ impl Menus {
                 })
             }
             ui.separator();
+            if clicked(ui, "Slice all at playhead") {
+                self.edit(|s| slice(&mut s.project, s.beat))
+            }
+            let run = group(t, j);
+            if item(ui, "Consolidate", "", run.as_ref().err().copied())
+                && let Ok(run) = run
+            {
+                self.edit(move |s| {
+                    let k = consolidate(&mut s.project.tracks[i], run);
+                    open(s, i, k)
+                })
+            }
             let at = s.beat;
             let mut cuts = Vec::new();
             let mut reason = None;
@@ -315,6 +418,9 @@ impl Menus {
         hit.context_menu(|ui| {
             let at = position(hit, x, scale, &p.meter, snap);
             let t = &p.tracks[i];
+            if clicked(ui, "Slice all at playhead") {
+                self.edit(|s| slice(&mut s.project, s.beat))
+            }
             self.paste(ui, t, i, at, "Paste here");
             let mut c = pattern(&p.meter, at);
             let bar = c.start;
@@ -377,6 +483,15 @@ impl Menus {
                 ) {
                     self.edit(move |s| {
                         s.project.tracks.swap(i, dest);
+                        s.project.remap(|k| {
+                            if k == i {
+                                Some(dest)
+                            } else if k == dest {
+                                Some(i)
+                            } else {
+                                Some(k)
+                            }
+                        });
                         s.select(dest, None)
                     })
                 }
@@ -400,6 +515,7 @@ impl Menus {
                             Track::new(t.sound.name(), t.sound)
                         };
                         s.project.tracks.insert(dest, new);
+                        s.project.remap(|k| Some(k + usize::from(k >= dest)));
                         s.select(dest, None)
                     })
                 }
@@ -407,6 +523,8 @@ impl Menus {
             if clicked(ui, "Delete track") {
                 self.edit(move |s| {
                     s.project.tracks.remove(i);
+                    s.project
+                        .remap(|k| (k != i).then(|| k - usize::from(k > i)));
                     s.select(i, None)
                 })
             }
@@ -489,6 +607,23 @@ fn insert(s: &mut Studio, i: usize, c: Clip) {
     open(s, i, j)
 }
 
+#[test]
+fn arrangement_edits() {
+    let mut p = Project::default();
+    let mut t = Track::new("Keys", Sound::Keys);
+    let mut c = Clip::new("A", 1., 4.);
+    c.notes.push(crate::model::Note::new(60, 3., 0.5, 1.));
+    t.clips.push(c);
+    p.tracks = vec![t.clone(), t];
+    slice(&mut p, 3.);
+    for t in &mut p.tracks {
+        assert_eq!(t.clips.len(), 2);
+        let run = group(t, 1).unwrap();
+        let i = consolidate(t, run);
+        assert_eq!(t.clips[i].notes[0].start, 3.);
+        assert_eq!(t.clips[i].length, 4.);
+    }
+}
 #[test]
 fn split_preserves_note_tails_and_outer_audio_fades() {
     let mut midi = Clip::new("test", 4., 4.);

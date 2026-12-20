@@ -1105,7 +1105,11 @@ impl Studio {
                                 }
                             }
                             if ui.ink_button("Remove track").clicked() {
-                                self.project.tracks.remove(self.track);
+                                let removed = self.track;
+                                self.project.tracks.remove(removed);
+                                self.project.remap(|k| {
+                                    (k != removed).then(|| k - usize::from(k > removed))
+                                });
                                 self.select(self.track, None);
                                 ui.close()
                             }

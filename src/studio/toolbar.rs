@@ -91,7 +91,7 @@ fn action_key(
 
 fn action_item(ui: &mut Ui, title: &str, shortcut: &str) -> bool {
     let height = if ui.ctx().screen_rect().height() < 680. {
-        24.
+        21.
     } else {
         29.
     };
@@ -214,6 +214,7 @@ impl Studio {
                     }
                     ui.separator();
                     if export {
+                        self.stem_menu(ui);
                         if action_item(ui, "Export WAV…", shortcut!("", "E")) {
                             self.queue(Action::Wav);
                             ui.close();
@@ -224,6 +225,9 @@ impl Studio {
                         }
                         ui.separator();
                     }
+                    ui.ink_menu_button("Arrangement", |ui| {
+                        crate::editor::context::actions(ui, self)
+                    });
                     if history {
                         for (label, keys, enabled, action) in [
                             (
@@ -273,12 +277,44 @@ impl Studio {
                 });
         });
     }
+    fn stem_menu(&mut self, ui: &mut Ui) {
+        ui.ink_menu_button("Stems\u{2026}", |ui| {
+            let o = &mut self.stem_options;
+            ui.checkbox(&mut o.master, "Include master processing");
+            ui.checkbox(&mut o.normalize, "Normalize each stem");
+            ui.add(egui::Slider::new(&mut o.tail, 0.0..=10.).text("Tail (s)"));
+            if ui
+                .add_enabled(
+                    self.exporting.is_none(),
+                    egui::Button::new("Choose folder\u{2026}"),
+                )
+                .clicked()
+                && let Some(folder) = rfd::FileDialog::new().pick_folder()
+            {
+                let job = audio::Stems {
+                    master: o.master,
+                    normalize: o.normalize,
+                    tail: o.tail,
+                    ..Default::default()
+                };
+                self.stems = Some(job.clone());
+                let p = self.project.clone();
+                let (tx, rx) = mpsc::channel();
+                self.exporting = Some(rx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(job.export(&p, &folder));
+                });
+                ui.close();
+            }
+        });
+    }
     fn export_menu(&mut self, ui: &mut Ui) {
         let hit = action_key(ui, "Export", EXPORT_WIDTH, Adornment::Menu, FG);
         self.capture_menu(&hit, "export");
         Popup::menu(&hit).gap(6.).show(|ui| {
             ui.set_width(211.);
             ui.spacing_mut().item_spacing.y = 2.;
+            self.stem_menu(ui);
             if action_item(ui, "WAV · 48 kHz stereo", shortcut!("", "E")) {
                 self.queue(Action::Wav);
                 ui.close();

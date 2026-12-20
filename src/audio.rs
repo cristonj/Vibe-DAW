@@ -572,12 +572,13 @@ impl Channel {
         }
         mix
     }
-    fn frame(&mut self, f: u64, sr: f64) -> Frame {
+    fn frame(&mut self, f: u64, sr: f64, input: Frame) -> Frame {
         self.next_frame = f + 1;
         let mut mix = if self.rack.is_some() {
-            self.plugin_frame(f, sr)
+            self.plugin_frame(f, sr, input)
         } else {
-            self.source(f, sr)
+            let source = self.source(f, sr);
+            [source[0] + input[0], source[1] + input[1]]
         };
         if let Some(motion) = &mut self.motion
             && f >= motion.next
@@ -632,7 +633,45 @@ impl Channel {
     }
 }
 
+fn audibility(p: &Project) -> [bool; MAX_TRACKS] {
+    let solo = p.tracks.iter().any(|t| t.solo);
+    let mut active = [false; MAX_TRACKS];
+    for i in p.order().unwrap_or_default().into_iter().rev() {
+        let t = &p.tracks[i];
+        let r = t.routing;
+        active[i] = !t.mute
+            && (!solo
+                || t.solo
+                || r.sends
+                    .into_iter()
+                    .map(|s| s.0)
+                    .chain([r.output])
+                    .flatten()
+                    .any(|j| active[j]));
+    }
+    for (i, t) in p.tracks.iter().enumerate() {
+        active[i] |= t.bus && !t.mute;
+    }
+    active
+}
+fn graph(p: &Project, sr: u32) -> Vec<(usize, Routing, f32)> {
+    p.order()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|i| {
+            let r = p.tracks[i].routing;
+            (i, r, (-1. / (sr as f32 * r.release)).exp())
+        })
+        .collect()
+}
+fn duck(env: &mut f32, peak: f32, release: f32, amount: f32) -> f32 {
+    *env = peak.max(*env * release);
+    1. - amount * (*env * 4.).min(1.)
+}
 pub struct Renderer {
+    graph: Vec<(usize, Routing, f32)>,
+    env: [f32; MAX_TRACKS],
+    dry: bool,
     tracks: Vec<(usize, Channel)>,
     peaks: [f32; MAX_TRACKS],
     rate: f64,
@@ -645,7 +684,7 @@ pub struct Renderer {
 impl Renderer {
     pub fn new(p: &Project, sr: u32, live: bool) -> Self {
         let spb = sr as f64 * 60. / p.bpm as f64;
-        let solo = p.tracks.iter().any(|t| t.solo);
+        let active = audibility(p);
         let mut tracks = Vec::with_capacity(MAX_TRACKS);
         tracks.extend(
             p.tracks
@@ -653,9 +692,9 @@ impl Renderer {
                 .enumerate()
                 // Keep the compiled score for muted live tracks. Switching Solo
                 // should never rebuild the entire song or cut an unrelated tail.
-                .filter_map(|(i, t)| {
-                    let audible = !t.mute && (!solo || t.solo);
-                    (live || audible).then(|| (i, Channel::new(t, p, sr, spb, audible)))
+                .map(|(i, t)| {
+                    let audible = active[i];
+                    (i, Channel::new(t, p, sr, spb, audible))
                 }),
         );
         let frame = |beat: f32| (beat as f64 * spb).round() as u64;
@@ -666,6 +705,9 @@ impl Renderer {
         };
         Self {
             tracks,
+            graph: graph(p, sr),
+            env: [0.; MAX_TRACKS],
+            dry: false,
             peaks: [0.; MAX_TRACKS],
             rate: sr as f64,
             spb,
@@ -676,6 +718,7 @@ impl Renderer {
         }
     }
     pub fn seek(&mut self, beat: f32) {
+        self.env.fill(0.);
         self.position = (beat as f64 * self.spb).round() as u64;
         for (_, t) in &mut self.tracks {
             t.seek(self.position, true)
@@ -701,16 +744,38 @@ impl Renderer {
             return None;
         }
         let mut out = [0.; 2];
-        for (i, t) in &mut self.tracks {
+        let mut inputs = [[0.; 2]; MAX_TRACKS];
+        let mut levels = [0.; MAX_TRACKS];
+        for &(idx, r, release) in &self.graph {
+            let (i, t) = &mut self.tracks[idx];
             if !t.audible && t.gain.left == 0 {
                 continue;
             }
-            let x = t.frame(self.position, self.rate);
+            let mut x = t.frame(self.position, self.rate, inputs[idx]);
+            if let Some(j) = r.duck {
+                let g = duck(&mut self.env[idx], levels[j], release, r.amount);
+                x = x.map(|v| v * g);
+            }
+            levels[idx] = x[0].abs().max(x[1].abs());
             self.peaks[*i] = self.peaks[*i].max(x[0].abs()).max(x[1].abs());
-            out[0] += x[0];
-            out[1] += x[1];
+            for (dest, g) in r.sends {
+                if let Some(j) = dest {
+                    inputs[j][0] += x[0] * g;
+                    inputs[j][1] += x[1] * g;
+                }
+            }
+            let dest = if let Some(j) = r.output {
+                &mut inputs[j]
+            } else {
+                &mut out
+            };
+            dest[0] += x[0];
+            dest[1] += x[1];
         }
         self.position += 1;
+        if self.dry {
+            return Some(out);
+        }
         let [master] = self.master.next();
         Some(out.map(|s| {
             let v = s * master;
@@ -761,6 +826,79 @@ fn wav<W: Write + Seek>(
     w.finalize()?;
     Ok(())
 }
+#[derive(Default, Clone)]
+pub struct Stems {
+    pub master: bool,
+    pub normalize: bool,
+    pub tail: f32,
+    pub progress: Arc<AtomicU32>,
+    pub cancel: Arc<AtomicBool>,
+}
+impl Stems {
+    pub fn export(&self, p: &Project, folder: &Path) -> Result<String> {
+        let mut song = p.clone();
+        let total = p.tracks.iter().filter(|t| !t.clips.is_empty()).count();
+        ensure!(total > 0, "No clips to export");
+        for (number, (i, t)) in p
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !t.clips.is_empty())
+            .enumerate()
+        {
+            for (j, ch) in song.tracks.iter_mut().enumerate() {
+                ch.solo = i == j;
+                ch.mute = i != j && !ch.bus;
+            }
+            let name = t
+                .name
+                .replace(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c), "_");
+            let path = folder.join(format!("{:02} {name}.wav", i + 1));
+            files::atomic(&path, |f| {
+                let mut writer = hound::WavWriter::new(
+                    std::io::BufWriter::new(f),
+                    hound::WavSpec {
+                        channels: 2,
+                        sample_rate: 48000,
+                        bits_per_sample: 32,
+                        sample_format: hound::SampleFormat::Float,
+                    },
+                )?;
+                let mut peak = 0f32;
+                let passes = if self.normalize { 2 } else { 1 };
+                for pass in 0..passes {
+                    let mut engine = Renderer::new(&song, 48000, false);
+                    engine.dry = !self.master;
+                    engine.end = (p.beats() as f64 * engine.spb).round() as u64
+                        + (self.tail.clamp(0., 10.) * 48000.).round() as u64;
+                    engine.check_plugins()?;
+                    while let Some(frame) = engine.next() {
+                        if engine.position % 1024 == 1 {
+                            ensure!(!self.cancel.load(Relaxed), "Stem export cancelled");
+                            let frac = engine.position as f64 / engine.end as f64;
+                            self.progress.store(
+                                (100. * (number as f64 + (pass as f64 + frac) / passes as f64)
+                                    / total as f64) as u32,
+                                Relaxed,
+                            );
+                        }
+                        for v in frame {
+                            if pass + 1 < passes {
+                                peak = peak.max(v.abs())
+                            } else {
+                                writer.write_sample(if peak > 0. { v / peak } else { v })?;
+                            }
+                        }
+                    }
+                    engine.check_plugins()?;
+                }
+                writer.finalize()?;
+                Ok(())
+            })?;
+        }
+        Ok(format!("Exported {total} stems to {}", folder.display()))
+    }
+}
 pub fn export(p: &Project, path: &Path) -> Result<()> {
     files::atomic(path, |f| {
         wav(std::io::BufWriter::new(f), p, 48000, 0., u64::MAX, false)
@@ -783,6 +921,46 @@ pub fn preview(p: &Project, beat: f32) -> Result<Vec<u8>> {
 // Synthesis and project swaps stay off the device callback. A short bounded queue
 // absorbs scheduler jitter. Transport changes invalidate already queued blocks.
 const BLOCK: usize = 256;
+#[test]
+fn routing_and_stems() {
+    let mut p = Project::default();
+    let mut t = Track::new("Tone", Sound::Keys);
+    let mut c = Clip::new("A", 0., 1.);
+    c.notes.push(Note::new(60, 0., 0.5, 1.));
+    t.clips.push(c);
+    p.tracks.push(t.clone());
+    let mut old = serde_json::to_value(&p).unwrap();
+    let row = old["tracks"][0].as_object_mut().unwrap();
+    row.remove("routing");
+    row.remove("bus");
+    assert_eq!(serde_json::from_value::<Project>(old).unwrap(), p);
+    let mut bus = Track::new("Bus", Sound::Audio);
+    bus.bus = true;
+    t.routing.output = Some(0);
+    p.tracks = vec![bus, t.clone(), t];
+    assert_eq!(p.order().unwrap(), [1, 2, 0]);
+    p.tracks[1].routing.duck = Some(0);
+    assert!(p.order().is_none());
+    p.tracks[1].routing.duck = None;
+    let mut env = 0.;
+    assert!(duck(&mut env, 1., 0.9, 0.8) < 0.3);
+    assert!(duck(&mut env, 0., 0.9, 0.8) < 1.);
+    let dir = tempfile::tempdir().unwrap();
+    Stems {
+        tail: 0.5,
+        ..Default::default()
+    }
+    .export(&p, dir.path())
+    .unwrap();
+    assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+    for entry in dir.path().read_dir().unwrap() {
+        let w = hound::WavReader::open(entry.unwrap().path()).unwrap();
+        assert_eq!(
+            w.duration(),
+            (p.beats() as f64 * 48000. * 60. / p.bpm as f64).round() as u32 + 24000
+        );
+    }
+}
 fn queue_capacity(rate: u32) -> usize {
     // A delayed device can return several periods at once. Storage for that
     // backlog is separate from the lead used to budget live edit latency.
