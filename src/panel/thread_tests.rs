@@ -364,3 +364,40 @@ fn no_edits_ends_passes_and_an_explicit_followup_replaces_the_remainder() {
     assert!(s.tick(false, true) && rx.try_recv().is_err());
     assert_eq!(s.producer.prompt, "Manual draft");
 }
+
+#[test]
+fn revert_marker_follows_undo_redo_and_expires_on_branch_or_eviction() {
+    let mut song = Song::new("Revert");
+    let tx = song.start(Permission::AutoEdit, "Speed up");
+    assert!(tx.send(reply(&song.project, 144)).is_ok());
+    assert!(song.tick(true, true));
+    let work = &song.producer.history[0].work;
+    let id = work.marker.unwrap();
+    assert!(work.summary.as_ref().unwrap().contains("144 BPM"));
+    let saved = serde_json::to_string(work).unwrap();
+    assert!(
+        serde_json::from_str::<conversations::Work>(&saved)
+            .unwrap()
+            .marker
+            .is_none()
+    );
+    let selection = Selection::default();
+    song.undo.record(song.project.clone(), selection, false);
+    song.project.bpm = 155.;
+    assert_eq!(song.undo.undo_count(id), Some(2));
+    for _ in 0..2 {
+        song.undo.step(&mut song.project, selection, false).unwrap();
+    }
+    assert!(song.project.cues.is_empty());
+    assert_eq!(song.undo.undo_count(id), None);
+    song.undo.step(&mut song.project, selection, true).unwrap();
+    assert_eq!(song.undo.undo_count(id), Some(1));
+    song.undo.step(&mut song.project, selection, false).unwrap();
+    let new = song.undo.mark_edit();
+    song.undo.record(song.project.clone(), selection, false);
+    assert_eq!(song.undo.undo_count(id), None);
+    for _ in 0..64 {
+        song.undo.record(song.project.clone(), selection, false);
+    }
+    assert_eq!(song.undo.undo_count(new), None);
+}

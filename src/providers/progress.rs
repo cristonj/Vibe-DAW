@@ -173,6 +173,12 @@ impl Stream {
             "item/agentMessage/delta" => {
                 self.say(text(&params["itemId"]), text(&params["delta"]), false)
             }
+            "item/started" if item["type"] == "collabAgentToolCall" => {
+                Some(Event::Stage("Consulting subagents"))
+            }
+            "item/completed" if item["type"] == "collabAgentToolCall" => {
+                Some(Event::Stage("Subagent call finished"))
+            }
             "item/started" => match text(&item["type"]) {
                 "reasoning" => Some(Event::Thinking),
                 "plan" => Some(Event::Stage("Planning")),
@@ -297,5 +303,18 @@ mod signal_tests {
         let r = status.at(at(67));
         assert_eq!(r.events, 302);
         assert_eq!(r.recent[28..], [0, 255]);
+    }
+    #[test]
+    fn collaboration_events_only_expose_fixed_labels() {
+        let mut stream = Stream::default();
+        let item = serde_json::json!({"item":{"type":"collabAgentToolCall","prompt":"private","agentsStates":{"id":{"message":"private"}}}});
+        assert!(matches!(
+            stream.update("item/started", &item),
+            Some(Event::Stage("Consulting subagents"))
+        ));
+        assert!(matches!(
+            stream.update("item/completed", &item),
+            Some(Event::Stage("Subagent call finished"))
+        ));
     }
 }

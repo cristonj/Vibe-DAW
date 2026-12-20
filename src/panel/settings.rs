@@ -38,6 +38,7 @@ pub(crate) struct StudioPrefs {
     pub producer_left: bool,
     pub tracks_hidden: bool,
     pub editor_collapsed: bool,
+    pub disable_specialists: bool,
     pub reopen_last: bool,
 }
 impl Default for StudioPrefs {
@@ -51,6 +52,7 @@ impl Default for StudioPrefs {
             producer_left: false,
             tracks_hidden: false,
             editor_collapsed: false,
+            disable_specialists: false,
             reopen_last: false,
         }
     }

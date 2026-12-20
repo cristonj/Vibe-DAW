@@ -116,7 +116,7 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
             ui.label(title("Review what you’re sharing", 15.));
             ui.label(&a.prompt);
             ui.separator();
-            let n = a.team.count();
+
             ui.label(title("Producer", 13.).color(MINT));
             let attachment = if r.audio {
                 " · Mix attached"
@@ -128,18 +128,18 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
                 a.provider.title(),
                 a.route()
             ));
-            if n != 0 {
-                ui.label(title("Specialists", 13.).color(ACCENT));
-                ui.label(a.team.summary(r.audio, &a.accounts()));
-                label(
-                    ui,
-                    "Specialist replies go to the Producer. Each request uses the chosen plan.",
-                );
-            }
             ui.label(format!(
                 "Shares song details, notes, lyrics, mix settings and {} recent turn(s).",
                 r.history.len()
             ));
+            let roles = team::roles(&a.prompt, r.ask, a.prefs.studio.disable_specialists);
+            let n = roles.len();
+            for role in roles {
+                ui.label(format!(
+                    "{} · read-only · same account and model",
+                    role.name
+                ));
+            }
             send = ui
                 .ink_button(format!(
                     "Send {} request{}",
@@ -220,7 +220,7 @@ pub(super) struct ContextSelection<'s> {
     pub note: Option<usize>,
     pub beat: f32,
     pub capture_skills: bool,
-    pub capture_team: bool,
+
     pub capture_model: bool,
     pub capture_insert: bool,
     pub capture_permission: bool,
@@ -268,31 +268,6 @@ fn actions(ui: &mut Ui, a: &mut Producer, selection: &ContextSelection<'_>, clip
             clip,
             selection.capture_skills,
         );
-        let n = a.team.count();
-        let text = if n > 0 {
-            format!("Team {n}")
-        } else {
-            "Team".into()
-        };
-        let team = control(
-            ui,
-            Icon::Users,
-            &text,
-            "Assign specialists",
-            Color32::TRANSPARENT,
-            if n > 0 { MINT } else { DIM },
-        );
-        Popup::menu(&team)
-            .gap(5.)
-            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                ui.set_width(300.);
-                let accounts = a.accounts();
-                a.team.configure(ui, &accounts);
-            });
-        if selection.capture_team {
-            Popup::open_id(ui.ctx(), Popup::default_response_id(&team));
-        }
         if let Some(t) = selection.project.tracks.get(selection.track)
             && ui.available_width() > 90.
         {
