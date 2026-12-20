@@ -34,7 +34,7 @@ class PublicPortal(TestCase):
             self.assertFalse(any(p.name.endswith((".dmg", ".deb", ".tar.gz", ".msi", ".exe", ".zip"))
                                  for p in out.rglob("*")))
             self.assertEqual(html.count('class="download"'), 1)
-            self.assertIn('<a class="detail" href="https://github.com/cristonj">GitHub', html)
+            self.assertIn('<a class="detail" href="https://github.com/cristonj/Vibe-DAW">GitHub', html)
             self.assertIn('class="release-info"', html.split('</details>')[0])
             self.assertNotIn('class="score"', html)
             self.assertEqual(html.count('<img '), 2)

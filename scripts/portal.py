@@ -8,7 +8,7 @@ import brand
 
 OUTPUT = brand.SITE.parent / "dist-portal"
 RELEASES = "https://github.com/cristonj/Vibe-DAW/releases"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PACKAGE_ROOT = f"{RELEASES}/download/v{VERSION}/"
 PACKAGES = ("Vibe-Windows-x64.msi", "Vibe-Windows-x64.exe",
             "Vibe-macOS-universal.dmg", "Vibe-Linux-x64.deb", "Vibe-Linux-arm64.deb",

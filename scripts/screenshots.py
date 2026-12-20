@@ -13,11 +13,12 @@ SITE = ROOT / "site"
 # stretching the screenshot or silently cutting a control in half.
 VIEWS = (
     ("producer", "producer", False, "studio", None),
+    ("threads", "threads", True, "threads", None),
     ("record", "record", True, "recording", (344, 261, 906, 589)),
-    ("automation", "automation", True, "automation", (1, 506, 889, 812)),
-    ("roll", "roll", False, "piano", (1, 673, 1354, 1075)),
-    ("lyric", "lyrics", True, "lyrics", (1, 473, 889, 812)),
-    ("drums", "drums", True, "drums", (1, 506, 889, 812)),
+    ("automation", "automation", True, "automation", (1, 506, 873, 812)),
+    ("roll", "roll", False, "piano", (1, 673, 1326, 1075)),
+    ("lyric", "lyrics", True, "lyrics", (1, 473, 873, 812)),
+    ("drums", "drums", True, "drums", (1, 506, 873, 812)),
     ("cloud", "cloud", True, "projects", (331, 213, 919, 637)),
 )
 

@@ -97,3 +97,46 @@
     });
   });
 })();
+
+// Use the wordmark's spring on individual letters. Measure only on resize,
+// so hovering needs no layout reads and the whole line shares one gradient.
+if (matchMedia('(any-hover: hover)').matches && CSS.supports('background-clip: text')) {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const fit = new ResizeObserver(entries => {
+    for (const {target} of entries) {
+      const letters = [...target.querySelectorAll('.ink-letter > span')];
+      const starts = letters.map(letter => letter.offsetLeft);
+      target.style.setProperty('--run', target.clientWidth + 'px');
+      letters.forEach((letter, i) => letter.style.setProperty('--start', -starts[i] + 'px'));
+    }
+  });
+  for (const phrase of document.querySelectorAll('h2 .ink')) {
+    const heading = phrase.parentElement;
+    heading.setAttribute('aria-label', heading.innerText.replace(/\s+/g, ' '));
+    const line = document.createDocumentFragment();
+    for (const text of phrase.textContent.split(' ')) {
+      const word = document.createElement('span');
+      word.className = 'ink-word';
+      for (const char of text) {
+        const hit = document.createElement('span');
+        hit.className = 'ink-letter';
+        const letter = document.createElement('span');
+        letter.textContent = char;
+        hit.append(letter);
+        word.append(hit);
+      }
+      if (line.childNodes.length) line.append(' ');
+      line.append(word);
+    }
+    phrase.setAttribute('aria-hidden', 'true');
+    phrase.classList.add('split');
+    phrase.replaceChildren(line);
+    fit.observe(phrase);
+    phrase.addEventListener('pointerover', event => {
+      if (!reduced.matches && event.target.matches('.ink-letter')) event.target.classList.add('bop');
+    });
+    const settle = event => event.target.parentElement.classList.remove('bop');
+    phrase.addEventListener('animationend', settle);
+    phrase.addEventListener('animationcancel', settle);
+  }
+}

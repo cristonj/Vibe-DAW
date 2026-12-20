@@ -42,7 +42,8 @@ h2 {
   margin:-.14em -.12em -.22em;
   box-sizing:content-box;
   color:#ff3d93;
-  transform-origin:50% 80%;
+  letter-spacing:.01em;
+  position:relative;
 }
 @supports (background-clip:text) or (-webkit-background-clip:text) {
   .ink {
@@ -50,6 +51,24 @@ h2 {
     -webkit-background-clip:text;
     background-clip:text;
     color:transparent;
+  }
+  /* Keep each hit area still. Give its moving letter enough paint space for
+     overhangs and descenders, without widening the word or its line. */
+  .ink.split {background:none}
+  .ink-word {white-space:nowrap}
+  .ink-letter {display:inline-block}
+  .ink-letter > span {
+    display:block;
+    pointer-events:none;
+    padding:.14em .16em .22em;
+    margin:-.14em -.16em -.22em;
+    background-image:var(--glaze);
+    background-size:var(--run) 100%;
+    background-position:var(--start) center;
+    background-repeat:no-repeat;
+    -webkit-background-clip:text;
+    background-clip:text;
+    transform-origin:50% 76%;
   }
 }
 
@@ -177,6 +196,7 @@ h1 {
 
 /* Alternating the full arrangement with one focused, inspectable editor. */
 .pitch,.tools,.closing {text-align:center;margin:0 auto var(--space);padding-inline:var(--gutter)}
+.pitch .ink {letter-spacing:-.016em}
 .pitch p,.tools figcaption,.closing p {margin:24px auto 0;max-width:55ch}
 .studio,.editor {
   display:block;
@@ -226,7 +246,7 @@ h1 {
   border-radius:2px;
   background:var(--glaze);
 }
-.editor {display:flex;align-items:center;justify-content:center;max-width:888px;aspect-ratio:888/339;margin-top:36px}
+.editor {display:flex;align-items:center;justify-content:center;max-width:872px;aspect-ratio:872/339;margin-top:36px}
 .editor img {border-radius:5px;object-fit:contain}
 .tools figcaption {max-width:49ch;margin-top:38px}
 .closing {position:relative;margin-bottom:0;padding-block:0 var(--space)}
@@ -298,12 +318,9 @@ footer {
 }
 @media (forced-colors:active) {
   a:focus-visible,button:focus-visible,summary:focus-visible,footer .cj-projects a:focus-visible {outline:2px solid Highlight;outline-offset:2px}
-  .ink {color:CanvasText;background:none}
+  .ink,.ink-letter > span {color:CanvasText;background:none}
 }
 @media(prefers-reduced-motion:no-preference) {
   html {scroll-behavior:smooth}
-  @media(hover:hover) {
-    .ink:hover {animation:lift .46s ease-out}
-    @keyframes lift {35% {transform:translateY(-.05em)} 68% {transform:translateY(.009em)}}
-  }
+  .ink-letter.bop > span {animation:vibe-bop 640ms linear}
 }

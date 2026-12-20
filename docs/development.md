@@ -33,6 +33,16 @@ Normal tests use scripted provider subprocesses. Four ignored diagnostics in `sr
 
 CPAL handles audio output, Symphonia decodes imports, hound writes WAV and midly reads and writes MIDI. Playback, offline export and mix excerpts share one renderer.
 
+## Project tabs and Producer threads
+
+The foreground session supplies the editor and the only output device. Switching tabs moves project state, history, selection, local or cloud destination and the Producer into place. Inactive projects keep their request channels and undo stacks. They skip editor layout and audio rendering.
+
+Each thread owns its request, draft queues, permissions and proposal. The UI thread applies at most one reply per song per update. A new version marks other pending edits for review on an earlier take. An automatic continuation reads the updated song and checks its permission and sharing scope again. Closing the app never authorizes a future send.
+
+The history writer serializes saves, loads and removals outside the UI thread in `~/.vibe/threads/`. A normalized local path or the pair of cloud user and song IDs identifies each archive. A record contains the identity so that a mismatched file is rejected. The archive limit is 16 MiB per project. The app flushes pending writes on shutdown.
+
+Run `cargo test --locked thread` for out-of-order replies, independent cancellation, branching, permissions, queueing, restore and stale edits. The scripted channels exercise the real application logic without calling a provider. Use `cargo test --locked studio::interaction` for keyboard input and control alignment at desktop scales.
+
 ## Package locally
 
 ```powershell
@@ -41,6 +51,10 @@ python scripts/package.py
 ```
 
 On Windows the script writes the per-user MSI, portable executable and `SHA256SUMS.txt` to `target/dist/windows`, outside the site. The first run downloads the portable WiX tools from their official release and checks the zip against a pinned SHA-256 before extraction.
+
+## Example song
+
+`examples/last-light/` contains the editable project, MIDI export and two MP3 mixes. Rebuild with `python scripts/last_light.py` using Python 3.11 or later with NumPy, SciPy and FFmpeg with libmp3lame. The helper uses Vibe’s Rust file reader, audio renderer and MIDI writer in a separate build directory. The example is distributed through the repository and excluded from the portal.
 
 ## Portal and brand
 
@@ -62,13 +76,13 @@ The individual logo and glow share an alpha mask on the portal. A translated col
 
 For the native control icons, check out [Shared Icons v1.0.0](https://github.com/cristonj/shared-icons/tree/v1.0.0) next to this checkout or set `SHARED_ICONS_DIR` to its absolute path. With Node and sharp installed locally, run `node scripts/native-icons.mjs`. The generated alpha sheets are embedded at compile time. Ordinary Cargo builds have no Node dependency.
 
-After installing, use `python scripts/screenshots.py` with Pillow and 125% Windows display scaling. It runs the installed executable in capture mode using only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows `site/studio.png`. The guide also uses piano, drum, lyric, project, automation and recording views. Capture mode uses a fictitious input and never opens the microphone. The crops retain native pixels and the script checks the dimensions before writing. Inspect them after layout changes.
+After installing, use `python scripts/screenshots.py` with Pillow and 125% Windows display scaling. It runs the installed executable in capture mode using only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows `site/studio.png`. The guide also uses the multi-song thread browser, piano, drum, lyric, project, automation and recording views. For manual checks set `VIBE_SCREENSHOT` to a temporary PNG path and `VIBE_CAPTURE_SCALE` to 1, 1.25, 1.5 or 2 before starting Vibe. This only adjusts capture rendering. Capture mode uses a fictitious input and never opens the microphone. The crops retain native pixels and the script checks the dimensions before writing. Inspect them after layout changes.
 
 ## Audio engine
 
 - **Device callback.** It consumes preallocated stereo blocks over a lock-free ring.
 - **Worker.** It prepares the latest edit, recompiles affected tracks and reclaims old scores and samples.
-- **Render thread.** It swaps changes between blocks. Windows requests Pro Audio scheduling. macOS requests a latency-critical activity during playback and adapts the render lead to both timer delays and clusters of device requests. An ordinary callback leaves the original latency target unchanged.
+- **Render thread.** It swaps changes between blocks. Windows requests Pro Audio scheduling. macOS requests a latency-critical activity during playback. On every platform the renderer adapts its lead to timer delays and clusters of device requests. An ordinary callback leaves the original latency target unchanged.
 - **Background jobs.** File decoding, project saves and WAV renders run independently of the editor.
 - **Input.** The CPAL callback routes selected input channels through a bounded ring. A worker encodes a 24-bit WAV. The input and output device timestamps anchor an overdub to its playhead. Check levels opens the stream without keeping a take. The capture tests feed synthetic samples into that same path.
 - **Musical time.** Positions are measured in quarter notes. Bar numbers are one-based and meter markers carry both the bar number and its quarter-note position. Changing the grid leaves audio and notes in place. MIDI imports use the file’s grid only for an empty project.
@@ -82,7 +96,7 @@ Build the `gain` cdylib example from the Rust `vst3` crate and give it the stand
 
 ### Playback scheduling
 
-Playback starts with at least two blocks ready unless the song ends sooner. The renderer budgets 25 ms of scheduling slack plus the largest observed output request, rounded up to whole blocks and bounded by the ring capacity. At 48 kHz a 480-frame device request sets a target of seven blocks (37.3 ms). The renderer temporarily adds headroom under pressure and sheds the extra blocks as timing stabilizes. The lead adds latency to live edits. The footer reports missed frames during playback.
+Playback starts with at least two blocks ready unless the song ends sooner. The renderer budgets 25 ms of scheduling slack plus the largest observed output request, rounded up to whole blocks and bounded by the ring capacity. At 48 kHz a 480-frame device request sets a target of seven blocks (37.3 ms). The renderer temporarily adds headroom under pressure and sheds the extra blocks as timing stabilizes. The preallocated ring can hold a quarter-second catch-up burst if a device stops calling. Ordinary adaptive lead is capped at about 125 ms unless a single device request requires more. The lead adds latency to live edits. The footer reports missed frames during playback.
 
 Live level, pan, mute and solo changes ramp over 4 ms, and held notes blend into replacements over the same time. Changing tempo preserves the source position of recordings that are still playing. Tracks that stay audible keep their effect tails. Muted tracks skip synthesis after fading out and resume held notes at the playhead when reactivated. Dragging a ruler moves only the preview position. Releasing it makes one short crossfaded jump.
 
