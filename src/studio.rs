@@ -12,6 +12,7 @@ mod settings;
 mod storage;
 #[cfg(windows)]
 mod windows_frame;
+use eframe::egui;
 pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};
 mod tabs;
 #[cfg(windows)]
@@ -360,6 +361,8 @@ pub struct Studio {
     pub error: Option<String>,
     file_job: Option<storage::FileJob>,
     projects: projects::Projects,
+    stems: Option<audio::Stems>,
+    stem_options: audio::Stems,
     exporting: Option<Receiver<Result<String>>>,
     pub track: usize,
     pub clip: Option<usize>,
@@ -424,6 +427,8 @@ impl Studio {
             error: None,
             file_job: None,
             projects: projects::Projects::new(capture.is_some()),
+            stems: None,
+            stem_options: Default::default(),
             exporting: None,
             track: 0,
             clip: Some(0),
@@ -1200,9 +1205,24 @@ impl Studio {
             self.levels.fill(0.);
             self.levels_master = 0.
         }
+        if let Some(job) = &self.stems {
+            egui::Window::new("Exporting stems")
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    use std::sync::atomic::Ordering::Relaxed;
+                    ui.add(
+                        egui::ProgressBar::new(job.progress.load(Relaxed) as f32 / 100.)
+                            .show_percentage(),
+                    );
+                    if ui.button("Cancel").clicked() {
+                        job.cancel.store(true, Relaxed);
+                    }
+                });
+        }
         if let Some(rx) = &self.exporting {
             ctx.request_repaint_after(Duration::from_millis(100));
             if let Ok(result) = rx.try_recv() {
+                self.stems = None;
                 self.exporting = None;
                 match result {
                     Ok(s) => self.status = s,

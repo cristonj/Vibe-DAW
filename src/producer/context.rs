@@ -179,6 +179,7 @@ impl Request {
                 row
             }).collect();
             let mut row = json!({"track":i,"name":t.name,"sound":t.sound,"next_clip":t.clips.len(),"clips":clips,
+                "output":t.routing.output,"sends":t.routing.sends,"duck":{"source":t.routing.duck,"amount":t.routing.amount,"release":t.routing.release},
                 "mute":t.mute,"solo":t.solo,"active":!t.mute&&(!solo||t.solo),"volume_db":t.volume_db,
                 "pan":t.pan,"cutoff":t.cutoff,"drive":t.drive,"delay":t.delay,"space":t.space});
             if !t.automation.is_empty() {

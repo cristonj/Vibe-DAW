@@ -119,6 +119,7 @@ impl Notes {
 pub(super) struct Rack {
     stages: Vec<Stage>,
     notes: Notes,
+    bus: bool,
     block: [Frame; QUANTUM],
     cursor: usize,
     latency: usize,
@@ -166,8 +167,9 @@ impl Rack {
                 held: Vec::with_capacity(128),
                 chase: true,
             },
+            bus: t.bus,
             block: [[0.; 2]; QUANTUM],
-            cursor: QUANTUM,
+            cursor: if t.bus { 0 } else { QUANTUM },
             latency,
             discard: latency,
             spb,
@@ -176,7 +178,12 @@ impl Rack {
         }))
     }
     pub(super) fn reset(&mut self) {
-        self.cursor = QUANTUM;
+        self.cursor = if self.bus {
+            self.block.fill([0.; 2]);
+            0
+        } else {
+            QUANTUM
+        };
         self.notes.chase = true;
         self.discard = self.latency;
     }
@@ -187,7 +194,10 @@ impl Rack {
             quarter_notes: start as f64 / self.spb,
         };
         let sig = self.meter.signature_at(position.quarter_notes as f32);
-        if self.stages.first().is_some_and(|s| s.slot.instrument) {
+        if self.bus {
+            // A bus cannot look ahead. Its block already holds the preceding quantum of routed input.
+            self.discard = 0;
+        } else if self.stages.first().is_some_and(|s| s.slot.instrument) {
             self.block.fill([0.; 2]);
         } else {
             for (i, out) in self.block.iter_mut().enumerate() {
@@ -317,7 +327,7 @@ impl Update {
     }
 }
 impl Channel {
-    pub(super) fn plugin_frame(&mut self, f: u64, sr: f64) -> Frame {
+    pub(super) fn plugin_frame(&mut self, f: u64, sr: f64, input: Frame) -> Frame {
         let rack = self.rack.as_mut().unwrap();
         if rack.failure.is_some() {
             return [0.; 2];
@@ -325,12 +335,20 @@ impl Channel {
         if rack.cursor == QUANTUM {
             let mut rack = self.rack.take().unwrap();
             while rack.cursor == QUANTUM {
-                rack.fill(self, f + (rack.latency - rack.discard) as u64, sr);
+                let start = if rack.bus {
+                    f.saturating_sub(QUANTUM as u64)
+                } else {
+                    f + (rack.latency - rack.discard) as u64
+                };
+                rack.fill(self, start, sr);
             }
             self.rack = Some(rack);
         }
         let rack = self.rack.as_mut().unwrap();
         let result = rack.block[rack.cursor];
+        if rack.bus {
+            rack.block[rack.cursor] = input;
+        }
         rack.cursor += 1;
         result
     }
