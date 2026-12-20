@@ -168,7 +168,16 @@ impl Studio {
         let mut edited = None;
         cue_list(ui, left, self.cursor_beat(), index, &mut view, &mut act);
         if let Some(cue) = cues.get(index) {
-            cue_editor(ui, right, index, cue, &mut view, &mut edited, &mut act);
+            cue_editor(
+                ui,
+                right,
+                index,
+                cue,
+                &mut view,
+                &mut edited,
+                &mut act,
+                &mut self.ghost,
+            );
         } else {
             view.adjusting = false;
             view.edited = None;
@@ -438,6 +447,7 @@ fn cue_kind(ui: &mut Ui, lyric: bool) -> Option<bool> {
     choice
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cue_editor(
     ui: &mut Ui,
     r: Rect,
@@ -446,6 +456,7 @@ fn cue_editor(
     view: &mut Workspace,
     edited: &mut Option<Cue>,
     act: &mut Option<Act>,
+    ghost: &mut crate::studio::ghost::Ghost,
 ) {
     let top = Rect::from_min_size(r.min, vec2(r.width(), HEAD));
     // Salted by cue: a half-typed position never carries over to another one.
@@ -556,33 +567,40 @@ fn cue_editor(
         .auto_shrink(false)
         .show(&mut page, |ui| {
             // The margin is part of the field, so a click anywhere starts writing.
-            ui.add(
-                TextEdit::multiline(&mut draft)
-                    .id(id)
-                    .frame(false)
-                    .margin(Margin::symmetric(18, 14))
-                    .font(FontId::proportional(17.))
-                    .text_color(FG)
-                    .hint_text(
-                        RichText::new(if cue.lyric {
-                            "Write a lyric…"
-                        } else {
-                            "Write a note…"
-                        })
-                        .color(DIM),
-                    )
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(1)
-                    .min_size(vec2(0., body.height() - 1.)),
-            )
+            TextEdit::multiline(&mut draft)
+                .id(id)
+                .frame(false)
+                .margin(Margin::symmetric(18, 14))
+                .font(FontId::proportional(17.))
+                .text_color(FG)
+                .hint_text(
+                    RichText::new(if cue.lyric {
+                        "Write a lyric…"
+                    } else {
+                        "Write a note…"
+                    })
+                    .color(DIM),
+                )
+                .desired_width(f32::INFINITY)
+                .desired_rows(1)
+                .min_size(vec2(0., body.height() - 1.))
+                .show(ui)
         })
         .inner;
     if std::mem::take(&mut view.focus) {
-        input.request_focus();
+        input.response.request_focus();
         ui.ctx().request_repaint()
     }
     let p = ui.painter();
-    if input.has_focus() {
+    if cue.lyric
+        && input.response.has_focus()
+        && input
+            .cursor_range
+            .is_some_and(|r| r.is_empty() && r.primary.index == draft.0.chars().count())
+    {
+        ghost.lyric(ui, body, index, &input, &draft.0);
+    }
+    if input.response.has_focus() {
         p.rect_stroke(
             body,
             6.,

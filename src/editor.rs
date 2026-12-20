@@ -240,6 +240,7 @@ impl Studio {
         t.clips.push(pattern(&self.project.meter, self.beat));
         self.project.tracks.push(t);
         self.select(self.project.tracks.len() - 1, Some(0));
+        self.ghost.arrange(self.beat, Some(self.track), false);
         self.dock = Dock::Editor;
     }
     pub fn duplicate(&mut self) {
@@ -633,6 +634,11 @@ impl Studio {
                     .on_hover_cursor(CursorIcon::PointingHand);
                 menu.ruler(&hit, self, x0, ppb, None);
                 self.ruler_input(&hit, x0, ppb, 0.);
+                if hit.clicked() || hit.drag_stopped() {
+                    let b = self.cursor_beat();
+                    self.ghost.arrange(b, None, true);
+                }
+                self.ghost.label(&p, pos2(x0, pinned.y), ppb);
                 let timeline = p.clone();
                 let prev_clip = ui.clip_rect();
                 let body = Rect::from_min_max(pos2(pinned.x, lane_top), r.max);
@@ -790,6 +796,12 @@ impl Studio {
                         {
                             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                         }
+                        if response.drag_stopped()
+                            && let Some((_, old_length, 1)) = self.drag
+                            && c.length > old_length
+                        {
+                            self.ghost.arrange(c.start + old_length, None, false);
+                        }
                         if response.clicked() || response.drag_started() {
                             self.select(i, Some(j));
                             self.dock = Dock::Editor;
@@ -838,6 +850,7 @@ impl Studio {
                         }
                     }
                 }
+                self.ghost.clips(&p, pos2(x0, y0), ppb, row);
                 if let Some(proposal) = self.producer.preview() {
                     for (i, t) in proposal.tracks.iter().enumerate() {
                         for (j, c) in t.clips.iter().enumerate() {
@@ -1399,6 +1412,20 @@ impl Studio {
                     }
                 }
             }
+            self.ghost.notes(
+                &p,
+                pos2(x0, r.top()),
+                ppb,
+                row,
+                |pitch| {
+                    if drums {
+                        lane_for[pitch as usize]
+                    } else {
+                        127 - pitch as i32
+                    }
+                },
+                drums.then_some(self.snap),
+            );
             for (i, n) in c.notes.iter().enumerate() {
                 let dragged = selected == Some(i) && drag.is_some();
                 let duration = if drums { self.snap } else { n.duration };
@@ -1550,10 +1577,13 @@ impl Studio {
                 let pitch = pitch_at((((pos.y - r.top()) / row) as usize).min(rows - 1));
                 self.note_command(cmd, &response.ctx, beat, pitch, &mut audition);
             } else if let Some(i) = remove {
-                self.selected_mut().unwrap().notes.remove(i);
+                let removed = self.selected_mut().unwrap().notes.remove(i);
+                self.ghost
+                    .roll(removed.start, drums.then_some(removed.pitch), drums);
                 self.note = None
             } else if let Some((i, n)) = edit {
-                self.selected_mut().unwrap().notes[i] = n
+                self.selected_mut().unwrap().notes[i] = n;
+                self.ghost.roll(n.start, drums.then_some(n.pitch), drums);
             } else if response.clicked()
                 && let Some(pos) = response.interact_pointer_pos()
             {
@@ -1569,6 +1599,11 @@ impl Studio {
                     let c = self.selected_mut().unwrap();
                     c.add(n, b, dur.min(length - b).max(MIN_NOTE_BEATS), vel);
                     self.note = (!drums).then_some(c.notes.len() - 1);
+                    if right == meter.bar_end(meter.bar_at(left)) && right - origin < length {
+                        self.ghost.roll(right - origin, None, drums);
+                    } else {
+                        self.ghost.roll(b, drums.then_some(n), drums);
+                    }
                     audition = Some((n, vel))
                 }
             }
@@ -1620,6 +1655,14 @@ impl Studio {
                 .interact(ruler, ui.id().with("roll ruler"), Sense::click_and_drag())
                 .on_hover_cursor(CursorIcon::PointingHand);
             self.ruler_input(&hit, x0, ppb, origin);
+            if hit.clicked() || hit.drag_stopped() {
+                let b = self.cursor_beat();
+                self.ghost.roll(
+                    grid_cell(&meter, origin, b, self.snap).0 - origin,
+                    None,
+                    drums,
+                );
+            }
         });
         if !drums {
             self.pitch_top = (127 - (result.state.offset.y / row).round() as i32).clamp(0, 127)

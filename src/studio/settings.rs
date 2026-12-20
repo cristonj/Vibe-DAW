@@ -190,9 +190,16 @@ impl Studio {
                 label(ui, "Ask, Plan and longer edits may use up to two extra read-only sessions on your selected plan, including attached audio.");
                 ui.separator();
 
-                // Projects
-                ui.label(title("Projects", 15.));
                 let mut prefs = self.producer.studio_prefs();
+                ui.label(title("Autocomplete", 15.));
+                ui.horizontal_wrapped(|ui| {
+                    for (flag, label) in prefs.autocomplete.iter_mut().zip(["Drums", "Notes", "Lyrics", "Arrangement"]) {
+                        ui.checkbox(flag, label);
+                    }
+                });
+                self.producer.set_studio_prefs(prefs);
+                ui.separator();
+                ui.label(title("Projects", 15.));
                 if ui
                     .add(switch(
                         &mut prefs.reopen_last,
