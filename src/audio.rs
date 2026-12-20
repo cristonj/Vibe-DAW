@@ -1,3 +1,5 @@
+//! Mix project tracks for live playback, previews, and offline exports.
+
 use crate::{
     files::{self, Sample},
     model::*,
@@ -787,6 +789,10 @@ impl Renderer {
         }))
     }
 }
+const EXPORT_RATE: u32 = 48_000;
+const PREVIEW_RATE: u32 = 24_000;
+const MAX_PREVIEW_SECONDS: f32 = 12.;
+
 fn wav<W: Write + Seek>(
     out: W,
     p: &Project,
@@ -835,6 +841,56 @@ pub struct Stems {
     pub cancel: Arc<AtomicBool>,
 }
 impl Stems {
+    fn write_stem<W: Write + Seek>(
+        &self,
+        out: W,
+        song: &Project,
+        number: usize,
+        total: usize,
+    ) -> Result<()> {
+        let mut writer = hound::WavWriter::new(
+            out,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: EXPORT_RATE,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )?;
+        let mut peak = 0f32;
+        let passes = if self.normalize { 2 } else { 1 };
+        for pass in 0..passes {
+            let mut engine = Renderer::new(song, EXPORT_RATE, false);
+            engine.dry = !self.master;
+            engine.end = (song.beats() as f64 * engine.spb).round() as u64
+                + (self.tail.clamp(0., 10.) * EXPORT_RATE as f32).round() as u64;
+            engine.check_plugins()?;
+            while let Some(frame) = engine.next() {
+                if engine.position % 1024 == 1 {
+                    ensure!(!self.cancel.load(Relaxed), "Stem export cancelled");
+                    let frac = engine.position as f64 / engine.end as f64;
+                    self.progress.store(
+                        (100. * (number as f64 + (pass as f64 + frac) / passes as f64)
+                            / total as f64) as u32,
+                        Relaxed,
+                    );
+                }
+                for v in frame {
+                    if pass + 1 < passes {
+                        peak = peak.max(v.abs())
+                    } else {
+                        writer.write_sample(if peak > 0. { v / peak } else { v })?;
+                    }
+                }
+            }
+            engine.check_plugins()?;
+        }
+        writer.finalize()?;
+        Ok(())
+    }
+
+    /// Solo each populated track in turn, retaining its bus routing.
+
     pub fn export(&self, p: &Project, folder: &Path) -> Result<String> {
         let mut song = p.clone();
         let total = p.tracks.iter().filter(|t| !t.clips.is_empty()).count();
@@ -855,45 +911,7 @@ impl Stems {
                 .replace(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c), "_");
             let path = folder.join(format!("{:02} {name}.wav", i + 1));
             files::atomic(&path, |f| {
-                let mut writer = hound::WavWriter::new(
-                    std::io::BufWriter::new(f),
-                    hound::WavSpec {
-                        channels: 2,
-                        sample_rate: 48000,
-                        bits_per_sample: 32,
-                        sample_format: hound::SampleFormat::Float,
-                    },
-                )?;
-                let mut peak = 0f32;
-                let passes = if self.normalize { 2 } else { 1 };
-                for pass in 0..passes {
-                    let mut engine = Renderer::new(&song, 48000, false);
-                    engine.dry = !self.master;
-                    engine.end = (p.beats() as f64 * engine.spb).round() as u64
-                        + (self.tail.clamp(0., 10.) * 48000.).round() as u64;
-                    engine.check_plugins()?;
-                    while let Some(frame) = engine.next() {
-                        if engine.position % 1024 == 1 {
-                            ensure!(!self.cancel.load(Relaxed), "Stem export cancelled");
-                            let frac = engine.position as f64 / engine.end as f64;
-                            self.progress.store(
-                                (100. * (number as f64 + (pass as f64 + frac) / passes as f64)
-                                    / total as f64) as u32,
-                                Relaxed,
-                            );
-                        }
-                        for v in frame {
-                            if pass + 1 < passes {
-                                peak = peak.max(v.abs())
-                            } else {
-                                writer.write_sample(if peak > 0. { v / peak } else { v })?;
-                            }
-                        }
-                    }
-                    engine.check_plugins()?;
-                }
-                writer.finalize()?;
-                Ok(())
+                self.write_stem(std::io::BufWriter::new(f), &song, number, total)
             })?;
         }
         Ok(format!("Exported {total} stems to {}", folder.display()))
@@ -901,20 +919,28 @@ impl Stems {
 }
 pub fn export(p: &Project, path: &Path) -> Result<()> {
     files::atomic(path, |f| {
-        wav(std::io::BufWriter::new(f), p, 48000, 0., u64::MAX, false)
+        wav(
+            std::io::BufWriter::new(f),
+            p,
+            EXPORT_RATE,
+            0.,
+            u64::MAX,
+            false,
+        )
     })
 }
 pub fn preview_seconds(p: &Project, beat: f32) -> f32 {
-    ((p.beats() - beat) * 60. / p.bpm).clamp(0., 12.)
+    ((p.beats() - beat) * 60. / p.bpm).clamp(0., MAX_PREVIEW_SECONDS)
 }
+/// Encode a bounded mono WAV starting at the playhead.
 pub fn preview(p: &Project, beat: f32) -> Result<Vec<u8>> {
     let mut bytes = Cursor::new(vec![]);
-    let frames = (preview_seconds(p, beat) * 24000.).floor() as u64;
+    let frames = (preview_seconds(p, beat) * PREVIEW_RATE as f32).floor() as u64;
     ensure!(
         frames > 0,
         "Move the playhead inside the arrangement to attach audio"
     );
-    wav(&mut bytes, p, 24000, beat, frames, true)?;
+    wav(&mut bytes, p, PREVIEW_RATE, beat, frames, true)?;
     Ok(bytes.into_inner())
 }
 
