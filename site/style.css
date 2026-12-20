@@ -4,7 +4,7 @@
   color:#f7f6ff;
   background:#080913;
 }
-* {box-sizing:border-box}
+* {box-sizing:border-box;-webkit-user-select:none;user-select:none}
 html,body {overflow-x:clip}
 body {margin:0}
 a {color:inherit;text-underline-offset:4px}
@@ -16,17 +16,23 @@ a {color:inherit;text-underline-offset:4px}
   background:radial-gradient(ellipse 55% 75% at 50% 18%,#4522764a,transparent);
 }
 .vibe-layered {width:min(330px,65vw,38svh);margin:auto}
-h1,.pitch h2,.tools h2,.closing h2 {
-  font-size:clamp(32px,4.3vw,64px);
+.pitch h2,.tools h2,.closing h2 {
   font-weight:650;
   line-height:1.08;
   letter-spacing:-.052em;
   text-wrap:balance;
   margin:0;
 }
-h1 {margin-top:24px}
+h1 {
+  margin:clamp(24px,3.8svh,42px) auto 0;
+  font-size:clamp(28px,4vw,48px);
+  line-height:1.12;
+  font-weight:550;
+  letter-spacing:-.034em;
+  text-wrap:balance;
+}
+.hero p {max-width:55ch;margin-top:16px}
 .hero p,.tools p,.closing p {text-wrap:balance}
-h1 span {display:block;color:#c7b6ff}
 main p {
   max-width:58ch;
   margin:20px auto 26px;
@@ -193,7 +199,7 @@ footer a:hover {text-decoration:underline}
 @media (max-height:520px) {
   .hero {padding-block:28px 32px}
   .vibe-layered {width:min(65vw,45svh)}
-  h1 {font-size:32px}
+  h1 {font-size:clamp(27px,4vw,32px)}
 }
 
 .listen {

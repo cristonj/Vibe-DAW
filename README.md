@@ -1,6 +1,6 @@
 # Vibe
 
-## Start with a sentence. Stay in control of every note.
+## The open-source agentic DAW
 
 Vibe is a free, open-source music studio for Windows, macOS and Linux. You can start with a sample, draw a melody or tell the built-in AI Producer what you hear in your head.
 
