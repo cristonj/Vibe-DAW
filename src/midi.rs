@@ -1,3 +1,5 @@
+//! Import and export beat-based MIDI files using the project meter map.
+
 use crate::{files, model::*};
 use anyhow::{Result, bail, ensure};
 use midly::{
@@ -16,7 +18,34 @@ struct Channel {
     notes: Vec<Note>,
     program: u8,
 }
+const SUSTAIN_PEDAL: u8 = 64;
+const MAX_VELOCITY: f32 = 127.;
+
 impl Channel {
+    fn handle(&mut self, message: MidiMessage, tick: u64, ppq: f32) {
+        match message {
+            MidiMessage::NoteOn { key, vel } if vel.as_int() != 0 => self
+                .held
+                .entry(key.as_int())
+                .or_default()
+                .push_back((tick, vel.as_int())),
+            MidiMessage::NoteOff { key, .. } | MidiMessage::NoteOn { key, .. } => {
+                self.release(key.as_int(), tick, ppq)
+            }
+            MidiMessage::Controller { controller, value }
+                if controller.as_int() == SUSTAIN_PEDAL =>
+            {
+                if value.as_int() >= 64 {
+                    self.pedal = true
+                } else {
+                    self.lift(tick, ppq)
+                }
+            }
+            MidiMessage::ProgramChange { program } => self.program = program.as_int(),
+            _ => {}
+        }
+    }
+
     fn release(&mut self, pitch: u8, tick: u64, ppq: f32) {
         if let Some((start, vel)) = self.held.entry(pitch).or_default().pop_front() {
             if self.pedal {
@@ -38,7 +67,7 @@ fn note(pitch: u8, start: u64, vel: u8, end: u64, ppq: f32) -> Note {
         pitch,
         start as f32 / ppq,
         ((end - start) as f32 / ppq).max(0.01),
-        vel as f32 / 127.,
+        vel as f32 / MAX_VELOCITY,
     )
 }
 fn import_meter(smf: &Smf<'_>, ppq: f32) -> Result<Option<MeterMap>> {
@@ -78,6 +107,7 @@ fn import_meter(smf: &Smf<'_>, ppq: f32) -> Result<Option<MeterMap>> {
     Ok(Some(MeterMap::from_starts(starts)?))
 }
 
+/// Append tracks atomically, adopting the MIDI meter only for an empty project.
 pub fn import(project: &mut Project, bytes: &[u8]) -> Result<()> {
     let smf = Smf::parse(bytes)?;
     let Timing::Metrical(ppq) = smf.header.timing else {
@@ -111,28 +141,10 @@ pub fn import(project: &mut Project, bytes: &[u8]) -> Result<()> {
                     name = String::from_utf8_lossy(n).chars().take(60).collect()
                 }
                 TrackEventKind::Midi { channel, message } => {
-                    let ch = channels.entry(channel.as_int()).or_default();
-                    match message {
-                        MidiMessage::NoteOn { key, vel } if vel.as_int() != 0 => ch
-                            .held
-                            .entry(key.as_int())
-                            .or_default()
-                            .push_back((tick, vel.as_int())),
-                        MidiMessage::NoteOff { key, .. } | MidiMessage::NoteOn { key, .. } => {
-                            ch.release(key.as_int(), tick, ppq)
-                        }
-                        MidiMessage::Controller { controller, value }
-                            if controller.as_int() == 64 =>
-                        {
-                            if value.as_int() >= 64 {
-                                ch.pedal = true
-                            } else {
-                                ch.lift(tick, ppq)
-                            }
-                        }
-                        MidiMessage::ProgramChange { program } => ch.program = program.as_int(),
-                        _ => {}
-                    }
+                    channels
+                        .entry(channel.as_int())
+                        .or_default()
+                        .handle(message, tick, ppq);
                 }
                 _ => {}
             }
@@ -252,7 +264,7 @@ pub fn export(p: &Project, path: &Path) -> Result<()> {
                     1,
                     event(MidiMessage::NoteOn {
                         key,
-                        vel: ((n.velocity * 127.).round().max(1.) as u8).into(),
+                        vel: ((n.velocity * MAX_VELOCITY).round().max(1.) as u8).into(),
                     }),
                 ));
                 times.push((off, 0, event(MidiMessage::NoteOff { key, vel: 0.into() })));
