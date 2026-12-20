@@ -1,3 +1,5 @@
+//! Validates proposed music edits and applies them to a project snapshot.
+
 use crate::model::*;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;

@@ -1,3 +1,5 @@
+//! Tests provider protocol handling and session behavior.
+
 use super::*;
 use crate::model::Project;
 use base64::{Engine, engine::general_purpose::STANDARD};

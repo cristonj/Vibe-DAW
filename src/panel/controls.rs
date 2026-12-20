@@ -1,3 +1,5 @@
+//! Account controls, sharing confirmation, and the Producer composer.
+
 use super::*;
 pub(super) fn account_header(
     ui: &mut Ui,
@@ -26,76 +28,12 @@ pub(super) fn account_header(
     let setup = setup
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text("Account and sign-in");
-    Popup::menu(&setup).gap(5.).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        ui.set_width(270.);
-        ui.label(title(a.provider.title(),15.));
-        if a.pinned() || other_busy {
-            label(ui,"Finish running threads and this review before changing sign-in.");
-            return;
-        }
-                    if let Some(c) = &a.connection {
-                        if a.provider!=Provider::Google {ui.label(title(&c.identity, 14.));}
-                        ui.label(&c.model);
-                        if a.provider==Provider::Google {label(ui,"Signed in through Antigravity. The CLI keeps your email private.");}
-                        else {label(ui,"Uses the ChatGPT sign-in shared with your Codex CLI.");}
-                        if ui.ink_button("Reconnect").on_hover_text("Refresh sign-in and models. Resets Auto edit and sharing approvals.").clicked() {
-                            a.clear();
-                            a.connect();
-                            ui.close()
-                        }
-                        if a.provider == Provider::OpenAI {
-                            if ui.ink_button("Disconnect ChatGPT").on_hover_text("Stop reconnecting and reset sharing approvals. Keeps Codex signed in.").clicked() {a.disconnect();ui.close();return;}
-                            if !a.confirm_logout && ui.ink_button("Sign out of Codex…").clicked(){ a.confirm_logout=true; }
-                            if a.confirm_logout{
-                                ui.colored_label(AMBER,"This also signs out the shared Codex CLI and resets sharing approvals.");
-                                if ui.ink_button("Cancel").clicked(){a.confirm_logout=false;}
-                            }
-                            if a.confirm_logout&&ui.ink_button("Confirm shared sign-out").clicked() {
-                                a.clear();
-                                a.prefs.disconnected[slot(a.provider)]=true;
-                                a.connection=None;
-                                a.error = None;
-                                a.audio = false;
-                                a.job = Some(Job::logout());
-                                a.logout = true;
-                                ui.close()
-                            }
-                        } else if ui.ink_button("Disconnect Google").on_hover_text("Stop reconnecting and reset sharing approvals. Keeps the CLI signed in.").clicked() {
-                            a.disconnect();
-                            ui.close()
-                        }
-                    } else if a.checking_account() {
-                        label(ui,"Checking your saved CLI session…");
-                        if ui.ink_button("Disconnect").clicked() {
-                            a.disconnect();
-                            ui.close();
-                        }
-                    } else {
-                        label(ui,"Vibe uses the official CLI and your existing subscription. Your provider handles sign-in and usage limits.");
-                        if ui.ink_button("Sign in with this provider").clicked() {
-                            a.connect();
-                            ui.close();
-                        }
-                        ui.hyperlink_to("Get the official CLI", a.provider.install());
-                    }
-                    if a.provider == Provider::Google {
-                        ui.separator();
-                        ui.label(title("Switch Google accounts", 14.));
-                        label(ui,"Copying disconnects Vibe. Running the command signs out all local Antigravity clients.");
-                        ui.hyperlink_to("Sessions and retention", "https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#privacy-and-provider-terms");
-                        if let Some(command) = crate::providers::google_logout_command() {
-                            ui.add(Label::new(RichText::new(if cfg!(windows) {"PowerShell · agy logout"} else {"Terminal · agy logout"}).monospace().size(12.)).truncate()).on_hover_text(&command);
-                            if ui.ink_button("Copy sign-out command").clicked() {
-                                ui.ctx().copy_text(command);
-                                a.disconnect();
-                                *status = "Google sign-out command copied to clipboard".into();
-                                ui.close()
-                            }
-                        } else {
-                            ui.label("In the Antigravity CLI, type /logout to clear the shared login.");
-                        }
-                    }
-                });
+    Popup::menu(&setup)
+        .gap(5.)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            account_menu(ui, a, status, other_busy);
+        });
     if capture_setup {
         Popup::open_id(ui.ctx(), Popup::default_response_id(&setup));
     }
@@ -103,6 +41,136 @@ pub(super) fn account_header(
         a.confirm_logout = false;
     }
 }
+fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: bool) {
+    ui.set_width(270.);
+    ui.label(title(a.provider.title(), 15.));
+    if a.pinned() || other_busy {
+        label(
+            ui,
+            "Finish running threads and this review before changing sign-in.",
+        );
+        return;
+    }
+    if let Some(c) = &a.connection {
+        if a.provider != Provider::Google {
+            ui.label(title(&c.identity, 14.));
+        }
+        ui.label(&c.model);
+        if a.provider == Provider::Google {
+            label(
+                ui,
+                "Signed in through Antigravity. The CLI keeps your email private.",
+            );
+        } else {
+            label(ui, "Uses the ChatGPT sign-in shared with your Codex CLI.");
+        }
+        if ui
+            .ink_button("Reconnect")
+            .on_hover_text("Refresh sign-in and models. Resets Auto edit and sharing approvals.")
+            .clicked()
+        {
+            a.clear();
+            a.connect();
+            ui.close()
+        }
+        if a.provider == Provider::OpenAI {
+            if ui
+                .ink_button("Disconnect ChatGPT")
+                .on_hover_text(
+                    "Stop reconnecting and reset sharing approvals. Keeps Codex signed in.",
+                )
+                .clicked()
+            {
+                a.disconnect();
+                ui.close();
+                return;
+            }
+            if !a.confirm_logout && ui.ink_button("Sign out of Codex…").clicked() {
+                a.confirm_logout = true;
+            }
+            if a.confirm_logout {
+                ui.colored_label(
+                    AMBER,
+                    "This also signs out the shared Codex CLI and resets sharing approvals.",
+                );
+                if ui.ink_button("Cancel").clicked() {
+                    a.confirm_logout = false;
+                }
+            }
+            if a.confirm_logout && ui.ink_button("Confirm shared sign-out").clicked() {
+                a.clear();
+                a.prefs.disconnected[slot(a.provider)] = true;
+                a.connection = None;
+                a.error = None;
+                a.audio = false;
+                a.job = Some(Job::logout());
+                a.logout = true;
+                ui.close()
+            }
+        } else if ui
+            .ink_button("Disconnect Google")
+            .on_hover_text(
+                "Stop reconnecting and reset sharing approvals. Keeps the CLI signed in.",
+            )
+            .clicked()
+        {
+            a.disconnect();
+            ui.close()
+        }
+    } else if a.checking_account() {
+        label(ui, "Checking your saved CLI session…");
+        if ui.ink_button("Disconnect").clicked() {
+            a.disconnect();
+            ui.close();
+        }
+    } else {
+        label(
+            ui,
+            "Vibe uses the official CLI and your existing subscription. Your provider handles sign-in and usage limits.",
+        );
+        if ui.ink_button("Sign in with this provider").clicked() {
+            a.connect();
+            ui.close();
+        }
+        ui.hyperlink_to("Get the official CLI", a.provider.install());
+    }
+    if a.provider == Provider::Google {
+        ui.separator();
+        ui.label(title("Switch Google accounts", 14.));
+        label(
+            ui,
+            "Copying disconnects Vibe. Running the command signs out all local Antigravity clients.",
+        );
+        ui.hyperlink_to(
+            "Sessions and retention",
+            "https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#privacy-and-provider-terms",
+        );
+        if let Some(command) = crate::providers::google_logout_command() {
+            ui.add(
+                Label::new(
+                    RichText::new(if cfg!(windows) {
+                        "PowerShell · agy logout"
+                    } else {
+                        "Terminal · agy logout"
+                    })
+                    .monospace()
+                    .size(12.),
+                )
+                .truncate(),
+            )
+            .on_hover_text(&command);
+            if ui.ink_button("Copy sign-out command").clicked() {
+                ui.ctx().copy_text(command);
+                a.disconnect();
+                *status = "Google sign-out command copied to clipboard".into();
+                ui.close()
+            }
+        } else {
+            ui.label("In the Antigravity CLI, type /logout to clear the shared login.");
+        }
+    }
+}
+
 pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
     let Some(r) = &a.review else { return };
     let mut send = false;
@@ -169,50 +237,88 @@ fn quick_insert(ui: &mut Ui, a: &mut Producer, project: &Project, beat: f32, cap
         Icon::Plus,
         "Attach mix, mention a track or insert a prompt",
     );
-    Popup::menu(&add).gap(5.).show(|ui|{
-        ui.set_width(248.);
-        if let Some(c)=&a.connection {
-            let attach=if a.audio{"Remove mix"}else{"Attach mix"};
-            if ui.add_enabled(c.audio,InkButton::new(attach)).on_disabled_hover_text("Choose a model with audio support").clicked(){
-                a.audio = !a.audio;a.audio_beat=beat;ui.close();
-            }
-            label(ui,if c.audio{"Up to 12 seconds from the playhead, for this request only."}else{"This model accepts text only."});
-            ui.separator();
-        }
-        ui.label(title("Prompt starters",14.));
-        for (label,mode,text) in [
-            ("Arrange a transition",Mode::Plan,"Plan a transition into the next section. Keep the groove and make the downbeat feel earned."),
-            ("Tighten the pocket",Mode::Edit,"Tighten the pocket between the bass and drums. Keep intentional pushes and pulls."),
-            ("Check vocal space",Mode::Ask,"Where might the lead get masked? Name the bars and one change I can audition."),
-        ]{
-            if ui.ink_button(label).clicked() {
-                if a.permission == Permission::ReadOnly && mode == Mode::Edit {
-                    a.mode = Mode::Ask;
-                    a.prompt.push_str("How could I tighten the pocket between the bass and drums without losing the feel?");
-                } else {
-                    a.mode = mode;
-                    a.prompt.push_str(text);
-                }
-                ui.close();
-            }
-        }
-        if !project.tracks.is_empty(){
-            ui.separator();ui.label(title("Mention a track",14.));
-            ui.spacing_mut().item_spacing.y=2.;
-            ScrollArea::vertical().max_height(5. * (ui.spacing().interact_size.y+2.)).show(ui,|ui|{
-                for (i,t) in project.tracks.iter().enumerate(){
-                    let mention=format!("@{} (track ID {i}) ",t.name);
-                    if ui.add(InkButton::new(&t.name).truncate()).clicked(){a.prompt.push_str(&mention);ui.close();}
-                }
-            });
-        }
-        if a.prompt.chars().count()>4000{a.prompt=a.prompt.chars().take(4000).collect();}
+    Popup::menu(&add).gap(5.).show(|ui| {
+        insert_menu(ui, a, project, beat);
     });
 
     if capture {
         Popup::open_id(ui.ctx(), Popup::default_response_id(&add));
     }
 }
+fn insert_menu(ui: &mut Ui, a: &mut Producer, project: &Project, beat: f32) {
+    ui.set_width(248.);
+    if let Some(c) = &a.connection {
+        let attach = if a.audio { "Remove mix" } else { "Attach mix" };
+        if ui
+            .add_enabled(c.audio, InkButton::new(attach))
+            .on_disabled_hover_text("Choose a model with audio support")
+            .clicked()
+        {
+            a.audio = !a.audio;
+            a.audio_beat = beat;
+            ui.close();
+        }
+        label(
+            ui,
+            if c.audio {
+                "Up to 12 seconds from the playhead, for this request only."
+            } else {
+                "This model accepts text only."
+            },
+        );
+        ui.separator();
+    }
+    ui.label(title("Prompt starters", 14.));
+    for (label, mode, text) in [
+        (
+            "Arrange a transition",
+            Mode::Plan,
+            "Plan a transition into the next section. Keep the groove and make the downbeat feel earned.",
+        ),
+        (
+            "Tighten the pocket",
+            Mode::Edit,
+            "Tighten the pocket between the bass and drums. Keep intentional pushes and pulls.",
+        ),
+        (
+            "Check vocal space",
+            Mode::Ask,
+            "Where might the lead get masked? Name the bars and one change I can audition.",
+        ),
+    ] {
+        if ui.ink_button(label).clicked() {
+            if a.permission == Permission::ReadOnly && mode == Mode::Edit {
+                a.mode = Mode::Ask;
+                a.prompt.push_str("How could I tighten the pocket between the bass and drums without losing the feel?");
+            } else {
+                a.mode = mode;
+                a.prompt.push_str(text);
+            }
+            ui.close();
+        }
+    }
+    if !project.tracks.is_empty() {
+        ui.separator();
+        ui.label(title("Mention a track", 14.));
+        ui.spacing_mut().item_spacing.y = 2.;
+        ScrollArea::vertical()
+            .max_height(5. * (ui.spacing().interact_size.y + 2.))
+            .show(ui, |ui| {
+                for (i, t) in project.tracks.iter().enumerate() {
+                    let mention = track_mention(i, &t.name);
+                    if ui.add(InkButton::new(&t.name).truncate()).clicked() {
+                        a.prompt.push_str(&mention);
+                        a.prompt.push(' ');
+                        ui.close();
+                    }
+                }
+            });
+    }
+    if a.prompt.chars().count() > MAX_PROMPT_CHARS {
+        a.prompt = a.prompt.chars().take(MAX_PROMPT_CHARS).collect();
+    }
+}
+
 pub(super) struct ContextSelection<'s> {
     pub project: &'s Project,
     pub track: usize,
@@ -220,7 +326,6 @@ pub(super) struct ContextSelection<'s> {
     pub note: Option<usize>,
     pub beat: f32,
     pub capture_skills: bool,
-
     pub capture_model: bool,
     pub capture_insert: bool,
     pub capture_permission: bool,
@@ -286,6 +391,59 @@ fn actions(ui: &mut Ui, a: &mut Producer, selection: &ContextSelection<'_>, clip
     });
 }
 
+fn permission_menu(ui: &mut Ui, a: &mut Producer, busy: bool) {
+    ui.set_width(248.);
+    ui.label(title("Thread permissions", 14.));
+    ui.separator();
+    for (permission, name, detail) in [
+        (Permission::ReadOnly, "Read only", "Answers and plans"),
+        (Permission::Review, "Review", "Audition before keeping"),
+        (
+            Permission::AutoEdit,
+            "Auto edit",
+            "Apply edits automatically",
+        ),
+    ] {
+        let row = InkButton::selectable(a.permission == permission, title(name, 13.))
+            .right_text(RichText::new(detail).size(12.).color(DIM))
+            .min_size(vec2(248., 30.));
+        if ui.add_enabled(!busy, row).clicked() {
+            a.set_permission(permission);
+            if permission != Permission::AutoEdit {
+                ui.close();
+            }
+        }
+    }
+    ui.separator();
+    if !busy && a.permission == Permission::AutoEdit {
+        if a.solo_edit() {
+            ui.horizontal(|ui| {
+                ui.label(title("Max passes", 13.));
+                for n in 1..=3 {
+                    if tab(ui, &n.to_string(), n == a.passes.max(1)).clicked() {
+                        a.passes = n;
+                    }
+                }
+            });
+            label(
+                ui,
+                "Each pass sends a separate request with the latest song and chat. Stops early if no edits are needed.",
+            );
+        } else {
+            label(
+                ui,
+                "More passes require a solo Edit without attachments, a clip lock or a sharing review.",
+            );
+        }
+    }
+    let hint = if busy {
+        "Stop this request before changing permissions."
+    } else {
+        "In Edit mode, Auto edit can change this song in the background. Undo each reply separately."
+    };
+    label(ui, hint);
+}
+
 fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
     let busy = a.busy();
     let (name, ink) = match a.permission {
@@ -298,50 +456,11 @@ fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
     ui.horizontal(|ui| {
         ui.spacing_mut().button_padding = vec2(6., 4.);
         let trigger = ui
-            .add(
-                InkButton::new(title(name, 12.5).color(ink))
-                    .frame_when_inactive(false)
-                    .dropdown(),
-            )
+            .add(InkButton::new(title(name, 12.5).color(ink)).frame_when_inactive(false).dropdown())
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text("Thread permissions");
         Popup::menu(&trigger).close_behavior(PopupCloseBehavior::CloseOnClickOutside).gap(5.).show(|ui| {
-            ui.set_width(248.);
-            ui.label(title("Thread permissions", 14.));
-            ui.separator();
-            for (permission, name, detail) in [
-                (Permission::ReadOnly, "Read only", "Answers and plans"),
-                (Permission::Review, "Review", "Audition before keeping"),
-                (Permission::AutoEdit, "Auto edit", "Apply edits automatically"),
-            ] {
-                let row = InkButton::selectable(a.permission == permission, title(name, 13.))
-                    .right_text(RichText::new(detail).size(12.).color(DIM))
-                    .min_size(vec2(248., 30.));
-                if ui.add_enabled(!busy, row).clicked() {
-                    a.set_permission(permission);
-                    if permission!=Permission::AutoEdit {ui.close();}
-                }
-            }
-            ui.separator();
-            if !busy && a.permission==Permission::AutoEdit {
-                if a.solo_edit(){
-                    ui.horizontal(|ui|{
-                        ui.label(title("Max passes",13.));
-                        for n in 1..=3 {
-                            if tab(ui,&n.to_string(),n==a.passes.max(1)).clicked(){a.passes=n;}
-                        }
-                    });
-                    label(ui,"Each pass sends a separate request with the latest song and chat. Stops early if no edits are needed.");
-                }else{
-                    label(ui,"More passes require a solo Edit without attachments, a clip lock or a sharing review.");
-                }
-            }
-            let hint = if busy {
-                "Stop this request before changing permissions."
-            } else {
-                "In Edit mode, Auto edit can change this song in the background. Undo each reply separately."
-            };
-            label(ui, hint);
+            permission_menu(ui, a, busy);
         });
         if capture {
             Popup::open_id(ui.ctx(), Popup::default_response_id(&trigger));
@@ -349,7 +468,7 @@ fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
         let freshness;
         let live = activity::status(a);
         let (info, hint) = if a.sending && a.can_chain() && a.remaining > 0 {
-            ("Auto passes on","Adding a Send next instruction replaces the remaining automatic passes.")
+            ("Auto passes on", "Adding a Send next instruction replaces the remaining automatic passes.")
         } else if a.sending && a.can_chain() && !a.prompt.trim().is_empty() {
             (
                 "Send next is automatic",
@@ -361,15 +480,9 @@ fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
         } else if busy {
             ("Running specialists", "See each specialist’s activity above.")
         } else if a.connection.is_none() {
-            (
-                "Thread permissions",
-                "Choose what this thread can do before signing in.",
-            )
+            ("Thread permissions", "Choose what this thread can do before signing in.")
         } else if a.needs_review() {
-            (
-                "Review recipients first",
-                "Check which models receive your song and recent chat before sending.",
-            )
+            ("Review recipients first", "Check which models receive your song and recent chat before sending.")
         } else if a.audio {
             (
                 "Shares mix, song and chat",
@@ -388,7 +501,13 @@ fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
             Align::Max,
             info,
             FontId::proportional(11.5),
-            if live.is_some_and(|state| state.idle.as_secs() >= 60) { AMBER } else if a.audio { MINT } else { DIM },
+            if live.is_some_and(|state| state.idle.as_secs() >= 60) {
+                AMBER
+            } else if a.audio {
+                MINT
+            } else {
+                DIM
+            },
         );
         hint_hit.on_hover_text(hint);
     });
@@ -490,18 +609,7 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
         DIM,
     );
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if round_action(
-            ui,
-            true,
-            true,
-            if a.sending {
-                "Stop response"
-            } else {
-                "Cancel connection"
-            },
-        )
-        .clicked()
-        {
+        if round_action(ui, true, true, if a.sending { "Stop response" } else { "Cancel connection" }).clicked() {
             a.cancel();
             return;
         }
@@ -549,6 +657,10 @@ fn query(prompt: &str, cursor: usize) -> Option<std::ops::Range<usize>> {
     .then_some(start..end)
 }
 
+fn track_mention(index: usize, name: &str) -> String {
+    format!("@{name} (track ID {index})")
+}
+
 fn choices(project: &Project, filter: &str) -> Vec<String> {
     if filter.starts_with('/') {
         return COMMANDS
@@ -565,7 +677,7 @@ fn choices(project: &Project, filter: &str) -> Vec<String> {
         }
     };
     for (i, t) in project.tracks.iter().enumerate() {
-        add(format!("@{} (track ID {i})", t.name));
+        add(track_mention(i, &t.name));
     }
     for (i, t) in project.tracks.iter().enumerate() {
         for (j, c) in t.clips.iter().enumerate() {
@@ -587,7 +699,7 @@ fn insert_mention(
     token: &str,
 ) -> Option<usize> {
     let cursor = prompt[..range.start].chars().count() + token.chars().count() + 1;
-    if cursor + prompt[range.end..].chars().count() > 4000 {
+    if cursor + prompt[range.end..].chars().count() > MAX_PROMPT_CHARS {
         return None;
     }
     prompt.replace_range(range, &format!("{token} "));
@@ -770,6 +882,89 @@ fn mention_replaces_only_the_query_and_preserves_unicode() {
     assert!(query("mail@example", 12).is_none());
 }
 
+fn followup_chips(ui: &mut Ui, a: &mut Producer) {
+    const PREVIEW_CHARS: usize = 22;
+    if a.can_chain() && !a.followups.is_empty() {
+        ScrollArea::horizontal()
+            .id_salt(("queued", a.chat_id))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let mut remove = None;
+                    for (i, s) in a.followups.iter().enumerate() {
+                        let preview = s.split_whitespace().collect::<Vec<_>>().join(" ");
+                        let short: String = preview.chars().take(PREVIEW_CHARS).collect();
+                        if ui
+                            .add(InkButton::new(title(format!("{}  {short}  ×", i + 1), 12.)))
+                            .on_hover_text(format!("Remove follow-up: {s}"))
+                            .clicked()
+                        {
+                            remove = Some(i);
+                        }
+                    }
+                    if let Some(i) = remove {
+                        a.followups.remove(i);
+                    }
+                });
+            });
+    }
+}
+
+fn composer_actions(
+    ui: &mut Ui,
+    a: &mut Producer,
+    selection: &ContextSelection<'_>,
+    open_model: bool,
+    has_target: bool,
+    submit: bool,
+) -> bool {
+    let mut send = false;
+    quick_insert(
+        ui,
+        a,
+        selection.project,
+        selection.beat,
+        selection.capture_insert,
+    );
+    let right = if a.connection.is_some() { 30. } else { 65. };
+    let width = (ui.available_width() - right - 4.).min(288.);
+    picker::model_button(ui, a, width, open_model);
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if a.busy() {
+            return;
+        }
+        if a.checking_account() {
+            ui.add(Spinner::new().size(14.))
+                .on_hover_text("Checking your saved CLI session");
+        } else if a.connection.is_none() {
+            if ui
+                .add_sized(
+                    [63., 29.],
+                    InkButton::new(title("Sign in", 13.).color(BASE))
+                        .fill(ACCENT.lerp_to_gamma(FG, 0.3))
+                        .corner_radius(7.),
+                )
+                .on_hover_text("Use your subscription through the official CLI")
+                .clicked()
+            {
+                a.connect();
+            }
+        } else {
+            let allowed =
+                !a.prompt.trim().is_empty() && (!a.active_skills().clip_only || has_target);
+            let hint = if a.needs_review() {
+                "Review & send"
+            } else if a.audio {
+                "Send with audio"
+            } else {
+                shortcut!("Send · ", "Enter")
+            };
+            let action = round_action(ui, false, allowed, hint);
+            send = allowed && (action.clicked() || submit);
+        }
+    });
+    send
+}
+
 pub(super) fn composer(
     ui: &mut Ui,
     a: &mut Producer,
@@ -791,7 +986,6 @@ pub(super) fn composer(
         .and_then(|t| t.clips.get(clip?))
         .filter(|c| c.sample.is_none());
     let busy = a.busy();
-    let connected = a.connection.is_some();
     let mut open_model = selection.capture_model;
     let mut send = false;
     let mut submit = false;
@@ -844,32 +1038,7 @@ pub(super) fn composer(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.;
-            if a.can_chain() && !a.followups.is_empty() {
-                ScrollArea::horizontal()
-                    .id_salt(("queued", a.chat_id))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let mut remove = None;
-                            for (i, s) in a.followups.iter().enumerate() {
-                                let preview = s.split_whitespace().collect::<Vec<_>>().join(" ");
-                                let short: String = preview.chars().take(22).collect();
-                                if ui
-                                    .add(InkButton::new(title(
-                                        format!("{}  {short}  ×", i + 1),
-                                        12.,
-                                    )))
-                                    .on_hover_text(format!("Remove follow-up: {s}"))
-                                    .clicked()
-                                {
-                                    remove = Some(i);
-                                }
-                            }
-                            if let Some(i) = remove {
-                                a.followups.remove(i);
-                            }
-                        });
-                    });
-            }
+            followup_chips(ui, a);
             ScrollArea::vertical()
                 .id_salt(("draft", a.chat_id))
                 .max_height(57.)
@@ -900,7 +1069,7 @@ pub(super) fn composer(
                             .margin(Margin::symmetric(3, 2))
                             .hint_text(RichText::new(hint).color(DIM))
                             .frame(false)
-                            .char_limit(4000),
+                            .char_limit(MAX_PROMPT_CHARS),
                     );
                     menu.show(ui, &input, a, new_thread, &mut open_model);
                     if *focus {
@@ -912,46 +1081,10 @@ pub(super) fn composer(
                 ui.spacing_mut().item_spacing.x = 3.;
                 if busy {
                     running_actions(ui, a, submit);
-                    return;
+                } else {
+                    send =
+                        composer_actions(ui, a, &selection, open_model, target.is_some(), submit);
                 }
-                quick_insert(ui, a, project, beat, selection.capture_insert);
-                let right = if connected { 30. } else { 65. };
-                let width = (ui.available_width() - right - 4.).min(288.);
-                picker::model_button(ui, a, width, open_model);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if a.busy() {
-                        return;
-                    }
-                    if a.checking_account() {
-                        ui.add(Spinner::new().size(14.))
-                            .on_hover_text("Checking your saved CLI session");
-                    } else if a.connection.is_none() {
-                        if ui
-                            .add_sized(
-                                [63., 29.],
-                                InkButton::new(title("Sign in", 13.).color(BASE))
-                                    .fill(ACCENT.lerp_to_gamma(FG, 0.3))
-                                    .corner_radius(7.),
-                            )
-                            .on_hover_text("Use your subscription through the official CLI")
-                            .clicked()
-                        {
-                            a.connect();
-                        }
-                    } else {
-                        let allowed = !a.prompt.trim().is_empty()
-                            && (!a.active_skills().clip_only || target.is_some());
-                        let hint = if a.needs_review() {
-                            "Review & send"
-                        } else if a.audio {
-                            "Send with audio"
-                        } else {
-                            shortcut!("Send · ", "Enter")
-                        };
-                        let action = round_action(ui, false, allowed, hint);
-                        send = allowed && (action.clicked() || submit);
-                    }
-                });
             });
         });
     permissions(ui, a, selection.capture_permission);

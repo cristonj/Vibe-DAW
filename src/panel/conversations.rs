@@ -1,3 +1,5 @@
+//! Stores conversations and renders turns, work logs, and revert controls.
+
 use super::*;
 use anyhow::ensure;
 use rfd::FileDialog;
@@ -163,14 +165,19 @@ fn parse(mut input: impl Read) -> anyhow::Result<Conversation> {
 pub(super) fn validate_chat(chat: &Conversation) -> anyhow::Result<()> {
     ensure!(
         chat.title.chars().count() <= 100
-            && chat.draft.chars().count() <= 4000
+            && chat.draft.chars().count() <= MAX_PROMPT_CHARS
             && chat.queue.len() <= MAX_DRAFTS
-            && chat.queue.iter().all(|q| q.chars().count() <= 4000),
+            && chat
+                .queue
+                .iter()
+                .all(|q| q.chars().count() <= MAX_PROMPT_CHARS),
         "Invalid title or draft."
     );
     for t in &chat.history {
         ensure!(
-            t.answer.len() <= 20000 && t.origin.len() <= 256 && t.question.chars().count() <= 4000,
+            t.answer.len() <= 20000
+                && t.origin.len() <= 256
+                && t.question.chars().count() <= MAX_PROMPT_CHARS,
             "Invalid chat message."
         );
     }

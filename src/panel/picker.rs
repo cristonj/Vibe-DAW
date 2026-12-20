@@ -1,3 +1,5 @@
+//! Model selection and provider switching for the active thread.
+
 use super::*;
 use eframe::egui::text::{LayoutJob, TextWrapping};
 
