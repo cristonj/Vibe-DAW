@@ -11,7 +11,10 @@ struct Harness {
 impl Harness {
     fn new(width: f32, scale: f32) -> Self {
         let ctx = Context::default();
-        let studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        // Headless tests have no Win32 handle to subclass. Render the same
+        // integrated header that is active in a desktop window.
+        studio.integrated_header = true;
         let frame = eframe::Frame::_new_kittest();
         let mut ui = Self {
             ctx,
@@ -365,6 +368,7 @@ fn transport_ink_and_popups_fit_at_desktop_scales() {
         let mut h = Harness::new(width, scale);
         let out = h.tick(vec![]);
         let mut end = 0.;
+        let compact_save = width == 1000.;
         for label in [
             "File",
             "Afterglow",
@@ -375,6 +379,9 @@ fn transport_ink_and_popups_fit_at_desktop_scales() {
             "Save",
             "Export",
         ] {
+            if label == "Save" && compact_save {
+                continue;
+            }
             let r = Harness::ink(&out, label);
             assert!(
                 r.left() > end && r.right() < width,

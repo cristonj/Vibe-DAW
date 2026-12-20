@@ -382,7 +382,7 @@ fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
                 "Send next shares the latest song and recent chat after this reply. Queue draft waits for you.",
             )
         } else if let Some(now) = live {
-            freshness = activity::freshness(now.idle);
+            freshness = activity::freshness(now);
             (freshness.as_str(), "Time since the last update. Stop cancels the request without sending it again.")
         } else if busy {
             ("Running specialists", "See each specialist’s activity above.")
@@ -475,7 +475,6 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
     let drafting = a.sending && !a.prompt.trim().is_empty();
     let chain = drafting && a.can_chain();
     let live = activity::status(a);
-    let quiet = live.is_some_and(|v| v.idle.as_secs() >= 60);
     let stage = if a.waiting_team.is_some() {
         "Waiting for specialists"
     } else if a.logout {
@@ -505,11 +504,12 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
         label
     };
     let (r, _) = ui.allocate_exact_size(vec2(label.size().x + 16., 30.), Sense::hover());
-    p.circle_filled(
-        r.left_center() + vec2(5., 0.),
-        3.,
-        if quiet { AMBER } else { MINT },
-    );
+    let dot = r.left_center() + vec2(5., 0.);
+    if let Some(live) = live {
+        activity::signal(ui, dot, 3., live);
+    } else {
+        p.circle_filled(dot, 3., DIM);
+    }
     p.galley(
         ink_origin(&label, r.left_center() + vec2(16., 0.), Align::Min),
         label,

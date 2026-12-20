@@ -130,7 +130,7 @@ impl Producer {
                 vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()],
             )],
         });
-        self.history.push(Turn{mode:Mode::Ask,google:false,origin:"gpt-6.3-astra · high".into(),question:"How can the chorus feel wider without turning it up?".into(),answer:"Keep the kick and bass centered. Double the high keys on the last two beats of bar 8, then let the sides open up on the downbeat.".into(),shared:false});
+        self.history.push(Turn{mode:Mode::Ask,google:false,worked_secs:Some(18),origin:"gpt-6.3-astra · high".into(),question:"How can the chorus feel wider without turning it up?".into(),answer:"Keep the kick and bass centered. Double the high keys on the last two beats of bar 8, then let the sides open up on the downbeat.".into(),shared:false});
         self.chat_name = "Widen the chorus".into();
         self.prompt = "Try it. Keep the verse intimate.".into();
     }
@@ -297,6 +297,7 @@ impl Producer {
         } else {
             0
         };
+        let started = Instant::now();
         let assistants = self.team.count();
         if assistants != 0 {
             let accounts = self.accounts();
@@ -316,7 +317,7 @@ impl Producer {
         }
         self.audio = false;
         self.sending = true;
-        self.started = Some(Instant::now());
+        self.started = Some(started);
     }
     fn request(&mut self, mut request: Request) {
         if self.pinned() || self.connection.is_none() || request.prompt.trim().is_empty() {
@@ -431,6 +432,7 @@ impl Producer {
                 self.history.push(Turn {
                     question: std::mem::take(&mut self.sent),
                     answer: reply.message.clone(),
+                    worked_secs: self.started.take().map(|t| job.worked_since(t).as_secs()),
                     origin: std::mem::take(&mut self.current_origin),
                     mode: self.mode,
                     google: self.provider == Provider::Google,
@@ -1005,6 +1007,7 @@ mod tests {
                         mode: Mode::Ask,
                         google: true,
                         origin: "old account".into(),
+                        worked_secs: None,
                         question: "A".into(),
                         answer: "B".into(),
                         shared: false,

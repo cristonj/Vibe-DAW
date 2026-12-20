@@ -91,6 +91,26 @@ fn reply(source: &Project, bpm: u16) -> anyhow::Result<Output> {
 }
 
 #[test]
+fn elapsed_time_stops_before_review_and_survives_a_restart() {
+    let mut song = Song::new("Session");
+    let tx = song.start(Permission::Review, "Try 110");
+    song.producer.started = Some(Instant::now() - Duration::from_secs(600));
+    assert!(tx.send(reply(&song.project, 110)).is_ok());
+    song.tick(false, true);
+    assert!(song.producer.pending.is_some());
+    assert!(song.producer.started.is_none());
+    let elapsed = song.producer.history[0].worked_secs.unwrap();
+    assert!((600..605).contains(&elapsed));
+    let saved = serde_json::to_vec(&song.producer.archive().unwrap()).unwrap();
+    let mut restored = Song::new("Session");
+    restored
+        .producer
+        .load_threads(serde_json::from_slice(&saved).unwrap())
+        .unwrap();
+    assert_eq!(restored.producer.history[0].worked_secs, Some(elapsed));
+}
+
+#[test]
 fn out_of_order_project_replies_follow_their_own_song() {
     let mut active = Song::new("Slow song");
     let mut parked = Song::new("Fast song");

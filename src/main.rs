@@ -45,6 +45,11 @@ fn main() -> eframe::Result {
                 [1440., 900.]
             })
             .with_min_inner_size([1000., 680.])
+            .with_decorations(!cfg!(any(windows, target_os = "linux")))
+            // Let macOS keep its traffic lights, but draw the studio beneath them.
+            .with_titlebar_shown(false)
+            .with_title_shown(false)
+            .with_fullsize_content_view(true)
             .with_icon(icon),
         ..Default::default()
     };

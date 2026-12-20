@@ -1,3 +1,4 @@
+mod caption;
 mod feedback;
 mod inserts;
 #[cfg(test)]
@@ -9,6 +10,8 @@ mod recent;
 mod recording;
 mod settings;
 mod storage;
+#[cfg(windows)]
+mod windows_frame;
 pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};
 mod tabs;
 #[cfg(windows)]
@@ -387,6 +390,7 @@ pub struct Studio {
     capture: Option<PathBuf>,
     frames: u32,
     wordmark: Wordmark,
+    integrated_header: bool,
     #[cfg(windows)]
     pin: taskbar::Pin,
 }
@@ -450,6 +454,10 @@ impl Studio {
             levels_master: 0.,
             dropped: None,
             wordmark: Wordmark::new(&cc.egui_ctx, capture.is_some()),
+            #[cfg(windows)]
+            integrated_header: windows_frame::install(cc),
+            #[cfg(not(windows))]
+            integrated_header: cfg!(any(target_os = "macos", target_os = "linux")),
             #[cfg(windows)]
             pin: taskbar::Pin::new(
                 capture.is_none()

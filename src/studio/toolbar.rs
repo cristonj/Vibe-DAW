@@ -2,8 +2,7 @@
 use super::*;
 
 const STRIP: f32 = 450.;
-const KEY: f32 = 34.;
-const STEP: f32 = 38.;
+const SHORT_STRIP: f32 = 392.;
 const ACTION_HEIGHT: f32 = 32.;
 const GAP: f32 = 4.;
 const PAIR_WIDTH: f32 = 2. * ACTION_HEIGHT + GAP;
@@ -155,7 +154,12 @@ fn tempo(ui: &mut Ui, r: Rect, bpm: &mut f32) {
 
 impl Studio {
     fn file_menu(&mut self, ui: &mut Ui) {
-        let hit = action_key(ui, "File", 56., Adornment::Menu, FG);
+        let width = if ui.available_width() < 214. {
+            50.
+        } else {
+            56.
+        };
+        let hit = action_key(ui, "File", width, Adornment::Menu, FG);
         self.capture_menu(&hit, "file");
         Popup::menu(&hit).gap(6.).show(|ui| {
             ui.set_width(241.);
@@ -434,9 +438,11 @@ impl Studio {
                 if repeat { BASE } else { DIM },
             ),
         ];
+        let compact = r.width() < STRIP - 1.;
+        let key_size = if compact { 28. } else { 34. };
         let slot = |i: usize| {
-            let at = c + vec2(6. + KEY / 2. + STEP * i as f32, 0.);
-            Rect::from_center_size(at, vec2(KEY, 34.))
+            let at = c + vec2(6. + key_size / 2. + (key_size + 4.) * i as f32, 0.);
+            Rect::from_center_size(at, vec2(key_size, 34.))
         };
         for (i, (glyph, hint, fill, ink)) in keys.into_iter().enumerate() {
             if i == 3 {
@@ -462,42 +468,67 @@ impl Studio {
                 }
             }
         }
-        let clock = Rect::from_center_size(c + vec2(242., 0.), vec2(100., 34.));
+        let clock_left = slot(4).right();
+        let clock_right = r.right() - if compact { 148. } else { 158. };
+        let meter_left = r.right() - if compact { 56. } else { 58. };
+        let clock = r
+            .with_min_x(clock_left)
+            .with_max_x(clock_right)
+            .shrink2(vec2(0., 4.));
         let time = self.transport_meter().position(self.cursor_beat());
         centered_text(
             &p,
             clock.center(),
             &time,
-            bold(if time.len() > 9 { 14. } else { 17.5 }),
+            bold(if compact || time.len() > 9 { 14. } else { 17.5 }),
             AMBER,
         );
         ui.interact(clock, ui.id().with("position"), Sense::hover())
             .on_hover_text("Bar · beat · sixteenth");
-        divider(&p, c + vec2(292., 0.));
+        divider(&p, pos2(clock_right, c.y));
         tempo(
             ui,
-            Rect::from_center_size(c + vec2(342., 0.), vec2(94., 30.)),
+            Rect::from_center_size(
+                pos2((clock_right + meter_left) * 0.5, c.y),
+                vec2(meter_left - clock_right - 6., 30.),
+            ),
             &mut self.project.bpm,
         );
-        divider(&p, c + vec2(392., 0.));
+        divider(&p, pos2(meter_left, c.y));
         self.meter_picker(
             ui,
-            Rect::from_center_size(c + vec2(420., 0.), vec2(50., 30.)),
+            Rect::from_center_size(r.right_center() - vec2(30., 0.), vec2(50., 30.)),
         );
     }
 
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
-        let outer = ui.max_rect();
-        // Keep the transport centered until the title needs room. Always leave
-        // one full bank of keys and a double gap on its right.
-        let axis = outer
+        let caption = caption::Caption::new(ui, self.integrated_header);
+        let outer = caption.content;
+        // Keep every operation available at the minimum width. Shorten Save
+        // before narrowing the keys, and keep the transport on the window axis
+        // whenever both banks of controls fit.
+        let icon_save = outer.width() < 968.;
+        let actions = ACTIONS_WIDTH
+            - if icon_save {
+                SAVE_WIDTH - ACTION_HEIGHT
+            } else {
+                0.
+            };
+        let width = if outer.width() < 930. {
+            SHORT_STRIP
+        } else {
+            STRIP
+        };
+        let axis = ui
+            .max_rect()
             .center()
             .x
-            .max(outer.left() + 304. + STRIP / 2.)
-            .min(outer.right() - ACTIONS_WIDTH - 2. * GAP - STRIP / 2.);
-        let strip = Rect::from_center_size(pos2(axis, outer.center().y), vec2(STRIP, 42.));
+            .max(outer.left() + 304. + width / 2.)
+            .min(outer.right() - actions - 2. * GAP - width / 2.);
+        let strip = Rect::from_center_size(pos2(axis, outer.center().y), vec2(width, 42.));
         let left = outer.with_max_x(strip.left() - 2. * GAP);
         let right = outer.with_min_x(strip.right() + 2. * GAP);
+        let mut title_end = left.right();
         ui.scope_builder(
             UiBuilder::new()
                 .max_rect(left)
@@ -510,11 +541,29 @@ impl Studio {
                     (offset, self.peak)
                 });
                 self.wordmark.draw(ui, music);
-                ui.add_space(GAP);
+                if left.width() >= 292. {
+                    ui.add_space(GAP);
+                }
                 self.file_menu(ui);
                 let width = (ui.available_width() - PAIR_WIDTH - GAP).clamp(32., 220.);
                 let id = ui.id().with(("project-name", self.workspace.id));
                 let editing = ui.memory(|m| m.has_focus(id));
+                let width = if editing {
+                    width
+                } else {
+                    let name = if self.project.name.trim().is_empty() {
+                        "Untitled"
+                    } else {
+                        &self.project.name
+                    };
+                    width.min(
+                        ui.painter()
+                            .layout_no_wrap(name.into(), bold(14.), FG)
+                            .size()
+                            .x
+                            + 14.,
+                    )
+                };
                 let name = ui
                     .scope(|ui| {
                         if !editing {
@@ -546,7 +595,7 @@ impl Studio {
                     };
                     let mut job =
                         text::LayoutJob::simple_singleline(label.into(), bold(14.), color);
-                    job.wrap = text::TextWrapping::truncate_at_width(width - 8.);
+                    job.wrap = text::TextWrapping::truncate_at_width(width - 5.);
                     let g = ui.painter().layout_job(job);
                     let origin = ink_origin(
                         &g,
@@ -563,6 +612,7 @@ impl Studio {
                         StrokeKind::Inside,
                     );
                 }
+                title_end = name.rect.right();
                 name.on_hover_text(format!("Rename project · {}", self.project.name));
                 ui.add_space((ui.available_width() - PAIR_WIDTH).max(0.));
                 ui.add_enabled_ui(self.history.can_undo(), |ui| {
@@ -604,19 +654,31 @@ impl Studio {
                 }
                 ui.add_space(GAP);
                 self.export_menu(ui);
-                if action_key(
-                    ui,
-                    "Save",
-                    SAVE_WIDTH,
-                    Adornment::Leading(Icon::Save),
-                    if self.dirty { AMBER } else { FG },
-                )
-                .on_hover_text(shortcut!("Save project · ", "S"))
-                .clicked()
+                let ink = if self.dirty { AMBER } else { FG };
+                let save = if icon_save {
+                    let (rect, hit) =
+                        ui.allocate_exact_size(Vec2::splat(ACTION_HEIGHT), Sense::click());
+                    let face = key_face(ui.painter(), rect, &hit, RAISED, false);
+                    icon(ui.painter(), face.center(), Icon::Save, ink);
+                    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Save"));
+                    hit.on_hover_cursor(CursorIcon::PointingHand)
+                } else {
+                    action_key(ui, "Save", SAVE_WIDTH, Adornment::Leading(Icon::Save), ink)
+                };
+                if save
+                    .on_hover_text(shortcut!("Save project · ", "S"))
+                    .clicked()
                 {
                     self.queue(Action::Save)
                 }
             },
+        );
+        caption.show(
+            ui,
+            self,
+            left.with_min_x(title_end + 2.)
+                .with_max_x(left.right() - PAIR_WIDTH - 2.),
+            right.with_max_x(right.right() - actions - 2.),
         );
     }
 }

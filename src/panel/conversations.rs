@@ -12,6 +12,8 @@ pub(super) struct Turn {
     pub question: String,
     pub answer: String,
     pub origin: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worked_secs: Option<u64>,
     pub mode: Mode,
     pub google: bool,
     pub shared: bool,
@@ -186,15 +188,53 @@ fn byline(mode: Mode, origin: &str) -> String {
     line
 }
 
-pub(super) fn assistant_message(ui: &mut Ui, mode: Mode, origin: &str, message: &str) {
+fn worked_for(seconds: u64) -> String {
+    let (m, s) = (seconds / 60, seconds % 60);
+    match (m, s) {
+        (0, 0) => "Worked for <1s".into(),
+        (0, s) => format!("Worked for {s}s"),
+        (m, 0) => format!("Worked for {m}m"),
+        (m, s) => format!("Worked for {m}m {s}s"),
+    }
+}
+
+pub(super) fn assistant_message(
+    ui: &mut Ui,
+    mode: Mode,
+    origin: &str,
+    message: &str,
+    worked_secs: Option<u64>,
+) {
     ui.add_space(8.);
-    let caption = RichText::new(byline(mode, origin)).size(12.).color(DIM);
-    ui.add(
-        Label::new(caption)
-            .truncate()
-            .show_tooltip_when_elided(false),
-    )
-    .on_hover_text(origin);
+    let caption = byline(mode, origin);
+    let font = FontId::proportional(12.);
+    let duration = worked_secs.map(|s| {
+        ui.painter()
+            .layout_no_wrap(worked_for(s), font.clone(), DIM)
+    });
+    let width = ui.available_width();
+    let mut job = text::LayoutJob::simple_singleline(caption.clone(), font, DIM);
+    job.wrap = text::TextWrapping::truncate_at_width(width);
+    let route = ui.painter().layout_job(job);
+    let stacked = duration
+        .as_ref()
+        .is_some_and(|t| route.size().x + t.size().x + 12. > width);
+    let (r, hit) =
+        ui.allocate_exact_size(vec2(width, if stacked { 34. } else { 16. }), Sense::hover());
+    let anchor = r.left_top() + vec2(0., 8.);
+    // These two labels share the same face, so use one baseline even
+    // when only the model name contains a descender.
+    let origin = ink_origin(&route, anchor, Align::Min);
+    ui.painter().galley(origin, route, DIM);
+    if let Some(time) = duration {
+        let pos = if stacked {
+            ink_origin(&time, anchor + vec2(0., 18.), Align::Min)
+        } else {
+            pos2(r.right() - time.mesh_bounds.right(), origin.y)
+        };
+        ui.painter().galley(pos, time, DIM);
+    }
+    hit.on_hover_text(caption);
     if !message.is_empty() {
         ui.add(message_text(message));
     }
@@ -319,7 +359,7 @@ impl Producer {
         }
         for (i, t) in self.history.iter().enumerate().skip(first) {
             user_message(ui, &t.question);
-            assistant_message(ui, t.mode, &t.origin, &t.answer);
+            assistant_message(ui, t.mode, &t.origin, &t.answer, t.worked_secs);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
                 if tool(ui, Icon::Copy, "Copy reply").clicked() {
@@ -378,6 +418,20 @@ impl Producer {
 mod tests {
     use super::*;
     #[test]
+    fn response_duration_is_compact_and_reads_older_chats() {
+        assert_eq!(worked_for(0), "Worked for <1s");
+        assert_eq!(worked_for(9), "Worked for 9s");
+        assert_eq!(worked_for(151), "Worked for 2m 31s");
+        assert_eq!(worked_for(600), "Worked for 10m");
+        let old = br#"{"title":"","draft":"","history":[{"question":"q","answer":"a","origin":"model","mode":"Edit","google":false,"shared":false}]}"#;
+        let mut chat = parse(&old[..]).unwrap();
+        assert_eq!(chat.history[0].worked_secs, None);
+        chat.history[0].worked_secs = Some(151);
+        let copy = parse(serde_json::to_vec(&chat).unwrap().as_slice()).unwrap();
+        assert_eq!(copy.history[0].worked_secs, Some(151));
+        assert_eq!(copy.history[0].answer, "a");
+    }
+    #[test]
     fn chat_switch_preserves_draft_and_resets_sharing() {
         let mut a = Producer {
             prompt: "chords".into(),
@@ -416,6 +470,7 @@ mod tests {
                 question: "q".into(),
                 answer: "a".into(),
                 origin: "model".into(),
+                worked_secs: None,
                 mode: Mode::Edit,
                 google: false,
                 shared: false,

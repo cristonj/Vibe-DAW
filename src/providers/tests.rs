@@ -497,7 +497,9 @@ fn progress_shows_only_assistant_text_and_labels() {
     notify("item/started", &started("userMessage"));
     notify("account/updated", &private);
     assert_eq!(job.progress(), "Thinking…");
-    assert_eq!(job.activity().events, count);
+    // The three activity signals count. Their payload, background events
+    // and echoes of the user's own message never reach the display.
+    assert_eq!(job.activity().events, count + 3);
     assert_eq!(job.activity().output_chars, 0);
     let delta = |id: &str, text: &str| json!({"itemId":id,"delta":text});
     let method = "item/agentMessage/delta";

@@ -13,8 +13,10 @@ use std::{
 pub struct Activity {
     pub stage: &'static str,
     pub idle: Duration,
-    /// Public setup replies and turn events, excluding thoughts and background notifications.
+    /// Number of provider signals, including activity during a reasoning phase.
     pub events: usize,
+    /// One minute in two-second buckets, oldest first. Only counts, never event contents.
+    pub recent: [u8; 30],
     /// Assistant output, including the structured edits that are never shown as raw JSON.
     pub output_chars: usize,
 }
@@ -25,6 +27,7 @@ pub(super) struct Status {
     updated: Instant,
     milestones: VecDeque<(&'static str, Duration)>,
     events: usize,
+    recent: [u8; 30],
     output_chars: usize,
     preview: Option<Arc<str>>,
 }
@@ -38,6 +41,7 @@ impl Default for Status {
             updated: now,
             milestones: VecDeque::from([(stage, Duration::ZERO)]),
             events: 0,
+            recent: [0; 30],
             output_chars: 0,
             preview: None,
         }
@@ -45,12 +49,30 @@ impl Default for Status {
 }
 impl Status {
     pub fn activity(&self) -> Activity {
+        self.at(Instant::now())
+    }
+    fn at(&self, now: Instant) -> Activity {
         Activity {
             stage: self.stage,
-            idle: self.updated.elapsed(),
+            idle: now.saturating_duration_since(self.updated),
             events: self.events,
+            recent: self.recent_at(now),
             output_chars: self.output_chars,
         }
+    }
+    // Advance on whole seconds since this job started. Reading the meter
+    // never generates activity or requires a background timer.
+    fn recent_at(&self, now: Instant) -> [u8; 30] {
+        let tick = |at: Instant| at.saturating_duration_since(self.started).as_secs() / 2;
+        let gap = tick(now).saturating_sub(tick(self.updated));
+        let mut bins = self.recent;
+        let shift = gap.min(bins.len() as u64) as usize;
+        let keep = bins.len() - shift;
+        if gap > 0 {
+            bins.copy_within(shift.., 0);
+            bins[keep..].fill(0);
+        }
+        bins
     }
     pub fn display(&self) -> (&'static str, Option<Arc<str>>) {
         (self.stage, self.preview.clone())
@@ -59,16 +81,18 @@ impl Status {
         self.milestones.iter().copied().collect()
     }
     pub fn stage(&mut self, stage: &'static str) {
-        self.updated = Instant::now();
         let busy = |s: &str| matches!(s, "Thinking" | "Working");
         let same = self.stage == stage || (busy(self.stage) && busy(stage));
         self.stage = stage;
-        if !same {
+        if same {
+            if let Some(last) = self.milestones.back_mut() {
+                last.0 = stage;
+            }
+        } else {
             if self.milestones.len() == 8 {
                 self.milestones.pop_front();
             }
-            self.milestones
-                .push_back((stage, self.updated - self.started));
+            self.milestones.push_back((stage, self.started.elapsed()));
         }
     }
     pub fn sent(&mut self) {
@@ -78,12 +102,10 @@ impl Status {
         }
     }
     pub fn event(&mut self, event: Event) {
+        self.signal(Instant::now());
         match event {
-            Event::Thinking => {
-                self.stage("Thinking");
-                return;
-            }
-            Event::Reply => self.updated = Instant::now(),
+            Event::Thinking => self.stage("Thinking"),
+            Event::Reply => {}
             Event::Stage(stage) => self.stage(stage),
             Event::Output {
                 chars,
@@ -101,6 +123,12 @@ impl Status {
                 }
             }
         }
+    }
+    fn signal(&mut self, now: Instant) {
+        self.recent = self.recent_at(now);
+        let latest = self.recent.last_mut().unwrap();
+        *latest = latest.saturating_add(1);
+        self.updated = now;
         self.events += 1;
     }
 }
@@ -138,6 +166,7 @@ impl Stream {
             "item/reasoning/textDelta"
             | "item/reasoning/summaryTextDelta"
             | "item/reasoning/summaryPartAdded" => Some(Event::Thinking),
+            "item/completed" if item["type"] == "reasoning" => Some(Event::Reply),
             "item/started" | "item/completed" if item["type"] == "agentMessage" => {
                 self.say(text(&item["id"]), text(&item["text"]), true)
             }
@@ -240,4 +269,33 @@ fn message(reply: &str) -> Option<String> {
     (0..=end.min(12))
         .filter(|cut| body.is_char_boundary(end - cut))
         .find_map(|cut| serde_json::from_str(&format!("\"{}\"", &body[..end - cut])).ok())
+}
+
+#[cfg(test)]
+mod signal_tests {
+    use super::*;
+
+    #[test]
+    fn only_provider_signals_light_the_meter_and_old_bars_go_dark() {
+        let mut status = Status::default();
+        let t = status.started;
+        let at = |s| t + Duration::from_secs(s);
+        status.stage("Sending request");
+        status.sent();
+        assert_eq!(status.at(at(1)).recent, [0; 30]);
+        status.signal(at(2));
+        status.signal(at(3));
+        status.stage("Thinking");
+        let r = status.at(at(7));
+        assert_eq!(r.events, 2);
+        assert_eq!(r.idle, Duration::from_secs(4));
+        assert_eq!(r.recent[27..], [2, 0, 0]);
+        assert_eq!(status.at(at(64)).recent, [0; 30]);
+        for _ in 0..300 {
+            status.signal(at(67));
+        }
+        let r = status.at(at(67));
+        assert_eq!(r.events, 302);
+        assert_eq!(r.recent[28..], [0, 255]);
+    }
 }

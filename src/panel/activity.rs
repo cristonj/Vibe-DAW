@@ -7,11 +7,14 @@ fn clock(d: Duration) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-pub(super) fn freshness(idle: Duration) -> String {
-    match idle.as_secs() {
+pub(super) fn freshness(activity: Activity) -> String {
+    if activity.events == 0 && activity.idle.as_secs() < 60 {
+        return "Waiting for first update".into();
+    }
+    match activity.idle.as_secs() {
         0..=2 => "Updated just now".into(),
         n @ 3..=59 => format!("Updated {n}s ago"),
-        _ => format!("Quiet for {}", clock(idle)),
+        _ => format!("Quiet for {}", clock(activity.idle)),
     }
 }
 
@@ -21,6 +24,11 @@ fn demo() -> Activity {
         idle: Duration::from_secs(1),
         output_chars: 684,
         events: 17,
+        recent: {
+            let mut samples = [0; 30];
+            samples[21..].copy_from_slice(&[3, 2, 1, 0, 0, 1, 2, 5, 3]);
+            samples
+        },
     }
 }
 
@@ -55,12 +63,45 @@ pub(super) fn show(ui: &mut Ui, a: &Producer) {
             "I’m leaving the first four bars sparse, with a muted guitar and a low bass pulse. The drums come in on bar five, just behind the beat.".into())
     };
     if a.sending {
-        conversations::assistant_message(ui, a.mode, &a.current_origin, &message);
+        conversations::assistant_message(ui, a.mode, &a.current_origin, &message, None);
     }
-    timeline(ui, now, &steps);
+    let elapsed = a.started.filter(|_| a.sending).map(|t| t.elapsed());
+    timeline(ui, now, &steps, elapsed);
 }
 
-fn timeline(ui: &mut Ui, now: Activity, steps: &[(&str, Duration)]) {
+/// This is a traffic indicator. It never advances a progress estimate or
+/// schedules extra frames. The existing provider poll drives the brief flash.
+pub(super) fn signal(ui: &Ui, dot: Pos2, radius: f32, live: Activity) {
+    let p = ui.painter();
+    let quiet = live.idle.as_secs() >= 60;
+    let ink = if quiet {
+        AMBER
+    } else if live.events == 0 {
+        DIM
+    } else {
+        MINT
+    };
+    if live.events != 0 && live.idle.as_millis() < 850 && ui.style().animation_time > 0. {
+        let fade = 1. - live.idle.as_secs_f32() / 0.85;
+        p.circle_filled(dot, radius + 4. * fade, ink.gamma_multiply(0.32 * fade));
+    }
+    p.circle_filled(dot, radius, ink);
+}
+
+fn meter(p: &Painter, r: Rect, now: Activity) {
+    let step = r.width() / now.recent.len() as f32;
+    for (i, &n) in now.recent.iter().enumerate() {
+        let center = pos2(r.left() + step * (i as f32 + 0.5), r.center().y);
+        let (height, color) = if n == 0 {
+            (2., BORDER)
+        } else {
+            (6. + n.ilog2() as f32 * 1.5, MINT)
+        };
+        p.rect_filled(Rect::from_center_size(center, vec2(2., height)), 1., color);
+    }
+}
+
+fn timeline(ui: &mut Ui, now: Activity, steps: &[(&str, Duration)], elapsed: Option<Duration>) {
     let id = ui.make_persistent_id("activity expanded");
     let expanded = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let quiet = now.idle >= Duration::from_secs(60);
@@ -76,16 +117,23 @@ fn timeline(ui: &mut Ui, now: Activity, steps: &[(&str, Duration)]) {
     );
     let p = ui.painter();
     let summary = if now.output_chars > 0 {
-        format!("{} characters received", now.output_chars)
+        format!("{} characters", now.output_chars)
     } else {
         match now.events {
             0 => "Activity".into(),
-            1 => "1 provider update".into(),
-            n => format!("{n} provider updates"),
+            1 => "1 update".into(),
+            n => format!("{n} updates"),
         }
     };
     let color = if toggle && hit.hovered() { FG } else { DIM };
-    anchored_text(p, r.left_center(), Align::Min, &summary, bold(12.), color);
+    let g = p.layout_no_wrap(summary, bold(12.), color);
+    let start = r.left() + g.size().x + 12.;
+    p.galley(ink_origin(&g, r.left_center(), Align::Min), g, color);
+    let end = r.right() - if toggle { 30. } else { 0. };
+    if now.events > 0 && end - start >= 75. {
+        meter(p, r.with_min_x(start.max(end - 105.)).with_max_x(end), now);
+    }
+    let hit = hit.on_hover_text(format!("{} updates from the provider. Each bar shows two seconds of activity, newest on the right.", now.events));
     if toggle {
         icon(
             p,
@@ -134,13 +182,20 @@ fn timeline(ui: &mut Ui, now: Activity, steps: &[(&str, Duration)]) {
         let active = i + 1 == rows.len();
         let dot = r.min + vec2(5., 11.5 + 23. * i as f32);
         let color = if active { FG } else { DIM };
-        let mark = if active {
-            if quiet { AMBER } else { MINT }
+        if active {
+            signal(ui, dot, 3.5, now);
         } else {
-            BORDER
+            p.circle_filled(dot, 2.5, BORDER);
+        }
+        let stamp = if active && let Some(total) = elapsed {
+            p.layout_no_wrap(
+                clock(total),
+                FontId::monospace(11.),
+                if quiet { AMBER } else { MINT },
+            )
+        } else {
+            p.layout_no_wrap(clock(at), FontId::monospace(11.), DIM)
         };
-        p.circle_filled(dot, if active { 3.5 } else { 2.5 }, mark);
-        let stamp = p.layout_no_wrap(clock(at), FontId::monospace(11.), DIM);
         let end = pos2(r.right(), dot.y);
         let mut job =
             text::LayoutJob::simple_singleline(stage.into(), FontId::proportional(13.), color);

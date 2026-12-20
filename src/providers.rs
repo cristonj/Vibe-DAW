@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering::SeqCst},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
@@ -238,6 +238,7 @@ struct Shared {
     // The setup watchdog ends only after the entire prompt reaches the CLI.
     submitted: AtomicBool,
     progress: Mutex<progress::Status>,
+    finished: OnceLock<Instant>,
     process: Mutex<Option<Child>>,
 }
 pub enum Output {
@@ -309,6 +310,15 @@ impl Job {
     pub fn activity(&self) -> Activity {
         lock(&self.shared.progress).activity()
     }
+    /// Use the worker clock even if the window was minimized when the reply arrived.
+    pub fn worked_since(&self, started: Instant) -> Duration {
+        self.shared
+            .finished
+            .get()
+            .copied()
+            .unwrap_or_else(Instant::now)
+            .saturating_duration_since(started)
+    }
     /// At most eight recent stage transitions, timed from the start of this job.
     pub fn milestones(&self) -> Vec<(&'static str, Duration)> {
         lock(&self.shared.progress).milestones()
@@ -330,7 +340,9 @@ impl Job {
         let shared = Arc::new(Shared::default());
         let worker = shared.clone();
         thread::spawn(move || {
-            let _ = tx.send(f(worker));
+            let output = f(worker.clone());
+            let _ = worker.finished.set(Instant::now());
+            let _ = tx.send(output);
         });
         Self { result, shared }
     }
