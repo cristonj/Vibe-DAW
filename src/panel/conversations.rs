@@ -6,9 +6,121 @@ use std::{
     sync::mpsc,
 };
 
+#[derive(Default, Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(super) struct Work {
+    pub steps: Vec<String>,
+    pub advice: Vec<(String, String)>,
+    pub summary: Option<String>,
+    #[serde(skip)]
+    pub marker: Option<u64>,
+}
+impl Work {
+    pub(super) fn applied(
+        &mut self,
+        old: &Project,
+        new: &Project,
+        history: &mut crate::model::History,
+    ) {
+        self.marker = Some(history.mark_edit());
+        let mut tracks = 0;
+        let mut clips = 0;
+        let mut notes = 0;
+        // Proposals retain track and clip order. Match notes by value so
+        // inserting one at the beginning doesn't count every later note.
+        for i in 0..old.tracks.len().max(new.tracks.len()) {
+            let a = old.tracks.get(i);
+            let b = new.tracks.get(i);
+            if a == b {
+                continue;
+            }
+            tracks += 1;
+            let left = a.map_or(&[][..], |t| &t.clips[..]);
+            let right = b.map_or(&[][..], |t| &t.clips[..]);
+            for j in 0..left.len().max(right.len()) {
+                let a = left.get(j);
+                let b = right.get(j);
+                if a == b {
+                    continue;
+                }
+                clips += 1;
+                let before = a.map_or(&[][..], |c| &c.notes[..]);
+                let after = b.map_or(&[][..], |c| &c.notes[..]);
+                let key = |n: &crate::model::Note| {
+                    (
+                        n.pitch,
+                        n.start.to_bits(),
+                        n.duration.to_bits(),
+                        n.velocity.to_bits(),
+                    )
+                };
+                let mut counts = std::collections::HashMap::new();
+                for n in before {
+                    *counts.entry(key(n)).or_insert(0usize) += 1;
+                }
+                notes += before.len().max(after.len());
+                for n in after {
+                    if let Some(c) = counts.get_mut(&key(n))
+                        && *c > 0
+                    {
+                        *c -= 1;
+                        notes -= 1;
+                    }
+                }
+            }
+        }
+        let mut summary = format!("Tracks {tracks} · Clips {clips} · Notes {notes}");
+        if old.bpm != new.bpm {
+            summary.push_str(&format!(" · Tempo {} → {} BPM", old.bpm, new.bpm));
+        }
+        if old.cues != new.cues {
+            if old.cues.len() == new.cues.len() {
+                summary.push_str(" · Cues updated");
+            } else {
+                summary.push_str(&format!(" · Cues {} → {}", old.cues.len(), new.cues.len()));
+            }
+        }
+        self.summary = Some(summary);
+    }
+    fn show(&self, ui: &mut Ui, history: &crate::model::History, revert: &mut Option<u64>) {
+        for (title, body) in &self.advice {
+            ui.collapsing(title, |ui| {
+                ui.label(body);
+            });
+        }
+        if self.steps.is_empty() && self.summary.is_none() {
+            return;
+        }
+        ui.collapsing("Work log", |ui| {
+            for step in &self.steps {
+                ui.label(step);
+            }
+            if let Some(summary) = &self.summary {
+                ui.label(summary);
+                let count = self.marker.and_then(|id| history.undo_count(id));
+                let response = ui.add_enabled(count.is_some(), InkButton::new("Revert to here"));
+                if let Some(n) = count {
+                    ui.label(match n {
+                        1 => "Undo this edit.".into(),
+                        2 => "Undo this edit and the next edit.".into(),
+                        _ => format!("Undo this edit and {} later edits.", n - 1),
+                    });
+                    if response.clicked() {
+                        *revert = self.marker;
+                    }
+                } else {
+                    ui.label("This edit is no longer in undo history.");
+                }
+            }
+        });
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Turn {
+    #[serde(default)]
+    pub work: Work,
     pub question: String,
     pub answer: String,
     pub origin: String,
@@ -341,7 +453,12 @@ impl Producer {
             }
         }
     }
-    pub(super) fn transcript(&mut self, ui: &mut Ui) -> bool {
+    pub(super) fn transcript(
+        &mut self,
+        ui: &mut Ui,
+        history: &crate::model::History,
+        revert: &mut Option<u64>,
+    ) -> bool {
         let mut action = None;
         let blocked = self.pinned();
         let first = self.history.len().saturating_sub(8 + self.library.older);
@@ -359,6 +476,7 @@ impl Producer {
         }
         for (i, t) in self.history.iter().enumerate().skip(first) {
             user_message(ui, &t.question);
+            ui.push_id((self.chat_id, i), |ui| t.work.show(ui, history, revert));
             assistant_message(ui, t.mode, &t.origin, &t.answer, t.worked_secs);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
@@ -467,6 +585,7 @@ mod tests {
     fn imported_text_requires_renewed_consent() {
         let c = Conversation {
             history: vec![Turn {
+                work: Default::default(),
                 question: "q".into(),
                 answer: "a".into(),
                 origin: "model".into(),

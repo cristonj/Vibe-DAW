@@ -54,7 +54,7 @@ impl Studio {
             producer_left: self.producer_left,
             tracks_hidden: self.panes.tracks_hidden,
             editor_collapsed: self.panes.collapsed,
-            reopen_last: old.reopen_last,
+            ..old
         }
         .sanitized();
         self.producer.set_studio_prefs(next);
@@ -178,6 +178,16 @@ impl Studio {
                 // Sounds
                 ui.label(title("Control sounds", 15.));
                 self.sound_options(ui);
+                ui.separator();
+
+                ui.label(title("Producer", 15.));
+                let mut options = self.producer.studio_prefs();
+                let mut enabled = !options.disable_specialists;
+                if ui.add(switch(&mut enabled, "Automatic specialists", ACCENT)).changed() {
+                    options.disable_specialists = !enabled;
+                    self.producer.set_studio_prefs(options);
+                }
+                label(ui, "Ask, Plan and longer edits may use up to two extra read-only sessions on your selected plan, including attached audio.");
                 ui.separator();
 
                 // Projects

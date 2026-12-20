@@ -331,6 +331,7 @@ pub enum Action {
     Wav,
     Midi,
     Undo,
+    Revert(u64),
     Redo,
     Close,
 }
@@ -344,7 +345,7 @@ pub struct Studio {
     baseline: Option<Project>,
     path: Option<PathBuf>,
     dirty: bool,
-    history: History,
+    pub(crate) history: History,
     action: Option<Action>,
     pending: Option<Action>,
     closing: bool,
@@ -789,6 +790,15 @@ impl Studio {
     }
     fn perform(&mut self, a: Action) -> Result<()> {
         match a {
+            Action::Revert(id) => {
+                if let Some(n) = self.history.undo_count(id) {
+                    for _ in 0..n {
+                        self.perform(Action::Undo)?;
+                    }
+                } else {
+                    self.status = "This edit is no longer in undo history.".into();
+                }
+            }
             Action::Undo | Action::Redo => {
                 let focus = self.selection();
                 if let Some(back) =
@@ -1410,6 +1420,7 @@ impl eframe::App for Studio {
                 }
             }
         }
+        self.history.cancel_marker();
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.drag = None;
             self.history.finish()

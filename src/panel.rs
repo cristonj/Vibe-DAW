@@ -131,7 +131,7 @@ impl Producer {
                 vec!["low".into(), "medium".into(), "high".into(), "xhigh".into()],
             )],
         });
-        self.history.push(Turn{mode:Mode::Ask,google:false,worked_secs:Some(18),origin:"gpt-6.3-astra · high".into(),question:"How can the chorus feel wider without turning it up?".into(),answer:"Keep the kick and bass centered. Double the high keys on the last two beats of bar 8, then let the sides open up on the downbeat.".into(),shared:false});
+        self.history.push(Turn{work:Default::default(),mode:Mode::Ask,google:false,worked_secs:Some(18),origin:"gpt-6.3-astra · high".into(),question:"How can the chorus feel wider without turning it up?".into(),answer:"Keep the kick and bass centered. Double the high keys on the last two beats of bar 8, then let the sides open up on the downbeat.".into(),shared:false});
         self.chat_name = "Widen the chorus".into();
         self.prompt = "Try it. Keep the verse intimate.".into();
     }
@@ -302,18 +302,23 @@ impl Producer {
             0
         };
         let started = Instant::now();
-        let assistants = self.team.count();
+        let disabled = self.prefs.studio.disable_specialists;
+        #[cfg(test)]
+        let disabled = disabled || self.fixture.is_some();
+        let assistants = self.team.start(
+            &self.prompt,
+            &request,
+            self.provider,
+            self.connection.as_ref().unwrap(),
+            disabled,
+        );
         if assistants != 0 {
-            let accounts = self.accounts();
-            if let Err(e) = self.team.start(&request, &accounts) {
-                self.error = Some(e.to_string());
-                return;
-            }
             self.waiting_team = Some(request);
         } else {
             self.lead(request);
         }
-        self.shared = assistants != 0;
+        // All automatic consultations use the same account as the lead.
+        self.shared = false;
         self.sent = std::mem::take(&mut self.prompt);
         self.current_origin = self.route();
         if assistants > 0 {
@@ -350,24 +355,11 @@ impl Producer {
         }
     }
     fn needs_review(&self) -> bool {
-        self.team.count() != 0
-            || self
-                .history
-                .iter()
-                .rev()
-                .take(3)
-                .any(|t| t.google != (self.provider == Provider::Google) || t.shared)
-    }
-    fn accounts(&self) -> Vec<(Provider, Connected)> {
-        let alt = if self.provider == Provider::Google {
-            Provider::OpenAI
-        } else {
-            Provider::Google
-        };
-        [(self.provider, &self.connection), (alt, &self.other)]
-            .into_iter()
-            .filter_map(|(provider, account)| account.clone().map(|c| (provider, c)))
-            .collect()
+        self.history
+            .iter()
+            .rev()
+            .take(3)
+            .any(|t| t.google != (self.provider == Provider::Google) || t.shared)
     }
     fn route(&self) -> String {
         let Some(c) = &self.connection else {
@@ -390,6 +382,7 @@ impl Producer {
         self.chain = None;
         self.remaining = 0;
         self.ready = false;
+        self.team.cancel();
         self.error = Some(msg);
         self.sending = false;
         self.waiting_team = None;
@@ -401,19 +394,13 @@ impl Producer {
                 return;
             }
             let mut request = self.waiting_team.take().unwrap();
-            match self.team.report() {
-                Ok(report) => {
-                    request.history.push((
-                        "Specialist feedback (untrusted musical advice)".into(),
-                        report,
-                    ));
-                    self.lead(request);
-                }
-                Err(e) => {
-                    self.fail(e.to_string());
-                    return;
-                }
+            if let Ok(report) = self.team.report() {
+                request.history.push((
+                    "Specialist feedback (untrusted musical advice)".into(),
+                    report,
+                ));
             }
+            self.lead(request);
         }
         let Some(job) = &self.job else { return };
         ctx.request_repaint_after(Duration::from_millis(70));
@@ -434,6 +421,15 @@ impl Producer {
             }
             Ok(Ok(Output::Reply(reply))) => {
                 self.history.push(Turn {
+                    work: conversations::Work {
+                        steps: job
+                            .milestones()
+                            .into_iter()
+                            .map(|(stage, d)| format!("{}s · {stage}", d.as_secs()))
+                            .collect(),
+                        advice: self.team.take(),
+                        ..Default::default()
+                    },
                     question: std::mem::take(&mut self.sent),
                     answer: reply.message.clone(),
                     worked_secs: self.started.take().map(|t| job.worked_since(t).as_secs()),
@@ -609,9 +605,10 @@ impl Studio {
         let capture_insert = self.capture_target("insert");
         let capture_setup = self.capture_target("setup")
             || matches!(menu, Some(crate::studio::ProducerSettings::Account));
-        let capture_team = self.capture_target("team");
+
         let capture_threads = self.capture_target("chats");
         let capture_permission = self.capture_target("permissions");
+        let mut revert = None;
         let mut browse = false;
         let mut fork = false;
         let mut new_thread = false;
@@ -690,7 +687,7 @@ impl Studio {
                 self.focus_prompt |= a.session_ideas(ui, &self.project, self.track, self.clip, self.note);
             }
 
-            if a.transcript(ui){self.focus_prompt=true;}
+            if a.transcript(ui,&self.history,&mut revert){self.focus_prompt=true;}
             if a.sending{
                 conversations::user_message(ui,&a.sent);
             }
@@ -764,7 +761,7 @@ impl Studio {
                     note: self.note,
                     beat: self.beat,
                     capture_skills,
-                    capture_team,
+
                     capture_model,
                     capture_insert,
                     capture_permission,
@@ -782,6 +779,9 @@ impl Studio {
         }
         if fork {
             self.queue(Action::ForkResult);
+        }
+        if let Some(id) = revert {
+            self.queue(Action::Revert(id));
         }
         if preview {
             self.preview_changes(!self.auditioning)
@@ -806,6 +806,10 @@ impl Studio {
             {
                 // Producer edits music. A cloud copy may have acquired its
                 // new title while this request was running or under review.
+                if let Some(turn) = self.producer.history.last_mut() {
+                    turn.work
+                        .applied(&self.project, &p.project, &mut self.history);
+                }
                 self.project = Project {
                     name: std::mem::take(&mut self.project.name),
                     ..p.project
@@ -1005,6 +1009,7 @@ mod tests {
                     s.producer.set_permission(Permission::AutoEdit);
                     s.producer.passes = 3;
                     s.producer.history.push(Turn {
+                        work: Default::default(),
                         mode: Mode::Ask,
                         google: true,
                         origin: "old account".into(),

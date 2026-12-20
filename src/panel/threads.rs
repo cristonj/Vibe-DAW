@@ -410,6 +410,9 @@ impl Producer {
                 }
                 crate::files::compact(&mut proposal.project);
                 if proposal.project != *project {
+                    if let Some(turn) = a.history.last_mut() {
+                        turn.work.applied(project, &proposal.project, history);
+                    }
                     history.record(
                         std::mem::replace(project, proposal.project),
                         selection,
