@@ -632,7 +632,10 @@ fn split_preserves_note_tails_and_outer_audio_fades() {
     let mut midi = Clip::new("test", 4., 4.);
     midi.notes.push(Note::new(60, 1., 2., 1.));
     midi.notes.push(Note::new(62, 3., 1., 1.));
+    let original = midi.id.0;
     let right = split(&mut midi, 6., None);
+    assert_eq!(midi.id.0, original);
+    assert_ne!(right.id.0, original);
     assert_eq!(midi.notes.len(), 1);
     assert_eq!(midi.notes[0].duration, 1.);
     assert_eq!(right.notes[0], Note::new(60, 0., 1., 1.));

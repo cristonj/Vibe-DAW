@@ -168,14 +168,15 @@ mod tests {
     }
 
     #[test]
-    fn track_identity_is_neither_musical_nor_saved() {
+    fn track_identity_is_persistent_but_not_musical() {
         let t = echoes().tracks.remove(0);
         assert!(t.same_identity(&t.clone()));
         let text = serde_json::to_string(&t).unwrap();
-        assert!(!text.contains("\"id\""));
+        assert!(text.contains("\"id\""));
         let loaded: Track = serde_json::from_str(&text).unwrap();
         assert_eq!(loaded, t);
-        assert!(!loaded.same_identity(&t));
+        assert!(loaded.same_identity(&t));
+        assert_eq!(loaded, t.duplicate_channel());
     }
 
     #[test]

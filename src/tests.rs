@@ -499,6 +499,7 @@ fn duplicate_refuses_overlap_then_undo_restores_free_copy() {
     tick(&mut s, key(false));
     assert_eq!(s.clip, Some(4));
     assert_eq!(s.selected().unwrap().start, 32.);
+    assert_ne!(s.selected().unwrap().id.0, baseline.tracks[0].clips[3].id.0);
     assert_eq!(
         s.selected().unwrap().notes,
         baseline.tracks[0].clips[3].notes

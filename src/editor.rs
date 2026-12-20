@@ -255,6 +255,7 @@ impl Studio {
         let Some(mut c) = self.selected().cloned() else {
             return;
         };
+        c.id = crate::model::ObjectId::new();
         c.start = c.end();
         let t = &mut self.project.tracks[self.track];
         if !t.fits(c.start, c.length, None) {
