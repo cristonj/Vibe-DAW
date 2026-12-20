@@ -1,0 +1,434 @@
+use super::*;
+use std::sync::Arc;
+
+type Edit = Box<dyn FnOnce(&mut Studio)>;
+#[derive(Default)]
+pub(super) struct Menus(Option<Edit>);
+#[derive(Clone)]
+struct Clipboard(Clip, Option<Arc<crate::files::Sample>>);
+pub(super) fn tint(value: Option<[u8; 3]>, fallback: Color32) -> Color32 {
+    value.map_or(fallback, |[r, g, b]| Color32::from_rgb(r, g, b))
+}
+pub(crate) fn item(ui: &mut Ui, name: &str, key: &str, disabled: Option<&str>) -> bool {
+    let mut button = InkButton::new(name).min_size(vec2(202., 24.));
+    if !key.is_empty() {
+        button = button.right_text(key)
+    }
+    let hit = ui.add_enabled(disabled.is_none(), button);
+    if let Some(reason) = disabled {
+        hit.on_disabled_hover_text(reason);
+        false
+    } else if hit.clicked() {
+        ui.close();
+        true
+    } else {
+        false
+    }
+}
+fn clicked(ui: &mut Ui, name: &str) -> bool {
+    item(ui, name, "", None)
+}
+fn position(hit: &Response, x: f32, scale: f32, m: &MeterMap, snap: f32) -> f32 {
+    let clicked = hit.secondary_clicked();
+    let pointer = hit.interact_pointer_pos();
+    hit.ctx.data_mut(|d| {
+        let v = d.get_temp_mut_or_default::<f32>(hit.id.with("menu-time"));
+        if clicked && let Some(p) = pointer {
+            *v = snap_at(m, 0., (p.x - x) / scale, snap).clamp(0., MAX_BEATS)
+        }
+        *v
+    })
+}
+fn split(c: &mut Clip, at: f32, offset: Option<f32>) -> Clip {
+    let mut right = c.clone();
+    let cut = at - c.start;
+    right.length = c.end() - at;
+    right.start = at;
+    c.length = cut;
+    if let Some(offset) = offset {
+        right.offset = offset;
+        right.fade_in = 0.;
+        c.fade_out = 0.;
+        return right;
+    }
+    right.notes.retain(|n| n.start + n.duration > cut);
+    for n in right.notes.iter_mut() {
+        n.duration = (n.duration - (cut - n.start).max(0.)).max(MIN_NOTE_BEATS);
+        n.start = (n.start - cut).max(0.)
+    }
+    c.notes.retain(|n| n.start < cut);
+    for n in c.notes.iter_mut() {
+        n.duration = n.duration.min(cut - n.start).max(MIN_NOTE_BEATS)
+    }
+    right
+}
+impl Menus {
+    pub(super) fn apply(self, s: &mut Studio) {
+        if let Some(f) = self.0 {
+            f(s)
+        }
+    }
+    fn edit(&mut self, f: impl FnOnce(&mut Studio) + 'static) {
+        self.0 = Some(Box::new(f))
+    }
+    fn properties(&mut self, ui: &mut Ui, t: &Track, i: usize, j: Option<usize>) {
+        ui.ink_menu_button("Rename…", |ui| {
+            let mut name = j.map_or(&t.name, |k| &t.clips[k].name).clone();
+            let r = field(ui, &mut name, 180., 60);
+            if r.changed() {
+                self.edit(move |s| {
+                    let t = &mut s.project.tracks[i];
+                    if let Some(k) = j {
+                        t.clips[k].name = name
+                    } else {
+                        t.name = name
+                    }
+                })
+            }
+            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                ui.close()
+            }
+        });
+        ui.ink_menu_button("Color", |ui| {
+            for (name, value) in [
+                ("Default", None),
+                ("Mint", Some(MINT)),
+                ("Amber", Some(AMBER)),
+                ("Sky", Some(Color32::from_rgb(96, 184, 243))),
+                ("Coral", Some(Color32::from_rgb(255, 128, 111))),
+            ] {
+                if ui
+                    .ink_button(RichText::new(name).color(value.unwrap_or(FG)))
+                    .clicked()
+                {
+                    self.edit(move |s| {
+                        let t = &mut s.project.tracks[i];
+                        let rgb = value.map(|c| [c.r(), c.g(), c.b()]);
+                        if let Some(k) = j {
+                            t.clips[k].tint = rgb
+                        } else {
+                            t.tint = rgb
+                        }
+                    });
+                    ui.close()
+                }
+            }
+        });
+    }
+    fn paste(&mut self, ui: &mut Ui, t: &Track, i: usize, at: f32, name: &str) {
+        let data = ui
+            .ctx()
+            .data(|d| d.get_temp::<Clipboard>(Id::new("clip-copy")));
+        let reason = match &data {
+            None => Some("Copy or cut a clip first"),
+            Some(Clipboard(c, _)) if c.sample.is_some() != (t.sound == Sound::Audio) => {
+                Some("Choose a compatible track")
+            }
+            Some(Clipboard(c, _)) if !t.fits(at, c.length, None) => Some("Choose an empty range"),
+            _ => None,
+        };
+        if item(ui, name, "", reason)
+            && let Some(Clipboard(mut c, sample)) = data
+        {
+            self.edit(move |s| {
+                c.start = at;
+                if let Some(a) = sample {
+                    let samples = &mut s.project.samples;
+                    c.sample = Some(
+                        samples
+                            .iter()
+                            .position(|x| Arc::ptr_eq(x, &a))
+                            .unwrap_or_else(|| {
+                                samples.push(a);
+                                samples.len() - 1
+                            }),
+                    )
+                }
+                insert(s, i, c)
+            })
+        }
+    }
+    pub(super) fn clip(&mut self, hit: &Response, s: &Studio, i: usize, j: usize) {
+        hit.context_menu(|ui| {
+            let t = &s.project.tracks[i];
+            let c = &t.clips[j];
+            let cut = clicked(ui, "Cut");
+            if cut || clicked(ui, "Copy") {
+                let data = Clipboard(c.clone(), c.sample.map(|k| s.project.samples[k].clone()));
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(Id::new("clip-copy"), data))
+            }
+            self.paste(ui, t, i, s.beat, "Paste");
+            if item(
+                ui,
+                "Duplicate",
+                shortcut!("", "D"),
+                (!t.fits(c.end(), c.length, None)).then_some("No room immediately after this clip"),
+            ) {
+                self.edit(move |s| {
+                    open(s, i, j);
+                    s.duplicate()
+                })
+            }
+            if cut || item(ui, "Delete", "Del", None) {
+                self.edit(move |s| {
+                    open(s, i, j);
+                    s.delete_selection()
+                })
+            }
+            ui.separator();
+            let at = s.beat;
+            let offset = c.sample.map(|k| {
+                let seconds = (at - c.start) * 60. / s.project.bpm;
+                let pos = c.offset + seconds * 2f32.powf(c.semitones / 12.);
+                if c.repeat {
+                    pos % s.project.samples[k].seconds()
+                } else {
+                    pos
+                }
+            });
+            let reason = if offset.is_some_and(|pos| pos > 8192.) {
+                Some("Source offset exceeds the supported range")
+            } else {
+                (at - c.start < 0.01 || c.end() - at < 0.01)
+                    .then_some("Place the playhead inside the clip")
+            };
+            if item(ui, "Split at playhead", "", reason) {
+                self.edit(move |s| {
+                    let right = split(&mut s.project.tracks[i].clips[j], at, offset);
+                    insert(s, i, right)
+                })
+            }
+            let start = snap_at(&s.project.meter, 0., c.start, s.snap);
+            if item(
+                ui,
+                "Quantize start to grid",
+                "",
+                (!t.fits(start, c.length, Some(j)))
+                    .then_some("Snapping would overlap another clip or exceed the timeline"),
+            ) {
+                self.edit(move |s| s.project.tracks[i].clips[j].start = start)
+            }
+            self.properties(ui, t, i, Some(j));
+            if clicked(ui, if c.muted { "Unmute clip" } else { "Mute clip" }) {
+                self.edit(move |s| {
+                    let c = &mut s.project.tracks[i].clips[j];
+                    c.muted = !c.muted
+                })
+            }
+            if clicked(
+                ui,
+                if c.sample.is_some() {
+                    "Open in editor"
+                } else {
+                    "Open in piano roll"
+                },
+            ) {
+                self.edit(move |s| open(s, i, j))
+            }
+        });
+    }
+    pub(super) fn grid(
+        &mut self,
+        hit: &Response,
+        p: &Project,
+        i: usize,
+        x: f32,
+        scale: f32,
+        snap: f32,
+    ) {
+        hit.context_menu(|ui| {
+            let at = position(hit, x, scale, &p.meter, snap);
+            let t = &p.tracks[i];
+            self.paste(ui, t, i, at, "Paste here");
+            let mut c = pattern(&p.meter, at);
+            let bar = c.start;
+            let end = c.end().min(MAX_BEATS);
+            c.start = at;
+            let reason = if t.sound == Sound::Audio {
+                Some("Choose an instrument track")
+            } else {
+                (!t.fits(at, c.length, None)).then_some("Choose an empty range for a full bar")
+            };
+            if item(ui, "Add MIDI clip here", "", reason) {
+                self.edit(move |s| insert(s, i, c))
+            }
+            if clicked(ui, "Set loop to this bar") {
+                self.edit(move |s| {
+                    s.project.loop_start = bar;
+                    s.project.loop_end = end;
+                    s.project.repeat = true
+                })
+            }
+            if clicked(ui, "Move playhead here") {
+                self.edit(move |s| s.seek(at))
+            }
+        });
+    }
+    pub(super) fn track(&mut self, hit: &Response, s: &Studio, i: usize) {
+        hit.context_menu(|ui| {
+            let tracks = &s.project.tracks;
+            let t = &tracks[i];
+            self.properties(ui, t, i, None);
+            if t.sound != Sound::Audio {
+                ui.ink_menu_button("Change instrument", |ui| {
+                    for sound in Sound::SYNTHS {
+                        if ui.ink_selectable(t.sound == sound, sound.name()).clicked() {
+                            self.edit(move |s| s.project.tracks[i].sound = sound);
+                            ui.close()
+                        }
+                    }
+                })
+            }
+            if clicked(ui, if t.mute { "Unmute" } else { "Mute" }) {
+                self.edit(move |s| {
+                    let t = &mut s.project.tracks[i];
+                    t.mute = !t.mute
+                })
+            }
+            if clicked(ui, if t.solo { "Unsolo" } else { "Solo" }) {
+                self.edit(move |s| {
+                    let t = &mut s.project.tracks[i];
+                    t.solo = !t.solo
+                })
+            }
+            ui.separator();
+            for (name, dest) in [("Move up", i.wrapping_sub(1)), ("Move down", i + 1)] {
+                if item(
+                    ui,
+                    name,
+                    "",
+                    (dest >= tracks.len()).then_some("Already at the edge"),
+                ) {
+                    self.edit(move |s| {
+                        s.project.tracks.swap(i, dest);
+                        s.select(dest, None)
+                    })
+                }
+            }
+            for (name, dest, copy) in [
+                ("Insert track above", i, false),
+                ("Insert track below", i + 1, false),
+                ("Duplicate track", i + 1, true),
+            ] {
+                if item(
+                    ui,
+                    name,
+                    "",
+                    (tracks.len() >= MAX_TRACKS).then_some("Track limit reached"),
+                ) {
+                    self.edit(move |s| {
+                        let t = &s.project.tracks[i];
+                        let new = if copy {
+                            t.duplicate_channel()
+                        } else {
+                            Track::new(t.sound.name(), t.sound)
+                        };
+                        s.project.tracks.insert(dest, new);
+                        s.select(dest, None)
+                    })
+                }
+            }
+            if clicked(ui, "Delete track") {
+                self.edit(move |s| {
+                    s.project.tracks.remove(i);
+                    s.select(i, None)
+                })
+            }
+        });
+    }
+    pub(super) fn ruler(
+        &mut self,
+        hit: &Response,
+        s: &Studio,
+        x: f32,
+        scale: f32,
+        cue: Option<usize>,
+    ) {
+        hit.context_menu(|ui| {
+            let p = &s.project;
+            let at = position(hit, x, scale, &p.meter, s.snap);
+            if clicked(ui, "Move playhead here") {
+                self.edit(move |s| s.seek(at))
+            }
+            if item(
+                ui,
+                "Set loop start here",
+                "",
+                (at + 0.25 > p.loop_end).then_some("Choose a position before loop end"),
+            ) {
+                self.edit(move |s| s.project.loop_start = at)
+            }
+            if item(
+                ui,
+                "Set loop end here",
+                "",
+                (at < p.loop_start + 0.25).then_some("Choose a position after loop start"),
+            ) {
+                self.edit(move |s| s.project.loop_end = at)
+            }
+            if item(
+                ui,
+                "Add cue here",
+                "",
+                (p.cues.len() >= 4096).then_some("Cue limit reached"),
+            ) {
+                self.edit(move |s| {
+                    s.selected_cue = s.project.cues.len();
+                    s.project.cues.push(Cue {
+                        start: at,
+                        text: "Marker".into(),
+                        lyric: false,
+                    });
+                    s.dock = Dock::Cues;
+                    s.panes.collapsed = false
+                })
+            }
+            if let Some(k) = cue {
+                if clicked(ui, "Rename cue…") {
+                    self.edit(move |s| {
+                        s.selected_cue = k;
+                        s.dock = Dock::Cues;
+                        s.panes.collapsed = false
+                    })
+                }
+                if clicked(ui, "Delete cue") {
+                    self.edit(move |s| {
+                        s.project.cues.remove(k);
+                        s.selected_cue = k.min(s.project.cues.len().saturating_sub(1))
+                    })
+                }
+            }
+        });
+    }
+}
+fn open(s: &mut Studio, i: usize, j: usize) {
+    s.select(i, Some(j));
+    s.dock = Dock::Editor;
+    s.panes.collapsed = false
+}
+fn insert(s: &mut Studio, i: usize, c: Clip) {
+    let t = &mut s.project.tracks[i];
+    let j = t.clips.len();
+    t.clips.push(c);
+    open(s, i, j)
+}
+
+#[test]
+fn split_preserves_note_tails_and_outer_audio_fades() {
+    let mut midi = Clip::new("test", 4., 4.);
+    midi.notes.push(Note::new(60, 1., 2., 1.));
+    midi.notes.push(Note::new(62, 3., 1., 1.));
+    let right = split(&mut midi, 6., None);
+    assert_eq!(midi.notes.len(), 1);
+    assert_eq!(midi.notes[0].duration, 1.);
+    assert_eq!(right.notes[0], Note::new(60, 0., 1., 1.));
+    assert_eq!(right.notes[1].start, 1.);
+    let mut audio = Clip::new("test", 0., 4.);
+    audio.sample = Some(0);
+    audio.fade_in = 0.1;
+    audio.fade_out = 0.2;
+    let right = split(&mut audio, 2., Some(1.));
+    assert_eq!((audio.fade_in, audio.fade_out), (0.1, 0.));
+    assert_eq!((right.offset, right.fade_in, right.fade_out), (1., 0., 0.2));
+}

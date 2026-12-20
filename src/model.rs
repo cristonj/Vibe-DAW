@@ -160,6 +160,8 @@ impl Note {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<[u8; 3]>,
     pub name: String,
     pub start: f32,
     pub length: f32,
@@ -187,6 +189,7 @@ pub struct Clip {
 impl Clip {
     pub fn new(name: &str, start: f32, length: f32) -> Self {
         Self {
+            tint: None,
             name: name.into(),
             start,
             length,
@@ -227,6 +230,8 @@ impl PartialEq for TrackId {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Track {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tint: Option<[u8; 3]>,
     #[serde(skip)]
     id: TrackId,
     pub name: String,
@@ -249,6 +254,12 @@ fn rack_empty(rack: &SharedList<crate::plugins::Slot>) -> bool {
     rack.is_empty()
 }
 impl Track {
+    pub(crate) fn duplicate_channel(&self) -> Self {
+        Self {
+            id: TrackId::default(),
+            ..self.clone()
+        }
+    }
     pub(crate) fn channel_id(&self) -> u64 {
         self.id.0
     }
@@ -270,6 +281,7 @@ impl Track {
     pub fn new(name: &str, sound: Sound) -> Self {
         Self {
             id: TrackId::default(),
+            tint: None,
             name: name.into(),
             sound,
             clips: SharedList::default(),

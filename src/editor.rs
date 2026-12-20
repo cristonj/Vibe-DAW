@@ -2,6 +2,7 @@ use crate::skin::*;
 use crate::{model::*, studio::*};
 use eframe::egui::*;
 
+pub(crate) mod context;
 mod cues;
 #[cfg(test)]
 mod tests;
@@ -312,6 +313,7 @@ impl Studio {
         (left, ppb, (left + quarters * ppb).max(width))
     }
     pub fn arrangement(&mut self, ui: &mut Ui) {
+        let mut menu = context::Menus::default();
         let meter = self.project.meter.clone();
         ui.horizontal(|ui| {
             let mut first = meter.bar_at(self.project.loop_start);
@@ -504,6 +506,13 @@ impl Studio {
                             DIM,
                         );
                     }
+                    let strip = Rect::from_min_max(pos2(x0, pinned.y), ruler.right_top());
+                    let lane = ui.interact(
+                        strip.intersect(view),
+                        ui.id().with("cue lane"),
+                        Sense::click(),
+                    );
+                    menu.ruler(&lane, self, x0, ppb, None);
                     let mut cues: Vec<_> = self
                         .producer
                         .preview()
@@ -568,15 +577,15 @@ impl Studio {
                             p.with_clip_rect(p.clip_rect().intersect(cue))
                                 .galley(pos, g, FG);
                         }
-                        if ui
-                            .interact(
-                                cue.intersect(view),
-                                ui.id().with(("cue", k)),
-                                Sense::click(),
-                            )
-                            .on_hover_text(&c.text)
-                            .clicked()
-                        {
+                        let cue_hit = ui.interact(
+                            cue.intersect(view),
+                            ui.id().with(("cue", k)),
+                            Sense::click(),
+                        );
+                        if !proposed {
+                            menu.ruler(&cue_hit, self, x0, ppb, Some(index));
+                        }
+                        if cue_hit.on_hover_text(&c.text).clicked() {
                             if proposed {
                                 continue;
                             }
@@ -611,6 +620,7 @@ impl Studio {
                         Sense::click_and_drag(),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand);
+                menu.ruler(&hit, self, x0, ppb, None);
                 self.ruler_input(&hit, x0, ppb, 0.);
                 let timeline = p.clone();
                 let prev_clip = ui.clip_rect();
@@ -625,7 +635,7 @@ impl Studio {
                     if !ui.is_rect_visible(Rect::from_min_size(head.min, vec2(w, row))) {
                         continue;
                     }
-                    let col = color(i);
+                    let col = context::tint(self.project.tracks[i].tint, color(i));
                     let hp = &header;
                     let selected = i == self.track;
                     let id = ui.id().with(("track", i));
@@ -682,11 +692,9 @@ impl Studio {
                                 false,
                             );
                         }
-                        if ui
-                            .interact(name_rect, id, Sense::click())
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .clicked()
-                        {
+                        let name_hit = ui.interact(name_rect, id, Sense::click());
+                        menu.track(&name_hit, self, i);
+                        if name_hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                             self.select(i, (!t.clips.is_empty()).then_some(0))
                         }
                         let t = &mut self.project.tracks[i];
@@ -715,9 +723,10 @@ impl Studio {
                             col,
                         );
                     }
-                    let t = &mut self.project.tracks[i];
                     let lane = Rect::from_min_max(pos2(x0, y), pos2(r.right(), y + row));
                     let empty = ui.interact(lane.intersect(view), id.with("lane"), Sense::click());
+                    menu.grid(&empty, &self.project, i, x0, ppb, self.snap);
+                    let t = &mut self.project.tracks[i];
                     if empty.double_clicked()
                         && t.sound != Sound::Audio
                         && let Some(pos) = empty.interact_pointer_pos()
@@ -747,6 +756,7 @@ impl Studio {
                         let response = ui
                             .interact(rect.intersect(view), id.with(j), Sense::click_and_drag())
                             .on_hover_cursor(CursorIcon::Grab);
+                        menu.clip(&response, self, i, j);
                         let resize = ui.input(|i| {
                             i.pointer
                                 .press_origin()
@@ -757,7 +767,7 @@ impl Studio {
                             rect,
                             c,
                             &self.project,
-                            col,
+                            context::tint(c.tint, col),
                             selected && self.clip == Some(j),
                             t.mute || c.muted,
                         );
@@ -911,6 +921,7 @@ impl Studio {
                 ui.ctx().request_repaint();
             }
         }
+        menu.apply(self);
     }
     pub fn dock_ui(&mut self, ui: &mut Ui) {
         let sound = self.project.tracks.get(self.track).map(|t| t.sound);

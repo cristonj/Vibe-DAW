@@ -715,3 +715,48 @@ fn automation_aligns_to_the_arrangement_and_edits_only_its_points() {
         assert_eq!(h.studio.snap, 0.125);
     }
 }
+
+#[test]
+fn arrangement_secondary_click_actions() {
+    let mut h = Harness::new(1440., 1.);
+    h.studio.project = Project::demo();
+    h.studio.dock = Dock::Mixer;
+    h.studio.project.tracks[0].name = "Menu track".into();
+    h.studio.project.tracks[0].clips[0].name = "Menu clip".into();
+    for (target, caption) in [
+        ("Menu clip", "Mute clip"),
+        ("Menu track", "Solo"),
+        ("2", "Add cue here"),
+    ] {
+        h.tick(vec![]);
+        let out = h.tick(vec![]);
+        // The mixer also renders track names. Pick the header in the clip row.
+        let y = Harness::ink(&out, "Menu clip").center().y;
+        let pos = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Text(t) if t.galley.text() == target => {
+                    Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs()))
+            .unwrap();
+        h.tick(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            h.tick(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+        h.tick(vec![]);
+        h.click(caption);
+    }
+    assert!(h.studio.project.tracks[0].clips[0].muted);
+    assert!(h.studio.project.tracks[0].solo);
+    assert_eq!(h.studio.project.cues.last().unwrap().text, "Marker");
+    assert!(h.studio.history.can_undo());
+}
