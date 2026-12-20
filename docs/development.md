@@ -68,7 +68,7 @@ After installing, use `python scripts/screenshots.py` with Pillow and 125% Windo
 
 - **Device callback.** It consumes preallocated stereo blocks over a lock-free ring.
 - **Worker.** It prepares the latest edit, recompiles affected tracks and reclaims old scores and samples.
-- **Render thread.** It swaps changes between blocks. Windows requests Pro Audio scheduling. macOS requests a latency-critical activity during playback and adapts the render lead to observed timer delays.
+- **Render thread.** It swaps changes between blocks. Windows requests Pro Audio scheduling. macOS requests a latency-critical activity during playback and adapts the render lead to both timer delays and clusters of device requests. An ordinary callback leaves the original latency target unchanged.
 - **Background jobs.** File decoding, project saves and WAV renders run independently of the editor.
 
 Playback starts with at least two blocks ready unless the song ends sooner. The renderer budgets 25 ms of scheduling slack plus the largest observed output request, rounded up to whole blocks and bounded by the ring capacity. At 48 kHz a 480-frame device request sets a target of seven blocks (37.3 ms). The renderer temporarily adds headroom under pressure and sheds the extra blocks as timing stabilizes. The lead adds latency to live edits. The footer reports missed frames during playback.
@@ -93,7 +93,7 @@ cargo test --release --locked silent_device_edits -- --ignored --nocapture
 | `live_edit_stress` | A 48-track score with changing notes, mix and swing, drained on a clock with variable callback sizes |
 | `silent_device_edits` | Tempo changes and seeks on the default output device, with rendered samples replaced by silence |
 
-Frame times include CPU layout and tessellation. Device latency, GPU presentation and OS scheduling require hardware testing. The two live tests fail if the application runs short of audio after playback starts. They cannot detect downstream driver faults or evaluate sound quality.
+Frame times include CPU layout and tessellation. Device latency, GPU presentation and OS scheduling require hardware testing. Each Mac runner must pass three consecutive live-edit runs. The two live tests fail if the application runs short of audio after playback starts. They cannot detect downstream driver faults or evaluate sound quality.
 
 ## Release
 
