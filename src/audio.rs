@@ -785,8 +785,7 @@ pub fn preview(p: &Project, beat: f32) -> Result<Vec<u8>> {
 const BLOCK: usize = 256;
 fn queue_capacity(rate: u32) -> usize {
     // Reserve space for bursts. Only the target below is rendered ahead.
-    let divisor = if cfg!(target_os = "macos") { 8 } else { 16 };
-    (rate as usize).div_ceil(divisor * BLOCK).max(8)
+    (rate as usize).div_ceil(8 * BLOCK).max(8)
 }
 fn queue_target(rate: u32, period: u32) -> usize {
     // A late callback may be followed immediately by all the periods it

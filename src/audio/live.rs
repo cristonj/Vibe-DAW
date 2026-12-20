@@ -535,13 +535,11 @@ impl SeekBlend {
 /// rendering at the sample rate during that gap, bounded by the preallocated
 /// ring. Infer consumption on the producer side without clock reads or
 /// additional atomic operations in the device callback.
-#[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 struct DevicePace {
     expected: usize,
     last_drain: Option<std::time::Instant>,
 }
-#[cfg(any(target_os = "macos", test))]
 impl DevicePace {
     /// Several device periods can arrive between two renderer wakeups. The
     /// first drained block resets the running backlog, so remember the size
@@ -663,7 +661,6 @@ impl RenderLead {
     }
     // Coalesced timers can drain the ring even if every render was fast.
     // Reserve for one late renderer wake and a catch-up burst from the device.
-    #[cfg(any(target_os = "macos", test))]
     fn observe_wait(&mut self, elapsed: Duration, base: usize, limit: usize) {
         if elapsed > self.block.max(Duration::from_millis(6)) {
             let blocks = (2 * elapsed.as_nanos()).div_ceil(self.block.as_nanos());
@@ -738,7 +735,6 @@ fn render(
     let mut renderer = None;
     let mut blend = SeekBlend::new();
     let mut lead = RenderLead::new(rate);
-    #[cfg(target_os = "macos")]
     let mut pace = DevicePace::default();
     let mut generation = 0;
     let mut epoch = 0;
@@ -753,12 +749,10 @@ fn render(
         let queued = output.buffer().capacity() - output.slots();
         let period = meter.period.load(Relaxed);
         let base = queue_target(rate, period);
-        #[cfg(target_os = "macos")]
         if !ended && renderer.is_some() && generation == meter.generation.load(Relaxed) {
             pace.observe_drain(queued, period, &mut lead, base, output.buffer().capacity());
         }
         let target = lead.target(base, queued, output.buffer().capacity());
-        #[cfg(target_os = "macos")]
         let target = {
             let backlog = pace.backlog(std::time::Instant::now(), queued, period, lead.block);
             (target + backlog).min(output.buffer().capacity())
@@ -805,16 +799,17 @@ fn render(
         else {
             #[cfg(target_os = "macos")]
             drop(activity.take());
+            // Paused time cannot create a backlog on the next transport start.
+            pace = DevicePace::default();
+            lead = RenderLead::new(rate);
             thread::park_timeout(Duration::from_millis(100));
             continue;
         };
         #[cfg(target_os = "macos")]
         activity.get_or_insert_with(mac_timing::PlaybackActivity::start);
         if queued >= target {
-            #[cfg(target_os = "macos")]
             let start = std::time::Instant::now();
             audio_wait(Duration::from_millis(1));
-            #[cfg(target_os = "macos")]
             lead.observe_wait(start.elapsed(), base, output.buffer().capacity());
             continue;
         }
@@ -843,10 +838,7 @@ fn render(
         if output.push(b).is_err() {
             return;
         }
-        #[cfg(target_os = "macos")]
-        {
-            pace.expected += 1;
-        }
+        pace.expected += 1;
     }
 }
 
