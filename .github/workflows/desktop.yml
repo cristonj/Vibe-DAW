@@ -37,7 +37,8 @@ jobs:
           python-version: '3.13'
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: cargo +stable build --release --locked
-      - run: cargo +stable test --release --locked
+      # One thread names the test if the process crashes.
+      - run: cargo +stable test --release --locked -- --test-threads=1
       - run: cargo +stable test --release --locked live_edit_stress -- --ignored --nocapture
       - run: python -B scripts/test_package.py
       - run: python -B scripts/package.py

@@ -8,6 +8,7 @@ import plistlib
 import shutil
 import struct
 import subprocess
+import time
 import tarfile
 from tempfile import TemporaryDirectory
 
@@ -162,7 +163,13 @@ def macos(work, arm, intel):
         run("codesign", "--verify", "--strict", "--all-architectures", mount / "Vibe.app")
         launch(mount / "Vibe.app/Contents/MacOS/Vibe", "macOS-universal")
     finally:
-        run("hdiutil", "detach", mount)
+        # The app and Spotlight can hold the volume for a moment after exit.
+        for attempt in range(5):
+            if subprocess.run(["hdiutil", "detach", mount]).returncode == 0:
+                break
+            time.sleep(2)
+        else:
+            run("hdiutil", "detach", "-force", mount)
 
 
 if __name__ == "__main__":
