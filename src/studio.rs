@@ -836,20 +836,19 @@ impl Studio {
     fn perform(&mut self, a: Action) -> Result<()> {
         match a {
             Action::Revert(id) => {
-                if let Some(n) = self.history.undo_count(id) {
-                    for _ in 0..n {
-                        self.perform(Action::Undo)?;
-                    }
-                } else {
-                    self.status = "This edit is no longer in undo history.".into();
+                if let Some(h) = self.history.versions.turn(id) {
+                    self.history.versions.restore(h)
                 }
             }
             Action::Undo | Action::Redo => {
                 let focus = self.editor_selection();
+                let old = self.project.clone();
+                self.history.versions.flush();
                 if let Some(back) =
                     self.history
                         .step(&mut self.project, focus, matches!(a, Action::Redo))
                 {
+                    self.history.versions.edit(&old, &self.project, None);
                     self.select(back.primary.track, back.primary.clip);
                     self.note = back.primary.note;
                     self.notes_selected = back.notes;
@@ -1244,7 +1243,29 @@ impl Studio {
         self.pin.poll(ctx, &mut self.status);
         self.poll_files(ctx);
         self.poll_projects(ctx);
+        self.history.versions.bind(ctx, self.path.as_deref());
         self.thread_tick(ctx);
+        let ready = self.file_job.is_none()
+            && !self.recording.open
+            && !self.auditioning
+            && self.pending.is_none()
+            && !self.projects.saving()
+            && !ctx.input(|i| i.pointer.primary_down());
+        match self.history.versions.poll(ctx, ready) {
+            Ok(Some(p)) => {
+                self.history
+                    .versions
+                    .edit(&self.project, &p, Some("restore"));
+                let focus = self.editor_selection();
+                self.history
+                    .record(std::mem::replace(&mut self.project, p), focus, false);
+                self.select(0, None);
+                self.changed();
+                self.status = shortcut!("Restored checkpoint � ", "Z", " to undo").into()
+            }
+            Err(e) => self.status = format!("History � {e:#}"),
+            Ok(None) => {}
+        }
         if !self.playing {
             self.levels.fill(0.);
             self.levels_master = 0.
@@ -1409,6 +1430,7 @@ impl eframe::App for Studio {
                 self.closing = true
             }
         }
+        let dock = self.dock;
         let before = self.project.clone();
         let focus = self.editor_selection();
         // No hashing draft text on playback-only frames.
@@ -1475,11 +1497,15 @@ impl eframe::App for Studio {
             self.plugin_ui(ctx);
         }
         self.recording_ui(ctx);
+        if dock != self.dock {
+            self.history.versions.flush()
+        }
         let changed = before != self.project;
         if changed {
             match self.project.validate() {
                 Ok(()) => {
                     files::compact(&mut self.project);
+                    self.history.versions.edit(&before, &self.project, None);
                     self.history
                         .record(before, focus, ctx.input(|i| i.pointer.primary_down()));
                     self.changed()
@@ -1492,7 +1518,7 @@ impl eframe::App for Studio {
             }
         }
         self.ghost_update(ctx, changed);
-        self.history.cancel_marker();
+        self.history.versions.proposal = None;
         if !ctx.input(|i| i.pointer.primary_down()) {
             self.drag = None;
             self.history.finish()

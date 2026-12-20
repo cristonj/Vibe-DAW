@@ -396,11 +396,7 @@ mod tests {
         let path = store.path(&h, OBJECT)?;
         fs::remove_file(&path)?;
         fs::create_dir(&path)?;
-        assert!(
-            store
-                .record(&next, Author::Musician, "bad".into())
-                .is_err()
-        );
+        assert!(store.record(&next, Author::Musician, "bad".into()).is_err());
         assert_eq!(store.timeline()?[0].0, a);
         assert_eq!(store.restore(&a)?, p);
         Ok(())

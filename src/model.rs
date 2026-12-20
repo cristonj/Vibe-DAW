@@ -685,39 +685,18 @@ impl From<Selection> for EditorSelection {
 }
 #[derive(Default)]
 pub struct History {
-    before: Vec<(Project, EditorSelection, Option<u64>)>,
-    after: Vec<(Project, EditorSelection, Option<u64>)>,
+    before: Vec<(Project, EditorSelection)>,
+    after: Vec<(Project, EditorSelection)>,
     grouping: bool,
-    marker: Option<u64>,
+    pub versions: crate::versions::Timeline,
 }
 impl History {
-    /// Mark the next recorded edit. IDs are local to this process and never imported.
-    pub fn mark_edit(&mut self) -> u64 {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        self.marker = Some(id);
-        self.finish();
-        id
-    }
-    pub fn cancel_marker(&mut self) {
-        self.marker = None;
-    }
-    pub fn undo_count(&self, id: u64) -> Option<usize> {
-        self.before
-            .iter()
-            .rev()
-            .position(|step| step.2 == Some(id))
-            .map(|n| n + 1)
-    }
-
     pub fn record(&mut self, old: Project, selection: impl Into<EditorSelection>, group: bool) {
         if !self.grouping || !group {
             if self.before.len() >= 64 {
                 self.before.remove(0);
             }
-            self.before
-                .push((old, selection.into(), self.marker.take()));
+            self.before.push((old, selection.into()));
         }
         self.grouping = group;
         self.after.clear();
@@ -731,7 +710,7 @@ impl History {
         if old == new {
             return;
         }
-        for (step, _, _) in self.before.iter_mut().chain(&mut self.after) {
+        for (step, _) in self.before.iter_mut().chain(&mut self.after) {
             if step.name == old {
                 new.clone_into(&mut step.name);
             }
@@ -755,8 +734,8 @@ impl History {
         } else {
             (&mut self.before, &mut self.after)
         };
-        let (p, restore, marker) = from.pop()?;
-        to.push((std::mem::replace(project, p), selection.into(), marker));
+        let (p, restore) = from.pop()?;
+        to.push((std::mem::replace(project, p), selection.into()));
         Some(restore)
     }
 }

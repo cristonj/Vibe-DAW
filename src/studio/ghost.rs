@@ -444,6 +444,7 @@ fn apply(p: &mut Project, anchor: Anchor, result: &mut Suggestion, partial: bool
                 let mut part = c.clone();
                 let split = c.end() > end;
                 if split {
+                    c.id = crate::model::ObjectId::new();
                     let len = end - c.start;
                     part.length = len;
                     let notes = std::mem::take(&mut part.notes);

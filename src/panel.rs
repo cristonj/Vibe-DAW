@@ -365,6 +365,32 @@ impl Producer {
             .take(3)
             .any(|t| t.google != (self.provider == Provider::Google) || t.shared)
     }
+    fn checkpoint_turn(
+        &mut self,
+        old: &Project,
+        proposal: &crate::producer::Proposal,
+        history: &mut crate::model::History,
+    ) {
+        let turn = crate::model::ObjectId::new().0;
+        let title = conversations::caption(&self.chat_name, &self.history, &self.prompt)
+            .chars()
+            .take(100)
+            .collect();
+        let author = crate::versions::Author::Producer {
+            thread: self.chat_id.to_string(),
+            model: self
+                .connection
+                .as_ref()
+                .map_or_else(|| self.route(), |c| c.model.clone()),
+            title,
+            turn: format!("{turn:016x}"),
+        };
+        history.finish();
+        history.versions.proposal = Some((author, proposal.message.clone()));
+        if let Some(last) = self.history.last_mut() {
+            last.work.applied(old, &proposal.project, turn)
+        }
+    }
     fn route(&self) -> String {
         let Some(c) = &self.connection else {
             return self.provider.title().into();
@@ -816,10 +842,8 @@ impl Studio {
             {
                 // Producer edits music. A cloud copy may have acquired its
                 // new title while this request was running or under review.
-                if let Some(turn) = self.producer.history.last_mut() {
-                    turn.work
-                        .applied(&self.project, &p.project, &mut self.history);
-                }
+                self.producer
+                    .checkpoint_turn(&self.project, &p, &mut self.history);
                 self.project = Project {
                     name: std::mem::take(&mut self.project.name),
                     ..p.project
