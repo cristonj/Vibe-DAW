@@ -28,18 +28,16 @@ class PublicPortal(TestCase):
             for name in portal.PACKAGES:
                 self.assertEqual(links.count(portal.PACKAGE_ROOT + name), 1)
             downloads = re.findall(r'<a\b(?=[^>]*\sdownload(?:[\s=>]))[^>]*>', html)
-            self.assertEqual(downloads, ['<a href="last-light.vibe" download>', '<a href="last-light.mid" download>'])
-            self.assertEqual(re.findall(r'<audio preload="none" src="([^"]+)"></audio>', html),
-                             ["sketch.mp3", "last-light.mp3"])
-            self.assertNotIn("autoplay", html)
+            self.assertEqual(downloads, [])
+            self.assertNotRegex(html, r"<audio|#listen|listen[.]js|last-light|sketch[.]mp3")
+            self.assertFalse(any(p.suffix in {".mp3", ".vibe", ".mid"} for p in out.rglob("*")))
             self.assertFalse(any(p.name.endswith((".dmg", ".deb", ".tar.gz", ".msi", ".exe", ".zip"))
                                  for p in out.rglob("*")))
             self.assertEqual(html.count('class="download"'), 1)
             self.assertIn('<a class="detail" href="https://github.com/cristonj">GitHub', html)
             self.assertIn('class="release-info"', html.split('</details>')[0])
             self.assertNotIn('class="score"', html)
-            self.assertEqual(html.count('<img '), 3)
-            self.assertIn('class="cover" src="last-light.svg"', html)
+            self.assertEqual(html.count('<img '), 2)
             self.assertEqual(re.findall(r'<a href="([a-z]+[.]png)"', html),
                              ["drums.png", "piano.png", "automation.png", "lyrics.png"])
             self.assertIn('<h1>The open-source agentic DAW</h1>', html)

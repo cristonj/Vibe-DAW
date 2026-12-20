@@ -9,7 +9,6 @@ import base64
 import io
 import json
 import os
-import re
 import shutil
 import subprocess
 import wave
@@ -19,7 +18,7 @@ from scipy import signal
 
 ROOT = Path(__file__).resolve().parents[1]
 QA = ROOT / ".qa" / "last-light"
-SITE = ROOT / "site"
+EXAMPLE = ROOT / "examples" / "last-light"
 QA.mkdir(parents=True, exist_ok=True)
 
 
@@ -341,34 +340,18 @@ def render(exe):
     for name, data in songs.items():
         (QA / f"{name}.vibe").write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
     subprocess.run([exe, "sketch.vibe", "last-light.vibe"], check=True, cwd=QA)
-    peaks = []
     for name, data in songs.items():
         with wave.open(str(QA / f"{name}.wav"), "rb") as audio:
             assert audio.getparams()[:4] == (2, 2, 48000, 22 * 48000)
-            raw = np.frombuffer(audio.readframes(audio.getnframes()), dtype="<i2")
-            amplitude = np.max(np.abs(raw.reshape(-1, 2).astype(float)), axis=1)
-            bins = np.array([chunk.max() for chunk in np.array_split(amplitude, 180)])
-            peaks.append("".join(chr(65 + round(25 * x / bins.max())) for x in bins))
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", f"{name}.wav",
                         "-codec:a", "libmp3lame", "-b:a", "192k", f"{name}.mp3"], cwd=QA, check=True)
         layers = data["project"]["tracks"]
         notes = sum(len(c["notes"]) for t in layers for c in t["clips"])
         print(f"{name} · {len(layers)} tracks · {notes} notes")
-    return peaks
-
-
-def publish(peaks):
-    player = SITE / "listen.js"
-    source = player.read_text(encoding="utf-8")
-    before = re.findall(r"'([A-Z]{180})'", source)
-    if len(before) != len(peaks):
-        raise ValueError("Missing player waveforms")
-    for old, new in zip(before, peaks):
-        source = source.replace(old, new, 1)
-    player.write_text(source, encoding="utf-8", newline="\n")
+    EXAMPLE.mkdir(exist_ok=True, parents=True)
     for name in ("last-light.vibe", "last-light.mid", "last-light.mp3", "sketch.mp3"):
-        shutil.copyfile(QA / name, SITE / name)
+        shutil.copyfile(QA / name, EXAMPLE / name)
 
 
 if __name__ == "__main__":
-    publish(render(renderer()))
+    render(renderer())

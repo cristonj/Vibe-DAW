@@ -157,22 +157,7 @@ h1 {
   font-weight:500;
 }
 .detail:hover svg {transform:translate(1px,-1px)}
-.detail:hover,.release-info a:hover,.site-links a:hover,.links a:not(.get):hover,.files a:hover,.hear:hover {color:white}
-.hear {
-  position:absolute;
-  bottom:max(3.5svh,16px);
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  gap:10px;
-  min-height:44px;
-  font-size:15px;
-  font-weight:500;
-  color:var(--muted);
-}
-.hear svg {animation:tap 3s ease-in-out infinite}
-@keyframes tap {0%,55%,100% {translate:0 0} 70% {translate:0 4px} 85% {translate:0 -1px}}
-.hero:has([data-motion="paused"]) .hear svg {animation-play-state:paused}
+.detail:hover,.release-info a:hover,.site-links a:hover,.links a:not(.get):hover {color:white}
 @media(max-width:485px) {
   .download {font-size:16px}
   .download summary,.download .primary {min-height:52px;padding-inline:16px}
@@ -186,110 +171,9 @@ h1 {
   .formats {max-height:55svh;overflow-y:auto;overscroll-behavior:contain}
 }
 
-/* The record comes out of its sleeve when the music starts. Keep the
-   reflection fixed above the rotating label and etched grooves. */
-.listen {
-  display:grid;
-  grid-template-columns:1fr 1.04fr;
-  align-items:center;
-  gap:8%;
-  max-width:1200px;
-  width:calc(100% - 2 * var(--gutter));
-  margin:auto;
-  padding-block:clamp(54px,8vw,130px) var(--space);
-}
-.record {position:relative;isolation:isolate;width:100%;aspect-ratio:1.48}
-.record::before {
-  content:"";
-  position:absolute;
-  z-index:-1;
-  inset:-38% 0 -38% -30%;
-  background:radial-gradient(closest-side,#ed3a832e,#773bd01a 58%,transparent);
-}
-.vinyl,.jacket {position:absolute;inset-block:0;aspect-ratio:1;box-shadow:0 22px 36px #0008}
-.jacket {left:0;overflow:hidden;border-radius:3px}
-.jacket::before {
-  content:"";
-  position:absolute;
-  inset:0;
-  mix-blend-mode:color;
-  background:#7151b3;
-  opacity:0;
-}
-.listen:has(.takes button:first-child[aria-pressed=true]) .jacket::before {opacity:.85}
-.jacket::after {content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 1px #fff3,inset 4px 0 3px -2px #fff2;pointer-events:none}
-.cover {width:100%;height:100%}
-.vinyl {
-  right:0;
-  background:
-    radial-gradient(circle,transparent 35%,#0009 35.4%,transparent 36% 52%,#080714 52.5% 53%,transparent 53.4% 66%,#0a0813 66.3% 69%,#45405c 69.3%,#0d0c15 70%),
-    repeating-radial-gradient(circle,#030209 0 1px,#221f31 1.25px 1.6px,#12101e 2px 3px);
-  border-radius:50%;
-  transition:transform .7s cubic-bezier(.2,.75,.25,1);
-}
-.vinyl::after {
-  content:"";
-  position:absolute;
-  inset:0;
-  border-radius:inherit;
-  background:conic-gradient(from 7deg,#4f4ab416,#9386df5c 10%,transparent 21%,transparent 27%,#ff81a938 37%,transparent 45%,#b0a7fe5c 59%,transparent 76%,#ff9e703d 86%,transparent);
-}
-.label {
-  position:absolute;
-  inset:33%;
-  border-radius:50%;
-  animation:spin 1.8s linear infinite paused;
-  background:radial-gradient(#0b0a13 4%,#ffcea2 5%,transparent 7%),
-    linear-gradient(35deg,#ffba57,#ff6492 46%,#8148ec 47%,#5e3ca5);
-}
-.label::after {content:"";position:absolute;inset:5%;border:1px solid #fff8;border-radius:inherit}
-.listen:has(.playing) .vinyl {transform:translateX(10%)}
-.listen:has(.playing):not([data-offscreen]) .label {animation-play-state:running}
-@keyframes spin {to {transform:rotate(1turn)}}
-.track,.takes,.transport,.files,.files a,.links,.links a {display:flex;align-items:center}
-.track {gap:24px;flex-wrap:wrap;row-gap:10px}
-.track h2 {font-size:clamp(38px,4.5vw,58px)}
-.track small,.time,.listen [role=status],.plan {font-size:14px;color:var(--muted)}
-.deck p {margin:22px 0 26px;text-wrap:pretty}
-.listen button {font-weight:600;font-size:15px}
-.takes {width:fit-content;gap:2px;background:#151422;border-radius:10px;padding:4px}
-.takes button {color:var(--subtle);min-height:40px;padding:0 20px;border-radius:7px}
-.takes [aria-pressed=true] {color:#fff;background:#dc1b738f;box-shadow:inset 0 0 0 1px #ff409250}
-.takes button:hover {color:white}
-.transport {margin:25px 0 17px;gap:18px}
-.listen .play {
-  display:grid;
-  place-items:center;
-  width:56px;
-  height:56px;
-  padding:0;
-  border-radius:50%;
-  background:linear-gradient(135deg,#ffb11af5,#ff3d93f2);
-  color:#0b0611;
-  box-shadow:inset 0 2px 0 #ffffff9c,0 2px 0 #a35077;
-}
-.play:hover {background:#ffded5}
-.play:active {transform:translateY(1px)}
-.play:not(.playing) path:last-child,.playing path:first-child {display:none}
-.play[aria-busy] svg {display:none}
-.play[aria-busy]::before {content:"";width:14px;height:14px;border-radius:2px;background:currentColor}
-.takes [aria-busy] {color:#ff92bf}
-@media(prefers-reduced-motion:no-preference) {
-  .play[aria-busy]::before,.takes [aria-busy] {animation:waiting .6s ease-in-out infinite alternate}
-  @keyframes waiting {to {opacity:.55}}
-}
-.time {font-variant-numeric:tabular-nums}
-.wave {position:relative;flex:1;height:64px;overflow:hidden}
-.wave > * {position:absolute;inset:0;width:100%;height:100%;margin:0}
-.wave .playhead {border-left:2px solid white;background:#08081170;pointer-events:none}
-.wave input {opacity:0;cursor:pointer}
-.files {gap:32px}
-.files a,.links a {gap:9px;min-height:44px;font-weight:600}
-.files a {color:#ff92bf;font-size:15px}
-.files a:hover svg {transform:translateY(2px)}
-@media(scripting:none) {
-  .takes,.transport {display:none}
-}
+.links,.links a {display:flex;align-items:center}
+.links a {gap:9px;min-height:44px;font-weight:600}
+.plan {color:var(--muted)}
 
 /* Alternating the full arrangement with one focused, inspectable editor. */
 .pitch,.tools,.closing {text-align:center;margin:0 auto var(--space);padding-inline:var(--gutter)}
@@ -374,20 +258,10 @@ footer {
 .site-links a {display:inline-flex;align-items:center;min-height:44px}
 
 @media(max-width:840px) {
-  .listen {width:min(520px,100% - 2 * var(--gutter));grid-template-columns:1fr;gap:42px;text-align:center}
-  .record {width:min(360px,86%);margin:auto}
-  .track,.files {justify-content:center}
-  .deck p {margin-top:18px;text-wrap:balance}
-  .takes {margin-inline:auto}
   .studio img {border-radius:5px}
   .site-links {gap:0 22px}
 }
 @media(max-width:540px) {
-  .track {flex-direction:column;gap:12px}
-  .listen .play {width:46px;height:46px}
-  .transport {gap:12px}
-  .wave {height:48px}
-  .takes button {font-size:14px;padding-inline:15px}
   h2 {font-size:clamp(26px,8.65vw,36px)}
   .views a {font-size:14px}
   .tools figcaption {margin-top:26px}
@@ -401,7 +275,7 @@ footer {
 
 /* Only keyboard navigation changes the focus treatment. */
 @media not (forced-colors:active) {
-  .download summary:focus-visible,.listen button:focus-visible,main a:focus-visible {outline:none}
+  .download summary:focus-visible,main a:focus-visible {outline:none}
   main a:focus-visible,footer .cj-projects a:focus-visible {
     color:white;
     text-decoration:underline 2px #d3a2ff;
@@ -414,27 +288,20 @@ footer {
     background:#fff6fc;
     box-shadow:inset 0 -3px #9978db;
   }
-  .platform a:focus-visible,.takes button:focus-visible,.wave:has(:focus-visible),footer .cj-projects a[data-project]:focus-visible {
+  .platform a:focus-visible,footer .cj-projects a[data-project]:focus-visible {
     text-decoration:none;
     box-shadow:inset 0 -2px #deafff;
   }
   .views [aria-current]:focus-visible {text-decoration:none;color:#e2caff}
   .views [aria-current]:focus-visible::after {height:4px;background:#e2caff}
-  .play:focus-visible {box-shadow:0 0 0 3px #090516,0 0 0 5px #ffabce}
   main .studio:focus-visible img,main .editor:focus-visible img {outline:none;box-shadow:0 3px #bf9aff}
 }
 @media (forced-colors:active) {
   a:focus-visible,button:focus-visible,summary:focus-visible,footer .cj-projects a:focus-visible {outline:2px solid Highlight;outline-offset:2px}
   .ink {color:CanvasText;background:none}
-  .wave:has(:focus-visible),.takes [aria-pressed=true] {outline:2px solid Highlight}
-}
-@media(prefers-reduced-motion:reduce) {
-  .label,.hear svg {animation:none}
-  .vinyl {transition:none}
 }
 @media(prefers-reduced-motion:no-preference) {
   html {scroll-behavior:smooth}
-  .jacket::before {transition:opacity .3s}
   @media(hover:hover) {
     .ink:hover {animation:lift .46s ease-out}
     @keyframes lift {35% {transform:translateY(-.05em)} 68% {transform:translateY(.009em)}}

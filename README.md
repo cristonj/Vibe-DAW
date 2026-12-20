@@ -12,17 +12,15 @@ Producer can write the parts as individual tracks. Play them together, solo the 
 
 **Audition the change before you keep it.** You can give Producer the whole arrangement to work with or lock edits to a single clip.
 
-**[Download Vibe](https://vibedaw.org/)** · [Hear the demo](https://vibedaw.org/#listen) · [Install guide](#install) · [First session](#first-session) · [Set up Producer](#producer-setup)
+**[Download Vibe](https://vibedaw.org/)** · [Install guide](#install) · [First session](#first-session) · [Set up Producer](#producer-setup)
 
 ![The Afterglow demo arrangement, mixer and a sample Producer conversation](site/studio.png)
 
 ### Take a song apart
 
-[Play *Last Light*](https://vibedaw.org/#listen) and switch between the original two-track sketch and the full mix. Listen for the bass and drums at five seconds and the bell answering the melody at ten. All seven tracks and 236 notes use Vibe’s built-in instruments.
+Compare the [two-track sketch](examples/last-light/sketch.mp3) with the [full mix of *Last Light*](examples/last-light/last-light.mp3). Listen for the plucked hook over electric piano, then the bass and drums locking in around five seconds.
 
-[Open the editable project](https://vibedaw.org/last-light.vibe) · [Get the MIDI](https://vibedaw.org/last-light.mid) · [Hear the sketch](site/sketch.mp3) · [Hear the mix](site/last-light.mp3)
-
-Select the **Answer** clip in bar seven on the **Glass answer** track. Turn on **Skills → Edit selected clip only** and ask Producer to leave the first two beats empty, then answer the melody with three descending notes. Or draw your own ending in the piano roll.
+[Open the editable song](examples/last-light/last-light.vibe) to explore all twelve tracks, including three original audio layers. The [MIDI file](examples/last-light/last-light.mid) contains the nine instrument tracks. Try changing the last **Reply** on **Sunbeam**. Select the clip, choose **Skills → Edit selected clip only** and ask Producer for a descending three-note answer. Or draw your own ending in the piano roll.
 
 ### Bring a second pair of ears
 
