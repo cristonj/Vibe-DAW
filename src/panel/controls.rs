@@ -82,7 +82,7 @@ pub(super) fn account_header(
                         ui.separator();
                         ui.label(title("Switch Google accounts", 14.));
                         label(ui,"Copying disconnects Vibe. Running the command signs out all local Antigravity clients.");
-                        ui.hyperlink_to("Sessions and retention", "https://github.com/cristonj/Vibe-DAW#privacy-and-provider-terms");
+                        ui.hyperlink_to("Sessions and retention", "https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#privacy-and-provider-terms");
                         if let Some(command) = crate::providers::google_logout_command() {
                             ui.add(Label::new(RichText::new(if cfg!(windows) {"PowerShell · agy logout"} else {"Terminal · agy logout"}).monospace().size(12.)).truncate()).on_hover_text(&command);
                             if ui.ink_button("Copy sign-out command").clicked() {
