@@ -363,6 +363,75 @@ fn project_and_sound_headers_share_the_close_button_midline() {
 }
 
 #[test]
+fn narrow_window_preserves_project_tempo_and_file_commands() {
+    for (width, scale) in [
+        (800., 1.),
+        (800., 1.25),
+        (800., 1.5),
+        (800., 2.),
+        (878., 1.25),
+        (944., 1.5),
+    ] {
+        let mut h = Harness::new(width, scale);
+        h.size.y = 620.;
+        h.tick(vec![]);
+        let out = h.tick(vec![]);
+        let title = Harness::ink(&out, "Afterglow");
+        let file = Harness::ink(&out, "File");
+        let clock = Harness::ink(&out, "001.1.1");
+        let tempo = Harness::ink(&out, "96.0");
+        let unit = Harness::ink(&out, "BPM");
+        let meter = Harness::ink(&out, "4/4");
+        let start = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Rect(r)
+                    if r.rect.width() > 300.
+                        && (r.rect.height() - 42.).abs() < 0.1
+                        && r.rect.top() < 15. =>
+                {
+                    Some(r.rect.left())
+                }
+                _ => None,
+            })
+            .expect("transport");
+        assert!(file.right() < title.left() && title.right() < start);
+        assert!(clock.right() < tempo.left() || clock.bottom() < tempo.top());
+        assert!(tempo.right() < unit.left() && unit.right() < meter.left());
+        if width == 800. {
+            h.click("File");
+            let menu = h.tick(vec![]);
+            for item in [
+                "Export WAV…",
+                "Export MIDI…",
+                "Undo",
+                "Redo",
+                "Settings…",
+                "Credits",
+            ] {
+                let r = Harness::ink(&menu, item);
+                let visible = menu.shapes.iter().any(|s| {
+                    matches!(&s.shape, Shape::Text(t)
+                    if t.galley.text() == item && s.clip_rect.contains_rect(r))
+                });
+                assert!(
+                    visible && r.top() >= 45. && r.bottom() <= h.size.y,
+                    "{item} at {scale}×: {r:?}"
+                );
+            }
+            h.key(Key::Escape);
+        }
+        h.click("BPM");
+        h.tick(vec![]);
+        assert!(h.ctx.wants_keyboard_input());
+        h.tick(vec![Event::Text("128.25".into())]);
+        h.key(Key::Enter);
+        assert_eq!(h.studio.project.bpm, 128.25);
+    }
+}
+
+#[test]
 fn transport_ink_and_popups_fit_at_desktop_scales() {
     for (width, scale) in [(1000., 1.), (1000., 1.25), (1160., 1.5), (1440., 2.)] {
         let mut h = Harness::new(width, scale);

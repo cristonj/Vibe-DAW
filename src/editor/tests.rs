@@ -1,5 +1,56 @@
 use super::*;
 
+#[test]
+fn arrangement_header_fits_between_the_window_and_producer() {
+    let ctx = Context::default();
+    let mut studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    for (width, scale) in [
+        (360., 2.),
+        (400., 1.5),
+        (492., 1.25),
+        (600., 1.),
+        (692., 1.25),
+    ] {
+        for long in [false, true] {
+            studio.project.loop_start = if long { 4000. } else { 0. };
+            studio.project.loop_end = if long { MAX_BEATS } else { 32. };
+            studio.zoom = if long { 10. } else { 1. };
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 340.))),
+                ..Default::default()
+            };
+            input
+                .viewports
+                .get_mut(&ViewportId::ROOT)
+                .unwrap()
+                .native_pixels_per_point = Some(scale);
+            let out = ctx.run(input, |ctx| {
+                CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| studio.arrangement(ui));
+            });
+            let mut ink = vec![];
+            for item in &out.shapes {
+                let rect = match &item.shape {
+                    Shape::Text(t) => t.galley.mesh_bounds.translate(t.pos.to_vec2()),
+                    Shape::Mesh(m) => m.calc_bounds(),
+                    _ => continue,
+                };
+                if rect.is_positive() && rect.center().y < 30. {
+                    ink.push(rect);
+                }
+            }
+            ink.sort_unstable_by(|a, b| a.left().total_cmp(&b.left()));
+            assert!(ink.len() >= 8, "Missing a control at {width}: {ink:?}");
+            assert!(ink.iter().all(|r| r.left() >= 0. && r.right() <= width));
+            assert!(
+                ink.windows(2).all(|pair| pair[0].right() < pair[1].left()),
+                "Overlapping Arrangement controls at {width}: {ink:?}"
+            );
+        }
+    }
+}
+
 fn drag_note(start: f32, duration: f32, grip: f32, delta: Vec2) -> Note {
     let ctx = Context::default();
     let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));

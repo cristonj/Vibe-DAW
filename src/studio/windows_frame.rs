@@ -1,11 +1,11 @@
 //! Windows still owns move, resize, Snap and the system menu. Undecorated
 //! winit windows retain WS_CAPTION and WS_THICKFRAME and handle WM_NCCALCSIZE
-//! (including the monitor work area on maximize). Only the hit map is ours.
+//! (including the monitor work area on maximize).
 use eframe::egui::{Context, Pos2, Rect, ViewportCommand, pos2};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{cell::RefCell, ptr};
 use windows_sys::Win32::{
-    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
     Graphics::{
         Dwm::DwmExtendFrameIntoClientArea,
         Gdi::{InvalidateRect, ScreenToClient},
@@ -24,13 +24,14 @@ struct Header {
     drag: Vec<Rect>,
     maximize: Rect,
     hovered: bool,
+    moving: bool,
 }
 
 // The root viewport and its subclass run on the same thread. Keep only
 // geometry here, never a pointer to the Rust application or a borrowed UI.
 thread_local! {
     static HEADER: RefCell<Header> = const { RefCell::new(Header {
-        scale: 1., drag: Vec::new(), maximize: Rect::NOTHING, hovered: false,
+        scale: 1., drag: Vec::new(), maximize: Rect::NOTHING, hovered: false, moving: false,
     }) };
 }
 
@@ -150,6 +151,21 @@ fn hover(hwnd: HWND, hovered: bool) {
     }
 }
 
+fn minimum_at(dpi: u32) -> POINT {
+    let scale = f64::from(dpi) / f64::from(USER_DEFAULT_SCREEN_DPI);
+    let [x, y] = crate::MIN_WINDOW_SIZE.map(|v| (f64::from(v) * scale).ceil() as i32);
+    POINT { x, y }
+}
+
+fn projected_size(client: RECT, from: u32, to: u32) -> SIZE {
+    let scale = f64::from(to) / f64::from(from);
+    let min = minimum_at(to);
+    SIZE {
+        cx: ((f64::from(client.right) * scale).round() as i32).max(min.x),
+        cy: ((f64::from(client.bottom) * scale).round() as i32).max(min.y),
+    }
+}
+
 unsafe extern "system" fn frame_proc(
     hwnd: HWND,
     msg: u32,
@@ -160,8 +176,52 @@ unsafe extern "system" fn frame_proc(
 ) -> LRESULT {
     match msg {
         WM_NCHITTEST => return hit_test(hwnd, lparam) as LRESULT,
+        WM_GETMINMAXINFO if lparam != 0 => {
+            // egui-winit sets a physical minimum at startup. After a monitor
+            // change that can clamp the new DPI-scaled size back to the old
+            // monitor's minimum. Preserve all other system tracking bounds.
+            // SAFETY: Windows lends a writable MINMAXINFO for this message.
+            unsafe {
+                let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+                let dpi = GetDpiForWindow(hwnd);
+                if dpi != 0 && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_THICKFRAME != 0 {
+                    (*(lparam as *mut MINMAXINFO)).ptMinTrackSize = minimum_at(dpi);
+                }
+                return result;
+            }
+        }
+        WM_MOVING => HEADER.with_borrow_mut(|h| h.moving = true),
+        WM_EXITSIZEMOVE | WM_SIZING | WM_ENTERSIZEMOVE => {
+            HEADER.with_borrow_mut(|h| h.moving = false)
+        }
+        WM_GETDPISCALEDSIZE if lparam != 0 && HEADER.with_borrow(|h| h.moving) => {
+            // Give Windows the same client size winit will use for WM_DPICHANGED
+            // before it anchors the proposed rectangle to the drag point. Leave
+            // positioning, scale notifications and the actual resize to winit.
+            let mut client = RECT::default();
+            let target = wparam as u32;
+            // SAFETY: Windows supplies an in/out SIZE for WM_GETDPISCALEDSIZE.
+            // Our borderless window's client and outer sizes are identical.
+            unsafe {
+                let dpi = GetDpiForWindow(hwnd);
+                let pending = *(lparam as *const SIZE);
+                if dpi != 0 && target != 0 && target != dpi && IsZoomed(hwnd) == 0
+                    && GetClientRect(hwnd, &mut client) != 0
+                    && client.right > 0 && client.bottom > 0
+                    // A pending size change may be Snap or restore, not just a move.
+                    && pending.cx == client.right && pending.cy == client.bottom
+                {
+                    *(lparam as *mut SIZE) = projected_size(client, dpi, target);
+                    return 1;
+                }
+            }
+        }
         WM_NCMOUSEMOVE => hover(hwnd, wparam as u32 == HTMAXBUTTON),
-        WM_NCMOUSELEAVE | WM_SIZE | WM_CANCELMODE => hover(hwnd, false),
+        WM_NCMOUSELEAVE | WM_SIZE => hover(hwnd, false),
+        WM_CANCELMODE => {
+            HEADER.with_borrow_mut(|h| h.moving = false);
+            hover(hwnd, false);
+        }
         WM_NCDESTROY => {
             // SAFETY: remove exactly the subclass installed on this window.
             unsafe { RemoveWindowSubclass(hwnd, Some(frame_proc), id) };
@@ -169,6 +229,7 @@ unsafe extern "system" fn frame_proc(
                 header.drag.clear();
                 header.maximize = Rect::NOTHING;
                 header.hovered = false;
+                header.moving = false;
             });
         }
         _ => {}
@@ -183,6 +244,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_monitor_change_preserves_logical_size_in_both_directions() {
+        let scaled = |right, bottom, from, to| {
+            let client = RECT {
+                right,
+                bottom,
+                ..Default::default()
+            };
+            let size = projected_size(client, from, to);
+            (size.cx, size.cy)
+        };
+        assert_eq!(scaled(1440, 900, 96, 120), (1800, 1125));
+        assert_eq!(scaled(1800, 1125, 120, 96), (1440, 900));
+        let low = minimum_at(96);
+        let high = minimum_at(120);
+        assert_eq!(scaled(high.x, high.y, 120, 96), (low.x, low.y));
+        assert_eq!(scaled(low.x, low.y, 96, 120), (high.x, high.y));
+        assert_eq!(scaled(500, 400, 96, 120), (high.x, high.y));
+    }
+
+    #[test]
     fn native_zones_follow_toolbar_scale_and_leave_controls_in_the_client() {
         for scale in [1., 1.25, 1.5, 2.] {
             let header = Header {
@@ -190,6 +271,7 @@ mod tests {
                 drag: vec![Rect::from_min_max(pos2(0., 0.), pos2(200., 60.))],
                 maximize: Rect::from_min_max(pos2(150., 0.), pos2(198., 60.)),
                 hovered: false,
+                moving: false,
             };
             let hit = |x, y| header.hit(pos2(x, y) * scale);
             assert_eq!(hit(88., 52.), HTCAPTION);

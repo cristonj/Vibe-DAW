@@ -33,18 +33,26 @@ mod tests;
 
 use eframe::egui;
 
+pub(crate) const MIN_WINDOW_SIZE: [f32; 2] = [800., 620.];
+
 fn main() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../site/icon-192.png"))
         .expect("embedded icon");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(concat!("Vibe  ·  ", env!("CARGO_PKG_VERSION")))
-            .with_inner_size(if std::env::var_os("VIBE_COMPACT").is_some() {
-                [1000., 680.]
-            } else {
-                [1440., 900.]
-            })
-            .with_min_inner_size([1000., 680.])
+            .with_inner_size(
+                if std::env::var_os("VIBE_SCREENSHOT").is_some()
+                    && std::env::var_os("VIBE_NARROW").is_some()
+                {
+                    MIN_WINDOW_SIZE
+                } else if std::env::var_os("VIBE_COMPACT").is_some() {
+                    [1000., 680.]
+                } else {
+                    [1440., 900.]
+                },
+            )
+            .with_min_inner_size(MIN_WINDOW_SIZE)
             .with_decorations(!cfg!(any(windows, target_os = "linux")))
             // Let macOS keep its traffic lights, but draw the studio beneath them.
             .with_titlebar_shown(false)

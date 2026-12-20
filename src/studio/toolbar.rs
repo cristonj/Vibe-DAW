@@ -3,6 +3,7 @@ use super::*;
 
 const STRIP: f32 = 450.;
 const SHORT_STRIP: f32 = 392.;
+const STACKED_STRIP: f32 = 312.;
 const ACTION_HEIGHT: f32 = 32.;
 const GAP: f32 = 4.;
 const PAIR_WIDTH: f32 = 2. * ACTION_HEIGHT + GAP;
@@ -30,7 +31,7 @@ fn meter_label(ui: &mut Ui, label: &str, heading: bool) {
 fn icon_key(ui: &mut Ui, glyph: Icon, label: &str, selected: bool) -> Response {
     let (r, hit) = ui.allocate_exact_size(Vec2::splat(ACTION_HEIGHT), Sense::click());
     let p = ui.painter();
-    let face = key_face(p, r, &hit, RAISED, selected);
+    let face = quiet_face(p, r, &hit, selected);
     let ink = if selected {
         VIOLET.lerp_to_gamma(FG, 0.22)
     } else {
@@ -57,7 +58,7 @@ fn action_key(
     let p = ui.painter();
     let open = matches!(adornment, Adornment::Menu)
         && Popup::is_id_open(ui.ctx(), Popup::default_response_id(&hit));
-    let face = key_face(p, r, &hit, RAISED, open);
+    let face = quiet_face(p, r, &hit, open);
     let text = p.layout_no_wrap(label.into(), bold(13.5), ink);
     let center = face.center();
     let text_width = text.mesh_bounds.width();
@@ -89,7 +90,12 @@ fn action_key(
 }
 
 fn action_item(ui: &mut Ui, title: &str, shortcut: &str) -> bool {
-    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 29.), Sense::click());
+    let height = if ui.ctx().screen_rect().height() < 680. {
+        24.
+    } else {
+        29.
+    };
+    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let face = quiet_face(ui.painter(), r, &hit, false);
     let p = ui.painter();
     for (label, size, color, align, x) in [
@@ -133,8 +139,9 @@ fn tempo(ui: &mut Ui, r: Rect, bpm: &mut f32) {
         quiet_face(p, r, &hit, false);
         let s = format!("{bpm:.2}");
         let s = s.strip_suffix('0').unwrap_or(&s);
-        let g = p.layout_no_wrap(s.into(), bold(15.5), FG);
-        let unit = p.layout_no_wrap("BPM".into(), bold(11.5), DIM);
+        let stacked = r.height() < 25.;
+        let g = p.layout_no_wrap(s.into(), bold(if stacked { 12.5 } else { 15.5 }), FG);
+        let unit = p.layout_no_wrap("BPM".into(), bold(if stacked { 10. } else { 11.5 }), DIM);
         let left = r.center().x - (g.mesh_bounds.width() + unit.mesh_bounds.width() + 5.) * 0.5;
         let number_x = left - g.mesh_bounds.left();
         let label_x = left + g.mesh_bounds.width() + 5. - unit.mesh_bounds.left();
@@ -153,7 +160,7 @@ fn tempo(ui: &mut Ui, r: Rect, bpm: &mut f32) {
 }
 
 impl Studio {
-    fn file_menu(&mut self, ui: &mut Ui) {
+    fn file_menu(&mut self, ui: &mut Ui, history: bool, export: bool) {
         let width = if ui.available_width() < 214. {
             50.
         } else {
@@ -162,57 +169,100 @@ impl Studio {
         let hit = action_key(ui, "File", width, Adornment::Menu, FG);
         self.capture_menu(&hit, "file");
         Popup::menu(&hit).gap(6.).show(|ui| {
-            ui.set_width(241.);
-            ui.spacing_mut().item_spacing.y = 2.;
-            if action_item(ui, "Threads…", shortcut!("", "P")) {
-                self.open_threads();
-                ui.close();
-            }
-            if action_item(ui, "Projects…", shortcut!("", "Shift+O")) {
-                self.projects.open = true;
-                ui.close();
-            }
-            ui.separator();
-            for (name, shortcut, a) in [
-                ("New project", shortcut!("", "N"), Action::New),
-                ("Open…", shortcut!("", "O"), Action::Open),
-                ("Fork project", shortcut!("", "Shift+N"), Action::Fork),
-                ("Close project", shortcut!("", "W"), Action::CloseProject),
-                ("Save", shortcut!("", "S"), Action::Save),
-                ("Save as…", shortcut!("", "Shift+S"), Action::SaveAs),
-                ("Import audio or MIDI…", shortcut!("", "I"), Action::Import),
-                ("Open demo", "", Action::Demo),
-            ] {
-                if matches!(a, Action::Save | Action::Import) {
+            ui.set_width(248.);
+            let height = (ui.ctx().screen_rect().bottom() - hit.rect.bottom() - 32.).max(140.);
+            ui.spacing_mut().item_spacing.y = if height < 580. { 1. } else { 2. };
+            ScrollArea::vertical()
+                .max_height(height)
+                .min_scrolled_height(height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    if action_item(ui, "Threads…", shortcut!("", "P")) {
+                        self.open_threads();
+                        ui.close();
+                    }
+                    if action_item(ui, "Projects…", shortcut!("", "Shift+O")) {
+                        self.projects.open = true;
+                        ui.close();
+                    }
                     ui.separator();
-                }
-                if action_item(ui, name, shortcut) {
-                    self.queue(a);
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if action_item(ui, "Settings…", shortcut!("", ",")) {
-                self.settings_open = true;
-                ui.close();
-            }
-            if action_item(ui, "Control sounds…", "") {
-                self.sounds.open = true;
-                ui.close();
-            }
-            #[cfg(windows)]
-            if matches!(self.pin, taskbar::Pin::Idle) {
-                ui.separator();
-                if action_item(ui, "Pin to taskbar…", "") {
-                    self.pin = taskbar::Pin::new(true);
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if action_item(ui, "Credits", "") {
-                self.credits = true;
-                ui.close();
-            }
+                    for (name, shortcut, a) in [
+                        ("New project", shortcut!("", "N"), Action::New),
+                        ("Open…", shortcut!("", "O"), Action::Open),
+                        ("Fork project", shortcut!("", "Shift+N"), Action::Fork),
+                        ("Close project", shortcut!("", "W"), Action::CloseProject),
+                        ("Save", shortcut!("", "S"), Action::Save),
+                        ("Save as…", shortcut!("", "Shift+S"), Action::SaveAs),
+                        ("Import audio or MIDI…", shortcut!("", "I"), Action::Import),
+                        ("Open demo", "", Action::Demo),
+                    ] {
+                        if matches!(a, Action::Save | Action::Import) {
+                            ui.separator();
+                        }
+                        if action_item(ui, name, shortcut) {
+                            self.queue(a);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if export {
+                        if action_item(ui, "Export WAV…", shortcut!("", "E")) {
+                            self.queue(Action::Wav);
+                            ui.close();
+                        }
+                        if action_item(ui, "Export MIDI…", "") {
+                            self.queue(Action::Midi);
+                            ui.close();
+                        }
+                        ui.separator();
+                    }
+                    if history {
+                        for (label, keys, enabled, action) in [
+                            (
+                                "Undo",
+                                shortcut!("", "Z"),
+                                self.history.can_undo(),
+                                Action::Undo,
+                            ),
+                            (
+                                "Redo",
+                                shortcut!("", "Y"),
+                                self.history.can_redo(),
+                                Action::Redo,
+                            ),
+                        ] {
+                            if ui
+                                .add_enabled_ui(enabled, |ui| action_item(ui, label, keys))
+                                .inner
+                            {
+                                self.queue(action);
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                    }
+                    if action_item(ui, "Settings…", shortcut!("", ",")) {
+                        self.settings_open = true;
+                        ui.close();
+                    }
+                    if action_item(ui, "Control sounds…", "") {
+                        self.sounds.open = true;
+                        ui.close();
+                    }
+                    #[cfg(windows)]
+                    if matches!(self.pin, taskbar::Pin::Idle) {
+                        ui.separator();
+                        if action_item(ui, "Pin to taskbar…", "") {
+                            self.pin = taskbar::Pin::new(true);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if action_item(ui, "Credits", "") {
+                        self.credits = true;
+                        ui.close();
+                    }
+                });
         });
     }
     fn export_menu(&mut self, ui: &mut Ui) {
@@ -468,13 +518,31 @@ impl Studio {
                 }
             }
         }
-        let clock_left = slot(4).right();
-        let clock_right = r.right() - if compact { 148. } else { 158. };
+        let stacked = r.width() < SHORT_STRIP - 1.;
         let meter_left = r.right() - if compact { 56. } else { 58. };
-        let clock = r
-            .with_min_x(clock_left)
-            .with_max_x(clock_right)
-            .shrink2(vec2(0., 4.));
+        let (clock, bpm) = if stacked {
+            // The clock is read-only. Keep the entire lower row draggable
+            // for tempo and time signature accessible at the right.
+            let readout = r
+                .with_min_x(slot(4).right() + 4.)
+                .with_max_x(meter_left - 3.);
+            (
+                readout.with_max_y(c.y),
+                readout.with_min_y(c.y).with_max_y(r.bottom() - 1.),
+            )
+        } else {
+            let clock_right = r.right() - if compact { 148. } else { 158. };
+            divider(&p, pos2(clock_right, c.y));
+            (
+                r.with_min_x(slot(4).right())
+                    .with_max_x(clock_right)
+                    .shrink2(vec2(0., 4.)),
+                Rect::from_center_size(
+                    pos2((clock_right + meter_left) * 0.5, c.y),
+                    vec2(meter_left - clock_right - 6., 30.),
+                ),
+            )
+        };
         let time = self.transport_meter().position(self.cursor_beat());
         centered_text(
             &p,
@@ -485,15 +553,7 @@ impl Studio {
         );
         ui.interact(clock, ui.id().with("position"), Sense::hover())
             .on_hover_text("Bar · beat · sixteenth");
-        divider(&p, pos2(clock_right, c.y));
-        tempo(
-            ui,
-            Rect::from_center_size(
-                pos2((clock_right + meter_left) * 0.5, c.y),
-                vec2(meter_left - clock_right - 6., 30.),
-            ),
-            &mut self.project.bpm,
-        );
+        tempo(ui, bpm, &mut self.project.bpm);
         divider(&p, pos2(meter_left, c.y));
         self.meter_picker(
             ui,
@@ -504,17 +564,24 @@ impl Studio {
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
         let caption = caption::Caption::new(ui, self.integrated_header);
         let outer = caption.content;
-        // Keep every operation available at the minimum width. Shorten Save
-        // before narrowing the keys, and keep the transport on the window axis
-        // whenever both banks of controls fit.
-        let icon_save = outer.width() < 968.;
+        // Reserve non-overlapping banks before positioning the transport.
+        // A compact window moves secondary commands to File. Its common
+        // actions and all the transport controls stay available in one row.
+        let room = outer.width();
+        let history_menu = room < 868.;
+        let export_menu = room < 810.;
+        let icon_save = room < 968.;
+        let history_width = if history_menu { 0. } else { PAIR_WIDTH };
         let actions = ACTIONS_WIDTH
             - if icon_save {
                 SAVE_WIDTH - ACTION_HEIGHT
             } else {
                 0.
-            };
-        let width = if outer.width() < 930. {
+            }
+            - if export_menu { EXPORT_WIDTH + GAP } else { 0. };
+        let width = if room < 746. {
+            STACKED_STRIP
+        } else if room < 930. {
             SHORT_STRIP
         } else {
             STRIP
@@ -523,7 +590,7 @@ impl Studio {
             .max_rect()
             .center()
             .x
-            .max(outer.left() + 304. + width / 2.)
+            .max(outer.left() + 220. + history_width + width / 2.)
             .min(outer.right() - actions - 2. * GAP - width / 2.);
         let strip = Rect::from_center_size(pos2(axis, outer.center().y), vec2(width, 42.));
         let left = outer.with_max_x(strip.left() - 2. * GAP);
@@ -544,8 +611,8 @@ impl Studio {
                 if left.width() >= 292. {
                     ui.add_space(GAP);
                 }
-                self.file_menu(ui);
-                let width = (ui.available_width() - PAIR_WIDTH - GAP).clamp(32., 220.);
+                self.file_menu(ui, history_menu, export_menu);
+                let width = (ui.available_width() - history_width - GAP).clamp(32., 220.);
                 let id = ui.id().with(("project-name", self.workspace.id));
                 let editing = ui.memory(|m| m.has_focus(id));
                 let width = if editing {
@@ -614,6 +681,9 @@ impl Studio {
                 }
                 title_end = name.rect.right();
                 name.on_hover_text(format!("Rename project · {}", self.project.name));
+                if history_menu {
+                    return;
+                }
                 ui.add_space((ui.available_width() - PAIR_WIDTH).max(0.));
                 ui.add_enabled_ui(self.history.can_undo(), |ui| {
                     if icon_key(ui, Icon::Undo, "Undo", false)
@@ -653,12 +723,14 @@ impl Studio {
                     self.settings_open = !self.settings_open;
                 }
                 ui.add_space(GAP);
-                self.export_menu(ui);
+                if !export_menu {
+                    self.export_menu(ui);
+                }
                 let ink = if self.dirty { AMBER } else { FG };
                 let save = if icon_save {
                     let (rect, hit) =
                         ui.allocate_exact_size(Vec2::splat(ACTION_HEIGHT), Sense::click());
-                    let face = key_face(ui.painter(), rect, &hit, RAISED, false);
+                    let face = quiet_face(ui.painter(), rect, &hit, false);
                     icon(ui.painter(), face.center(), Icon::Save, ink);
                     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Save"));
                     hit.on_hover_cursor(CursorIcon::PointingHand)
@@ -677,7 +749,7 @@ impl Studio {
             ui,
             self,
             left.with_min_x(title_end + 2.)
-                .with_max_x(left.right() - PAIR_WIDTH - 2.),
+                .with_max_x(left.right() - history_width - 2.),
             right.with_max_x(right.right() - actions - 2.),
         );
     }

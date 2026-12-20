@@ -314,6 +314,37 @@ impl Studio {
     pub fn arrangement(&mut self, ui: &mut Ui) {
         let meter = self.project.meter.clone();
         ui.horizontal(|ui| {
+            let mut first = meter.bar_at(self.project.loop_start);
+            let mut last = meter.bar_before(self.project.loop_end);
+            let bars = format!("Bars {first} – {last}");
+            let zoom = format!("{:.0}%", self.zoom * 100.);
+            let width = ui.available_width();
+            if width < 540. {
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.spacing_mut().button_padding.x = 7.;
+            }
+            // Reserve all eight controls before adding labels. The time range
+            // can grow by several digits and the Producer can resize independently.
+            let text_width = |s: &str, size| {
+                ui.painter()
+                    .layout_no_wrap(s.into(), bold(size), FG)
+                    .size()
+                    .x
+            };
+            let gap = ui.spacing().item_spacing.x;
+            let button_width = |s: &str| text_width(s, 13.) + 2. * ui.spacing().button_padding.x;
+            let mut spare = width - (6. * 30. + 76. + button_width(&zoom) + 7. * gap + 9.);
+            let mut fits = |extra: f32| {
+                if spare < extra {
+                    return false;
+                }
+                spare -= extra;
+                true
+            };
+            let show_range = fits(button_width(&bars) - 30.);
+            let show_add = fits(button_width("+  Add track") - 30.);
+            let show_import = fits(text_width("Import", 13.) + 42. - 30.);
+            let show_heading = fits(text_width("Arrangement", 16.) + gap + 7.);
             let hidden = self.panes.tracks_hidden;
             let hint = if hidden {
                 "Show track headers"
@@ -325,10 +356,17 @@ impl Studio {
                 toggle_sound(ui.ctx(), hidden);
                 ui.ctx().request_repaint();
             }
-            ui.label(title("Arrangement", 16.));
-            ui.add_space(7.);
+            if show_heading {
+                ui.label(title("Arrangement", 16.));
+                ui.add_space(7.);
+            }
             ui.add_enabled_ui(self.project.tracks.len() < MAX_TRACKS, |ui| {
-                ui.ink_menu_button("+  Add track", |ui| {
+                let add = if show_add {
+                    ui.ink_button("+  Add track")
+                } else {
+                    control(ui, Icon::Plus, "", "Add track", RAISED, FG)
+                };
+                Popup::menu(&add).show(|ui| {
                     for sound in Sound::SYNTHS {
                         if ui.ink_button(sound.name()).clicked() {
                             self.add_track(sound);
@@ -346,8 +384,8 @@ impl Studio {
             if control(
                 ui,
                 Icon::Import,
-                "Import",
-                shortcut!("Audio or MIDI  ·  ", "I"),
+                if show_import { "Import" } else { "" },
+                shortcut!("Import audio or MIDI  ·  ", "I"),
                 Color32::TRANSPARENT,
                 DIM,
             )
@@ -362,7 +400,7 @@ impl Studio {
                     self.zoom = (self.zoom * 1.4).min(10.)
                 }
                 if ui
-                    .ink_small_button(format!("{:.0}%", self.zoom * 100.))
+                    .ink_small_button(zoom)
                     .on_hover_text("Reset zoom")
                     .clicked()
                 {
@@ -371,9 +409,12 @@ impl Studio {
                 if tool(ui, Icon::Minus, "Zoom out").clicked() {
                     self.zoom = (self.zoom / 1.4).max(0.5)
                 }
-                let mut first = meter.bar_at(self.project.loop_start);
-                let mut last = meter.bar_before(self.project.loop_end);
-                ui.ink_menu_button(format!("Bars {first} – {last}"), |ui| {
+                let range = if show_range {
+                    ui.ink_button(bars)
+                } else {
+                    tool(ui, Icon::Loop, &format!("{bars} · Loop and swing"))
+                };
+                Popup::menu(&range).show(|ui| {
                     ui.add(switch(&mut self.project.repeat, "Loop playback", MINT));
                     ui.horizontal(|ui| {
                         label(ui, "Bars");
