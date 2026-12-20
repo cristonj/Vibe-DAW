@@ -2,6 +2,11 @@
 
 use super::*;
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+/// Set when a note preview found no output device.
+static NO_OUTPUT: AtomicBool = AtomicBool::new(false);
+
 impl Studio {
     pub(super) fn sync(&self) {
         if let Some(player) = &self.player {
@@ -39,6 +44,7 @@ impl Studio {
         }
     }
     pub(super) fn open_player(&mut self) {
+        NO_OUTPUT.store(false, Relaxed);
         if self.player.is_none() {
             match audio::Player::open() {
                 Ok(p) => self.player = Some(p),
@@ -56,10 +62,21 @@ impl Studio {
         }
         // A note preview is incidental. Without an output device, say so in
         // the footer instead of interrupting the edit with a dialog.
+        // Interface tests never need sound and must not depend on the
+        // build machine's audio devices.
+        if cfg!(test) {
+            return;
+        }
         if self.player.is_none() {
+            // Retry the device only after playback asks for it again, so a
+            // missing output does not cost a device probe on every click.
+            if NO_OUTPUT.load(Relaxed) {
+                return;
+            }
             match audio::Player::open() {
                 Ok(p) => self.player = Some(p),
                 Err(_) => {
+                    NO_OUTPUT.store(true, Relaxed);
                     self.status = "No audio output · Note previews are silent".into();
                     return;
                 }
