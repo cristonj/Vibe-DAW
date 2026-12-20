@@ -62,11 +62,12 @@ impl Caption {
         ];
         let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
         #[cfg(windows)]
-        let native_hover = windows_frame::update(ui.ctx(), &areas, self.button(1));
+        let (native_hover, native_pressed) =
+            windows_frame::update(ui.ctx(), &areas, self.button(1));
         #[cfg(not(windows))]
-        let native_hover = {
+        let (native_hover, native_pressed) = {
             drag(ui, areas, maximized);
-            false
+            (false, false)
         };
         if self.width == 0. {
             return;
@@ -100,7 +101,8 @@ impl Caption {
                 p.rect_filled(
                     rect,
                     0.,
-                    if hit.is_pointer_button_down_on() {
+                    if hit.is_pointer_button_down_on() || (i == 1 && native_pressed && native_hover)
+                    {
                         fill.gamma_multiply(0.76)
                     } else {
                         fill

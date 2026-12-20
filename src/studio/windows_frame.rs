@@ -13,7 +13,10 @@ use windows_sys::Win32::{
     UI::{
         Controls::MARGINS,
         HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
-        Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent},
+        Input::KeyboardAndMouse::{
+            GetCapture, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+            TrackMouseEvent,
+        },
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
@@ -24,6 +27,7 @@ struct Header {
     drag: Vec<Rect>,
     maximize: Rect,
     hovered: bool,
+    pressed: bool,
     moving: bool,
 }
 
@@ -31,7 +35,7 @@ struct Header {
 // geometry here, never a pointer to the Rust application or a borrowed UI.
 thread_local! {
     static HEADER: RefCell<Header> = const { RefCell::new(Header {
-        scale: 1., drag: Vec::new(), maximize: Rect::NOTHING, hovered: false, moving: false,
+        scale: 1., drag: Vec::new(), maximize: Rect::NOTHING, hovered: false, pressed: false, moving: false,
     }) };
 }
 
@@ -59,14 +63,14 @@ pub(super) fn install(cc: &eframe::CreationContext<'_>) -> bool {
     false
 }
 
-pub(super) fn update(ctx: &Context, drag: &[Rect], maximize: Rect) -> bool {
+pub(super) fn update(ctx: &Context, drag: &[Rect], maximize: Rect) -> (bool, bool) {
     let scale = ctx.pixels_per_point();
     HEADER.with_borrow_mut(|header| {
         header.scale = scale;
         header.drag.clear();
         header.drag.extend_from_slice(drag);
         header.maximize = maximize;
-        header.hovered
+        (header.hovered, header.pressed)
     })
 }
 
@@ -104,13 +108,16 @@ fn edge(point: POINT, bounds: RECT, frame: i32, padding: i32) -> Option<u32> {
     }
 }
 
-fn hit_test(hwnd: HWND, lparam: LPARAM) -> u32 {
-    // WM_NCHITTEST contains signed screen coordinates, including monitors
-    // positioned to the left of or above the primary monitor.
-    let mut pt = POINT {
+fn mouse_point(lparam: LPARAM) -> POINT {
+    // Both screen and captured client coordinates can be negative.
+    POINT {
         x: lparam as i16 as i32,
         y: (lparam >> 16) as i16 as i32,
-    };
+    }
+}
+
+fn hit_test(hwnd: HWND, lparam: LPARAM) -> u32 {
+    let mut pt = mouse_point(lparam);
     let mut bounds = RECT::default();
     // SAFETY: this is the live HWND from the subclass callback. All output
     // buffers are owned by the calling thread and live through these calls.
@@ -128,6 +135,53 @@ fn hit_test(hwnd: HWND, lparam: LPARAM) -> u32 {
         }
     }
     HEADER.with_borrow(|header| header.hit(pos2(pt.x as f32, pt.y as f32)))
+}
+
+fn over_maximize(lparam: LPARAM) -> bool {
+    let pt = mouse_point(lparam);
+    HEADER.with_borrow(|h| h.hit(pos2(pt.x as f32, pt.y as f32)) == HTMAXBUTTON)
+}
+
+// HTMAXBUTTON enables Snap Layouts, but sends the press to the non-client
+// area instead of egui. Capture it until release, including drag-off and
+// cancellation. Never hand half of this gesture to winit's client buttons.
+fn press_maximize(hwnd: HWND) {
+    // SAFETY: this window belongs to the current message thread.
+    unsafe {
+        SetCapture(hwnd);
+        if GetCapture() == hwnd {
+            HEADER.with_borrow_mut(|h| {
+                h.pressed = true;
+                h.hovered = true;
+            });
+            InvalidateRect(hwnd, ptr::null(), 0);
+        }
+    }
+}
+
+fn finish_maximize(hwnd: HWND, activate: bool) {
+    // ReleaseCapture can synchronously send WM_CAPTURECHANGED.
+    let pressed = HEADER.with_borrow_mut(|h| std::mem::take(&mut h.pressed));
+    if !pressed {
+        return;
+    }
+    HEADER.with_borrow_mut(|h| h.hovered = false);
+    // SAFETY: no state borrow spans a native call. Only release our own
+    // capture. Let Windows run the system command after this event returns.
+    unsafe {
+        if GetCapture() == hwnd {
+            ReleaseCapture();
+            if activate {
+                let command = if IsZoomed(hwnd) != 0 {
+                    SC_RESTORE
+                } else {
+                    SC_MAXIMIZE
+                };
+                PostMessageW(hwnd, WM_SYSCOMMAND, command as WPARAM, 0);
+            }
+        }
+        InvalidateRect(hwnd, ptr::null(), 0);
+    }
 }
 
 fn hover(hwnd: HWND, hovered: bool) {
@@ -216,9 +270,29 @@ unsafe extern "system" fn frame_proc(
                 }
             }
         }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wparam as u32 == HTMAXBUTTON => {
+            press_maximize(hwnd);
+            return 0;
+        }
+        WM_MOUSEMOVE if HEADER.with_borrow(|h| h.pressed) => {
+            hover(hwnd, over_maximize(lparam));
+            return 0;
+        }
+        WM_LBUTTONUP | WM_NCLBUTTONUP if HEADER.with_borrow(|h| h.pressed) => {
+            let inside = if msg == WM_LBUTTONUP {
+                over_maximize(lparam)
+            } else {
+                hit_test(hwnd, lparam) == HTMAXBUTTON
+            };
+            finish_maximize(hwnd, inside);
+            return 0;
+        }
+        WM_CAPTURECHANGED => finish_maximize(hwnd, false),
         WM_NCMOUSEMOVE => hover(hwnd, wparam as u32 == HTMAXBUTTON),
-        WM_NCMOUSELEAVE | WM_SIZE => hover(hwnd, false),
+        WM_NCMOUSELEAVE if !HEADER.with_borrow(|h| h.pressed) => hover(hwnd, false),
+        WM_SIZE => hover(hwnd, false),
         WM_CANCELMODE => {
+            finish_maximize(hwnd, false);
             HEADER.with_borrow_mut(|h| h.moving = false);
             hover(hwnd, false);
         }
@@ -229,6 +303,7 @@ unsafe extern "system" fn frame_proc(
                 header.drag.clear();
                 header.maximize = Rect::NOTHING;
                 header.hovered = false;
+                header.pressed = false;
                 header.moving = false;
             });
         }
@@ -242,6 +317,64 @@ unsafe extern "system" fn frame_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maximize_requires_a_complete_click_and_releases_capture() {
+        // Use a hidden window and inspect its queued commands without
+        // dispatching them. No visible window or hardware input is required.
+        // SAFETY: this test owns the window and message queue on this thread.
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                400,
+                160,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            assert_ne!(SetWindowSubclass(hwnd, Some(frame_proc), 1, 0), 0);
+            HEADER.with_borrow_mut(|h| {
+                h.maximize = Rect::from_min_max(pos2(300., 0.), pos2(350., 60.));
+            });
+            let inside = (30 << 16) | 325;
+            let press = || {
+                SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTMAXBUTTON as WPARAM, inside);
+                assert_eq!(GetCapture(), hwnd);
+            };
+            let command = || {
+                let mut msg = MSG::default();
+                (PeekMessageW(&mut msg, hwnd, WM_SYSCOMMAND, WM_SYSCOMMAND, PM_REMOVE) != 0)
+                    .then_some(msg.wParam as u32)
+            };
+            press();
+            assert_eq!(command(), None);
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, inside);
+            assert_ne!(GetCapture(), hwnd);
+            assert_eq!(command(), Some(SC_MAXIMIZE));
+            assert_eq!(command(), None);
+            press();
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, (30 << 16) | 0xffff);
+            assert_ne!(GetCapture(), hwnd);
+            assert_eq!(command(), None);
+            press();
+            SendMessageW(hwnd, WM_CANCELMODE, 0, 0);
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, inside);
+            assert_ne!(GetCapture(), hwnd);
+            assert_eq!(command(), None);
+            press();
+            ReleaseCapture();
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, inside);
+            assert_eq!(command(), None);
+            DestroyWindow(hwnd);
+        }
+    }
 
     #[test]
     fn a_monitor_change_preserves_logical_size_in_both_directions() {
@@ -271,6 +404,7 @@ mod tests {
                 drag: vec![Rect::from_min_max(pos2(0., 0.), pos2(200., 60.))],
                 maximize: Rect::from_min_max(pos2(150., 0.), pos2(198., 60.)),
                 hovered: false,
+                pressed: false,
                 moving: false,
             };
             let hit = |x, y| header.hit(pos2(x, y) * scale);
