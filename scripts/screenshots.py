@@ -14,11 +14,13 @@ SITE = ROOT / "site"
 VIEWS = (
     ("producer", "producer", False, "studio", None),
     ("threads", "threads", True, "threads", None),
+    ("busy", "busy", True, "activity", (890, 74, 1250, 812)),
+    ("settings", "settings", True, "settings", (344, 150, 906, 700)),
     ("record", "record", True, "recording", (344, 261, 906, 589)),
-    ("automation", "automation", True, "automation", (1, 506, 873, 812)),
-    ("roll", "roll", False, "piano", (1, 673, 1326, 1075)),
-    ("lyric", "lyrics", True, "lyrics", (1, 473, 873, 812)),
-    ("drums", "drums", True, "drums", (1, 506, 873, 812)),
+    ("automation", "automation", True, "automation", (1, 506, 890, 812)),
+    ("roll", "roll", False, "piano", (1, 672, 1356, 1087)),
+    ("lyric", "lyrics", True, "lyrics", (1, 473, 890, 812)),
+    ("drums", "drums", True, "drums", (1, 506, 890, 812)),
     ("cloud", "cloud", True, "projects", (331, 213, 919, 637)),
 )
 
@@ -43,6 +45,15 @@ def refresh(folder, suffix):
             size = (1250, 850) if compact else (1800, 1125)
             if frame.size != size:
                 raise ValueError(f"{src} expected {size}, got {frame.size}. Check display scaling.")
+            # A change to Producer's width can cut the last editor control off
+            # even when the window dimensions are identical.
+            if target in ("drums", "piano", "lyrics", "automation", "activity"):
+                left, top, right, bottom = box
+                divider = left if target == "activity" else right
+                for y in (top + 20, (top + bottom) // 2, bottom - 22):
+                    pixel = frame.getpixel((divider, y))
+                    if max(abs(c - b) for c, b in zip(pixel, (51, 57, 78))) > 2:
+                        raise ValueError(f"{src} no longer aligns with the Producer divider at x={divider}")
             image = frame.crop(box) if box else frame.copy()
             if image.getextrema()[3] != (255, 255):
                 raise ValueError(f"Unexpected transparency in {src}")

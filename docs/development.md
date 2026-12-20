@@ -14,7 +14,9 @@ cargo test --release --locked
 python -B scripts/test_package.py
 ```
 
-Normal tests use scripted provider subprocesses. Four ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The other three send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
+Normal tests use scripted provider subprocesses. Five ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The other four send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
+
+To check a real edit, `cargo test --locked live_chatgpt_edit -- --ignored --nocapture` requests two playable parts on the built-in demo. Set `VIBE_SMOKE_AUDIO=1` to include an excerpt. The test prints stage changes, elapsed time and counts. Its five-minute diagnostic limit applies only to the test.
 
 ## Repository map
 
@@ -38,6 +40,8 @@ CPAL handles audio output, Symphonia decodes imports, hound writes WAV and midly
 The foreground session supplies the editor and the only output device. Switching tabs moves project state, history, selection, local or cloud destination and the Producer into place. Inactive projects keep their request channels and undo stacks. They skip editor layout and audio rendering.
 
 Each thread owns its request, draft queues, permissions and proposal. The UI thread applies at most one reply per song per update. A new version marks other pending edits for review on an earlier take. An automatic continuation reads the updated song and checks its permission and sharing scope again. Closing the app never authorizes a future send.
+
+The provider worker allows 240 seconds for startup and request delivery. Once the writer flushes a Codex `turn/start` or Antigravity `session/prompt`, the request can run until it completes, fails or the user stops it. A lock on `.vibe-live` keeps cleanup from removing an active mix. The activity feed retains up to eight recent milestones in memory. It uses provider events and recognized edits without displaying raw protocol messages or private reasoning. The deterministic `long_turns_outlive_setup_but_still_cancel_and_release_the_mix` test exercises the deadline and cleanup paths without sending a request.
 
 The history writer serializes saves, loads and removals outside the UI thread in `~/.vibe/threads/`. A normalized local path or the pair of cloud user and song IDs identifies each archive. A record contains the identity so that a mismatched file is rejected. The archive limit is 16 MiB per project. The app flushes pending writes on shutdown.
 
@@ -76,7 +80,7 @@ The individual logo and glow share an alpha mask on the portal. A translated col
 
 For the native control icons, check out [Shared Icons v1.0.0](https://github.com/cristonj/shared-icons/tree/v1.0.0) next to this checkout or set `SHARED_ICONS_DIR` to its absolute path. With Node and sharp installed locally, run `node scripts/native-icons.mjs`. The generated alpha sheets are embedded at compile time. Ordinary Cargo builds have no Node dependency.
 
-After installing, use `python scripts/screenshots.py` with Pillow and 125% Windows display scaling. It runs the installed executable in capture mode using only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows `site/studio.png`. The guide also uses the multi-song thread browser, piano, drum, lyric, project, automation and recording views. For manual checks set `VIBE_SCREENSHOT` to a temporary PNG path and `VIBE_CAPTURE_SCALE` to 1, 1.25, 1.5 or 2 before starting Vibe. This only adjusts capture rendering. Capture mode uses a fictitious input and never opens the microphone. The crops retain native pixels and the script checks the dimensions before writing. Inspect them after layout changes.
+After installing, use `python scripts/screenshots.py` with Pillow and 125% Windows display scaling. It runs the installed executable in capture mode using only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows the studio, piano roll, drums, lyrics and automation. The guide also shows the multi-song thread browser, sample activity, Settings, project library and recording controls. For manual checks set `VIBE_SCREENSHOT` to a temporary PNG path and `VIBE_CAPTURE_SCALE` to 1, 1.25, 1.5 or 2 before starting Vibe. This only adjusts capture rendering. Capture mode uses a fictitious input and never opens the microphone. The crops retain native pixels and the script checks the dimensions before writing. Inspect them after layout changes.
 
 ## Audio engine
 

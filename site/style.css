@@ -246,7 +246,7 @@ h1 {
   border-radius:2px;
   background:var(--glaze);
 }
-.editor {display:flex;align-items:center;justify-content:center;max-width:872px;aspect-ratio:872/339;margin-top:36px}
+.editor {display:flex;align-items:center;justify-content:center;max-width:889px;aspect-ratio:889/339;margin-top:36px}
 .editor img {border-radius:5px;object-fit:contain}
 .tools figcaption {max-width:49ch;margin-top:38px}
 .closing {position:relative;margin-bottom:0;padding-block:0 var(--space)}
