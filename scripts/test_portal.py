@@ -27,7 +27,11 @@ class PublicPortal(TestCase):
             links = re.findall(r'href="([^"]+)"', html)
             for name in portal.PACKAGES:
                 self.assertEqual(links.count(portal.PACKAGE_ROOT + name), 1)
-            self.assertNotRegex(html, r'<a\b[^>]*\sdownload(?:[\s=>])')
+            downloads = re.findall(r'<a\b(?=[^>]*\sdownload(?:[\s=>]))[^>]*>', html)
+            self.assertEqual(downloads, ['<a href="last-light.vibe" download>', '<a href="last-light.mid" download>'])
+            self.assertEqual(re.findall(r'<audio preload="none" src="([^"]+)"></audio>', html),
+                             ["sketch.mp3", "last-light.mp3"])
+            self.assertNotIn("autoplay", html)
             self.assertFalse(any(p.name.endswith((".dmg", ".deb", ".tar.gz", ".msi", ".exe", ".zip"))
                                  for p in out.rglob("*")))
             self.assertEqual(html.count('class="download"'), 1)

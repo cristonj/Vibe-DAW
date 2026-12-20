@@ -15,6 +15,7 @@ PACKAGES = ("Vibe-Windows-x64.msi", "Vibe-Windows-x64.exe",
             "Vibe-Linux-x64.tar.gz", "Vibe-Linux-arm64.tar.gz", "SHA256SUMS.txt")
 CONNECT = ("index.html", "config.json", "connect.js", "connect.css", "terms.html", "privacy.html")
 PUBLIC = ("studio.png", "mark.svg",
+          "last-light.vibe", "last-light.mid", "last-light.mp3", "sketch.mp3", "listen.js",
           "style.css", "sw.js", "downloads.js", "brand/wordmark.js", "brand/wordmark.css",
           "project-footer.css")
 

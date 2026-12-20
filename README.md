@@ -1,10 +1,36 @@
 # Vibe
 
-Vibe is a native music studio written in Rust for Windows, macOS and Linux. Arrange, play and mix with built-in synths and drums. The editor, playback and export work offline. An optional Producer works through your own ChatGPT or Google AI plan using the official Codex or Antigravity client on your machine.
+## Start with a sentence. Stay in control of every note.
+
+Vibe is a free, open-source music studio for Windows, macOS and Linux. You can start with a sample, draw a melody or tell the built-in AI Producer what you hear in your head.
+
+> Give me a late-night beat with warm electric piano and a melancholy guitar melody. Let the drums come in a little late. Leave room for vocals.
+
+Producer can write the parts as individual tracks. Play them together, solo the bass, move a note or try a different direction.
+
+> Keep the melody. Make the bass heavier. Let everything fall away for two bars before the chorus.
+
+**Audition the change before you keep it.** You can give Producer the whole arrangement to work with or lock edits to a single clip.
+
+**[Download Vibe](https://vibedaw.org/)** · [Hear the demo](https://vibedaw.org/#listen) · [Install guide](#install) · [First session](#first-session) · [Set up Producer](#producer-setup)
 
 ![The Afterglow demo arrangement, mixer and a sample Producer conversation](site/studio.png)
 
-[Download](https://vibedaw.org/) · [Releases](https://github.com/cristonj/Vibe-DAW/releases) · [First session](#first-session) · [Producer setup](#producer-setup) · [Privacy](#privacy-and-provider-terms) · [Web edition migration](#moving-from-the-web-edition) · [Development](docs/development.md)
+### Take a song apart
+
+[Play *Last Light*](https://vibedaw.org/#listen) and switch between the original two-track sketch and the full mix. Listen for the bass and drums at five seconds and the bell answering the melody at ten. All seven tracks and 236 notes use Vibe’s built-in instruments.
+
+[Open the editable project](https://vibedaw.org/last-light.vibe) · [Get the MIDI](https://vibedaw.org/last-light.mid) · [Hear the sketch](site/sketch.mp3) · [Hear the mix](site/last-light.mp3)
+
+Try selecting the **Glass answer** clip in bar seven. Turn on **Skills → Edit selected clip only** and ask Producer to leave the first two beats empty, then answer the melody with three descending notes. Or draw your own ending in the piano roll.
+
+### Bring a second pair of ears
+
+Ask about a chord, plan a chorus, or invite up to three specialists to work on a single proposal. Pick a model and reasoning level for each one. A compatible model can even listen to an excerpt you choose to share.
+
+The studio runs locally in Rust. Write, mix and export offline without an account. Producer is optional and uses your supported ChatGPT or Google AI plan through the official Codex or Antigravity client. Your provider’s limits and charges apply. Cloud project sync is optional, too.
+
+[Releases](https://github.com/cristonj/Vibe-DAW/releases) · [Privacy](#privacy-and-provider-terms) · [Recover web projects](#moving-from-the-web-edition) · [Development](docs/development.md)
 
 ## Install
 
