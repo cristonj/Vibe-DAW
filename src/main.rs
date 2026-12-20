@@ -28,6 +28,7 @@ mod provider_smoke;
 mod providers;
 mod skin;
 mod studio;
+pub mod suggest;
 #[cfg(test)]
 mod tests;
 
