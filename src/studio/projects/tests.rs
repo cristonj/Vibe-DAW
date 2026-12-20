@@ -318,9 +318,25 @@ fn old_project_opens_as_a_copy_and_missing_audio_stays_marked() -> Result<()> {
     let mut s = studio();
     let mut song: Song = serde_json::from_value(record())?;
     song.legacy = true;
-    let (project, old) = files::from_cloud(json!({"format":"vibe-project","version":1,"project":{
-        "name":"Restore me","bpm":110,"tracks":[{"kind":"audio","name":"Voice","clips":[{"type":"audio","name":"Take 1","length":8,"sampleId":"gone"}]}]
-    },"samples":[{"meta":{"id":"gone"},"data":"AA=="}]}))?;
+    let (project, old) = files::from_cloud(json!({
+        "format": "vibe-project",
+        "version": 1,
+        "project": {
+            "name": "Restore me",
+            "bpm": 110,
+            "tracks": [{
+                "kind": "audio",
+                "name": "Voice",
+                "clips": [{
+                    "type": "audio",
+                    "name": "Take 1",
+                    "length": 8,
+                    "sampleId": "gone"
+                }]
+            }]
+        },
+        "samples": [{"meta": {"id": "gone"}, "data": "AA=="}]
+    }))?;
     assert!(old);
     s.projects.ready = Some((song, project));
     s.open_received()?;

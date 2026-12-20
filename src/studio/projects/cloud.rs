@@ -35,10 +35,12 @@ impl Projects {
             && !self.account.is_empty()
             && (source != Source::Cloud || !self.local_only)
         {
-            self.send(
-                json!({"type":if source==Source::Browser{"local"}else{"list"}}),
-                Request::List,
-            )?;
+            let command = if source == Source::Browser {
+                "local"
+            } else {
+                "list"
+            };
+            self.send(json!({"type": command}), Request::List)?;
         }
         Ok(())
     }
