@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="600" height="600">
+  <title>Last Light</title>
+  <desc>The sun dips between violet hills, leaving a golden reflection down the lake.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#171440"/>
+      <stop offset=".26" stop-color="#503393"/>
+      <stop offset=".56" stop-color="#d359a3"/>
+      <stop offset=".77" stop-color="#ff8061"/>
+      <stop offset="1" stop-color="#ffdf7b"/>
+    </linearGradient>
+    <radialGradient id="flare">
+      <stop stop-color="#fff4aa"/><stop offset=".39" stop-color="#ffca62" stop-opacity=".9"/>
+      <stop offset=".66" stop-color="#ff9850" stop-opacity=".4"/><stop offset="1" stop-color="#ffaf72" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#fb7295"/><stop offset=".35" stop-color="#a04da0"/>
+      <stop offset="1" stop-color="#2b1c6b"/>
+    </linearGradient>
+    <linearGradient id="streak" x2="0" y2="1">
+      <stop stop-color="#ffffc8"/><stop offset=".35" stop-color="#ffbd68"/>
+      <stop offset="1" stop-color="#fc6094"/>
+    </linearGradient>
+    <path id="fir" d="M0 0l-4 17 2-1-5 11 3-2-8 14 5-2-7 13 6-3-10 17 7-3-9 13 17-4v9h6v-9l16 5-9-15 8 4-10-18 6 3-8-13 5 3-8-14 4 2-5-11 2 1Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h600v355H0z"/>
+  <ellipse fill="url(#flare)" cx="349" cy="315" rx="260" ry="180"/>
+  <g fill="#ffddcd" opacity=".35">
+    <path d="m0 198 54 2 24 6 75 5 63 10H0zm0 36 56 1 20 3 62 6H0z"/>
+    <path d="m600 142-31 10-52 8-19 5-35 4-71 12h208zm0 86-49 2-45 7-12 4-55 8h161z"/>
+    <path d="m169 149 25 3 40 3 13 3h-106zm132 40 68 3 43-2-50 5z"/>
+  </g>
+  <g fill="#fff4ce">
+    <path d="m0 256 162 7-162-2zm202-29-120-6 84 2zm398-39-118 9 118-5zm-215 69 152-11-72 4z" opacity=".65"/>
+    <path d="M421 82l2 9 10 2-10 2-2 9-2-9-9-2 9-2zM115 132l1 6 7 1-7 1-1 6-1-6-7-1 7-1z"/>
+    <circle cx="71" cy="57" r="1.7"/><circle cx="148" cy="104" r="1"/>
+    <circle cx="91" cy="87" r="1.4"/><circle cx="205" cy="49" r="2"/>
+    <circle cx="260" cy="132" r="1.6"/><circle cx="456" cy="36" r="1.6"/>
+    <circle cx="487" cy="152" r="1.2"/><circle cx="320" cy="85" r="2"/>
+    <circle cx="330" cy="27" r=".9"/><circle cx="425" cy="126" r="1.2"/>
+    <circle cx="520" cy="85" r="1.6"/><circle cx="554" cy="65" r="1"/>
+  </g>
+  <circle cx="349" cy="307" r="77" fill="#fffbcd"/>
+  <path fill="#ffa980" d="m238 289 99 3-96 1zm196-8-68 3 102-1zm0 41-105 2 95 2z"/>
+  <path fill="#bb467c" d="m0 270 37-11 41 2 46-23 55 29 11 2 39 24 27 2 18 8 23 16 23 6 19 11 16-6 15-1 49-25 25 7 18-10 21-4 52-45 66-19v133H0z"/>
+  <path fill="#733578" d="m0 236 51 4 46 27 14 3 16 16 53 7 55 22 14-2 23 16 46 18 46-3 90-30 28-24 41-6 29-29 48-22v133H0z"/>
+  <path fill="url(#water)" d="M0 347h600v253H0z"/>
+  <path fill="#402463" d="m0 291 40 9 29 17 58-15 55 23 22-2 40 15 64 10H0zm600-24-75 32-37 21-47 16-54 12h213z"/>
+  <path fill="#fba788" d="m117 348 369-1-125 3zm38 14 96-1-46 3zm269 6 82-3-41 4zm-335 15 161-3-109 6zm334 16 122-3-88 5zm-273 5 75 3-89 1zm37 37 122-4-64 5zm205 17 146-4-99 6zm-79 27-119-1 32-3zm25 39 107-6-32 7z"/>
+  <path fill="url(#streak)" d="m277 351 148-1-29 5-84 2zm26 8 111-1-13 4 32 2-103 3zm-38 13 108-3 41 3-40 1 25 5-65 1zm42 12 118-3-49 5 63 2-128 5 24-4zm-30 20 82-7 52 4-38 3 12 3-61 2zm54 12 97-4-5 5-101 3zm-63 14 138-4-55 8zm20 16 103-5-18 6 29 3-80 3zm32 15 42 1-15 4 66 2-122 4zm33 18 76-4-46 9zm-73 17 89-6-29 6 63 3-97 4zm-16 18 116-6-49 10zm25 18 93-8-10 9zm41 14 74-5-17 9-78 1zm-37 18 67-6-11 8zm37 14 52-2-43 6z"/>
+  <g fill="#251949">
+    <path d="m0 306 99 32 74 4 59 14-44 6 14 3H0zm600 8-56 14-40 19-42 6-48 2 40 3 6 5h140z"/>
+    <use href="#fir" transform="translate(75 295) scale(.73)"/>
+    <use href="#fir" transform="translate(100 312) scale(.5)"/>
+    <use href="#fir" transform="translate(135 322) scale(.36)"/>
+    <use href="#fir" transform="translate(143 321) scale(.39)"/>
+    <use href="#fir" transform="translate(154 325) scale(.34)"/>
+    <use href="#fir" transform="translate(523 300) scale(.68)"/>
+    <use href="#fir" transform="translate(552 281) scale(.87)"/>
+    <use href="#fir" transform="translate(511 319) scale(.45)"/>
+    <use href="#fir" transform="translate(503 322) scale(.4)"/>
+  </g>
+  <g fill="#180f39">
+    <path d="M0 328l35 6 49 37 58 10 9 6 41 11-65 2 6 3-88 1L0 418zm600 32-27 7-34 26-30 15-20 1-44 10 36 3 35 11 84-6z"/>
+    <use href="#fir" transform="translate(12 167) scale(2.8)"/>
+    <use href="#fir" transform="translate(55 249) scale(1.6)"/>
+    <use href="#fir" transform="translate(76 288) scale(1.25)"/>
+    <use href="#fir" transform="translate(101 321) scale(.8)"/>
+    <use href="#fir" transform="translate(128 331) scale(.85)"/>
+    <use href="#fir" transform="translate(598 206) scale(2.5)"/>
+    <use href="#fir" transform="translate(581 283) scale(1.7)"/>
+    <use href="#fir" transform="translate(553 317) scale(1.25)"/>
+  </g>
+  <path fill="#25174d" d="M0 446l161 9 27 16 92 11-61 5 10 3-72 11L0 497zm600-5-63 6-36 20-49 4 40 4 79 24 29-32z"/>
+  <path fill="#0e0a2a" d="m0 406 141 52-84 18 109 30 55 3 68 16-63 4-43-2-49 12 64 7 152 54H0zm600 8-79 59 30 3-89 41-46 3 60 11-39 13-48 10 26 11-9 11-70 24h264z"/>
+  <g fill="none" stroke="#211237" stroke-width="3" stroke-linecap="round">
+    <path d="M206 192q11-2 20 8 7-9 18-10m-62 22q7-1 13 5 4-7 12-7m57-46q8 1 15 8 7-8 13-7"/>
+  </g>
+</svg>

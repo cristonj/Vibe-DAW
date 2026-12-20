@@ -35,7 +35,11 @@ class PublicPortal(TestCase):
             self.assertFalse(any(p.name.endswith((".dmg", ".deb", ".tar.gz", ".msi", ".exe", ".zip"))
                                  for p in out.rglob("*")))
             self.assertEqual(html.count('class="download"'), 1)
-            self.assertEqual(html.count('<img '), 1)
+            self.assertEqual(html.count('<img '), 3)
+            self.assertIn('class="cover" src="last-light.svg"', html)
+            self.assertEqual(re.findall(r'<a href="([a-z]+[.]png)"', html),
+                             ["drums.png", "piano.png", "automation.png", "lyrics.png"])
+            self.assertIn('<h1>The open-source agentic DAW</h1>', html)
             self.assertIn('id="moving-from-web"', html)
             self.assertIn('#moving-from-the-web-edition', html)
             self.assertNotIn("downloads/", html)
@@ -81,7 +85,7 @@ class PortalTest(TestCase):
         local = {url for url in re.findall(r'\s(?:href|src)="([^"]+)"', html)
                  if not url.startswith(("https://", "mailto:", "/", "#"))}
         self.assertEqual(local, set(portal.PUBLIC) - {"sw.js"})
-        for name, width, height in re.findall(r'<img src="([^"]+\.png)" width="(\d+)" height="(\d+)"', html):
+        for name, width, height in re.findall(r'<img [^>]*src="([^"]+\.png)" width="(\d+)" height="(\d+)"', html):
             with self.subTest(name=name):
                 header = (brand.SITE / name).read_bytes()[16:24]
                 size = int.from_bytes(header[:4], "big"), int.from_bytes(header[4:], "big")
