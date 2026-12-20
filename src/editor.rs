@@ -5,6 +5,8 @@ use eframe::egui::*;
 mod cues;
 #[cfg(test)]
 mod tests;
+pub(crate) mod tools;
+mod tools_ui;
 fn on_edge(r: Rect, p: Pos2, width: f32) -> bool {
     p.x > r.right() - width.min(r.width() / 3.)
 }
@@ -953,6 +955,9 @@ impl Studio {
                         return;
                     }
                     if self.dock == Dock::Editor && self.selected().is_some() {
+                        if !matches!(sound, Some(Sound::Drums | Sound::Audio)) {
+                            self.piano_tools(ui);
+                        }
                         if control(
                             ui,
                             Icon::Copy,
@@ -1212,6 +1217,7 @@ impl Studio {
         let mut audition = None;
         let origin = self.selected().unwrap().start;
         let meter = self.transport_meter().clone();
+        let scale = tools::scale(&self.project.key);
         let result = scroll.show_viewport(ui, |ui, viewport| {
             let (outer, _) =
                 ui.allocate_exact_size(vec2(w, row * rows as f32 + 19.), Sense::hover());
@@ -1281,7 +1287,9 @@ impl Studio {
                 p.rect_filled(
                     Rect::from_min_size(pos2(x0, y), vec2(w - key, row - 0.7)),
                     0.,
-                    if dark {
+                    if !drums && scale.is_some_and(|s| s[n as usize % 12]) {
+                        ACCENT.gamma_multiply(0.12)
+                    } else if dark {
                         BASE
                     } else {
                         Color32::from_rgb(33, 35, 45)
@@ -1344,6 +1352,31 @@ impl Studio {
             let visible = p.clip_rect();
             let start_beat = (visible.left() - x0 - 4.) / ppb;
             let end_beat = (visible.right() - x0) / ppb;
+            if !drums && tools_ui::ghost_notes(ui.ctx()) {
+                for (index, track) in self.project.tracks.iter().enumerate() {
+                    if index == self.track || matches!(track.sound, Sound::Audio | Sound::Drums) {
+                        continue;
+                    }
+                    for other in &track.clips {
+                        if other.end() <= left || other.start >= right || other.muted {
+                            continue;
+                        }
+                        for note in &other.notes {
+                            let start = other.start + note.start;
+                            let end = (start + note.duration).min(other.end()).min(right);
+                            let start = start.max(left);
+                            if start < end {
+                                let y = r.top() + row * f32::from(127 - note.pitch);
+                                let rect = Rect::from_min_max(
+                                    pos2(x0 + (start - origin) * ppb, y + 2.),
+                                    pos2(x0 + (end - origin) * ppb, y + row - 2.),
+                                );
+                                p.rect_filled(rect, 2., DIM.gamma_multiply(0.32));
+                            }
+                        }
+                    }
+                }
+            }
             for (i, n) in c.notes.iter().enumerate() {
                 let dragged = selected == Some(i) && drag.is_some();
                 let duration = if drums { self.snap } else { n.duration };
