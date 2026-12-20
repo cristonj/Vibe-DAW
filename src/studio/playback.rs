@@ -54,7 +54,17 @@ impl Studio {
         if self.playing || self.auditioning {
             return;
         }
-        self.open_player();
+        // A note preview is incidental. Without an output device, say so in
+        // the footer instead of interrupting the edit with a dialog.
+        if self.player.is_none() {
+            match audio::Player::open() {
+                Ok(p) => self.player = Some(p),
+                Err(_) => {
+                    self.status = "No audio output · Note previews are silent".into();
+                    return;
+                }
+            }
+        }
         if let Some(player) = &self.player
             && let Some(source) = self.project.tracks.get(self.track)
         {
