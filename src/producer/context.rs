@@ -210,7 +210,7 @@ impl Request {
         let data = serde_json::to_string(&json!({
             "session":{"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,"meter":p.meter,
               "loop":{"enabled":p.repeat,"start":p.loop_start,"end":p.loop_end},
-              "next_track":p.tracks.len(),"tracks":tracks,"cues":p.cues},
+              "next_track":p.tracks.len(),"tracks":tracks,"cues":p.cues.iter().map(|c|json!({"start":c.start,"text":c.text,"lyric":c.lyric})).collect::<Vec<_>>()},
             "selection":{"track":track.map(|_|self.track),"clip":clip.and(self.clip),"note":note,
                 "note_absolute_start":note.and_then(|i|clip.map(|c| c.start+c.notes[i].start)),"playhead":self.beat},
             "excerpt":wav.map(|bytes|meters(bytes,self.beat,p.bpm)).transpose()?,

@@ -333,6 +333,7 @@ impl Proposal {
                     );
                     for i in 0..count {
                         c.start = start + i as f32 * c.length;
+                        c.id = ObjectId::new();
                         t.clips.push(c.clone());
                     }
                     label
@@ -465,7 +466,12 @@ impl Proposal {
                 }
                 Edit::Cue { start, text, lyric } => {
                     let label = format!("{} · {text}", p.meter.position(start));
-                    p.cues.push(Cue { start, text, lyric });
+                    p.cues.push(Cue {
+                        id: crate::model::ObjectId::new(),
+                        start,
+                        text,
+                        lyric,
+                    });
                     label
                 }
             };

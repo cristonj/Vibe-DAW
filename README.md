@@ -32,6 +32,8 @@ Producer picks the tempo, pulls real recordings from its [sample library](docs/s
 
 **Pro editing.** Multi-note and multi-clip selection, right-click menus on everything, and FL-style tools: quantize, humanize, strum, arpeggiate, chop, glue, flip and snap to key.
 
+**Every change is recoverable.** Vibe records checkpoints as you and Producer work. Press **Ctrl+H** to browse the history and restore any point. The [open format](docs/versions.md) is built for versions and musical merging.
+
 **Many songs, many threads.** Keep several songs open in tabs, each with its own Producer threads. Threads keep working in the background, and **Ctrl+P** finds any song, thread or message.
 
 <table>

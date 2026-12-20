@@ -31,6 +31,8 @@ impl PartialEq for Health {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Slot {
+    #[serde(skip)]
+    pub id: crate::model::ObjectId,
     pub uid: String,
     pub name: String,
     pub instrument: bool,
@@ -108,6 +110,7 @@ pub struct Entry {
 impl Entry {
     pub fn slot(&self) -> Slot {
         Slot {
+            id: crate::model::ObjectId::new(),
             uid: self.uid.clone(),
             name: self.name.clone(),
             instrument: self.instrument,
@@ -270,6 +273,7 @@ mod tests {
     fn project_cannot_supply_a_module_path_or_invalid_settings() {
         let mut t = Track::new("Keys", Sound::Keys);
         let slot = Slot {
+            id: crate::model::ObjectId::new(),
             name: "Gain".into(),
             uid: "a".repeat(32),
             bypass: false,

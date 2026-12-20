@@ -80,6 +80,7 @@ impl Inserts {
             plugins::authorize(entry)?;
             // Keep the song's parameter edits when locating a missing module.
             slot.settings = t.inserts[i].settings.clone();
+            slot.id = t.inserts[i].id;
             slot.bypass = true;
             t.inserts[i] = slot;
             self.selection = i;

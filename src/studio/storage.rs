@@ -152,6 +152,7 @@ impl Studio {
                 self.projects.unlink();
                 self.projects.recent.remember(&path);
                 self.bind_threads(thread_store::Key::local(&path), false);
+                self.history.versions.saved(&path, &job.snapshot);
                 self.path = Some(path);
                 self.note_disk_stamp(stamp_at_save);
                 self.baseline = Some(job.snapshot);
@@ -179,6 +180,9 @@ impl Studio {
                 }
             }
             Ok(Finished::Imported(next, index, midi)) => {
+                self.history
+                    .versions
+                    .edit(&self.project, &next, Some("import"));
                 let focus = self.selection();
                 self.history
                     .record(std::mem::replace(&mut self.project, next), focus, false);

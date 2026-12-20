@@ -8,6 +8,7 @@ Everything about using Vibe, from installing it to working with Producer. For bu
 - [Working with Producer](#working-with-producer)
 - [Privacy and provider terms](#privacy-and-provider-terms)
 - [Projects and sync](#projects-and-sync)
+- [History](#history)
 - [Moving from the web edition](#moving-from-the-web-edition)
 
 ## Install
@@ -159,6 +160,7 @@ As you write drums, notes, lyrics or arrange clips, Vibe can suggest what comes 
 | **Ctrl+D** / **Delete** | Duplicate clip / delete selection |
 | **Ctrl+K** / **Ctrl+Enter** | Focus the Producer prompt / send |
 | **Ctrl+B** | Show or hide the Producer thread list |
+| **Ctrl+H** | Open the history |
 | **Ctrl+A** / **Esc** | Select all notes in the clip / clear the selection |
 | **Arrows** | Nudge selected notes by a semitone or snap step (**Shift** for an octave) |
 | **Tab** / **Ctrl+Right** / **Esc** | Accept / partly accept / dismiss an autocomplete suggestion |
@@ -287,6 +289,12 @@ Vibe waits up to 10 minutes for the browser to confirm a transfer. If your brows
 **Forget browser** removes the desktop pairing. **Disconnect** on the browser page also clears its pairing. On a shared computer, turn off **Remember this computer** and sign out before leaving. The desktop pairing lives in `~/.vibe/browser.link`, protected by your Windows user account or a file readable only by your account on macOS and Linux. Changing browser profiles, clearing site data or signing out can require another approval.
 
 Vibe does not merge simultaneous edits. The cloud limit is about 900 KB of project metadata, with larger recordings stored separately. Older or interrupted uploads may leave audio in the account.
+
+## History
+
+Open **File → History** or press **Ctrl+H** (**Cmd+H** on macOS) to browse checkpoints. Select a row to read the full summary. Double-click to restore, or right-click for **Restore** and **Copy summary**. Restore keeps later work in the timeline and takes one undo step. **Revert to here** in a Producer work log restores the song as it sounded just after that turn.
+
+Vibe records settled edits, applied proposals and saves locally. Keep `Song.vibe-versions/` beside `Song.vibe` when moving or backing up a song. The folder can contain deleted recordings, thread titles and proposal messages. Sharing the song alone leaves its history private. See the [format guide](versions.md).
 
 ## Moving from the web edition
 

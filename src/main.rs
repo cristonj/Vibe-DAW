@@ -31,6 +31,7 @@ mod studio;
 pub mod suggest;
 #[cfg(test)]
 mod tests;
+mod versions;
 
 use eframe::egui;
 
@@ -69,9 +70,11 @@ fn main() -> eframe::Result {
             .with_icon(icon),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Vibe",
         options,
         Box::new(|cc| Ok(Box::new(studio::Studio::new(cc)))),
-    )
+    );
+    versions::drain();
+    result
 }

@@ -482,9 +482,8 @@ impl Producer {
                 }
                 crate::files::compact(&mut proposal.project);
                 if proposal.project != *project {
-                    if let Some(turn) = a.history.last_mut() {
-                        turn.work.applied(project, &proposal.project, history);
-                    }
+                    a.checkpoint_turn(project, &proposal, history);
+                    history.versions.edit(project, &proposal.project, None);
                     history.record(
                         std::mem::replace(project, proposal.project),
                         selection,
@@ -528,6 +527,8 @@ pub(crate) struct Archive {
 }
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    #[serde(default)]
+    history_thread: Option<u64>,
     chat: Conversation,
     read_only: bool,
     #[serde(default)]
@@ -596,6 +597,7 @@ impl Producer {
                         );
                     }
                     Saved {
+                        history_thread: a.history_thread,
                         chat,
                         read_only: a.permission == Permission::ReadOnly,
                         starred: a.starred,
@@ -648,6 +650,7 @@ impl Producer {
                     Provider::OpenAI
                 };
             }
+            a.history_thread = record.history_thread;
             a.restored_model = record.route;
             a.select_restored_model();
             a.starred = record.starred;

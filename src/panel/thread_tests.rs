@@ -458,38 +458,40 @@ fn read_only_followups_run_in_order_and_keep_the_unsent_draft() {
 }
 
 #[test]
-fn revert_marker_follows_undo_redo_and_expires_on_branch_or_eviction() {
+fn turn_checkpoint_survives_undo_eviction_and_serialization() {
     let mut song = Song::new("Revert");
     let tx = song.start(Permission::AutoEdit, "Speed up");
     assert!(tx.send(reply(&song.project, 144)).is_ok());
     assert!(song.tick(true, true));
     let work = &song.producer.history[0].work;
-    let id = work.marker.unwrap();
+    let id = work.checkpoint.unwrap();
     assert!(work.summary.as_ref().unwrap().contains("144 BPM"));
     let saved = serde_json::to_string(work).unwrap();
-    assert!(
+    assert_eq!(
         serde_json::from_str::<conversations::Work>(&saved)
             .unwrap()
-            .marker
-            .is_none()
+            .checkpoint,
+        Some(id)
     );
-    let selection = Selection::default();
-    song.undo.record(song.project.clone(), selection, false);
-    song.project.bpm = 155.;
-    assert_eq!(song.undo.undo_count(id), Some(2));
-    for _ in 0..2 {
-        song.undo.step(&mut song.project, selection, false).unwrap();
+    for _ in 0..70 {
+        song.undo
+            .record(song.project.clone(), Selection::default(), false)
     }
-    assert!(song.project.cues.is_empty());
-    assert_eq!(song.undo.undo_count(id), None);
-    song.undo.step(&mut song.project, selection, true).unwrap();
-    assert_eq!(song.undo.undo_count(id), Some(1));
-    song.undo.step(&mut song.project, selection, false).unwrap();
-    let new = song.undo.mark_edit();
-    song.undo.record(song.project.clone(), selection, false);
-    assert_eq!(song.undo.undo_count(id), None);
-    for _ in 0..64 {
-        song.undo.record(song.project.clone(), selection, false);
-    }
-    assert_eq!(song.undo.undo_count(new), None);
+    crate::versions::drain();
+    song.undo
+        .versions
+        .poll(&eframe::egui::Context::default(), true)
+        .unwrap();
+    let hash = song.undo.versions.turn(id).unwrap();
+    song.undo.versions.restore(hash);
+    crate::versions::drain();
+    assert_eq!(
+        song.undo
+            .versions
+            .poll(&eframe::egui::Context::default(), true)
+            .unwrap()
+            .unwrap()
+            .bpm,
+        144.
+    );
 }

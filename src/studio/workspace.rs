@@ -298,6 +298,7 @@ impl Studio {
         }
     }
     pub(super) fn switch_project(&mut self, index: usize) {
+        self.history.versions.flush();
         if index == self.project_index() || index >= self.project_count() {
             return;
         }
@@ -439,6 +440,10 @@ impl Studio {
                 clip: s.clip,
                 note: s.note,
             };
+            s.history.versions.bind(ctx, s.path.as_deref());
+            if let Err(e) = s.history.versions.poll(ctx, false) {
+                s.status = format!("History · {e:#}")
+            }
             let (changed, update) = s.producer.drive(
                 ctx,
                 &mut s.project,

@@ -984,6 +984,7 @@ impl Studio {
                     snapshot.name.clone_from(&song.name);
                     let key = thread_store::Key::cloud(&state.uid, &song.id);
                     state.linked = Some(song);
+                    self.history.versions.cloud_saved(&snapshot);
                     self.baseline = Some(*snapshot);
                     self.path = None;
                     self.dirty = self.baseline.as_ref() != Some(&self.project);

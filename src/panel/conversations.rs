@@ -12,17 +12,12 @@ pub(super) struct Work {
     pub steps: Vec<String>,
     pub advice: Vec<(String, String)>,
     pub summary: Option<String>,
-    #[serde(skip)]
-    pub marker: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<u64>,
 }
 impl Work {
-    pub(super) fn applied(
-        &mut self,
-        old: &Project,
-        new: &Project,
-        history: &mut crate::model::History,
-    ) {
-        self.marker = Some(history.mark_edit());
+    pub(super) fn applied(&mut self, old: &Project, new: &Project, turn: u64) {
+        self.checkpoint = Some(turn);
         let mut tracks = 0;
         let mut clips = 0;
         let mut notes = 0;
@@ -97,19 +92,18 @@ impl Work {
             }
             if let Some(summary) = &self.summary {
                 ui.label(summary);
-                let count = self.marker.and_then(|id| history.undo_count(id));
-                let response = ui.add_enabled(count.is_some(), InkButton::new("Revert to here"));
-                if let Some(n) = count {
-                    ui.label(match n {
-                        1 => "Undo this edit.".into(),
-                        2 => "Undo this edit and the next edit.".into(),
-                        _ => format!("Undo this edit and {} later edits.", n - 1),
-                    });
-                    if response.clicked() {
-                        *revert = self.marker;
-                    }
-                } else {
-                    ui.label("This edit is no longer in undo history.");
+                let available = self
+                    .checkpoint
+                    .and_then(|id| history.versions.turn(id))
+                    .is_some();
+                if ui
+                    .add_enabled(available, InkButton::new("Revert to here"))
+                    .clicked()
+                {
+                    *revert = self.checkpoint
+                }
+                if !available {
+                    ui.label("Checkpoint unavailable in this song.");
                 }
             }
         });

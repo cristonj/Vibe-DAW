@@ -25,6 +25,10 @@ struct Window {
 
 #[derive(Serialize, Deserialize)]
 struct Tab {
+    #[serde(default)]
+    history_id: String,
+    #[serde(skip)]
+    written: bool,
     id: u64,
     copy: u64,
     path: Option<PathBuf>,
@@ -63,6 +67,8 @@ impl Window {
             ($s:expr, $id:expr, $mem:expr, $cloud:expr) => {{
                 let s = $s;
                 Tab {
+                    history_id: s.history.versions.uuid.clone(),
+                    written: false,
                     id: $id,
                     copy: 0,
                     path: s.path.clone(),
@@ -123,6 +129,9 @@ impl Window {
             );
             next = next.max(t.id + 1);
             let mut p = Session::new(t.id, t.song, t.path, s.producer.fresh());
+            if p.path.is_none() {
+                p.history.versions.reopen(t.history_id)
+            }
             p.dirty = t.dirty;
             if p.dirty {
                 p.baseline = None
@@ -352,6 +361,7 @@ impl Disk {
                     Ok(())
                 })?;
                 t.stamp = stamp(p);
+                t.written = true;
                 t.key = Some(ProjectKey::local(p));
                 t.dirty = false;
             }
@@ -513,7 +523,7 @@ impl Studio {
             let Some(path) = t.path else { continue };
             let key = ProjectKey::local(&path);
             let w = &mut self.workspace;
-            let (project, base, dirty, dest, memory, status) = if w.id == t.id {
+            let (project, base, dirty, dest, memory, status, history) = if w.id == t.id {
                 (
                     &self.project,
                     &mut self.baseline,
@@ -521,6 +531,7 @@ impl Studio {
                     &mut self.path,
                     &mut w.memory,
                     &mut self.status,
+                    &mut self.history,
                 )
             } else if let Some(p) = w.parked.iter_mut().find(|p| p.id == t.id) {
                 (
@@ -530,6 +541,7 @@ impl Studio {
                     &mut p.path,
                     &mut p.memory,
                     &mut p.status,
+                    &mut p.history,
                 )
             } else {
                 continue;
@@ -537,6 +549,9 @@ impl Studio {
             // A Save As or a new cloud binding may have won the race.
             if matches!(memory.key, Some(ProjectKey::Cloud { .. })) || *dest != t.previous {
                 continue;
+            }
+            if t.written {
+                history.versions.saved(&path, &t.song)
             }
             if dest.as_ref() != Some(&path) {
                 self.projects.recent.remember(&path);

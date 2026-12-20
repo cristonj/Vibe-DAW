@@ -89,6 +89,8 @@ pub struct AutomationPoint {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AutomationLane {
+    #[serde(default)]
+    pub id: super::ObjectId,
     pub target: AutomationTarget,
     #[serde(default)]
     pub bypass: bool,
@@ -117,7 +119,7 @@ impl AutomationLane {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Automation(SharedList<AutomationLane>);
+pub struct Automation(pub(super) SharedList<AutomationLane>);
 
 impl Automation {
     pub fn is_empty(&self) -> bool {
@@ -155,6 +157,7 @@ impl Automation {
             .position(|lane| lane.target == target)
             .unwrap_or_else(|| {
                 self.0.push(AutomationLane {
+                    id: super::ObjectId::new(),
                     target,
                     bypass: false,
                     points: SharedList::default(),
