@@ -4,30 +4,32 @@ use crate::skin::*;
 use crate::{model::*, studio::*};
 use eframe::egui::*;
 
+mod arrangement;
+mod clip;
 pub(crate) mod context;
 mod cues;
+mod dock;
 mod note_menu;
+mod roll;
 mod selection;
 #[cfg(test)]
 mod tests;
+mod timeline;
 pub(crate) mod tools;
 mod tools_ui;
-
-mod arrangement;
-mod clip;
-mod dock;
-mod roll;
-mod timeline;
 
 use timeline::{grid_cell, pattern, playhead};
 pub(crate) use timeline::{snap_at, timeline_grid};
 
+/// Keep at least two thirds of a short note or clip available for moving.
 fn on_edge(r: Rect, p: Pos2, width: f32) -> bool {
     p.x > r.right() - width.min(r.width() / 3.)
 }
+
 fn shade(accent: Color32, strength: f32) -> Color32 {
     BASE.lerp_to_gamma(accent, strength)
 }
+
 fn inspector(
     ui: &mut Ui,
     name: &str,

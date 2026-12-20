@@ -1,10 +1,10 @@
 //! Track headers, timeline layout and clip interactions.
 
+use super::clip::draw_clip;
 use super::*;
 
 const RESIZE_WIDTH: f32 = 7.;
 
-use super::clip::draw_clip;
 impl Studio {
     pub(super) fn add_track(&mut self, sound: Sound) {
         if self.project.tracks.len() >= MAX_TRACKS {
@@ -37,9 +37,8 @@ impl Studio {
         let ppb = ((width - left) / quarters).max(12.) * self.zoom;
         (left, ppb, (left + quarters * ppb).max(width))
     }
-    pub fn arrangement(&mut self, ui: &mut Ui) {
-        let mut menu = context::Menus::default();
-        let meter = self.project.meter.clone();
+
+    fn arrangement_header(&mut self, ui: &mut Ui, meter: &MeterMap) {
         ui.horizontal(|ui| {
             let mut first = meter.bar_at(self.project.loop_start);
             let mut last = meter.bar_before(self.project.loop_end);
@@ -173,6 +172,12 @@ impl Studio {
                 });
             });
         });
+    }
+
+    pub fn arrangement(&mut self, ui: &mut Ui) {
+        let mut menu = context::Menus::default();
+        let meter = self.project.meter.clone();
+        self.arrangement_header(ui, &meter);
         let width = ui.available_width() - 10.;
         let height = ui.available_height() - 4.;
         let (left, ppb, w) = self.arrangement_scale(width);

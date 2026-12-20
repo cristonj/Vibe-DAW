@@ -1,3 +1,5 @@
+//! Shared controls for the piano toolbar and note context menu.
+
 use super::*;
 use tools::{Direction, Edit, Taps};
 
@@ -13,6 +15,7 @@ struct Settings {
     parts: u8,
     taps: Taps,
 }
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -42,6 +45,7 @@ impl Studio {
                 }
             });
     }
+
     pub(super) fn apply_tool(&mut self, edit: Edit) {
         if let Some(clip) = self.selected() {
             let indices = self.note_indices();
@@ -57,6 +61,7 @@ impl Studio {
         }
     }
 }
+
 pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) {
     let id = Id::new("piano-tool-settings");
     let mut s = ui
@@ -162,6 +167,7 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
         ui.close();
     }
 }
+
 pub(super) fn ghost_notes(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(Id::new("roll-ghost-notes")).unwrap_or(false))
 }

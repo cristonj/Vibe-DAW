@@ -170,6 +170,7 @@ impl Studio {
             },
         }
     }
+
     fn audio_controls(&mut self, ui: &mut Ui) {
         let Some(original) = self.selected() else {
             return;

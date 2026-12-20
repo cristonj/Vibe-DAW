@@ -1,3 +1,5 @@
+//! Selection gestures and group edits for clips and notes.
+
 use super::*;
 use std::collections::BTreeSet;
 
@@ -88,6 +90,7 @@ impl Studio {
             vec![i]
         }
     }
+
     pub(crate) fn selection_keys(&mut self, ctx: &Context) -> bool {
         if self.dock != Dock::Editor {
             return false;
@@ -122,6 +125,7 @@ impl Studio {
         self.shift_notes(dt, dp, 0.);
         true
     }
+
     pub(super) fn shift_notes(&mut self, mut dt: f32, mut dp: i16, mut resize: f32) {
         let ids = self.note_indices();
         let Some(c) = self.selected_mut() else { return };
@@ -139,6 +143,7 @@ impl Studio {
             n.duration += resize;
         }
     }
+
     pub(super) fn clip_ids(&self, i: usize, j: usize) -> BTreeSet<(usize, usize)> {
         if self.clips_selected.contains(&(i, j)) {
             self.clips_selected.clone()
@@ -146,6 +151,7 @@ impl Studio {
             BTreeSet::from([(i, j)])
         }
     }
+
     pub(super) fn set_clips(
         &mut self,
         ids: BTreeSet<(usize, usize)>,
@@ -162,6 +168,7 @@ impl Studio {
         self.clips_selected = ids;
         self.dock = Dock::Editor;
     }
+
     pub(super) fn pick_clip(&mut self, i: usize, j: usize, hit: &Response) {
         let mut ids = self
             .clip
@@ -189,6 +196,7 @@ impl Studio {
         });
         self.set_clips(ids, Some(key));
     }
+
     pub(super) fn move_clips(&mut self, delta: f32) {
         for &(i, j) in &self.clips_selected {
             let t = &self.project.tracks[i];
@@ -210,6 +218,7 @@ impl Studio {
             self.project.tracks[i].clips[j].start += delta;
         }
     }
+
     pub(super) fn duplicate_clips(&mut self) {
         let mut left = f32::INFINITY;
         let mut right = 0_f32;
@@ -272,6 +281,7 @@ impl Studio {
         self.select(self.track, Some(id));
         self.status = shortcut!("Duplicated clip · ", "D").into()
     }
+
     pub fn delete_selection(&mut self) {
         if self.dock == Dock::Automation {
             self.delete_automation_point();

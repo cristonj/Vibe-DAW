@@ -12,6 +12,7 @@ pub(super) fn grid_cell(meter: &MeterMap, origin: f32, quarter: f32, step: f32) 
     (left, (left + step).min(meter.bar_end(bar)))
 }
 
+/// Snap to the nearest cell boundary, taking the later one on ties.
 pub(crate) fn snap_at(meter: &MeterMap, origin: f32, quarter: f32, step: f32) -> f32 {
     let (a, b) = grid_cell(meter, origin, quarter, step);
     if quarter - a < b - quarter { a } else { b }
@@ -70,6 +71,7 @@ pub(super) fn pattern(meter: &MeterMap, quarter: f32) -> Clip {
     let start = meter.bar_start(bar);
     Clip::new("Pattern", start, meter.bar_end(bar) - start)
 }
+
 impl Studio {
     /// A ruler drag is a single transport operation. Track the proposed beat
     /// visually, leaving the running renderer alone until the pointer is released.
@@ -96,6 +98,7 @@ impl Studio {
         }
     }
 }
+
 pub(super) fn playhead(p: &Painter, x: f32, y: f32, bottom: f32) {
     line(p, pos2(x, y), pos2(x, bottom), FG);
     p.add(Shape::convex_polygon(

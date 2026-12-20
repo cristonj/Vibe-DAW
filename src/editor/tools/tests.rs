@@ -1,3 +1,5 @@
+//! Regression tests for MIDI transformations and tap tempo.
+
 use super::*;
 
 fn run(notes: &[Note], edit: Edit) -> Vec<Note> {
@@ -11,6 +13,7 @@ fn run(notes: &[Note], edit: Edit) -> Vec<Note> {
     )
     .unwrap()
 }
+
 fn chord() -> [Note; 3] {
     [64, 60, 67].map(|p| Note::new(p, 0., 1.25, 0.5))
 }
@@ -32,6 +35,7 @@ fn quantize_strength_respects_selection() {
     assert_eq!(result[0], c.notes[0]);
     assert_eq!(result[1].start, 0.4375);
 }
+
 #[test]
 fn humanize_is_seeded_and_bounded() {
     let edit = |seed| Edit::Humanize {
@@ -47,6 +51,7 @@ fn humanize_is_seeded_and_bounded() {
             .all(|n| (0.0..=0.1).contains(&n.start) && (0.3..=0.7).contains(&n.velocity))
     );
 }
+
 #[test]
 fn strum_orders_by_pitch() {
     for (spacing, expected) in [(0.125, [0.125, 0., 0.25]), (-0.125, [0.125, 0.25, 0.])] {
@@ -59,6 +64,7 @@ fn strum_orders_by_pitch() {
         );
     }
 }
+
 #[test]
 fn arp_directions_and_rate() {
     for (direction, pitches) in [
@@ -78,6 +84,7 @@ fn arp_directions_and_rate() {
         assert_eq!(a[4].duration, 0.25);
     }
 }
+
 #[test]
 fn chop_and_glue_round_trip() {
     let original = chord()[0];
@@ -88,6 +95,7 @@ fn chop_and_glue_round_trip() {
     assert_eq!(run(&parts[..1], Edit::Glue), parts[..1]);
     assert_eq!(run(&chord(), Edit::Glue).len(), 3);
 }
+
 #[test]
 fn flip_uses_note_ends_and_pitch_extremes() {
     let notes = [Note::new(60, 1., 1., 1.), Note::new(72, 3., 0.5, 1.)];
@@ -97,6 +105,7 @@ fn flip_uses_note_ends_and_pitch_extremes() {
     assert_eq!(run(&reversed, Edit::Reverse), notes);
     assert_eq!(run(&chord(), Edit::Invert)[0].pitch, 63);
 }
+
 #[test]
 fn minor_scale_and_ties_snap_down() {
     let mask = scale("F minor").unwrap();
@@ -109,6 +118,7 @@ fn minor_scale_and_ties_snap_down() {
     );
     assert!(scale("unknown").is_none());
 }
+
 #[test]
 fn tap_averages_and_resets() {
     let mut taps = Taps::default();

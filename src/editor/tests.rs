@@ -1,3 +1,5 @@
+//! Editor layout, pointer gestures and meter boundary tests.
+
 use super::*;
 
 #[test]
@@ -128,6 +130,7 @@ fn compact_sixteenth_has_distinct_grab_and_resize_areas() {
         Note::new(63, 1., 0.5, 0.72)
     );
 }
+
 #[test]
 fn cannot_add_a_track_past_the_meter_capacity() {
     let ctx = Context::default();

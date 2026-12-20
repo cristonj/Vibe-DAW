@@ -1,3 +1,5 @@
+//! Automation point and lane commands anchored at the original click.
+
 use super::*;
 impl LaneEditor {
     pub(super) fn menu(

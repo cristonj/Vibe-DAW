@@ -1,3 +1,5 @@
+//! Propose clips and section labels without overwriting existing material.
+
 use super::Suggestion;
 use crate::model::{Clip, Cue, MAX_BEATS, Project, Sound};
 
@@ -199,6 +201,7 @@ mod tests {
         p.validate().unwrap();
         assert!(suggest_arrangement(&p, 1., LastAction::AddedTrack(5)).is_none());
     }
+
     #[test]
     fn return_drops_pad_and_adds_pickup_without_overwriting() {
         let mut p = Project::demo();
@@ -223,6 +226,7 @@ mod tests {
         p.validate().unwrap();
         assert!(suggest_arrangement(&p, 32., LastAction::ExtendedSection).is_none());
     }
+
     #[test]
     fn labels_only_at_unmarked_boundaries() {
         let p = Project::demo();
