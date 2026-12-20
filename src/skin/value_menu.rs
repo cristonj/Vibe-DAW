@@ -1,3 +1,5 @@
+//! Context menus for switches and numeric controls.
+
 use super::*;
 pub(crate) fn menu_item(ui: &mut Ui, name: &str, disabled: Option<&str>) -> bool {
     let mut button = InkButton::new(name).min_size(vec2(174., 23.));

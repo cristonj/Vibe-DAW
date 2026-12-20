@@ -1,3 +1,5 @@
+//! Draw project tabs and handle switching and renaming.
+
 use super::*;
 
 impl Studio {

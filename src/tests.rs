@@ -1,3 +1,5 @@
+//! Integration checks for project editing, audio rendering and file interchange.
+
 use super::{
     audio::{self, Renderer},
     files, midi,
@@ -40,7 +42,13 @@ fn portable_versions_keep_classic_projects_compatible_and_protect_new_data() -> 
         });
     assert_eq!(files::cloud_file(&p)?["version"], 3);
     p.tracks[0].automation.clear(AutomationTarget::Pan);
-    let slot = serde_json::json!({"uid":"11111111111111111111111111111111","name":"Piano","instrument":true,"bypass":true,"settings":[[5,0.75]]});
+    let slot = serde_json::json!({
+        "uid": "11111111111111111111111111111111",
+        "name": "Piano",
+        "instrument": true,
+        "bypass": true,
+        "settings": [[5, 0.75]]
+    });
     p.tracks[0].inserts.push(serde_json::from_value(slot)?);
     let file = files::cloud_file(&p)?;
     assert_eq!(file["version"], 3);
@@ -493,7 +501,8 @@ fn duplicate_refuses_overlap_then_undo_restores_free_copy() {
     assert!(s.status.contains("occupied"));
     assert!(!s.project.tracks[0].fits(7., 2., Some(0)));
     assert!(s.project.tracks[0].fits(0., 8., Some(0)));
-    assert!(Proposal::parse(r#"{"message":"Hidden","edits":[{"op":"clip","name":"Layer","track":0,"start":8,"length":8,"notes":[]}]}"#,&s.project,false).is_err());
+    let overlapping_clip = r#"{"message":"Hidden","edits":[{"op":"clip","name":"Layer","track":0,"start":8,"length":8,"notes":[]}]}"#;
+    assert!(Proposal::parse(overlapping_clip, &s.project, false).is_err());
     s.select(0, Some(3));
     tick(&mut s, key(true));
     tick(&mut s, key(false));

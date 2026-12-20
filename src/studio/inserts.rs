@@ -1,3 +1,5 @@
+//! Browse plugins and edit the insert rack for the selected track.
+
 use super::*;
 use crate::plugins::{self, Entry, MAX_INSERTS};
 use std::sync::Arc;
