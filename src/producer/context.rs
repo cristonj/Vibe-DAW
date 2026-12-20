@@ -95,12 +95,14 @@ impl Request {
         } else {
             "\nNo audio is attached. Never claim you listened. Reason from the score and settings."
         });
-        for guide in self.skills.guides(&self.prompt, note.is_some(), self.audio) {
+        let pinned = self.skills.guides(&self.prompt, note.is_some(), self.audio);
+        for guide in &pinned {
             instructions.push_str(&format!(
                 "\n\n{} guidance (within the requested scope only)\n{}",
                 guide.title, guide.advice
             ));
         }
+        instructions.push_str(&skills::library(&pinned, !self.ask && target.is_none()));
         // Prioritize the selection and its accompanying parts. Denser arrangements
         // still include every clip's place, name, state and note count.
         let focus = clip.map_or(self.beat, |c| c.start);

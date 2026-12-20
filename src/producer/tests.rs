@@ -17,51 +17,54 @@ fn request(text: &str) -> Request {
     }
 }
 #[test]
-fn task_and_style_routing_follow_the_request() {
-    let titles = |text, note| {
-        Skills::default()
-            .guides(text, note, false)
+fn producer_chooses_skills_and_only_pins_and_facts_are_forced() -> Result<()> {
+    let titles = |skills: Skills, text, note, audio| {
+        skills
+            .guides(text, note, audio)
             .iter()
             .map(|g| g.title)
             .collect::<Vec<_>>()
     };
-    for (input, expected) in [
-        ("Create a Lil Peep type beat", "Emo rap"),
-        ("Make a trap beat", "Trap"),
-        ("UK drill", "Drill"),
-        ("Write a house bassline", "House"),
-        ("Lo-fi loop", "Lo-fi"),
-        ("neo-soul chords", "R&B"),
-        ("pop hook", "Pop"),
-        ("punk rock riff", "Rock"),
-        ("bossa nova chords", "Jazz"),
-        ("Amapiano groove", "Afrobeats"),
-        ("drum & bass roller", "Electronic"),
-        ("epic cinematic swell", "Cinematic"),
-        ("ambient texture", "Ambient"),
+    // Mentioning a genre never injects its recipe.
+    for text in [
+        "Make a trap beat",
+        "lofi loop",
+        "make the snare pop",
+        "arrange the chorus",
     ] {
-        let guides = titles(input, false);
-        assert!(guides.contains(&expected), "{input} {guides:?}");
-        assert_eq!(
-            guides
-                .iter()
-                .filter(|s| skills::STYLES.iter().any(|g| g.title == **s))
-                .count(),
-            1
+        assert!(
+            titles(Skills::default(), text, false, false).is_empty(),
+            "{text}"
         );
     }
-    assert!(!titles("ambient texture, no drums", false).contains(&"Groove"));
     assert_eq!(
-        titles("Make these notes quieter", true),
-        ["Selection", "Mix"]
+        titles(Skills::default(), "quieter", true, false),
+        ["Selection"]
     );
-    assert!(titles("What is the tempo?", false).is_empty());
-    assert!(!titles("Make the snare pop!", false).contains(&"Pop"));
-    assert!(titles("Make a pop hook", false).contains(&"Pop"));
-    assert!(titles("Make it more pop", false).contains(&"Pop"));
-    assert!(titles("write lyrics for the hook", false).contains(&"Lyrics"));
-    assert!(titles("arrange the final chorus", false).contains(&"Arrangement"));
-    assert!(titles("create a bassline", false).contains(&"Groove"));
+    assert_eq!(
+        titles(Skills::default(), "how is it", false, true),
+        ["Listening"]
+    );
+    let pinned = Skills {
+        focus: skills::TASKS.iter().position(|g| g.title == "Mix"),
+        style: skills::STYLES.iter().position(|g| g.title == "Jazz"),
+        clip_only: false,
+    };
+    assert_eq!(titles(pinned, "trap beat", false, false), ["Mix", "Jazz"]);
+    // The library offers every skill not already pinned, with when-to-use text.
+    let library = skills::library(&pinned.guides("", false, false), true);
+    for g in skills::TASKS.iter().chain(skills::STYLES) {
+        assert_eq!(
+            library.contains(&format!(" {} — use when ", g.title)),
+            !matches!(g.title, "Mix" | "Jazz"),
+            "{}",
+            g.title
+        );
+        assert!(!g.when.is_empty() && !g.advice.is_empty());
+    }
+    let p = request("Make a trap beat").prepare(None)?;
+    assert!(p.instructions.contains("SKILL LIBRARY") && !p.instructions.contains("Trap guidance"));
+    Ok(())
 }
 #[test]
 fn instructions_are_separate_from_untrusted_data_and_obey_overrides() -> Result<()> {
@@ -241,7 +244,7 @@ fn producer_automation_edits_are_bounded_to_the_visible_lane_and_passage() -> Re
     assert_eq!(curve["target"], "volume");
     assert_eq!(curve["at_playhead"], -4.);
     assert_eq!(curve["points"][1][0], 12.);
-    assert!(prompt.instructions.contains("Mix guidance"));
+    assert!(prompt.instructions.contains("Task · Mix — use when"));
     let raw = r#"{"message":"Fade on the keys","edits":[{"op":"automation","track":0,"target":"volume","points":[[8,-4],[16,-15]]}]}"#;
     let result = prompt.parse(raw, &r)?;
     let points = &result.project.tracks[0]

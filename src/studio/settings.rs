@@ -97,10 +97,16 @@ impl Studio {
                 });
                 ui.horizontal(|ui| {
                     ui.label("Producer side");
-                    if ui.add(InkButton::selectable(self.producer_left, "Left")).clicked() {
+                    if ui
+                        .add(InkButton::selectable(self.producer_left, "Left"))
+                        .clicked()
+                    {
                         self.producer_left = true;
                     }
-                    if ui.add(InkButton::selectable(!self.producer_left, "Right")).clicked() {
+                    if ui
+                        .add(InkButton::selectable(!self.producer_left, "Right"))
+                        .clicked()
+                    {
                         self.producer_left = false;
                     }
                 });

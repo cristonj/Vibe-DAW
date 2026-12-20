@@ -361,7 +361,8 @@ fn context_excludes_samples_and_local_paths() -> Result<()> {
         text.contains("No audio is attached")
             && !text.contains("samples")
             && !text.contains(&dir.path().to_string_lossy().to_string())
-            && text.len() < 5000
+            // Instructions carry the skill library (~11 KB, ~3k tokens) so Producer can choose skills.
+            && text.len() < 20000
     );
     Ok(())
 }

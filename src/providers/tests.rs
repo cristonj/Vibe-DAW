@@ -76,7 +76,7 @@ fn scripted_client() {
                     params["developerInstructions"]
                         .as_str()
                         .unwrap()
-                        .contains("Listening guidance")
+                        .contains("Listening")
                 );
                 assert_eq!(params["sandbox"], "read-only");
                 assert_eq!(params["ephemeral"], true);

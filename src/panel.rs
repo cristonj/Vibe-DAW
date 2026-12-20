@@ -575,7 +575,7 @@ fn skills_ui(ui: &mut Ui, a: &mut Producer, note: bool, clip: Option<&str>, capt
     Popup::menu(&skills).gap(5.).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui|{
             ui.horizontal(|ui|{let(r,_)=ui.allocate_exact_size(vec2(19.,19.),Sense::hover());icon(ui.painter(),r.center(),Icon::Brain,ACCENT);ui.label(title("Producer skills",16.));});
             ui.set_width(254.);
-            label(ui,"Automatic follows your request. Choose a focus or style for future requests.");
+            label(ui,"Producer picks the skills each request needs. Pin a focus or style to always include it.");
             ui.separator();
             guide_picker(ui,"Focus",TASKS,&mut a.skills.focus);
             guide_picker(ui,"Style",STYLES,&mut a.skills.style);
@@ -583,13 +583,13 @@ fn skills_ui(ui: &mut Ui, a: &mut Producer, note: bool, clip: Option<&str>, capt
             ui.add_enabled(a.mode==Mode::Edit && (clip.is_some() || locked),switch(&mut a.skills.clip_only,"Edit selected clip only",ACCENT)).on_hover_text("Restrict edits to the notes of the selected MIDI clip. Project context is still shared.");
             if !guides.is_empty() {
                 ui.separator();
-                ui.label(title("Guidance for this request",13.));
+                ui.label(title("Always included",13.));
                 for g in &guides {
                     ui.label(RichText::new(g.title).color(MINT)).on_hover_text(g.advice);
                 }
             }
             ui.separator();
-            if ui.ink_button("Reset to automatic").clicked(){a.skills=Skills::default();ui.close()}
+            if ui.ink_button("Unpin all").clicked(){a.skills=Skills::default();ui.close()}
         });
     if capture {
         Popup::open_id(ui.ctx(), Popup::default_response_id(&skills));
