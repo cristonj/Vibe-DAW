@@ -1,3 +1,5 @@
+//! Check waveform continuity across edits, seeks, and transport changes.
+
 use super::*;
 
 const RATE: u32 = 48_000;
@@ -296,4 +298,19 @@ fn live_seek_starts_on_the_old_waveform_and_finishes_on_the_new_one() {
         }
     }
     assert_eq!(live.next(), new.next());
+}
+
+// Platform math libraries can round synthesized samples differently.
+#[cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))]
+#[test]
+fn demo_render_matches_reference() {
+    let mut renderer = Renderer::new(&Project::demo(), 48_000, false);
+    // FNV-1a over both channels, before WAV quantization.
+    let mut hash = 0xcbf29ce484222325u64;
+    while let Some(frame) = renderer.next() {
+        for byte in frame.into_iter().flat_map(f32::to_le_bytes) {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+        }
+    }
+    assert_eq!(hash, 15_415_701_898_102_762_251);
 }
