@@ -33,6 +33,7 @@ mod studio;
 pub mod suggest;
 #[cfg(test)]
 mod tests;
+mod updates;
 mod versions;
 
 use eframe::egui;

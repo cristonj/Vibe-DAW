@@ -51,8 +51,9 @@ impl Studio {
         }
         let mono = FontId::monospace(12.);
         let body = FontId::proportional(12.);
-        let duration = |beat: f32| {
-            let ms = (beat * 60_000. / self.project.bpm).round() as u64;
+        let bpm = self.project.bpm;
+        let duration = move |beat: f32| {
+            let ms = (beat * 60_000. / bpm).round() as u64;
             format!(
                 "{:02}:{:02}.{:01}",
                 ms / 60000,
@@ -133,7 +134,14 @@ impl Studio {
             } else {
                 0
             };
-            let available = (ui.available_width() - if missed > 0 { 390. } else { 224. }).max(32.);
+            let update = matches!(
+                self.updates.app(),
+                crate::updates::AppUpdate::Available(_)
+                    | crate::updates::AppUpdate::Downloading(..)
+                    | crate::updates::AppUpdate::Ready(_)
+            );
+            let reserved = if missed > 0 { 390. } else { 224. } + if update { 190. } else { 0. };
+            let available = (ui.available_width() - reserved).max(32.);
             readout(ui, text.clone(), body.clone(), DIM, Some(available)).on_hover_text(text);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(90., 6.), Sense::hover());
@@ -153,6 +161,10 @@ impl Studio {
                     "— dBFS".into()
                 };
                 readout(ui, meter, mono, DIM, None);
+                if update {
+                    ui.separator();
+                    self.update_badge(ui);
+                }
                 if missed != 0 {
                     readout(ui, format!("{missed} missed frames"), body, AMBER, None)
                         .on_hover_text("Audio ran short during this playback.");

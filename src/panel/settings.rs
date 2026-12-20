@@ -41,6 +41,8 @@ pub(crate) struct StudioPrefs {
     pub disable_specialists: bool,
     pub reopen_last: bool,
     pub autocomplete: [bool; 4],
+    /// Look for a new Vibe release at launch.
+    pub check_updates: bool,
 }
 impl Default for StudioPrefs {
     fn default() -> Self {
@@ -56,6 +58,7 @@ impl Default for StudioPrefs {
             disable_specialists: false,
             reopen_last: false,
             autocomplete: [true; 4],
+            check_updates: true,
         }
     }
 }

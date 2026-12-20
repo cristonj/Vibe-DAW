@@ -68,6 +68,7 @@ impl Studio {
         let mut menu = None;
         let mut cloud = false;
         let mut reset_all = false;
+        let mut restart = false;
         studio_window(ctx, "Settings", &mut open, 460., |ui| {
             ui.spacing_mut().item_spacing = vec2(10., 8.);
             ScrollArea::vertical().max_height(560.).show(ui, |ui| {
@@ -139,6 +140,9 @@ impl Studio {
                     }
                     cloud = ui.ink_button("Vibe cloud…").clicked();
                 });
+                ui.separator();
+
+                restart = self.update_controls(ui, ready);
                 ui.separator();
 
                 // Editing
@@ -250,6 +254,9 @@ impl Studio {
                 });
             });
         });
+        if restart {
+            self.restart_to_update(ctx);
+        }
         if reset_all {
             self.producer.set_studio_prefs(StudioPrefs::default());
             self.apply_prefs();

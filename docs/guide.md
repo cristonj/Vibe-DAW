@@ -36,6 +36,12 @@ On Mac use **Command** in place of **Ctrl** for the shortcuts below. **Command+S
 
 On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS move the app from Applications to the Trash. On Linux remove the `vibe-daw` package or delete the extracted app folder. Your projects, recent files list, local Producer threads, exported conversations, provider credentials and preferences remain. To remove all local thread history, close Vibe and remove only the files in `~/.vibe/threads/`. To stop Vibe reconnecting while keeping the CLI signed in, choose the **Producer** heading, then **Disconnect** for each provider. Deleting `~/.vibe/producer.json` resets your choices, including the disconnect flags. Earlier builds used a separate Codex profile at `~/.vibe/codex`. Its contents stay untouched. See [Google accounts](#google-accounts) for shared sign-out.
 
+### Updates
+
+Vibe checks GitHub for a new release when it starts. When one is out, an **Update to Vibe** button appears in the footer. Click it to download the update, then **Restart to update**. Vibe checks the download against the release's published SHA-256 checksums, saves your work, installs the new version and reopens. A Debian package install opens the downloaded package in your software installer instead.
+
+**Settings → Updates** shows the same controls, plus your Producer clients. Codex installed with npm shows the newest version and updates in one click. Other installs run the client's own `update` command. An Antigravity client managed by T3 Code stays with T3 Code. Turn off **Check for Vibe updates at launch** to check only when you press **Check now**. Update checks contact only GitHub and the npm registry and send nothing about you or your songs.
+
 ## First session
 
 1. **Play the demo.** Press **Space** to play or pause Afterglow. **Home** stops playback.

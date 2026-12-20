@@ -85,6 +85,7 @@ pub struct Studio {
     pub(super) settings_open: bool,
     pub(crate) producer_settings: Option<ProducerSettings>,
     pub(super) credits: bool,
+    pub(crate) updates: crate::updates::Updates,
     pub(super) sounds: feedback::Sounds,
     pub focus_prompt: bool,
     pub levels: [f32; MAX_TRACKS],
@@ -157,6 +158,7 @@ impl Studio {
             settings_open: false,
             producer_settings: None,
             credits: false,
+            updates: Default::default(),
             sounds: feedback::Sounds::default(),
             focus_prompt: false,
             levels: [0.; MAX_TRACKS],
@@ -205,7 +207,10 @@ impl Studio {
                 Ok("projects") => s.projects.open = true,
                 Ok("cloud") => s.projects.example(),
                 Ok("sounds") => s.sounds.open = true,
-                Ok("settings") => s.settings_open = true,
+                Ok("settings") => {
+                    s.settings_open = true;
+                    s.updates.example();
+                }
                 Ok("folded") => {
                     s.panes.collapsed = true;
                     s.panes.tracks_hidden = true;
@@ -274,6 +279,12 @@ impl Studio {
                 .filter(|p| p.is_file())
                 .or(reopen),
         );
+        if s.capture.is_none() && !cfg!(test) {
+            crate::updates::clean_up();
+            if s.producer.studio_prefs().check_updates {
+                s.updates.check(&cc.egui_ctx);
+            }
+        }
         s
     }
 }

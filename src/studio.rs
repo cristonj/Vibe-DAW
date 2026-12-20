@@ -28,6 +28,7 @@ mod thread_browser;
 mod thread_store;
 mod toolbar;
 mod update;
+mod updater;
 #[cfg(windows)]
 mod windows_frame;
 mod workspace;
