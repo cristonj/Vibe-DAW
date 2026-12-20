@@ -62,6 +62,8 @@ class PublicPortal(TestCase):
             self.assertIn('aria-describedby="desktop-notice"', connection)
             self.assertIn("without uploading local files", connection)
             self.assertIn("Save to cloud", connection)
+            self.assertIn("sync edits and audio automatically", connection)
+            self.assertIn("Remember this computer", connection)
             self.assertIn('href="mailto:jacksoncris44@gmail.com?subject=Delete%20my%20Vibe%20account"', connection)
             self.assertNotIn("connect.js", html)
             self.assertNotIn("firebase", html.lower())

@@ -14,9 +14,11 @@ cargo test --release --locked
 python -B scripts/test_package.py
 ```
 
-Normal tests use scripted provider subprocesses. Five ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The other four send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
+Normal tests use scripted provider subprocesses. Six ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The other five send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
 
 To check a real edit, `cargo test --locked live_chatgpt_edit -- --ignored --nocapture` requests two playable parts on the built-in demo. Set `VIBE_SMOKE_AUDIO=1` to include an excerpt. The test prints stage changes, elapsed time and counts. Its five-minute diagnostic limit applies only to the test.
+
+The sample pipeline has two opt-in checks. `cargo test --locked live_sample_retrieval -- --ignored --nocapture` fetches a catalog recording. `cargo test --locked live_sample_production -- --ignored --nocapture` asks your signed-in ChatGPT client for a sampled arrangement, reopens it and exports a WAV. Set `VIBE_SMOKE_OUTPUT` to a fresh directory to keep both files. The default test suite uses the embedded guitar and fixtures. See [sample sources and credits](samples.md).
 
 ## Repository map
 
@@ -42,6 +44,10 @@ The foreground session supplies the editor and the only output device. Switching
 Each thread owns its request, draft queues, permissions and proposal. The UI thread applies at most one reply per song per update. A new version marks other pending edits for review on an earlier take. An automatic continuation reads the updated song and checks its permission and sharing scope again. Closing the app never authorizes a future send.
 
 The provider worker allows 240 seconds for startup and request delivery. Once the writer flushes a Codex `turn/start` or Antigravity `session/prompt`, the request can run until it completes, fails or the user stops it. A lock on `.vibe-live` keeps cleanup from removing an active mix. The activity feed retains up to eight recent milestones and thirty two-second signal counts in memory. Repeated signals update the meter even when the current stage stays the same. The reply worker stamps completion before delivering its result so a minimized window cannot extend the duration. A turn stores only the optional `worked_secs` timing field. Old turns omit the duration. It uses provider events and recognized edits without displaying raw protocol messages or private reasoning. The deterministic `long_turns_outlive_setup_but_still_cancel_and_release_the_mix` test exercises the deadline and cleanup paths without sending a request.
+
+The workspace worker in `src/studio/workspace/recovery.rs` takes snapshots every two seconds, defers during recording or a drag and flushes on close. It saves changed local songs, writes recovery files and atomically replaces the manifest in `~/.vibe/workspace/`. One window owns the writer lock. File stamps protect external edits. The window and egui panel layout use `~/.vibe/ui.ron`. Test restoration and concurrent changes with `cargo test --locked workspace::recovery`.
+
+Cloud projects keep their owner, song ID and revision through restarts. The browser proves a remembered pairing to the loopback listener using fresh challenges. The desktop stores its pairing at `~/.vibe/browser.link` with Windows DPAPI or owner-only Unix permissions. Firebase credentials remain in the browser. Test with `cargo test --locked pairing` and `npm run test:sync`.
 
 The history writer serializes saves, loads and removals outside the UI thread in `~/.vibe/threads/`. A normalized local path or the pair of cloud user and song IDs identifies each archive. A record contains the identity so that a mismatched file is rejected. The archive limit is 16 MiB per project. The app flushes pending writes on shutdown.
 
