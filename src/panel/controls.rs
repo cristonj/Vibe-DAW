@@ -538,7 +538,7 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
                     .add_enabled(room, InkButton::new(title("Send next", 12.).color(MINT)))
                     .on_hover_text("Send automatically after this reply using the latest song and recent chat. Uses your provider plan.")
                     .on_disabled_hover_text("Eight automatic follow-ups queued");
-                if room && next.clicked() && !submit {
+                if room && (next.clicked() || submit) {
                     a.enqueue_followup();
                 }
             }
@@ -547,11 +547,252 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
                 .add_enabled(room, InkButton::new(title("Queue draft", 12.)))
                 .on_hover_text("Save for review. Nothing sends automatically.")
                 .on_disabled_hover_text("Eight drafts queued");
-            if room && (queue.clicked() || submit) {
+            if room && (queue.clicked() || (submit && !chain)) {
                 a.queue.push(std::mem::take(&mut a.prompt));
             }
         }
     });
+}
+
+const COMMANDS: [&str; 6] = ["/ask", "/plan", "/edit", "/new", "/clear", "/model"];
+
+fn query(prompt: &str, cursor: usize) -> Option<std::ops::Range<usize>> {
+    let end = prompt
+        .char_indices()
+        .nth(cursor)
+        .map_or(prompt.len(), |(i, _)| i);
+    let prefix = &prompt[..end];
+    if prefix.starts_with('/') && !prefix.contains(char::is_whitespace) {
+        return Some(0..end);
+    }
+    let start = prefix.rfind('@')?;
+    (prefix[..start]
+        .chars()
+        .next_back()
+        .is_none_or(char::is_whitespace)
+        && !prefix[start..].contains(char::is_whitespace))
+    .then_some(start..end)
+}
+
+fn choices(project: &Project, filter: &str) -> Vec<String> {
+    if filter.starts_with('/') {
+        return COMMANDS
+            .iter()
+            .filter(|s| s.starts_with(filter))
+            .map(|s| s.to_string())
+            .collect();
+    }
+    let needle = filter[1..].to_lowercase();
+    let mut items = vec![];
+    let mut add = |token: String| {
+        if token.to_lowercase().contains(&needle) {
+            items.push(token)
+        }
+    };
+    for (i, t) in project.tracks.iter().enumerate() {
+        add(format!("@{} (track ID {i})", t.name));
+    }
+    for (i, t) in project.tracks.iter().enumerate() {
+        for (j, c) in t.clips.iter().enumerate() {
+            add(format!(
+                "@{} (clip ID {j}, track ID {i}, beat {})",
+                c.name, c.start
+            ));
+        }
+    }
+    for (i, c) in project.cues.iter().enumerate() {
+        add(format!("@{} (cue ID {i}, beat {})", c.text, c.start));
+    }
+    items
+}
+
+fn insert_mention(
+    prompt: &mut String,
+    range: std::ops::Range<usize>,
+    token: &str,
+) -> Option<usize> {
+    let cursor = prompt[..range.start].chars().count() + token.chars().count() + 1;
+    if cursor + prompt[range.end..].chars().count() > 4000 {
+        return None;
+    }
+    prompt.replace_range(range, &format!("{token} "));
+    Some(cursor)
+}
+
+#[derive(Clone, Default)]
+struct MenuState {
+    query: String,
+    index: usize,
+    dismissed: bool,
+}
+
+#[derive(Default)]
+struct Suggestions {
+    state: MenuState,
+    items: Vec<String>,
+    range: std::ops::Range<usize>,
+    accept: bool,
+    navigate: bool,
+}
+
+impl Suggestions {
+    fn before_input(ui: &mut Ui, id: Id, a: &Producer, project: &Project) -> Self {
+        let key = id.with("autocomplete");
+        let cursor = TextEdit::load_state(ui.ctx(), id)
+            .and_then(|s| s.cursor.char_range())
+            .filter(|r| r.is_empty())
+            .map(|r| r.primary.index);
+        let Some(range) = cursor
+            .filter(|_| ui.memory(|m| m.has_focus(id)))
+            .and_then(|c| query(&a.prompt, c))
+        else {
+            ui.data_mut(|d| d.remove::<MenuState>(key));
+            return Self::default();
+        };
+        let filter = &a.prompt[range.clone()];
+        let mut state = ui
+            .data(|d| d.get_temp::<MenuState>(key))
+            .unwrap_or_default();
+        if state.query != filter {
+            state = MenuState {
+                query: filter.into(),
+                ..Default::default()
+            };
+        }
+        if state.dismissed {
+            return Self::default();
+        }
+        let mut items = choices(project, filter);
+        items.retain(|s| {
+            !s.starts_with('/')
+                || s == "/clear"
+                || (!a.busy() && (s != "/edit" || a.permission != Permission::ReadOnly))
+        });
+        let n = items.len();
+        if n == 0 {
+            return Self::default();
+        }
+        state.index = state.index.min(n - 1);
+        let previous = state.index;
+        let accept = ui.input_mut(|i| {
+            let mut pressed = |key| i.modifiers.is_none() && i.consume_key(Modifiers::NONE, key);
+            if pressed(Key::Escape) {
+                state.dismissed = true;
+            }
+            if pressed(Key::ArrowDown) {
+                state.index = (state.index + 1) % n;
+            }
+            if pressed(Key::ArrowUp) {
+                state.index = (state.index + n - 1) % n;
+            }
+            pressed(Key::Enter) || pressed(Key::Tab)
+        });
+        ui.data_mut(|d| d.insert_temp(key, state.clone()));
+        Self {
+            navigate: previous != state.index,
+            state,
+            items,
+            range,
+            accept,
+        }
+    }
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        input: &Response,
+        a: &mut Producer,
+        new_thread: &mut bool,
+        open_model: &mut bool,
+    ) {
+        if input.changed() {
+            ui.ctx().request_repaint();
+            return;
+        }
+        if self.items.is_empty() || self.state.dismissed {
+            return;
+        }
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                input.id,
+                EventFilter {
+                    tab: true,
+                    escape: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                },
+            )
+        });
+        Popup::from_response(input)
+            .open(true)
+            .align(RectAlign::TOP_START)
+            .show(|ui| {
+                ui.set_width(input.rect.width().clamp(140., 340.));
+                ScrollArea::vertical().max_height(170.).show(ui, |ui| {
+                    for (i, item) in self.items.iter().enumerate() {
+                        let hit = ui.add(
+                            InkButton::selectable(i == self.state.index, item.as_str()).truncate(),
+                        );
+                        if i == self.state.index && self.navigate {
+                            hit.scroll_to_me(None);
+                        }
+                        if hit.clicked() {
+                            self.state.index = i;
+                            self.accept = true;
+                        }
+                    }
+                });
+            });
+        if !self.accept {
+            return;
+        }
+        let item = self.items[self.state.index].as_str();
+        let cursor = if item.starts_with('/') {
+            a.prompt.replace_range(self.range.clone(), "");
+            match item {
+                "/ask" => a.mode = Mode::Ask,
+                "/plan" => a.mode = Mode::Plan,
+                "/edit" => a.mode = Mode::Edit,
+                "/new" => *new_thread = true,
+                "/clear" => a.prompt.clear(),
+                "/model" => *open_model = true,
+                _ => unreachable!(),
+            }
+            0
+        } else {
+            let Some(cursor) = insert_mention(&mut a.prompt, self.range.clone(), item) else {
+                return;
+            };
+            cursor
+        };
+        if let Some(mut state) = TextEdit::load_state(ui.ctx(), input.id) {
+            state
+                .cursor
+                .set_char_range(Some(text::CCursorRange::one(text::CCursor::new(cursor))));
+            state.store(ui.ctx(), input.id);
+        }
+        input.request_focus();
+    }
+}
+
+#[test]
+fn slash_commands_match_only_at_the_start() {
+    assert_eq!(query("/pl", 3), Some(0..3));
+    assert_eq!(choices(&Project::default(), "/pl"), ["/plan"]);
+    assert_eq!(query("try /ask", 8), None);
+    assert_eq!(query("/ask why", 8), None);
+}
+
+#[test]
+fn mention_replaces_only_the_query_and_preserves_unicode() {
+    let mut prompt = "é @ba here".to_owned();
+    let range = query(&prompt, 5).unwrap();
+    let token = "@Bass (track ID 2)";
+    assert_eq!(
+        insert_mention(&mut prompt, range, token),
+        Some(3 + token.len())
+    );
+    assert_eq!(prompt, "é @Bass (track ID 2)  here");
+    assert!(query("mail@example", 12).is_none());
 }
 
 pub(super) fn composer(
@@ -559,6 +800,7 @@ pub(super) fn composer(
     a: &mut Producer,
     selection: ContextSelection<'_>,
     focus: &mut bool,
+    new_thread: &mut bool,
 ) {
     let ContextSelection {
         project,
@@ -575,6 +817,7 @@ pub(super) fn composer(
         .filter(|c| c.sample.is_none());
     let busy = a.busy();
     let connected = a.connection.is_some();
+    let mut open_model = selection.capture_model;
     let mut send = false;
     let mut submit = false;
     let id = ui.make_persistent_id(("prompt", a.chat_id));
@@ -626,14 +869,45 @@ pub(super) fn composer(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.;
+            if a.can_chain() && !a.followups.is_empty() {
+                ScrollArea::horizontal()
+                    .id_salt(("queued", a.chat_id))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let mut remove = None;
+                            for (i, s) in a.followups.iter().enumerate() {
+                                let preview = s.split_whitespace().collect::<Vec<_>>().join(" ");
+                                let short: String = preview.chars().take(22).collect();
+                                if ui
+                                    .add(InkButton::new(title(
+                                        format!("{}  {short}  ×", i + 1),
+                                        12.,
+                                    )))
+                                    .on_hover_text(format!("Remove follow-up: {s}"))
+                                    .clicked()
+                                {
+                                    remove = Some(i);
+                                }
+                            }
+                            if let Some(i) = remove {
+                                a.followups.remove(i);
+                            }
+                        });
+                    });
+            }
             ScrollArea::vertical()
                 .id_salt(("draft", a.chat_id))
                 .max_height(57.)
                 .min_scrolled_height(53.)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    submit = ui.memory(|m| m.has_focus(id))
-                        && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter));
+                    let mut menu = Suggestions::before_input(ui, id, a, project);
+                    submit = active
+                        && ui.input_mut(|i| {
+                            i.consume_key(Modifiers::COMMAND, Key::Enter)
+                                || (!i.modifiers.shift
+                                    && i.consume_key(Modifiers::NONE, Key::Enter))
+                        });
                     let hint = if a.sending {
                         "Draft a follow-up…"
                     } else {
@@ -653,6 +927,7 @@ pub(super) fn composer(
                             .frame(false)
                             .char_limit(4000),
                     );
+                    menu.show(ui, &input, a, new_thread, &mut open_model);
                     if *focus {
                         input.request_focus();
                         *focus = false;
@@ -667,7 +942,7 @@ pub(super) fn composer(
                 quick_insert(ui, a, project, beat, selection.capture_insert);
                 let right = if connected { 30. } else { 65. };
                 let width = (ui.available_width() - right - 4.).min(288.);
-                picker::model_button(ui, a, width, selection.capture_model);
+                picker::model_button(ui, a, width, open_model);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if a.busy() {
                         return;
