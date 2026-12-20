@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_LANE_POINTS: usize = 4096;
 
+/// A mixer control whose range determines the units of its envelope.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutomationTarget {
@@ -81,12 +82,14 @@ impl AutomationTarget {
     }
 }
 
+/// A control value at an absolute quarter-note position.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AutomationPoint {
     pub beat: f32,
     pub value: f32,
 }
 
+/// Ordered points for one control. Bypassing keeps the points intact.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AutomationLane {
     #[serde(default)]
@@ -117,6 +120,7 @@ impl AutomationLane {
     }
 }
 
+/// Track envelopes indexed by target, with at most one lane per control.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Automation(pub(super) SharedList<AutomationLane>);

@@ -1,0 +1,86 @@
+use super::*;
+
+/// Indices into one project snapshot, from track to optional clip and note.
+#[derive(Default, Clone, Copy)]
+pub struct Selection {
+    pub track: usize,
+    pub clip: Option<usize>,
+    pub note: Option<usize>,
+}
+
+/// Primary focus plus selected note indices and (track, clip) pairs for undo.
+#[derive(Default)]
+pub struct EditorSelection {
+    pub primary: Selection,
+    pub notes: std::collections::BTreeSet<usize>,
+    pub clips: std::collections::BTreeSet<(usize, usize)>,
+}
+
+impl From<Selection> for EditorSelection {
+    fn from(primary: Selection) -> Self {
+        Self {
+            primary,
+            ..Default::default()
+        }
+    }
+}
+
+/// Undo and redo snapshots with their selections. Grouped edits share one undo point.
+#[derive(Default)]
+pub struct History {
+    before: Vec<(Project, EditorSelection)>,
+    after: Vec<(Project, EditorSelection)>,
+    grouping: bool,
+    pub versions: crate::versions::Timeline,
+}
+const UNDO_LIMIT: usize = 64;
+
+impl History {
+    pub fn record(&mut self, old: Project, selection: impl Into<EditorSelection>, group: bool) {
+        if !self.grouping || !group {
+            if self.before.len() >= UNDO_LIMIT {
+                self.before.remove(0);
+            }
+            self.before.push((old, selection.into()));
+        }
+        self.grouping = group;
+        self.after.clear();
+    }
+    pub fn finish(&mut self) {
+        self.grouping = false
+    }
+    /// Saving a copy assigns its identity outside the edit history. Carry it
+    /// across musical undo and redo, preserving explicit edits to other titles.
+    pub fn rename_copy(&mut self, old: &str, new: &str) {
+        if old == new {
+            return;
+        }
+        for (step, _) in self.before.iter_mut().chain(&mut self.after) {
+            if step.name == old {
+                new.clone_into(&mut step.name);
+            }
+        }
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.before.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.after.is_empty()
+    }
+    pub fn step(
+        &mut self,
+        project: &mut Project,
+        selection: impl Into<EditorSelection>,
+        redo: bool,
+    ) -> Option<EditorSelection> {
+        self.finish();
+        let (from, to) = if redo {
+            (&mut self.after, &mut self.before)
+        } else {
+            (&mut self.before, &mut self.after)
+        };
+        let (p, restore) = from.pop()?;
+        to.push((std::mem::replace(project, p), selection.into()));
+        Some(restore)
+    }
+}
