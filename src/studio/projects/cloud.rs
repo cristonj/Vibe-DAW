@@ -1,0 +1,379 @@
+use super::*;
+
+impl Projects {
+    pub(super) fn start(&mut self) -> Result<()> {
+        let link = Link::start()?;
+        webbrowser::open(&link.url)
+            .map_err(|_| anyhow::anyhow!("Could not open your default browser."))?;
+        self.link = Some(link);
+        self.notice.clear();
+        Ok(())
+    }
+    pub(super) fn send(&mut self, command: Value, task: Request) -> Result<()> {
+        ensure!(!self.busy(), "Wait for the current request.");
+        self.link
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Reconnect in Projects."))?
+            .send(command)?;
+        self.request = Some(task);
+        self.notice.clear();
+        Ok(())
+    }
+    pub(in crate::studio) fn open_cloud(&mut self) -> Result<()> {
+        self.open = true;
+        if !self.busy() && self.source != Source::Cloud {
+            self.list(Source::Cloud)?;
+        }
+        Ok(())
+    }
+    pub(super) fn list(&mut self, source: Source) -> Result<()> {
+        self.source = source;
+        self.query.clear();
+        self.notice.clear();
+        self.items.clear();
+        if source != Source::Recent
+            && !self.account.is_empty()
+            && (source != Source::Cloud || !self.local_only)
+        {
+            self.send(
+                json!({"type":if source==Source::Browser{"local"}else{"list"}}),
+                Request::List,
+            )?;
+        }
+        Ok(())
+    }
+    pub(super) fn disconnected(&mut self) {
+        self.auto_at = None;
+        self.auto_saving = false;
+        self.auto_wait = None;
+        self.link = None;
+        self.account.clear();
+        self.items.clear();
+        self.query.clear();
+        self.notice.clear();
+        if matches!(self.request, Some(Request::End)) {
+            self.unlink();
+        } else if let Some(song) = self.linked.take() {
+            self.detached = Some((std::mem::take(&mut self.uid), song));
+        }
+        self.uid.clear();
+        self.local_only = false;
+        self.decode = None;
+        self.request = None;
+        self.ready = None;
+    }
+}
+impl Studio {
+    pub(in crate::studio) fn stop_waiting(&mut self) {
+        let saving = self.projects.saving();
+        if saving {
+            self.projects.pause_autosave();
+        }
+        self.projects.disconnected();
+        self.projects.restore_link();
+        self.status.clear();
+        if saving {
+            self.error = Some(
+                "Stopped waiting for Vibe cloud. The upload may still finish. \
+                 Check the cloud copy before retrying. Your current song is still here."
+                    .into(),
+            );
+        }
+    }
+    // No cloud operation is triggered by opening a local file. Saving a new
+    // cloud copy explicitly selects it as the current Ctrl+S destination.
+    pub(in crate::studio) fn save_cloud(&mut self, copy: bool, then: Option<Action>) {
+        let state = &mut self.projects;
+        let result = (|| -> Result<()> {
+            ensure!(
+                !state.busy() && !state.local_only && !state.account.is_empty(),
+                "Wait for your Vibe account to connect."
+            );
+            let target = if copy { None } else { state.linked.clone() };
+            // Compare the acknowledgment with exactly what was in the editor.
+            // Compact only the outgoing copy or unused audio can make a clean
+            // project look dirty forever and repeatedly save on a tab switch.
+            let snapshot = self.project.clone();
+            let mut work = snapshot.clone();
+            files::compact(&mut work);
+            if copy
+                && (state.linked() || state.items.iter().any(|s| !s.legacy && s.name == work.name))
+            {
+                work.name = state.copy_name(&work.name);
+            }
+            state
+                .link
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("Reconnect in Projects."))?
+                .send_with(move || {
+                    let mut request = json!({
+                        "type": "save",
+                        "id": target.as_ref().map(|s| &s.id),
+                        "revision": target.as_ref().map(|s| &s.revision)
+                    });
+                    request["file"] = files::cloud_file(&work)?;
+                    Ok(request)
+                })?;
+            state.request = Some(Request::Save(Box::new(snapshot), then));
+            state.notice.clear();
+            self.pending = None;
+            self.status = "Saving to Vibe cloud…".into();
+            Ok(())
+        })();
+        if let Err(e) = result {
+            if self.projects.auto_saving {
+                self.projects.pause_autosave();
+                self.projects.notice = e.to_string();
+                self.status = "Cloud sync paused · See Projects".into();
+                return;
+            }
+            self.error = Some(e.to_string());
+        }
+    }
+
+    pub(in crate::studio) fn open_received(&mut self) -> Result<()> {
+        let (song, project) = self
+            .projects
+            .ready
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("Reconnect to open this project."))?;
+        let key = thread_store::Key::cloud(&self.projects.uid, &song.id);
+        if !song.legacy
+            && let Some(index) = self.key_in_use(&key)
+        {
+            self.switch_project(index);
+            self.workspace.browser = false;
+            return Ok(());
+        }
+        self.open_project(project, None);
+        if song.legacy {
+            self.legacy_notice();
+        } else {
+            self.bind_threads(key, true);
+            self.projects.linked = Some(song);
+            self.status = "Cloud project · Automatic sync".into();
+        }
+        Ok(())
+    }
+
+    pub(super) fn received(&mut self, mut event: Value) -> Result<()> {
+        let state = &mut self.projects;
+        match event["type"].as_str() {
+            Some("hello") => {
+                state.account = event["account"]
+                    .as_str()
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(120)
+                    .collect();
+                ensure!(!state.account.is_empty(), "No account selected.");
+                state.local_only = event["localOnly"] == true;
+                state.resume(event["uid"].as_str().unwrap_or_default());
+                if state.link.as_ref().is_some_and(|l| l.restoring)
+                    && (!state.open || state.source == Source::Recent)
+                {
+                    return Ok(());
+                }
+                let source = if state.local_only || state.source == Source::Browser {
+                    Source::Browser
+                } else {
+                    Source::Cloud
+                };
+                state.open = true;
+                state.list(source)?;
+            }
+            Some("bye") => {
+                let saving = state.saving();
+                state.disconnected();
+                if saving {
+                    bail!("Disconnected during save. Check your cloud copy before retrying.")
+                }
+                self.status = "Project connection closed".into();
+            }
+            Some("error") => bail!(
+                "{}",
+                event["message"]
+                    .as_str()
+                    .unwrap_or("Cloud project request failed.")
+                    .chars()
+                    .take(256)
+                    .collect::<String>()
+            ),
+            Some("result") => match state.request.take() {
+                Some(Request::List) => {
+                    let entries: Vec<Song> = serde_json::from_value(event["items"].take())?;
+                    ensure!(entries.len() <= 1000, "Project list too large.");
+                    for song in &entries {
+                        song.check()?;
+                    }
+                    state.items = entries;
+                }
+                Some(Request::Open(song)) => {
+                    let file = event["file"].take();
+                    let (send, recv) = mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = send.send(files::from_cloud(file));
+                    });
+                    state.decode = Some((song, recv));
+                }
+                Some(Request::Save(mut snapshot, then)) => {
+                    let song: Song = serde_json::from_value(event["item"].take())?;
+                    song.check()?;
+                    ensure!(!song.legacy, "Web projects cannot be overwritten.");
+                    if state.auto_saving {
+                        ensure!(
+                            state.linked.as_ref().is_some_and(|prev| prev.id == song.id),
+                            "The cloud save destination changed."
+                        );
+                    }
+                    state.auto_saving = false;
+                    state.auto_wait = None;
+                    state.auto_at = None;
+                    state.paused.remove(&(state.uid.clone(), song.id.clone()));
+                    if state.source == Source::Cloud {
+                        state.items.retain(|s| s.id != song.id);
+                        state.items.insert(0, song.clone());
+                    }
+                    // A download of this very song predates the successful save.
+                    // Reopening it would lose the visible edit and its new revision.
+                    let saved_target = matches!(then, Some(Action::OpenCloud))
+                        && state
+                            .ready
+                            .as_ref()
+                            .is_some_and(|(pending, _)| !pending.legacy && pending.id == song.id);
+                    if saved_target {
+                        state.cancel_open();
+                    }
+                    self.history.rename_copy(&snapshot.name, &song.name);
+                    if self.project.name == snapshot.name {
+                        self.project.name.clone_from(&song.name);
+                    }
+                    snapshot.name.clone_from(&song.name);
+                    let key = thread_store::Key::cloud(&state.uid, &song.id);
+                    state.linked = Some(song);
+                    self.history.versions.cloud_saved(&snapshot);
+                    self.baseline = Some(*snapshot);
+                    self.path = None;
+                    self.dirty = self.baseline.as_ref() != Some(&self.project);
+                    self.status = "Saved to Vibe cloud".into();
+                    state.notice = if self.dirty {
+                        "Saved the earlier edit. New changes are unsaved."
+                    } else {
+                        "Saved. Edits now sync automatically."
+                    }
+                    .into();
+                    self.bind_threads(key, false);
+                    if !saved_target && let Some(next) = then {
+                        self.queue(next);
+                    }
+                }
+                _ => bail!("Unexpected cloud response."),
+            },
+            _ => bail!("Invalid project connection."),
+        }
+        Ok(())
+    }
+    pub(in crate::studio) fn poll_projects(&mut self, ctx: &Context) {
+        if let Some(retry) = self.projects.retry_link {
+            if retry <= Instant::now() {
+                self.projects.restore_link();
+            }
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        let Some(link) = &self.projects.link else {
+            return;
+        };
+        ctx.request_repaint_after(Duration::from_millis(if self.projects.busy() {
+            45
+        } else {
+            400
+        }));
+        let automatic = self.projects.auto_saving;
+        let saving = self.projects.saving();
+        let deferred = match &self.projects.request {
+            Some(Request::Save(_, then)) if automatic => *then,
+            _ => None,
+        };
+        let result = match link.try_recv() {
+            Ok(event) => self.received(event),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                if saving {
+                    self.projects.pause_autosave();
+                }
+                self.projects.disconnected();
+                self.projects.restore_link();
+                if saving {
+                    Err(anyhow::anyhow!(
+                        "The browser disconnected or timed out during save. Verify the cloud copy before retrying."
+                    ))
+                } else {
+                    self.status = "Vibe cloud disconnected · Reconnect in Projects".into();
+                    Ok(())
+                }
+            }
+            Err(mpsc::TryRecvError::Empty)
+                if self
+                    .projects
+                    .auto_wait
+                    .is_some_and(|start| start.elapsed() >= SAVE_WAIT) =>
+            {
+                // A missing browser must not trap a user in the current tab.
+                // The remote write may have happened. Leave this binding paused
+                // until the user verifies the revision in Projects.
+                self.projects.pause_autosave();
+                self.projects.disconnected();
+                self.projects.restore_link();
+                Err(anyhow::anyhow!(
+                    "The browser has not confirmed this save. Check the cloud copy."
+                ))
+            }
+            Err(mpsc::TryRecvError::Empty) => self.finish_download(),
+        };
+        if let Err(e) = result {
+            if saving {
+                self.projects.pause_autosave();
+            }
+            self.projects.request = None;
+            self.projects.decode = None;
+            if automatic {
+                self.projects.notice = format!("Sync paused. {e}");
+                self.status = "Cloud sync paused · See Projects".into();
+                if let Some(action) = deferred
+                    && !matches!(action, Action::Save | Action::OpenCloud)
+                {
+                    self.queue(action);
+                }
+            } else {
+                self.projects.notice.clear();
+                self.status.clear();
+                self.error = Some(format!("Projects · {e}"));
+            }
+        } else {
+            self.autosave_cloud(ctx);
+        }
+    }
+    pub(super) fn finish_download(&mut self) -> Result<()> {
+        let Some((_, rx)) = &self.projects.decode else {
+            return Ok(());
+        };
+        let file = match rx.try_recv() {
+            Ok(file) => file?,
+            Err(mpsc::TryRecvError::Empty) => return Ok(()),
+            Err(mpsc::TryRecvError::Disconnected) => bail!("Project import could not finish."),
+        };
+        ensure!(
+            self.file_job.is_none()
+                && self.pending.is_none()
+                && self.action.is_none()
+                && self.error.is_none(),
+            "Finish the current operation and try again."
+        );
+        let (song, _) = self.projects.decode.take().unwrap();
+        ensure!(song.legacy == file.1, "Unexpected project format.");
+        self.projects.ready = Some((song, file.0));
+        self.projects.open = false;
+        self.queue(Action::OpenCloud);
+        Ok(())
+    }
+}
