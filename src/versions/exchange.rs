@@ -1,3 +1,5 @@
+//! The MVC log, an exchange format for song history. The MVC repository holds
+//! its specification and conformance suite.
 use super::*;
 use anyhow::Context as _;
 use serde_json::{Value, json};
@@ -53,7 +55,7 @@ impl Store {
         Ok(Snapshot { song, tracks })
     }
 
-    fn write_log(&self, path: &Path) -> Result<()> {
+    pub(super) fn write_log(&self, path: &Path) -> Result<()> {
         let _guard = self.lock()?;
         ensure!(
             !path
@@ -168,6 +170,75 @@ mod tests {
         );
         store.write_log(&path)?;
         assert_eq!(fs::read_to_string(path)?, raw);
+        Ok(())
+    }
+
+    /// Reads the published fixture, reproduces its hashes and log, then has the
+    /// independent checker read a store written here. Set `MVC_DIR` to an MVC
+    /// checkout, or keep one beside this repository. Needs Python.
+    #[test]
+    #[ignore = "needs an MVC checkout and Python"]
+    fn mvc_conformance() -> Result<()> {
+        let mvc = std::env::var_os("MVC_DIR").map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../mvc"),
+            PathBuf::from,
+        );
+        let suite = mvc.join("conformance");
+        for case in serde_json::from_slice::<Vec<Value>>(&fs::read(suite.join("canonical.json"))?)?
+        {
+            let input = serde_json::from_str(case["input"].as_str().unwrap())?;
+            let bytes = store::canonical(&input)?;
+            assert_eq!(std::str::from_utf8(&bytes)?, case["canonical"], "{case}");
+        }
+
+        let dir = tempfile::tempdir()?;
+        let home = dir.path().join("fixture");
+        relocate(&suite.join("demo.vibe-versions"), &home, false)?;
+        let store = Store(home);
+        let log = dir.path().join("log.json");
+        store.write_log(&log)?;
+        let read = |path| -> Result<Value> { Ok(serde_json::from_slice(&fs::read(path)?)?) };
+        assert_eq!(read(log.clone())?, read(suite.join("demo.log.json"))?);
+
+        // Saving a song that was read back must reproduce the same root object,
+        // apart from vendor members, which Vibe does not carry forward.
+        let fresh = Store(dir.path().join("fresh"));
+        for entry in store.graph(&store.refs()?, None, usize::MAX)? {
+            let song = store.restore(&entry.hash)?;
+            let (_, copy) = fresh.record(&song, Author::Musician, String::new())?;
+            let mut root = store.get(&entry.checkpoint.root)?;
+            root.as_object_mut()
+                .unwrap()
+                .retain(|k, _| !k.starts_with("x-"));
+            assert_eq!(fresh.get(&copy.root)?, root);
+        }
+        fresh.write_log(&log)?;
+        for path in [&fresh.0, &log] {
+            let run = std::process::Command::new("python")
+                .arg(mvc.join("mvc.py"))
+                .arg("check")
+                .arg(path)
+                .output()?;
+            assert!(
+                run.status.success(),
+                "{}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_reference_namespaces_survive_but_stay_hidden() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store(dir.path().join("history"));
+        let (tip, _) = store.record(&Project::default(), Author::Musician, "One".into())?;
+        let mut refs = store.refs()?;
+        refs.insert("future/Pinned".into(), tip);
+        store.publish(&refs)?;
+        store.change("tag", "Start", "Main")?;
+        assert!(store.refs()?.contains_key("future/Pinned"));
+        assert_eq!(store.status()?.branches.len(), 1);
         Ok(())
     }
 }

@@ -1,6 +1,5 @@
-//! Implements "Objects and storage" and "Format 1 implementation" in docs/versions.md.
-//! See "Reading and writing a sidecar" for reference updates and collection,
-//! and "Song compatibility and identity" for reconstructing a playable project.
+//! The Music Version Control (MVC) store. Its specification lives in the mvc
+//! repository. See "Storage" in docs/versions.md for what is specific to Vibe.
 use crate::{files, model::Project};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -59,7 +58,7 @@ fn hash(v: &Value) -> Result<&str> {
 fn list(v: &mut Value) -> Result<&mut Vec<Value>> {
     v.as_array_mut().context("Invalid history list")
 }
-fn canonical(value: &Value) -> Result<Vec<u8>> {
+pub(super) fn canonical(value: &Value) -> Result<Vec<u8>> {
     let mut sorted = value.clone();
     sorted.sort_all_objects();
     Ok(serde_json::to_vec(&sorted)?)
@@ -186,7 +185,7 @@ impl Store {
         );
         Ok(refs)
     }
-    fn snapshot(&self, p: &Project) -> Result<String> {
+    pub(super) fn snapshot(&self, p: &Project) -> Result<String> {
         p.validate()?;
         let samples = p
             .samples
@@ -373,10 +372,8 @@ impl Store {
         p.validate()?;
         Ok(p)
     }
-    pub fn collect(&self, age: Duration) -> Result<()> {
-        let _lock = self.lock()?;
-        let mut queue: Vec<_> = self
-            .prune()?
+    pub(super) fn reachable(&self, refs: Refs) -> Result<HashSet<PathBuf>> {
+        let mut queue: Vec<_> = refs
             .into_iter()
             .filter(|(k, _)| k != "HEAD")
             .map(|(_, v)| v)
@@ -403,6 +400,11 @@ impl Store {
                 }
             }
         }
+        Ok(live)
+    }
+    pub fn collect(&self, age: Duration) -> Result<()> {
+        let _lock = self.lock()?;
+        let live = self.reachable(self.prune()?)?;
         for (folder, suffix) in [("objects", OBJECT), ("audio", AUDIO)] {
             let dir = self.0.join(folder);
             if !dir.try_exists()? {

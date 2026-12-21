@@ -48,7 +48,8 @@ fn status(r: &Refs) -> Status {
             if !expired(k) {
                 s.deleted.insert(k.clone(), v.clone());
             }
-        } else if k != "HEAD" {
+        // Other namespaces belong to newer writers. Keep them, but don't list them.
+        } else if k != "HEAD" && !k.contains('/') {
             s.branches.insert(k.clone(), v.clone());
         }
     }

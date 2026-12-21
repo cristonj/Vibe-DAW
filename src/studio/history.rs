@@ -1,21 +1,8 @@
 //! Browse project snapshots and request a restore.
 
 use super::*;
-use crate::versions::{Author, Timeline};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use crate::versions::{Author, Checkpoint, Timeline};
 
-fn relative(stamp: &str) -> String {
-    let Ok(t) = OffsetDateTime::parse(stamp, &Rfc3339) else {
-        return stamp.into();
-    };
-    let elapsed = (OffsetDateTime::now_utc() - t).whole_seconds();
-    match elapsed {
-        ..60 => "just now".into(),
-        60..3600 => format!("{}m ago", elapsed / 60),
-        3600..86400 => format!("{}h ago", elapsed / 3600),
-        _ => format!("{}d ago", elapsed / 86400),
-    }
-}
 fn readable(label: &str) -> String {
     for (sign, verb) in [("+ ", "Added"), ("\u{2212} ", "Removed"), ("~ ", "Changed")] {
         if let Some(detail) = label.strip_prefix(sign) {
@@ -24,9 +11,127 @@ fn readable(label: &str) -> String {
     }
     label.to_owned()
 }
+/// Saves and restore points matter less at a glance than musical edits.
+fn routine(summary: &str) -> bool {
+    matches!(
+        summary,
+        "Saved project" | "Saved to cloud" | "Starting point"
+    ) || summary.starts_with("Before ")
+        || summary.starts_with("After ")
+}
+fn author(cp: &Checkpoint) -> String {
+    match &cp.author {
+        Author::Musician => "You".into(),
+        Author::Producer { title, .. } if title.is_empty() => "Producer".into(),
+        Author::Producer { title, .. } => format!("Producer · {title}"),
+    }
+}
+/// Versions in lane order. The current one leads, so its line stays leftmost.
+fn versions(h: &Timeline) -> impl Iterator<Item = (&String, &String)> {
+    let current = &h.status.current;
+    let branches = || h.status.branches.iter();
+    branches()
+        .filter(move |(name, _)| *name == current)
+        .chain(branches().filter(move |(name, _)| *name != current))
+}
+/// Version and tag names on a checkpoint, with the color of their lane.
+fn names<'a>(h: &'a Timeline, hash: &str) -> Vec<(&'a str, Color32)> {
+    versions(h)
+        .enumerate()
+        .map(|(lane, (name, tip))| (name, tip, lane_color(lane)))
+        .chain(h.status.tags.iter().map(|(name, tip)| (name, tip, DIM)))
+        .filter(|(_, tip, _)| *tip == hash)
+        .map(|(name, _, color)| (name.as_str(), color))
+        .collect()
+}
+mod clock;
 mod compare;
+
+const ROW: f32 = 48.;
+const COMPARE: &str = "Compare with current";
+const REVIEW: &str = "Review edits";
+const REVERT: &str = "Revert checkpoint";
+const FORK: &str = "New version from here";
+const NAME: &str = "Name this";
+
+/// Opaque keycaps. Translucent dialog buttons look flat over a dark song.
+fn raise(ui: &mut Ui) {
+    let w = &mut ui.visuals_mut().widgets;
+    w.inactive.weak_bg_fill = RAISED;
+    w.hovered.weak_bg_fill = Color32::from_rgb(52, 55, 68);
+    w.active.weak_bg_fill = Color32::from_rgb(62, 66, 82);
+}
+fn menu(
+    ui: &mut Ui,
+    key: InkButton,
+    side: RectAlign,
+    open: bool,
+    content: impl FnOnce(&mut Ui),
+) -> Response {
+    let hit = ui.add(key.dropdown());
+    if open {
+        Popup::open_id(ui.ctx(), Popup::default_response_id(&hit));
+    }
+    Popup::menu(&hit)
+        .align(side)
+        .frame(glass_menu(ui))
+        .show(content);
+    hit
+}
+fn item(ui: &mut Ui, icon: Icon, name: &str) -> Response {
+    let hit = ui.add(
+        InkButton::new(name)
+            .leading(icon, DIM)
+            .right_text("")
+            .min_size(vec2(ui.available_width(), 28.)),
+    );
+    if hit.clicked() {
+        ui.close();
+    }
+    hit
+}
+/// The checkpoint commands shared by a row's context menu and the More menu.
+fn commands(ui: &mut Ui, cp: &Checkpoint, all: bool) -> Option<&'static str> {
+    ui.set_width(196.);
+    let mut chosen = None;
+    let root = cp.parents.is_empty();
+    for (icon, name) in [
+        (Icon::Tracks, COMPARE),
+        (Icon::Sliders, REVIEW),
+        (Icon::Branch, FORK),
+        (Icon::Bookmark, NAME),
+        (Icon::Undo, REVERT),
+    ] {
+        if !all && matches!(name, COMPARE | REVIEW) {
+            continue;
+        }
+        let hit = ui
+            .add_enabled_ui(!root || !matches!(name, REVIEW | REVERT), |ui| {
+                item(ui, icon, name)
+            })
+            .inner
+            .on_disabled_hover_text("Nothing comes before the first checkpoint");
+        if hit.clicked() {
+            chosen = Some(name);
+        }
+    }
+    ui.separator();
+    if item(ui, Icon::Copy, "Copy summary").clicked() {
+        ui.ctx().copy_text(cp.summary.clone());
+    }
+    chosen
+}
+
 pub(super) fn show(ctx: &Context, studio: &mut Studio) {
-    if studio.capture_target("history") {
+    let shot = [
+        "history",
+        "history-versions",
+        "history-export",
+        "history-more",
+    ]
+    .into_iter()
+    .find(|name| studio.capture_target(name));
+    if shot.is_some() {
         capture(studio);
     }
     let project = &studio.project;
@@ -40,39 +145,65 @@ pub(super) fn show(ctx: &Context, studio: &mut Studio) {
     let mut restore = None;
     let mut open = history.open;
     let mut action = None;
-    let width = (ctx.screen_rect().width() - 48.).clamp(260., 570.);
+    let screen = ctx.screen_rect().size();
+    let width = (screen.x - 48.).clamp(260., 620.);
+    let narrow = width < 480.;
     studio_window(ctx, "History", &mut open, width, |ui| {
-        ui.add_space(8.);
-        ui.horizontal_wrapped(|ui| {
-            switcher(ui, history, project);
-            ui.add(Label::new(title(&project.name, 13.).color(DIM)).truncate());
-            if let Some(base) = studio.producer.thread_start(history)
-                && ui.ink_button("Compare with thread start").clicked()
-            {
-                action = Some(("Compare with current", base));
-            }
-        });
+        raise(ui);
+        ui.spacing_mut().item_spacing = vec2(8., 8.);
+        ui.add_space(4.);
+        let since = studio.producer.thread_start(history);
+        ui.allocate_ui_with_layout(
+            vec2(width, 32.),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                switcher(ui, history, project, shot == Some("history-versions"));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    export(ui, history, project, shot == Some("history-export"));
+                    if !narrow
+                        && let Some(base) = &since
+                        && ui.add(thread_start()).clicked()
+                    {
+                        action = Some((COMPARE, base.clone()));
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            Label::new(RichText::new(&project.name).size(13.).color(DIM))
+                                .selectable(false)
+                                .truncate(),
+                        );
+                    });
+                });
+            },
+        );
+        if narrow
+            && let Some(base) = &since
+            && ui.add(thread_start()).clicked()
+        {
+            action = Some((COMPARE, base.clone()));
+        }
         ui.horizontal(|ui| {
-            if ui
-                .ink_button("Export log")
-                .on_hover_text("Save the full change log as JSON")
-                .clicked()
-                && let Some(path) = FileDialog::new()
-                    .add_filter("JSON", &["json"])
-                    .set_file_name("history.json")
-                    .save_file()
-            {
-                history.export_log(path);
-            }
+            let clear = if history.query.is_empty() { 0. } else { 64. };
             ui.add(input_box(
                 TextEdit::singleline(&mut history.query)
-                    .hint_text(RichText::new("Search summaries or authors").color(DIM))
-                    .desired_width(f32::INFINITY),
+                    .hint_text(RichText::new("Search edits, people or versions").color(DIM))
+                    .desired_width(ui.available_width() - clear - 41.),
                 true,
             ));
+            if clear > 0.
+                && ui
+                    .add(InkButton::new("Clear").min_size(vec2(56., 32.)))
+                    .clicked()
+            {
+                history.query.clear();
+            }
         });
         if history.rows.is_empty() {
-            label(ui, "Edit or save this song to create a checkpoint.");
+            blank(
+                ui,
+                "No checkpoints yet",
+                "Edit or save this song to create one.",
+            );
             return;
         }
         ctx.request_repaint_after(Duration::from_secs(30));
@@ -82,199 +213,173 @@ pub(super) fn show(ctx: &Context, studio: &mut Studio) {
             .rows
             .iter()
             .enumerate()
-            .filter_map(|(i, (_, cp))| {
-                if query.is_empty() {
-                    return Some(i);
-                }
-                let author = match &cp.author {
-                    Author::Musician => "You".to_owned(),
-                    Author::Producer { title, .. } => format!("Producer · {title}"),
-                };
-
-                (readable(&cp.summary).to_lowercase().contains(&query)
-                    || author.to_lowercase().contains(&query))
-                .then_some(i)
+            .filter(|(_, (hash, cp))| {
+                let has = |s: &str| s.to_lowercase().contains(&query);
+                query.is_empty()
+                    || has(&readable(&cp.summary))
+                    || has(&author(cp))
+                    || has(&clock::short(&cp.time))
+                    || names(history, hash).iter().any(|(name, _)| has(name))
             })
+            .map(|(i, _)| i)
             .collect();
+        // The list takes the space left by the fixed header and details, so
+        // selecting a row or typing a query never moves the window.
+        let height = (screen.y - 344.).clamp(ROW * 1.5, ROW * 9.5);
         if matches.is_empty() {
-            label(ui, "No matching checkpoints.");
-            return;
-        }
-        let height =
-            (ctx.screen_rect().height() - if width < 460. { 340. } else { 280. }).clamp(56., 420.);
-        ScrollArea::vertical()
-            .id_salt(("timeline", &query))
-            .max_height(height)
-            .show_rows(ui, 53., matches.len(), |ui, range| {
-                for &i in &matches[range] {
-                    let (hash, cp) = &history.rows[i];
-                    let (rect, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 53.), Sense::hover());
-                    let selected = history.selected.as_ref() == Some(hash);
-                    let p = ui.painter().clone();
-                    let background = p.add(Shape::Noop);
-                    if let Some(lanes) = &lanes {
-                        let GraphRow {
-                            lane,
-                            links,
-                            through,
-                        } = &lanes[i];
-                        for &column in through {
-                            let x = rect.left() + 9. + column as f32 * 9.;
-                            line(
-                                &p,
-                                pos2(x, rect.top() - 3.),
-                                pos2(x, rect.bottom() + 3.),
-                                lane_color(column),
-                            );
-                        }
-                        let x = rect.left() + 9. + *lane as f32 * 9.;
-                        for dest in links {
-                            line(
-                                &p,
-                                pos2(x, rect.center().y),
-                                pos2(rect.left() + 9. + *dest as f32 * 9., rect.bottom() + 3.),
-                                lane_color(*dest),
-                            );
-                        }
-                        line(
-                            &p,
-                            pos2(x, rect.top() - 3.),
-                            pos2(x, rect.center().y),
-                            lane_color(*lane),
-                        );
-                        p.circle_filled(
-                            pos2(x, rect.center().y),
-                            3.5,
-                            if selected { ACCENT } else { lane_color(*lane) },
-                        );
-                    }
-                    icon(
-                        &p,
-                        pos2(rect.left() + 50., rect.center().y),
-                        match cp.author {
-                            Author::Musician => Icon::Music,
-                            Author::Producer { .. } => Icon::Brain,
-                        },
-                        DIM,
-                    );
-                    let author = match &cp.author {
-                        Author::Musician => "You".to_owned(),
-                        Author::Producer { title, .. } => format!("Producer · {title}"),
-                    };
-                    let mut row = ui.new_child(
-                        UiBuilder::new()
-                            .max_rect(Rect::from_min_max(
-                                rect.min + vec2(65., 3.),
-                                rect.max - vec2(10., 3.),
-                            ))
-                            .layout(Layout::top_down(Align::Min)),
-                    );
-                    row.spacing_mut().item_spacing.y = 1.;
-                    row.add(
-                        Label::new(title(readable(&cp.summary), 13.))
-                            .selectable(false)
-                            .truncate(),
-                    );
-                    let names = history
-                        .status
-                        .branches
-                        .iter()
-                        .chain(&history.status.tags)
-                        .filter(|(_, v)| *v == hash)
-                        .map(|(name, _)| name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    row.horizontal(|ui| {
-                        label(ui, &relative(&cp.time));
-                        if !names.is_empty() {
-                            ui.add(
-                                Label::new(RichText::new(names).size(12.).color(ACCENT)).truncate(),
-                            );
-                        }
-                        ui.add(
-                            Label::new(RichText::new(author).size(12.).color(DIM))
-                                .selectable(false)
-                                .truncate(),
-                        );
-                    });
-                    let hit = ui.interact(rect, ui.id().with(hash), Sense::click());
-                    if selected || hit.hovered() {
-                        p.set(
-                            background,
-                            Shape::rect_filled(
-                                rect,
-                                4.,
-                                ACCENT.gamma_multiply(if selected { 0.14 } else { 0.07 }),
-                            ),
-                        );
-                    }
-                    if hit.clicked() {
-                        history.selected = Some(hash.clone())
-                    }
-                    if hit.double_clicked() {
-                        restore = Some(hash.clone())
-                    }
-                    hit.context_menu(|ui| {
-                        if ui.add(InkButton::new("Restore")).clicked() {
-                            restore = Some(hash.clone());
-                            ui.close()
-                        }
-                        for name in actions(cp.parents.is_empty()) {
-                            if ui.add(InkButton::new(name)).clicked() {
-                                action = Some((name, hash.clone()));
-                                ui.close();
-                            }
-                        }
-                        if ui.add(InkButton::new("Copy summary")).clicked() {
-                            ctx.copy_text(cp.summary.clone());
-                            ui.close()
-                        }
-                    });
-                }
-            });
-        ui.separator();
-        if let Some((hash, cp)) = matches
-            .iter()
-            .map(|&i| &history.rows[i])
-            .find(|(h, _)| Some(h) == history.selected.as_ref())
-        {
-            ScrollArea::vertical()
-                .id_salt("preview")
-                .max_height(90.)
-                .show(ui, |ui| {
-                    ui.label(readable(&cp.summary));
-                    label(ui, &cp.time);
-                });
-            ui.horizontal_wrapped(|ui| {
-                if ui.add(InkButton::new("Restore")).clicked() {
-                    restore = Some(hash.clone());
-                }
-                for name in actions(cp.parents.is_empty()) {
-                    if ui.add(InkButton::new(name)).clicked() {
-                        action = Some((name, hash.clone()));
-                    }
-                }
+            ui.allocate_ui(vec2(width, height), |ui| {
+                ui.set_min_height(height);
+                blank(
+                    ui,
+                    "No matching checkpoints",
+                    "Try part of a track name or summary.",
+                );
             });
         } else {
-            label(ui, "Select to preview · Double-click to restore")
+            let gutter = lanes.as_ref().map_or(10., |rows| {
+                let widest = rows.iter().map(|r| r.lane).max().unwrap_or_default();
+                26. + widest as f32 * 10.
+            });
+            ScrollArea::vertical()
+                .id_salt(("timeline", &query))
+                .max_height(height)
+                .min_scrolled_height(height)
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    ui.set_height(ROW * matches.len() as f32);
+                    let top = ui.max_rect().min;
+                    let seen = ui.clip_rect().y_range();
+                    let first = ((seen.min - top.y) / ROW).max(0.) as usize;
+                    for (n, &i) in matches.iter().enumerate().skip(first) {
+                        let rect = Rect::from_min_size(
+                            top + vec2(0., ROW * n as f32),
+                            vec2(ui.available_width(), ROW),
+                        );
+                        if rect.top() > seen.max {
+                            break;
+                        }
+                        let (hash, cp) = &history.rows[i];
+                        let selected = history.selected.as_ref() == Some(hash);
+                        let hit = ui.interact(rect, ui.id().with(hash), Sense::click());
+                        if selected || hit.hovered() || hit.has_focus() {
+                            ui.painter().rect_filled(
+                                rect.shrink2(vec2(0., 1.)),
+                                6.,
+                                ACCENT.gamma_multiply(if selected { 0.13 } else { 0.06 }),
+                            );
+                        }
+                        if let Some(lanes) = &lanes {
+                            graph(ui.painter(), rect, &lanes[i], selected);
+                        }
+                        row(ui, rect.with_min_x(rect.left() + gutter), history, hash, cp);
+                        if hit.clicked() {
+                            history.selected = Some(hash.clone())
+                        }
+                        if hit.double_clicked() {
+                            restore = Some(hash.clone())
+                        }
+                        hit.context_menu(|ui| {
+                            if item(ui, Icon::History, "Restore").clicked() {
+                                restore = Some(hash.clone());
+                            }
+                            if let Some(name) = commands(ui, cp, true) {
+                                action = Some((name, hash.clone()));
+                            }
+                        });
+                    }
+                });
         }
+        ui.separator();
+        ui.allocate_ui(vec2(width, 90.), |ui| {
+            ui.set_min_height(90.);
+            let Some((hash, cp)) = matches
+                .iter()
+                .map(|&i| &history.rows[i])
+                .find(|(h, _)| Some(h) == history.selected.as_ref())
+            else {
+                let count = matches.len();
+                let noun = if count == 1 {
+                    "checkpoint"
+                } else {
+                    "checkpoints"
+                };
+                blank(
+                    ui,
+                    &format!("{count} {noun}"),
+                    "Select one to see what you can do with it. Double-click to restore.",
+                );
+                return;
+            };
+            let summary = readable(&cp.summary);
+            ui.spacing_mut().item_spacing.y = 4.;
+            ui.add(Label::new(title(&summary, 15.)).truncate())
+                .on_hover_text(&summary);
+            let mut facts = vec![clock::full(&cp.time), author(cp)];
+            facts.extend(
+                names(history, hash)
+                    .into_iter()
+                    .map(|(name, _)| name.to_owned()),
+            );
+            ui.add(Label::new(RichText::new(facts.join("  ·  ")).size(12.).color(DIM)).truncate());
+            ui.add_space(6.);
+            ui.horizontal(|ui| {
+                let key = |name: &str| InkButton::new(name).min_size(vec2(0., 32.));
+                if ui
+                    .add(key("Restore").leading(Icon::History, FG))
+                    .on_hover_text("Return to this checkpoint. Later work stays in History.")
+                    .clicked()
+                {
+                    restore = Some(hash.clone());
+                }
+                if !narrow {
+                    if ui
+                        .add(key(COMPARE))
+                        .on_hover_text("Outline the differences and listen to both")
+                        .clicked()
+                    {
+                        action = Some((COMPARE, hash.clone()));
+                    }
+                    if ui
+                        .add_enabled(!cp.parents.is_empty(), key(REVIEW))
+                        .on_hover_text("Choose individual edits to undo or apply")
+                        .on_disabled_hover_text("Nothing comes before the first checkpoint")
+                        .clicked()
+                    {
+                        action = Some((REVIEW, hash.clone()));
+                    }
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    menu(
+                        ui,
+                        key("More"),
+                        RectAlign::TOP_END,
+                        shot == Some("history-more"),
+                        |ui| {
+                            if let Some(name) = commands(ui, cp, narrow) {
+                                action = Some((name, hash.clone()));
+                            }
+                        },
+                    );
+                });
+            });
+        });
     });
     history.open = open;
     if let Some((op, h)) = action {
         match op {
-            "Compare with current" => {
+            COMPARE => {
                 history.inspect(h, project, false);
                 history.open = false
             }
-            "Review edits" => {
+            REVIEW => {
                 history.inspect(h, project, true);
                 history.open = false
             }
-            "Revert checkpoint" => history.apply("revert", h, project),
+            REVERT => history.apply("revert", h, project),
             _ => {
                 history.prompt = Some((
-                    if op == "Name this" { "tag" } else { "branch" }.into(),
+                    if op == NAME { "tag" } else { "branch" }.into(),
                     h,
                     String::new(),
                 ))
@@ -286,33 +391,166 @@ pub(super) fn show(ctx: &Context, studio: &mut Studio) {
     }
 }
 
-fn actions(root: bool) -> impl Iterator<Item = &'static str> {
-    [
-        "Review edits",
-        "Revert checkpoint",
-        "Compare with current",
-        "New version from here",
-        "Name this",
-    ]
-    .into_iter()
-    .skip(if root { 2 } else { 0 })
+fn thread_start() -> InkButton {
+    InkButton::new("Compare with thread start").min_size(vec2(0., 32.))
 }
+fn blank(ui: &mut Ui, heading: &str, detail: &str) {
+    ui.spacing_mut().item_spacing.y = 4.;
+    ui.add_space(6.);
+    ui.label(title(heading, 14.));
+    label(ui, detail);
+}
+fn export(ui: &mut Ui, h: &mut Timeline, p: &Project, open: bool) {
+    let key = InkButton::new("Export").min_size(vec2(0., 32.));
+    menu(ui, key, RectAlign::BOTTOM_END, open, |ui| {
+        ui.set_width(168.);
+        if item(ui, Icon::Folder, "Save to Git…")
+            .on_hover_text(
+                "Save this song and its history in a local vibeprojects repository, \
+                 including recordings, version names and checkpoint details. \
+                 Vibe never uploads it.",
+            )
+            .clicked()
+            && let Some(folder) = FileDialog::new()
+                .set_title("Save song, recordings and history to a local vibeprojects folder")
+                .pick_folder()
+        {
+            h.save_to_git(folder, p);
+        }
+        if item(ui, Icon::Branch, "GitHub…").clicked() {
+            h.github_open = true;
+        }
+        if item(ui, Icon::File, "Export log…")
+            .on_hover_text("Save the full change log as JSON")
+            .clicked()
+            && let Some(path) = FileDialog::new()
+                .add_filter("JSON", &["json"])
+                .set_file_name("history.json")
+                .save_file()
+        {
+            h.export_log(path);
+        }
+    });
+}
+/// Summary and author on the left, time and version names on the right.
+fn row(ui: &Ui, rect: Rect, h: &Timeline, hash: &str, cp: &Checkpoint) {
+    let p = ui.painter();
+    let right = rect.right() - 12.;
+    let (upper, lower) = (rect.top() + 16., rect.top() + 34.);
+    let put = |text: String, font: FontId, color: Color32, room: f32| {
+        let mut job = text::LayoutJob::simple_singleline(text, font, color);
+        job.wrap = text::TextWrapping::truncate_at_width(room.max(0.));
+        p.layout_job(job)
+    };
+    let small = FontId::proportional(12.);
+    let time = put(clock::short(&cp.time), small.clone(), DIM, rect.width());
+    let edge = right - time.size().x;
+    p.galley(pos2(edge, upper - time.size().y * 0.5), time, DIM);
+    let quiet = routine(&cp.summary);
+    let summary = put(
+        readable(&cp.summary),
+        if quiet {
+            FontId::proportional(13.)
+        } else {
+            bold(13.)
+        },
+        if quiet { DIM } else { FG },
+        edge - rect.left() - 16.,
+    );
+    p.galley(
+        pos2(rect.left(), upper - summary.size().y * 0.5),
+        summary,
+        FG,
+    );
+
+    let mut edge = right;
+    for (name, color) in names(h, hash) {
+        let ink = put(name.to_owned(), small.clone(), color, 150.);
+        let pill = Rect::from_min_max(
+            pos2(edge - ink.size().x - 14., lower - 9.),
+            pos2(edge, lower + 9.),
+        );
+        if pill.left() < rect.left() + 90. {
+            break;
+        }
+        p.rect_filled(pill, 5., color.gamma_multiply(0.13));
+        if color != DIM && name == h.status.current {
+            p.rect_stroke(
+                pill,
+                5.,
+                Stroke::new(1_f32, color.gamma_multiply(0.55)),
+                StrokeKind::Inside,
+            );
+        }
+        p.galley(pill.center() - ink.size() * 0.5, ink, color);
+        edge = pill.left() - 6.;
+    }
+    let by = put(author(cp), small, DIM, edge - rect.left() - 10.);
+    p.galley(pos2(rect.left(), lower - by.size().y * 0.5), by, DIM);
+}
+fn graph(p: &Painter, rect: Rect, row: &GraphRow, selected: bool) {
+    let x = |lane: usize| rect.left() + 12. + lane as f32 * 10.;
+    let y = rect.center().y;
+    for &lane in &row.through {
+        line(
+            p,
+            pos2(x(lane), rect.top()),
+            pos2(x(lane), rect.bottom()),
+            lane_color(lane),
+        );
+    }
+    for &dest in &row.links {
+        line(
+            p,
+            pos2(x(row.lane), y),
+            pos2(x(dest), rect.bottom()),
+            lane_color(dest),
+        );
+    }
+    let color = lane_color(row.lane);
+    if row.child {
+        line(
+            p,
+            pos2(x(row.lane), rect.top()),
+            pos2(x(row.lane), y),
+            color,
+        );
+    }
+    let dot = pos2(x(row.lane), y);
+    if selected {
+        p.circle_filled(dot, 6., ACCENT);
+    }
+    p.circle_filled(dot, 4., color);
+}
+
 struct GraphRow {
     lane: usize,
+    /// A newer checkpoint in the list descends from this one.
+    child: bool,
     links: Vec<usize>,
     through: Vec<usize>,
 }
 fn lanes(h: &Timeline) -> Vec<GraphRow> {
     let mut paths = std::collections::BTreeMap::new();
     let mut active = std::collections::BTreeMap::new();
-    for (i, hash) in h.status.branches.values().enumerate() {
-        paths.insert(hash, i % 4);
+    let parents: std::collections::HashMap<_, _> = h
+        .rows
+        .iter()
+        .map(|(hash, cp)| (hash, &cp.parents))
+        .collect();
+    // Each version claims its own line of edits. Shared history stays with the first.
+    for (i, (_, tip)) in versions(h).enumerate() {
+        let mut next = Some(tip);
+        while let Some(hash) = next.filter(|hash| !paths.contains_key(hash)) {
+            paths.insert(hash, i % 4);
+            next = parents.get(hash).and_then(|p| p.first());
+        }
     }
     h.rows
         .iter()
         .map(|(hash, cp)| {
             let lane = paths.get(hash).copied().unwrap_or_default();
-            active.remove(hash);
+            let child = active.remove(hash).is_some();
             let through = active.values().copied().collect();
             let links = cp
                 .parents
@@ -326,79 +564,82 @@ fn lanes(h: &Timeline) -> Vec<GraphRow> {
                 .collect();
             GraphRow {
                 lane,
+                child,
                 links,
                 through,
             }
         })
         .collect()
 }
-fn switcher(ui: &mut Ui, h: &mut Timeline, p: &Project) {
+fn switcher(ui: &mut Ui, h: &mut Timeline, p: &Project, open: bool) {
     let current = h.status.current.clone();
-    let button = ui.menu_button(
-        format!("Version · {}", current.chars().take(20).collect::<String>()),
-        |ui| {
-            ui.set_width(224.);
-            ui.spacing_mut().button_padding = vec2(10., 5.);
-            for name in h.status.branches.keys().cloned().collect::<Vec<_>>() {
-                ui.horizontal(|ui| {
-                    let deletable = name != "Main" && name != current;
-                    let width = ui.available_width() - if deletable { 68. } else { 0. };
-                    let row = InkButton::selectable(name == current, &name)
-                        .right_text(if name == current { "     " } else { "" })
-                        .min_size(vec2(width, 28.))
-                        .truncate();
-                    let hit = ui.add_sized([width, 28.], row);
-                    if name == current {
-                        icon(
-                            ui.painter(),
-                            hit.rect.right_center() - vec2(17., 0.),
-                            Icon::Check,
-                            MINT,
-                        );
+    let short: String = current.chars().take(20).collect();
+    let key = InkButton::new(format!("Version · {short}"))
+        .leading(Icon::Branch, lane_color(0))
+        .min_size(vec2(0., 32.));
+    let hit = menu(ui, key, RectAlign::BOTTOM_START, open, |ui| {
+        ui.set_width(248.);
+        for name in h.status.branches.keys().cloned().collect::<Vec<_>>() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                let deletable = name != "Main" && name != current;
+                let size = vec2(ui.available_width() - 34., 30.);
+                let hit = ui.add_sized(
+                    size,
+                    InkButton::selectable(name == current, &name)
+                        .right_text("")
+                        .min_size(size)
+                        .truncate(),
+                );
+                if name == current {
+                    icon(
+                        ui.painter(),
+                        hit.rect.right_center() + vec2(19., 0.),
+                        Icon::Check,
+                        MINT,
+                    );
+                }
+                if hit.on_hover_text(&name).clicked() {
+                    if name != current {
+                        h.apply("switch", name.clone(), p);
                     }
-                    if hit.on_hover_text(&name).clicked() {
-                        if name != current {
-                            h.apply("switch", name.clone(), p);
-                        }
-                        ui.close();
-                    }
-                    if deletable && ui.ink_small_button("Delete").clicked() {
-                        h.change("delete".into(), name.clone(), String::new(), p);
-                        ui.close();
-                    }
-                });
-            }
-            ui.separator();
-            if ui.add(InkButton::new("New version")).clicked() {
-                h.prompt = Some(("branch".into(), "HEAD".into(), String::new()));
-                ui.close();
-            }
-            if current != "Main" {
-                if ui.add(InkButton::new("Rename")).clicked() {
-                    h.prompt = Some(("rename".into(), current.clone(), current.clone()));
                     ui.close();
                 }
-                if ui.add(InkButton::new("Combine into Main")).clicked() {
-                    h.apply("combine", current.clone(), p);
+                ui.add_space(4.);
+                if deletable && tool(ui, Icon::Trash, "Delete version").clicked() {
+                    h.change("delete".into(), name.clone(), String::new(), p);
                     ui.close();
                 }
+            });
+        }
+        ui.separator();
+        if item(ui, Icon::Plus, "New version").clicked() {
+            h.prompt = Some(("branch".into(), "HEAD".into(), String::new()));
+        }
+        if current != "Main" {
+            if item(ui, Icon::Pen, "Rename").clicked() {
+                h.prompt = Some(("rename".into(), current.clone(), current.clone()));
             }
-            if !h.status.deleted.is_empty() {
-                ui.menu_button("Recently deleted", |ui| {
-                    for key in h.status.deleted.keys() {
-                        let name = key.rsplit('/').next().unwrap_or_default();
-                        if ui.ink_button(name).clicked() {
-                            h.prompt = Some(("recover".into(), key.clone(), name.into()));
-                            ui.close();
-                        }
+            if item(ui, Icon::Branch, "Combine into Main").clicked() {
+                h.apply("combine", current.clone(), p);
+            }
+        }
+        if !h.status.deleted.is_empty() {
+            ui.menu_button("Recently deleted", |ui| {
+                for key in h.status.deleted.keys() {
+                    let name = key.rsplit('/').next().unwrap_or_default();
+                    if ui.ink_button(name).clicked() {
+                        h.prompt = Some(("recover".into(), key.clone(), name.into()));
+                        ui.close();
                     }
-                });
-            }
-        },
-    );
-    if button.response.clicked() {
+                }
+            });
+        }
+    });
+    if hit.clicked() {
         h.refresh();
     }
+    hit.on_hover_text(format!("{current}: switch, create or combine versions"));
 }
 fn prompt(ctx: &Context, h: &mut Timeline, p: &Project) {
     let Some((op, _from, name)) = &mut h.prompt else {
@@ -413,10 +654,25 @@ fn prompt(ctx: &Context, h: &mut Timeline, p: &Project) {
         _ => "New version",
     };
     studio_window(ctx, heading, &mut open, 320., |ui| {
-        ui.text_edit_singleline(name);
-        submit = ui
-            .add_enabled(!name.trim().is_empty(), InkButton::new("Save"))
-            .clicked();
+        raise(ui);
+        ui.spacing_mut().item_spacing.y = 10.;
+        ui.add_space(4.);
+        let ready = !name.trim().is_empty();
+        let field = ui.add(input_box(
+            TextEdit::singleline(name)
+                .hint_text(RichText::new("Name").color(DIM))
+                .char_limit(128)
+                .desired_width(302.),
+            false,
+        ));
+        if ui.memory(|m| m.focused().is_none()) && !field.lost_focus() {
+            field.request_focus();
+        }
+        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let save = InkButton::new("Save").min_size(vec2(72., 32.));
+            submit = ui.add_enabled(ready, save).clicked() || ready && enter;
+        });
     });
     if submit {
         let (op, from, name) = h.prompt.take().unwrap();
@@ -430,7 +686,8 @@ fn parts(ctx: &Context, h: &mut Timeline, p: &Project) {
     let mut open = true;
     let mut operation = None;
     let width = (ctx.screen_rect().width() - 48.).clamp(260., 540.);
-    studio_window(ctx, "Review edits", &mut open, width, |ui| {
+    studio_window(ctx, REVIEW, &mut open, width, |ui| {
+        raise(ui);
         if let Some((_, cp)) = h.rows.iter().find(|(id, _)| id == hash) {
             ui.label(title(readable(&cp.summary), 14.));
         }
@@ -459,25 +716,20 @@ fn parts(ctx: &Context, h: &mut Timeline, p: &Project) {
                 }
             });
         ui.separator();
+        label(
+            ui,
+            &format!("{} of {} selected", h.checked.len(), d.0.len()),
+        );
         ui.horizontal_wrapped(|ui| {
-            label(
-                ui,
-                &format!("{} of {} selected", h.checked.len(), d.0.len()),
-            );
-            if ui
-                .add_enabled(!h.checked.is_empty(), InkButton::new("Revert selected"))
-                .clicked()
-            {
-                operation = Some("revert_selected");
-            }
-            if ui
-                .add_enabled(
-                    !h.checked.is_empty(),
-                    InkButton::new("Take selected changes"),
-                )
-                .clicked()
-            {
-                operation = Some("take");
+            let any = !h.checked.is_empty();
+            for (op, name) in [
+                ("revert_selected", "Revert selected"),
+                ("take", "Take selected changes"),
+            ] {
+                let key = InkButton::new(name).min_size(vec2(0., 32.));
+                if ui.add_enabled(any, key).clicked() {
+                    operation = Some(op);
+                }
             }
         });
     });
@@ -500,17 +752,22 @@ fn lane_color(i: usize) -> Color32 {
 }
 // Like the other capture fixtures, keep this entirely separate from real histories.
 fn capture(s: &mut Studio) {
-    use crate::versions::Checkpoint;
+    use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
     let h = &mut s.history.versions;
     h.open = true;
-    h.status.branches.insert("Main".into(), "4".into());
-    h.status.branches.insert("Brighter hook".into(), "3".into());
-    h.status.tags.insert("First mix".into(), "1".into());
+    h.status.branches.insert("Main".into(), "9".into());
+    h.status.branches.insert("Brighter hook".into(), "7".into());
+    h.status.tags.insert("First mix".into(), "4".into());
     h.rows = [
-        ("4", "Combined Brighter hook", vec!["2", "3"]),
-        ("3", "Added a harmony in bars 5–8", vec!["1"]),
-        ("2", "Moved Pocket to bar 3", vec!["1"]),
-        ("1", "Recorded Velvet keys", vec![]),
+        ("9", "Saved project", vec!["8"]),
+        ("8", "Combined Brighter hook", vec!["6", "7"]),
+        ("7", "Added a harmony in bars 5–8", vec!["5"]),
+        ("6", "Moved Pocket to bar 3", vec!["5"]),
+        ("5", "Edited Velvet keys · Fm7, 6 notes", vec!["4"]),
+        ("4", "Saved project", vec!["3"]),
+        ("3", "Changed Tape bass level to −7.5 dB", vec!["2"]),
+        ("2", "Recorded Velvet keys", vec!["1"]),
+        ("1", "Starting point", vec![]),
     ]
     .into_iter()
     .enumerate()
@@ -520,7 +777,7 @@ fn capture(s: &mut Studio) {
             Checkpoint {
                 parents: parents.into_iter().map(String::from).collect(),
                 root: String::new(),
-                author: if i == 1 {
+                author: if i == 2 {
                     Author::Producer {
                         title: "Chorus".into(),
                         thread: String::new(),
@@ -531,12 +788,12 @@ fn capture(s: &mut Studio) {
                     Author::Musician
                 },
                 summary: msg.into(),
-                time: (OffsetDateTime::now_utc() - time::Duration::minutes(i as i64 * 4))
+                time: (OffsetDateTime::now_utc() - Duration::minutes(i as i64 * 4))
                     .format(&Rfc3339)
                     .unwrap(),
             },
         )
     })
     .collect();
-    h.selected = Some("3".into());
+    h.selected = Some("7".into());
 }
