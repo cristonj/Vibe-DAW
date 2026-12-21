@@ -287,6 +287,17 @@ impl Studio {
                             2.,
                             col,
                         );
+                        if c.lyric {
+                            for w in c.words.iter() {
+                                let xx = x + w.start * ppb;
+                                if xx < cue.right() {
+                                    p.line_segment(
+                                        [pos2(xx, cue.bottom() - 3.), pos2(xx, cue.bottom())],
+                                        Stroke::new(1.0_f32, col),
+                                    );
+                                }
+                            }
+                        }
                         if cue.width() > 20. {
                             let preview = c
                                 .text

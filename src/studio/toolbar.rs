@@ -226,6 +226,11 @@ impl Studio {
                         ui.separator();
                     }
                     ui.ink_menu_button("Arrangement", |ui| {
+                        if ui.ink_button("Teleprompter    L").clicked() {
+                            self.prompt.open = true;
+                            ui.close();
+                        }
+
                         crate::editor::context::actions(ui, self)
                     });
                     if action_item(ui, "History", shortcut!("", "H")) {

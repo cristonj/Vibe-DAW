@@ -30,6 +30,7 @@ pub(super) struct Preferences {
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub(crate) struct StudioPrefs {
+    pub prompt: crate::studio::prompter::Options,
     pub snap: f32,
     pub zoom: f32,
     pub velocity: f32,
@@ -47,6 +48,7 @@ pub(crate) struct StudioPrefs {
 impl Default for StudioPrefs {
     fn default() -> Self {
         Self {
+            prompt: Default::default(),
             snap: 0.25,
             zoom: 1.,
             velocity: 0.76,

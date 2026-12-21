@@ -1109,3 +1109,30 @@ fn history_shortcut_preview_restore_and_undo() {
     h.studio.perform(Action::Undo).unwrap();
     assert_eq!(h.studio.project.bpm, 143.);
 }
+
+#[test]
+fn lyric_lane_drag_tap_and_stage() {
+    let mut h = Harness::lyrics();
+    h.studio.show_producer = false;
+    let mut c = Cue::new(4., "hold steady", true);
+    crate::editor::cues::spread(&mut c, 8., 0.25);
+    h.studio.project.cues.push(c);
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let center = Harness::ink(&out, "hold").center();
+    h.drag(center, center + vec2(50., 0.));
+    assert!(h.studio.project.cues[0].words[0].start > 0.);
+    h.click("Tap along");
+    h.studio.beat = 5.;
+    h.key(Key::Space);
+    assert_eq!(h.studio.project.cues[0].start, 5.);
+    assert!(!h.studio.playing);
+    h.key(Key::Backspace);
+    assert_eq!(h.studio.project.cues[0].start, 4.);
+    h.key(Key::Escape);
+    h.tick(vec![]);
+    h.key(Key::L);
+    assert!(h.studio.prompt.open);
+    h.key(Key::Escape);
+    assert!(!h.studio.prompt.open);
+}

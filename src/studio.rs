@@ -15,6 +15,7 @@ mod link;
 mod panes;
 mod playback;
 mod projects;
+pub(crate) mod prompter;
 mod recent;
 mod recording;
 mod selection;

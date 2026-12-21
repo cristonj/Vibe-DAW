@@ -2,8 +2,11 @@
 //! the writing area on the right edits. Project order never changes here: the
 //! list sorts indices, so `selected_cue` stays valid for the timeline and undo.
 use super::*;
+mod exchange;
+mod words;
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use std::{borrow::Cow, ops::Range};
+pub(crate) use words::spread;
 
 const TEXT_LIMIT: usize = 4096;
 const CUE_LIMIT: usize = 4096;
@@ -31,6 +34,11 @@ struct Workspace {
     focus: bool,
     edited: Option<usize>,
     text: String,
+    unit: usize,
+    split: usize,
+    paste: String,
+    bars: u32,
+    pasting: bool,
 }
 impl Workspace {
     fn arrange(&mut self, cues: &SharedList<Cue>) {
@@ -168,7 +176,39 @@ impl Studio {
         let mut edited = None;
         cue_list(ui, left, self.cursor_beat(), index, &mut view, &mut act);
         if let Some(cue) = cues.get(index) {
-            edited = cue_editor(ui, right, index, cue, &mut view, &mut act, &mut self.ghost);
+            if cue.lyric {
+                let mut panel = pane(ui, "line editor", right, Layout::top_down(Align::Min));
+                ScrollArea::vertical()
+                    .id_salt("line controls")
+                    .show(&mut panel, |ui| {
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(
+                                ui.available_width(),
+                                if ui.available_width() < 390. {
+                                    125.
+                                } else {
+                                    78.
+                                },
+                            ),
+                            Sense::hover(),
+                        );
+                        edited =
+                            cue_editor(ui, r, index, cue, &mut view, &mut act, &mut self.ghost);
+                        let mut draft = edited.take().unwrap_or_else(|| cue.clone());
+                        if draft.text != cue.text && !cue.words.is_empty() {
+                            words::reconcile(&mut draft);
+                        }
+                        if self.capture_target("word-focus") {
+                            view.unit = 2;
+                        }
+                        self.word_lane(ui, &mut draft, &mut view);
+                        if &draft != cue {
+                            edited = Some(draft);
+                        }
+                    });
+            } else {
+                edited = cue_editor(ui, right, index, cue, &mut view, &mut act, &mut self.ghost);
+            }
         } else {
             view.adjusting = false;
             view.edited = None;
@@ -224,6 +264,7 @@ impl Studio {
             }
             ui.ctx().request_repaint()
         }
+        self.lyric_files(ui, &mut view);
         ui.data_mut(|d| *d.get_temp_mut_or_default::<Workspace>(id) = view);
     }
 }
@@ -258,6 +299,13 @@ fn cue_list(
         {
             *act = Some(Act::Add { lyric })
         }
+    }
+    if head
+        .ink_button("...")
+        .on_hover_text("Paste lyrics or exchange files")
+        .clicked()
+    {
+        view.pasting = true;
     }
     let position = format!("at {}", place(&view.meter, playhead));
     if head.available_width() >= position.len() as f32 * 7. + 8. {
@@ -448,6 +496,7 @@ fn cue_editor(
     ghost: &mut crate::studio::ghost::Ghost,
 ) -> Option<Cue> {
     let mut edited = None;
+    let compact = cue.lyric && r.width() < 390.;
     let top = Rect::from_min_size(r.min, vec2(r.width(), HEAD));
     // Salted by cue: a half-typed position never carries over to another one.
     let mut head = pane(
@@ -459,7 +508,17 @@ fn cue_editor(
     if let Some(lyric) = cue_kind(&mut head, cue.lyric) {
         edited.get_or_insert_with(|| cue.clone()).lyric = lyric
     }
-    head.add_space(6.);
+    if compact {
+        head = pane(
+            ui,
+            ("lyric position", index),
+            top.translate(vec2(0., 32.)),
+            Layout::left_to_right(Align::Center),
+        );
+        head.spacing_mut().item_spacing.x = 3.;
+    } else {
+        head.add_space(6.);
+    }
     let meter = &view.meter;
     let at = bar_beat(meter, cue.start);
     let (mut bar, mut beat) = at;
@@ -511,6 +570,14 @@ fn cue_editor(
     if (bar, beat) != at {
         edited.get_or_insert_with(|| cue.clone()).start = start_at(meter, bar, beat)
     }
+    if compact {
+        head = pane(
+            ui,
+            ("line actions", index),
+            Rect::from_min_max(top.min + vec2(112., 0.), top.max),
+            Layout::left_to_right(Align::Center),
+        );
+    }
     if head
         .add(
             InkButton::new("Go to")
@@ -537,7 +604,13 @@ fn cue_editor(
         }
     });
 
-    let body = Rect::from_min_max(pos2(r.left(), top.bottom() + GAP), r.max);
+    let body = Rect::from_min_max(
+        pos2(
+            r.left(),
+            top.bottom() + GAP + if compact { 32. } else { 0. },
+        ),
+        r.max,
+    );
     if !body.is_positive() {
         return edited;
     }
@@ -547,6 +620,10 @@ fn cue_editor(
     // and after undo or Producer replaced the words underneath.
     if view.edited != Some(index) || view.text != cue.text {
         TextEdit::store_state(ui.ctx(), id, Default::default());
+        if view.edited != Some(index) {
+            view.unit = 0;
+            view.split = 1;
+        }
         view.edited = Some(index);
         view.text.clone_from(&cue.text)
     }
@@ -560,7 +637,11 @@ fn cue_editor(
             TextEdit::multiline(&mut draft)
                 .id(id)
                 .frame(false)
-                .margin(Margin::symmetric(18, 14))
+                .margin(if cue.lyric {
+                    Margin::symmetric(9, 6)
+                } else {
+                    Margin::symmetric(18, 14)
+                })
                 .font(FontId::proportional(17.))
                 .text_color(FG)
                 .hint_text(
@@ -619,81 +700,4 @@ fn cue_editor(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn positions_count_bars_and_beats_from_one() {
-        let map = MeterMap::default();
-        assert_eq!(bar_beat(&map, 0.), (1, 1.));
-        assert_eq!(bar_beat(&map, 8.), (3, 1.));
-        assert_eq!(bar_beat(&map, 9.5), (3, 2.5));
-        assert_eq!(bar_beat(&map, 3.9999), (2, 1.));
-        assert_eq!(bar_beat(&map, MAX_BEATS), (1025, 1.));
-        assert_eq!(bar_beat(&map, -3.), (1, 1.));
-        assert_eq!(start_at(&map, 1, 1.), 0.);
-        assert_eq!(start_at(&map, 3, 2.5), 9.5);
-        assert_eq!(start_at(&map, 0, 0.), 0.);
-        assert_eq!(start_at(&map, 1025, 4.5), MAX_BEATS);
-    }
-    #[test]
-    fn positions_survive_a_round_trip() {
-        let map = MeterMap::default();
-        for n in 0..=4096 * 16 {
-            let start = n as f32 / 16.;
-            let (bar, beat) = bar_beat(&map, start);
-            assert!((1.0..5.).contains(&beat));
-            assert!((start_at(&map, bar, beat) - start).abs() < 0.001, "{start}");
-        }
-    }
-    #[test]
-    fn places_match_the_transport() {
-        let map = MeterMap::default();
-        assert_eq!(place(&map, 0.), "1.1");
-        assert_eq!(place(&map, 9.), "3.2");
-        assert_eq!(place(&map, 9.5), "3.2.3");
-        assert_eq!(place(&map, 11.75), "3.4.4");
-        assert_eq!(spoken(&map, 9.333), "bar 3, beat 2.333");
-    }
-    #[test]
-    fn meter_cue_positions_use_the_beat_unit_at_the_target_bar() {
-        let map = MeterMap::from_starts([(4., Signature::new(7, 8)), (7.5, Signature::new(3, 4))])
-            .unwrap();
-        assert_eq!(bar_beat(&map, 7.25), (2, 7.5));
-        assert_eq!(place(&map, 7.25), "2.7.2");
-        assert_eq!(start_at(&map, 2, 7.5), 7.25);
-        assert_eq!(start_at(&map, 3, 2.5), 9.);
-        assert!(start_at(&map, 3, 7.5) < map.bar_start(4));
-    }
-    #[test]
-    fn text_limit_counts_bytes_without_splitting_characters() {
-        assert_eq!(fit("naïve", 3), "na");
-        assert_eq!(fit("naïve", 4), "naï");
-        assert_eq!(fit("🎹", 3), "");
-        let full = "a".repeat(TEXT_LIMIT - 5);
-        let mut draft = Draft(Cow::Borrowed(&full));
-        assert_eq!(draft.insert_text("🎹🎹", 0), 1);
-        assert_eq!(draft.0.len(), TEXT_LIMIT - 1);
-        assert_eq!(draft.insert_text("é", 0), 0);
-        assert!(draft.0.starts_with("🎹a"));
-        draft.delete_char_range(0..1);
-        assert_eq!(draft.0, full);
-    }
-    #[test]
-    fn rows_sort_by_position_and_hold_still_while_moving() {
-        let cue = |start| Cue::new(start, String::new(), false);
-        let mut view = Workspace::default();
-        let mut cues: SharedList<Cue> = vec![cue(8.), cue(0.), cue(4.)].into();
-        view.arrange(&cues);
-        assert_eq!(view.order, [1, 2, 0]);
-        assert_eq!(view.after_removing(1), 1);
-        assert_eq!(view.after_removing(0), 1);
-        view.adjusting = true;
-        cues[1].start = 12.;
-        view.arrange(&cues);
-        assert_eq!(view.order, [1, 2, 0]);
-        view.adjusting = false;
-        view.arrange(&cues);
-        assert_eq!(view.order, [2, 0, 1]);
-    }
-}
+mod tests;

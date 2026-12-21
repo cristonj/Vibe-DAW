@@ -7,12 +7,13 @@ use eframe::egui::*;
 mod arrangement;
 mod clip;
 pub(crate) mod context;
-mod cues;
+pub(crate) mod cues;
 mod dock;
 pub(crate) mod menu;
 mod note_menu;
 mod roll;
 mod selection;
+mod takes;
 #[cfg(test)]
 mod tests;
 mod timeline;

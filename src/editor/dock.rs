@@ -40,7 +40,15 @@ impl Studio {
                         toggle_sound(ui.ctx(), folded);
                         ui.ctx().request_repaint();
                     }
-                    if folded {
+                    if self.dock == Dock::Cues
+                        && ui
+                            .ink_button("Prompter")
+                            .on_hover_text("Teleprompter L")
+                            .clicked()
+                    {
+                        self.prompt.open = true;
+                    }
+                    if folded || self.dock == Dock::Cues {
                         return;
                     }
                     if self.dock == Dock::Editor && self.selected().is_some() {
@@ -172,6 +180,7 @@ impl Studio {
     }
 
     fn audio_controls(&mut self, ui: &mut Ui) {
+        self.take_lane(ui);
         let Some(original) = self.selected() else {
             return;
         };
