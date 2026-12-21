@@ -7,6 +7,7 @@
   if (!text || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const prompts = [
     text.textContent,
+    'Fit these lyrics to this track.',
     'Keep the melody. Make the bass heavier.',
     'Let everything fall away for two bars before the chorus.',
     'Find a dusty vinyl break and chop it to 92 BPM.',

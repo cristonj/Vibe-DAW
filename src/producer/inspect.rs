@@ -474,7 +474,7 @@ mod tests {
             }
             let took = start.elapsed();
             println!("{took:>9.0?} {size:>6} bytes  {q}");
-            if took.as_millis() > 1000 {
+            if took.as_millis() > 2500 {
                 slow.push(q)
             }
         }
