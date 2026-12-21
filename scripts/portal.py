@@ -8,14 +8,14 @@ import brand
 
 OUTPUT = brand.SITE.parent / "dist-portal"
 RELEASES = "https://github.com/cristonj/Vibe-DAW/releases"
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 PACKAGE_ROOT = f"{RELEASES}/download/v{VERSION}/"
 PACKAGES = ("Vibe-Windows-x64.msi", "Vibe-Windows-x64.exe",
             "Vibe-macOS-universal.dmg", "Vibe-Linux-x64.deb", "Vibe-Linux-arm64.deb",
             "Vibe-Linux-x64.tar.gz", "Vibe-Linux-arm64.tar.gz", "SHA256SUMS.txt")
 CONNECT = ("index.html", "config.json", "connect.js", "connect.css", "terms.html", "privacy.html")
 PUBLIC = ("studio.webp", "drums.webp", "piano.webp", "automation.webp", "lyrics.webp",
-          "threads.webp", "activity.webp", "recording.webp", "projects.webp",
+          "history.webp", "threads.webp", "activity.webp", "recording.webp", "projects.webp",
           "mark.svg", "icon-192.png", "og.png",
           "style.css", "sw.js", "downloads.js", "landing.js", "brand/wordmark.js", "brand/wordmark.css",
           "project-footer.css")

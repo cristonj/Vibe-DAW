@@ -12,6 +12,10 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run test:sync
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python3 -m pip install Pillow
       - run: python3 -B scripts/test_brand.py
       - run: python3 -B scripts/test_portal.py
       - run: python3 -B scripts/portal.py

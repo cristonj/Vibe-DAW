@@ -39,7 +39,7 @@ class PublicPortal(TestCase):
             self.assertIn('<a class="detail" href="https://github.com/cristonj/Vibe-DAW">GitHub', html)
             self.assertIn('class="release-info"', html.split('</details>')[0])
             self.assertNotIn('class="score"', html)
-            self.assertEqual(html.count('<img '), 6)
+            self.assertIn('src="history.webp"', html)
             self.assertEqual(re.findall(r'<a href="([a-z]+[.]webp)"', html),
                              ["drums.webp", "piano.webp", "automation.webp", "lyrics.webp"])
             self.assertIn('<h1>The open-source agentic DAW</h1>', html)

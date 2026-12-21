@@ -350,30 +350,6 @@ kbd {
 .tab {position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:6px;padding:6px 10px 6px 6px;border-radius:10px;background:#17151fe6;border:1px solid #ffffff1f;font-size:13px;color:var(--muted)}
 .tab kbd {margin:0}
 
-/* History: a compact version timeline. */
-.timeline {list-style:none;margin:auto clamp(24px,2.6vw,36px) clamp(24px,2.6vw,36px);padding:0;position:relative}
-.timeline li {
-  position:relative;
-  display:flex;
-  align-items:center;
-  gap:12px;
-  min-height:52px;
-  padding:0 14px 0 34px;
-  border-radius:12px;
-  font-size:15px;
-}
-.timeline li::before {content:"";position:absolute;left:12px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#77738c;box-shadow:0 0 0 4px #110f19}
-.timeline li::after {content:"";position:absolute;left:16px;top:0;bottom:0;width:1px;background:#ffffff1c;z-index:-1}
-.timeline li:first-child::after {top:50%}
-.timeline li:last-child::after {bottom:50%}
-.timeline .who {flex:none;width:70px;font-size:12px;font-weight:650;letter-spacing:.02em;text-transform:uppercase;color:var(--muted)}
-.timeline .producer {color:#ff8fbf}
-.timeline .what {flex:1;color:var(--subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.timeline .when {font-size:13px;color:#a8a3bd}
-.timeline .picked {background:#ffffff0f;outline:1px solid #ffffff1c}
-.timeline .picked::before {background:#ff3d93;box-shadow:0 0 0 4px #110f19,0 0 14px #ff3d93}
-.timeline .restore {padding:5px 11px;border-radius:8px;background:var(--glaze);color:#0b0611;font-size:12.5px;font-weight:650}
-
 /* Spec list under the editor views. */
 .specs {
   list-style:none;
@@ -503,8 +479,6 @@ footer {
   .specs {grid-template-columns:1fr;gap:24px}
   .wallet {flex-direction:column;align-items:center;text-align:center}
   .wallet > div {width:100%}
-  .timeline .who {width:auto}
-  .timeline .when {display:none}
   .links {gap:18px;flex-direction:column}
   footer {--cj-row-gap:18px;--cj-brand-gap:18px 32px}
 }

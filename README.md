@@ -4,13 +4,13 @@
 
 # Vibe
 
-**The open-source agentic DAW.**
+**The open-source agentic DAW. Not a music generator.**
 
-Write, arrange, mix and produce on Windows, macOS and Linux, with an AI producer that works inside your song instead of beside it.
+Write, arrange, mix and produce on Windows, macOS and Linux, with an AI producer that edits your song with you, one note, clip and mix move at a time, instead of generating a finished track for you.
 
 **[Download](https://vibedaw.org/)** · [User guide](docs/guide.md) · [Releases](https://github.com/cristonj/Vibe-DAW/releases) · [Contributing](CONTRIBUTING.md)
 
-![The Afterglow demo with the arrangement, mixer and a Producer conversation](site/studio.webp)
+![Last Light with the arrangement, mixer and a Producer conversation](site/studio.webp)
 
 </div>
 
@@ -32,7 +32,13 @@ Producer picks the tempo, pulls real recordings from its [sample library](docs/s
 
 **Pro editing.** Multi-note and multi-clip selection, right-click menus on everything, and FL-style tools: quantize, humanize, strum, arpeggiate, chop, glue, flip and snap to key.
 
-**Every change is recoverable.** Vibe records checkpoints as you and Producer work. Press **Ctrl+H** to browse the history and restore any point. The [open format](docs/versions.md) is built for versions and musical merging.
+**Version control for songs.** Vibe records checkpoints as you and Producer work. Branch a version from any point, compare versions as a musical diff with A/B playback, merge by ear when both sides changed the same part, and revert a single change while keeping everything after it. Press **Ctrl+H** for the history. See the [format guide](docs/versions.md).
+
+**Deep audio editing.** Warp markers, time-stretching, pitch and formant shifts, beat and key detection, vocal tuning, noise repair and estimated stem separation, all on your computer.
+
+**Lyrics that sing.** A word lane with timing, "say it like" pronunciation, tap-along sync, a teleprompter and loop or punch recording.
+
+**Watch Producer work.** Every measurement, edit, listen and fix appears live in the thread, with before and after values for each step.
 
 **Many songs, many threads.** Keep several songs open in tabs, each with its own Producer threads. Threads keep working in the background, and **Ctrl+P** finds any song, thread or message.
 

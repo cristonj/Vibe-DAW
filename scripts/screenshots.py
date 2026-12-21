@@ -12,15 +12,16 @@ SITE = ROOT / "site"
 # Vibe at 125% Windows scaling. Fail on different dimensions instead of
 # stretching the screenshot or silently cutting a control in half.
 VIEWS = (
-    ("producer", "producer", False, "studio", None),
+    ("producer", "song", False, "studio", None),
     ("threads", "threads", True, "threads", None),
     ("busy", "busy", True, "activity", (890, 119, 1250, 812)),
-    ("settings", "settings", True, "settings", (318, 152, 932, 698)),
-    ("record", "record", True, "recording", (344, 261, 906, 589)),
+    ("settings", "settings", True, "settings", (318, 152, 932, 537)),
+    ("record", "record", True, "recording", (344, 213, 906, 637)),
     ("automation", "automation", True, "automation", (1, 506, 890, 812)),
     ("roll", "roll", False, "piano", (1, 690, 1356, 1087)),
-    ("lyric", "lyrics", True, "lyrics", (1, 474, 890, 812)),
-    ("drums", "drums", True, "drums", (1, 506, 890, 812)),
+    ("lyric", "song", True, "lyrics", (1, 474, 890, 812)),
+    ("drums", "song", True, "drums", (1, 506, 890, 812)),
+    ("history", "song", True, "history", (288, 147, 964, 704)),
     ("cloud", "cloud", True, "projects", (331, 213, 919, 637)),
 )
 
@@ -29,6 +30,13 @@ def capture(exe, folder):
     for name, view, compact, _, _ in VIEWS:
         env = {key: value for key, value in os.environ.items() if not key.startswith("VIBE_")}
         env.update(VIBE_SCREENSHOT=str(folder / f"{name}.png"), VIBE_VIEW=view)
+        env["VIBE_SONG"] = str(ROOT / "examples/last-light/last-light.vibe")
+        if name == "drums":
+            env.update(VIBE_DOCK="editor", VIBE_TRACK="4", VIBE_CLIP="0")
+        elif name == "lyric":
+            env["VIBE_DOCK"] = "cues"
+        elif name == "history":
+            env["VIBE_MENU"] = "history"
         if compact:
             env["VIBE_COMPACT"] = "1"
         config = subprocess.STARTUPINFO()
