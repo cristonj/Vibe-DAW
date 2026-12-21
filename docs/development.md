@@ -68,6 +68,8 @@ python scripts/package.py
 
 On Windows the script writes the per-user MSI, portable executable and `SHA256SUMS.txt` to `target/dist/windows`, outside the site. The first run downloads the portable WiX tools from their official release and checks the zip against a pinned SHA-256 before extraction.
 
+The setup window lives in `scripts/installer`, a small library the MSI carries in its `MsiEmbeddedUI` table. The same window serves installs, passive updates and uninstalls, while Windows Installer does the work. Silent installs with `/qn` never open it. Run its tests with `cargo test --manifest-path scripts/installer/Cargo.toml --target-dir target/packaging/setup`. Try changes on a copy of `Vibe.wxs` with its own name, upgrade code, component IDs, folder and registry key, so they never touch an installed Vibe.
+
 ## Example song
 
 `examples/last-light/` contains the editable project, MIDI export and two MP3 mixes. Rebuild with `python scripts/last_light.py` using Python 3.11 or later with NumPy, SciPy and FFmpeg with libmp3lame. The helper uses Vibe’s Rust file reader, audio renderer and MIDI writer in a separate build directory. The example is distributed through the repository and excluded from the portal.

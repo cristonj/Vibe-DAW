@@ -10,8 +10,11 @@
     <Icon Id="Vibe.exe" SourceFile="$(var.Icon)" />
     <Property Id="ARPPRODUCTICON" Value="Vibe.exe" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/cristonj/Vibe-DAW" />
-    <UIRef Id="WixUI_Minimal" />
-    <WixVariable Id="WixUILicenseRtf" Value="$(var.License)" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <!-- One branded window for installs, passive updates and uninstalls. See scripts/installer. -->
+    <UI>
+      <EmbeddedUI Id="VibeSetup" Name="setup.dll" SourceFile="$(var.Setup)" SupportBasicUI="yes" />
+    </UI>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
         <Directory Id="LocalPrograms" Name="Programs">

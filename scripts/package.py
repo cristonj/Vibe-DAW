@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 from zipfile import ZipFile
+import os
 import subprocess
 import sys
 
@@ -24,6 +25,15 @@ def download(url):
     return data
 
 
+def setup_window(cache):
+    """Build the setup window as one library that needs no Visual C++ runtime."""
+    target = cache / "setup"
+    flags = {"RUSTFLAGS": "-C target-feature=+crt-static", "CARGO_TARGET_DIR": str(target)}
+    subprocess.run(["cargo", "build", "--release", "--locked", "--target", "x86_64-pc-windows-msvc"],
+                   cwd=ROOT / "scripts" / "installer", env={**os.environ, **flags}, check=True)
+    return target / "x86_64-pc-windows-msvc" / "release" / "vibe_setup.dll"
+
+
 def installer(executable):
     import tomllib
 
@@ -39,20 +49,19 @@ def installer(executable):
         temp = Path(tmp)
         with ZipFile(archive) as wix:
             wix.extractall(temp)
-        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
-        escaped = license_text.replace("\\", r"\\").replace("{", r"\{").replace("}", r"\}")
-        (temp / "License.rtf").write_text(r"{\rtf1\ansi " + escaped.replace("\n", "\\par\n") + "}", encoding="ascii")
+        setup = setup_window(cache)
         subprocess.run([temp / "candle.exe", "-nologo", "-arch", "x64", f"-dVersion={version}",
-                        f"-dExecutable={executable}", f"-dLicense={temp / 'License.rtf'}",
+                        f"-dExecutable={executable}", f"-dSetup={setup}",
                         f"-dIcon={ROOT / 'src' / 'skin' / 'vibe.ico'}",
                         ROOT / "scripts" / "Vibe.wxs"], cwd=temp, check=True)
-        subprocess.run([temp / "light.exe", "-nologo", "-ext", "WixUIExtension",
-                        "-cultures:en-us", "-out", MSI, "Vibe.wixobj"], cwd=temp, check=True)
+        subprocess.run([temp / "light.exe", "-nologo", "-out", MSI, "Vibe.wixobj"], cwd=temp, check=True)
         # Decompile without installing or touching a running copy of Vibe.
         subprocess.run([temp / "dark.exe", "-nologo", "-x", "extracted", MSI,
                         "-o", "verified.wxs"], cwd=temp, check=True)
         if (temp / "extracted/File/App").read_bytes() != executable.read_bytes():
             sys.exit("Installed and portable Vibe executables differ")
+        if (temp / "extracted/MsiEmbeddedUI/VibeSetup").read_bytes() != setup.read_bytes():
+            sys.exit("The installer is missing its setup window")
         return (temp / MSI).read_bytes()
 
 
