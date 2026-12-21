@@ -6,7 +6,7 @@
 
 **The open-source agentic DAW. Not a music generator.**
 
-Write, arrange, mix and produce on Windows, macOS and Linux, with an AI producer that edits your song with you, one note, clip and mix move at a time, instead of generating a finished track for you.
+Record, arrange and mix on Windows, macOS and Linux. Work offline on your own or invite Producer to edit the same notes, clips and effects you do.
 
 **[Download](https://vibedaw.org/)** · [User guide](docs/guide.md) · [Releases](https://github.com/cristonj/Vibe-DAW/releases) · [Contributing](CONTRIBUTING.md)
 
@@ -14,29 +14,37 @@ Write, arrange, mix and produce on Windows, macOS and Linux, with an AI producer
 
 </div>
 
-## What it feels like
+This page shows the latest work on `main`. Check the [release notes](https://github.com/cristonj/Vibe-DAW/releases/latest) for what?s in the current download.
 
-> Chop a recorded guitar into a late-night riff. Give it a heavy bass line and half-time drums. Leave room for a vocal.
+## Try a different chorus
 
-Producer picks the tempo, pulls real recordings from its [sample library](docs/samples.md), cuts them to the groove and lays the parts out on separate tracks. You audition the proposal, keep it or throw it away, and every part stays editable.
+> Give the chorus a heavier bass line and half-time drums. Keep the vocal where it is.
 
-> Keep the melody. Make the bass heavier. Let everything fall away for two bars before the chorus.
+Select the chorus and send the request to Producer. It sees your selection in the context of the whole song. Loop those bars while you tweak the groove, then compare the new version with the original.
+
+> Keep the drums. Bring back the old bass line.
+
+Open **History** with **Ctrl+H** to review the edits, hear both versions and revert just the bass change. You can also ask Producer to do it.
+
+[![History showing the Brighter hook branch, a harmony edit and the controls to compare or revert a checkpoint](site/history.webp)](docs/versions.md)
 
 ## Highlights
 
 **A real studio, locally, for free.** A Rust audio engine with MIDI and audio tracks, a piano roll and drum grid, automation, VST® 3 instruments and effects, bus routing with sends and sidechain ducking, mixed meters, punch and loop recording, DAWproject exchange, stems and MIDI. Export native WAV or use an installed FFmpeg for FLAC, AIFF, MP3, AAC, Opus and Vorbis. No account needed.
 
-**Producer, your second pair of ears.** Ask, plan or let it edit. It reads the whole arrangement, measures and listens to what it is working on, writes scripts for the fiddly parts, and makes changes you can undo in one step. It runs on your existing ChatGPT or Google AI plan through the official Codex or Antigravity client.
+**Producer, your second pair of ears.** Ask, plan or let it edit. It reads the whole arrangement, measures and listens to what it is working on, writes scripts for the fiddly parts, and makes changes you can undo in one step. It works with supported ChatGPT or Google AI plans through the official Codex or Antigravity client.
 
 **Tab to complete music.** Autocomplete suggests the rest of a drum bar, the next phrase of a melody, the next lyric line or the next section of the arrangement, built from your song's own material. It runs on your computer.
 
 **Pro editing.** Multi-note and multi-clip selection, right-click menus on everything, and FL-style tools: quantize, humanize, strum, arpeggiate, chop, glue, flip and snap to key.
 
-**Version control for songs.** Vibe records checkpoints as you and Producer work. Branch a version from any point, compare versions as a musical diff with A/B playback, merge by ear when both sides changed the same part, and revert a single change while keeping everything after it. Press **Ctrl+H** for the history. See the [format guide](docs/versions.md).
+**Bring a session across.** Open a copy of a DAWproject, REAPER, Ableton Live or LMMS arrangement. For exact sounds, bring stems too. See [what transfers](docs/guide.md#formats-and-limits).
+
+**Keep your tools close.** Pin Master effects, collapse it by clicking the title and choose **Open pinned on new projects** from its menu. Vibe remembers floating panels for each saved project.
 
 **Deep audio editing.** Listen to selected clips once or loop them while you edit. Remap playback and editing keys in **Settings → Shortcuts**. Audio tools include warp markers, time-stretching, pitch and formant shifts, beat and key detection, vocal tuning, noise repair and estimated stem separation, all on your computer.
 
-**Lyrics that sing.** A word lane with timing, "say it like" pronunciation, tap-along sync, a customizable teleprompter with syllable cues and breath countdowns, and quick retakes.
+**Lyrics that sing.** A word lane with timing, "say it like" pronunciation, tap-along sync, a customizable teleprompter with syllable cues and rest markers, and quick retakes.
 
 **Steer Producer as it works.** With Codex, send a correction mid-turn or queue a follow-up. Expand the status to inspect measurements and edits. Ask for multiple takes to compare them alongside your original.
 

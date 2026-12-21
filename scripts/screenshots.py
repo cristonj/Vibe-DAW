@@ -14,20 +14,20 @@ SITE = ROOT / "site"
 VIEWS = (
     ("producer", "song", False, "studio", None),
     ("threads", "threads", True, "threads", None),
-    ("busy", "busy", True, "activity", (890, 119, 1250, 812)),
-    ("settings", "settings", True, "settings", (318, 152, 932, 537)),
-    ("record", "record", True, "recording", (344, 213, 906, 637)),
+    ("producer", "song", False, "activity", (1356, 119, 1800, 624)),
+    ("settings", "settings", True, "settings", (269, 154, 981, 696)),
+    ("record", "record", True, "recording", (344, 212, 906, 638)),
     ("automation", "automation", True, "automation", (1, 506, 890, 812)),
     ("roll", "roll", False, "piano", (1, 690, 1356, 1087)),
     ("lyric", "song", True, "lyrics", (1, 474, 890, 812)),
     ("drums", "song", True, "drums", (1, 506, 890, 812)),
-    ("history", "song", True, "history", (288, 147, 964, 704)),
+    ("history", "song", True, "history", (250, 108, 1000, 742)),
     ("cloud", "cloud", True, "projects", (331, 213, 919, 637)),
 )
 
 
 def capture(exe, folder):
-    for name, view, compact, _, _ in VIEWS:
+    for name, view, compact in dict.fromkeys(row[:3] for row in VIEWS):
         env = {key: value for key, value in os.environ.items() if not key.startswith("VIBE_")}
         env.update(VIBE_SCREENSHOT=str(folder / f"{name}.png"), VIBE_VIEW=view)
         env["VIBE_SONG"] = str(ROOT / "examples/last-light/last-light.vibe")
@@ -60,7 +60,7 @@ def refresh(folder, suffix):
                 divider = left if target == "activity" else right
                 for y in (top + 20, (top + bottom) // 2, bottom - 22):
                     pixel = frame.getpixel((divider, y))
-                    if max(abs(c - b) for c, b in zip(pixel, (51, 57, 78))) > 2:
+                    if max(abs(c - b) for c, b in zip(pixel, (42, 44, 50))) > 8:
                         raise ValueError(f"{src} no longer aligns with the Producer divider at x={divider}")
             image = frame.crop(box) if box else frame.copy()
             if image.getextrema()[3] != (255, 255):
