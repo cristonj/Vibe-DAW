@@ -36,6 +36,7 @@ impl Section {
 }
 impl Studio {
     pub(crate) fn listen_selection(&mut self, looping: bool) {
+        self.stop_idea();
         if self.section.as_ref().is_some_and(|s| s.looping == looping) {
             self.stop();
             return;
@@ -106,6 +107,7 @@ impl Studio {
         self.scrubbing.unwrap_or(self.beat)
     }
     pub fn seek(&mut self, beat: f32) {
+        self.ghost.listen_origin = None;
         self.section = None;
         self.scrubbing = None;
         self.beat = beat.clamp(0., MAX_BEATS);
@@ -192,6 +194,7 @@ impl Studio {
         }
     }
     pub fn preview_changes(&mut self, listen: bool) {
+        self.stop_idea();
         self.section = None;
         if listen {
             self.open_player();
@@ -211,7 +214,7 @@ impl Studio {
         self.sync();
     }
     pub(super) fn play(&mut self) {
-        if self.section.is_some() {
+        if self.section.is_some() || self.ghost.listen_origin.is_some() {
             self.stop();
             return;
         }
@@ -236,7 +239,10 @@ impl Studio {
         self.levels.fill(0.);
         self.peak = 0.;
         let section = self.section.take();
-        self.seek(if let Some(s) = section {
+        let original = self.ghost.listen_origin.take();
+        self.seek(if let Some(origin) = original {
+            origin
+        } else if let Some(s) = section {
             s.origin
         } else if self.project.repeat {
             self.project.loop_start

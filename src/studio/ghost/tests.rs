@@ -6,6 +6,8 @@ struct Desk {
     ctx: Context,
     studio: Studio,
     frame: eframe::Frame,
+    size: Vec2,
+    shapes: Vec<epaint::ClippedShape>,
 }
 
 impl Desk {
@@ -18,19 +20,22 @@ impl Desk {
             ctx,
             studio,
             frame: eframe::Frame::_new_kittest(),
+            size: vec2(1500., 900.),
+            shapes: vec![],
         };
         d.idle(3);
         d
     }
     fn tick(&mut self, events: Vec<Event>, modifiers: Modifiers) {
         let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1500., 900.))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             modifiers,
             events,
             ..Default::default()
         };
         let (studio, frame) = (&mut self.studio, &mut self.frame);
-        let _ = self.ctx.run(raw, |ctx| studio.update(ctx, frame));
+        let out = self.ctx.run(raw, |ctx| studio.update(ctx, frame));
+        self.shapes = out.shapes;
     }
     fn idle(&mut self, frames: usize) {
         for _ in 0..frames {
@@ -93,6 +98,119 @@ impl Desk {
 }
 
 const CTRL: Modifiers = Modifiers::CTRL;
+
+/// Shapes in painting order, each with the area it may paint in.
+fn flatten(shape: &Shape, clip: Rect, out: &mut Vec<(Rect, Shape)>) {
+    if let Shape::Vec(list) = shape {
+        for s in list {
+            flatten(s, clip, out);
+        }
+    } else {
+        out.push((clip, shape.clone()));
+    }
+}
+
+impl Desk {
+    /// Lyrics open with the caret at the end of the third line, in a window of
+    /// this size with the tray at this height.
+    fn lyrics(size: Vec2, tray: f32) -> Self {
+        let mut d = Self::new();
+        d.size = size;
+        d.studio.project.cues = vec![
+            Cue::new(0., "Leave the last light on", true),
+            Cue::new(8., "I’m two streets from the door", true),
+            Cue::new(16., "Every window ", true),
+        ]
+        .into();
+        d.studio.selected_cue = 2;
+        d.studio.dock = Dock::Cues;
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(size.x, tray));
+        let key = Id::new(("dock", d.studio.workspace.id, false));
+        d.ctx
+            .data_mut(|m| m.insert_persisted(key, egui::containers::panel::PanelState { rect }));
+        d.idle(2);
+        let field = d.ctx.data(|m| m.get_temp::<Id>(Id::new("song text focus")));
+        d.ctx.memory_mut(|m| m.request_focus(field.unwrap()));
+        d.idle(2);
+        d.key(Key::Space, CTRL);
+        assert!(d.settle());
+        d
+    }
+    /// Show this ending and these following lines.
+    fn propose(&mut self, ending: &str, next: &[&str]) {
+        let v = self.studio.ghost.preview.as_mut().unwrap();
+        let cue = |(i, t): (usize, &&str)| Cue::new(24. + 8. * i as f32, *t, true);
+        v.ideas = vec![Suggestion {
+            title: "Next lines".into(),
+            text: vec![(2, ending.into())],
+            cues: next.iter().enumerate().map(cue).collect(),
+            ..Default::default()
+        }];
+        v.index = 0;
+        self.idle(3);
+        assert!(self.studio.ghost.active());
+    }
+    /// Some copy of the text is whole, on screen and under nothing opaque.
+    fn readable(&self, words: &str) -> bool {
+        let mut all = vec![];
+        for s in &self.shapes {
+            flatten(&s.shape, s.clip_rect, &mut all);
+        }
+        let screen = Rect::from_min_size(Pos2::ZERO, self.size);
+        all.iter().enumerate().any(|(i, (clip, shape))| {
+            let Shape::Text(t) = shape else { return false };
+            let ink = shape.visual_bounding_rect();
+            t.galley.text() == words
+                && !t.galley.elided
+                && clip.intersect(screen).expand(0.5).contains_rect(ink)
+                && !all[i + 1..].iter().any(|(clip, over)| {
+                    matches!(over, Shape::Rect(r) if r.fill.is_opaque()
+                        && r.rect.intersect(*clip).shrink(0.5).intersects(ink))
+                })
+        })
+    }
+}
+
+#[test]
+fn every_proposed_lyric_line_is_readable_in_any_tray() {
+    let short = [
+        "The wires hum against the sky",
+        "I count the hours by the moon",
+        "The morning always comes too soon",
+    ];
+    let long = [
+        "I walked along the river till the streetlights all went out and every house was sleeping but the one you left behind",
+        "And somebody was singing through a window on the corner in a voice I would have sworn was yours if I had closed my eyes",
+        "So leave the radio playing and the kettle on the stove for me, I’m coming home the long way with the morning at my back",
+    ];
+    for size in [vec2(1500., 900.), vec2(1000., 680.), vec2(800., 620.)] {
+        for tray in [244., 420.] {
+            let mut d = Desk::lyrics(size, tray);
+            for next in [&short, &long] {
+                d.propose("waved goodbye", next);
+                for line in next {
+                    assert!(d.readable(line), "{size} tray {tray}: {line}");
+                }
+                // The controls stay usable beside them.
+                let pill = d.studio.ghost.pill.unwrap();
+                assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(pill));
+            }
+        }
+    }
+}
+
+#[test]
+fn an_ending_too_long_for_the_field_is_spelled_out() {
+    let mut d = Desk::lyrics(vec2(800., 620.), 244.);
+    let ending = "kept a little of the light we left inside it for the winter and the years that came along behind";
+    d.propose(ending, &["The wires hum against the sky"]);
+    assert!(d.readable(&format!("Every window {ending}")));
+    assert!(d.readable("The wires hum against the sky"));
+    // Taking one word leaves the rest on show.
+    d.key(Key::ArrowRight, CTRL);
+    d.idle(3);
+    assert!(d.readable("The wires hum against the sky"));
+}
 
 #[test]
 fn ctrl_right_takes_bars_and_each_is_one_undo() {
@@ -255,4 +373,70 @@ fn a_requested_section_past_the_end_is_scrolled_into_view() {
     assert!((from..from + 1480. - left).contains(&(song * scale)));
     d.key(Key::Escape, Modifiers::NONE);
     assert_eq!(d.studio.ghost.end(), 0.);
+}
+
+#[test]
+fn preview_renders_the_tab_edit_and_escape_returns_to_the_playhead() {
+    let mut d = Desk::chords();
+    d.studio.project.repeat = true;
+    d.studio.project.loop_start = 0.;
+    d.studio.project.loop_end = 4.;
+    d.key(Key::Space, CTRL);
+    assert!(d.settle());
+    let before = d.studio.project.clone();
+    let idea = d.studio.ghost.idea().unwrap();
+    let (song, start, end) = listen::mix(&before, idea).unwrap();
+    assert!(!song.repeat && start == 7. && end > 8.);
+    let mut renderer = audio::Renderer::new(&song, 48000, false);
+    renderer.seek(8.);
+    assert!((0..4096).any(|_| renderer.next().unwrap()[0].abs() > 0.001));
+    assert_eq!(d.studio.project, before);
+    d.studio.playing = true;
+    d.studio.beat = start;
+    d.studio.ghost.listen_origin = Some(3.);
+    d.key(Key::Escape, Modifiers::NONE);
+    assert!(!d.studio.playing);
+    assert_eq!(d.studio.beat, 3.);
+    assert_eq!(d.studio.project, before);
+    d.studio.suggest_now(&d.ctx);
+    assert!(d.settle());
+    d.key(Key::Tab, Modifiers::NONE);
+    assert_eq!(d.studio.project.tracks, song.tracks);
+    assert!(d.studio.project.repeat);
+}
+
+#[test]
+fn click_in_compact_lyric_preview_keeps_caret_and_accepts_all_lines() {
+    let mut d = Desk::lyrics(vec2(800., 620.), 244.);
+    let next = ["Beneath the sky", "The morning light", "One last goodbye"];
+    d.propose("waved goodbye", &next);
+    let press = |d: &mut Desk, pos: Pos2| {
+        d.tick(vec![Event::PointerMoved(pos)], Modifiers::NONE);
+        for pressed in [true, false] {
+            d.tick(
+                vec![Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+                Modifiers::NONE,
+            );
+        }
+    };
+    let card = d.studio.ghost.lyric_card.get().unwrap();
+    press(&mut d, card.center());
+    let pill = d.studio.ghost.pill.unwrap();
+    d.studio.ghost.listen_origin = Some(2.);
+    d.studio.playing = true;
+    press(&mut d, pill.left_center() + vec2(17., 0.));
+    assert!(!d.studio.playing && d.studio.beat == 2.);
+    assert_eq!(d.studio.project.cues.len(), 3);
+    press(&mut d, pill.left_center() + vec2(53., 0.));
+    for line in next {
+        assert!(
+            d.studio.project.cues.iter().any(|c| c.text == line),
+            "{line}"
+        );
+    }
 }

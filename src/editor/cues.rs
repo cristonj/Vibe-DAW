@@ -674,6 +674,7 @@ fn cue_editor(
     let p = ui.painter();
     if cue.lyric
         && (ghost.holds_caret()
+            || ghost.retain_lyric_focus(&input.response)
             || input.response.has_focus()
                 && input
                     .cursor_range

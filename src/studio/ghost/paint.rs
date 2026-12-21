@@ -3,6 +3,7 @@
 //! the small control that names the suggestion.
 use super::*;
 use crate::suggest::Suggestion;
+use std::sync::Arc;
 
 /// Where the control sits: a point, which corner of it, and its bounds.
 #[derive(Clone, Copy)]
@@ -12,11 +13,26 @@ pub(super) struct Spot {
     bounds: Rect,
 }
 
+/// How the lyric field shows the end of the suggested line.
+#[derive(Clone, Copy)]
+pub(super) struct Field {
+    body: Rect,
+    index: usize,
+    /// The control does not fit beside the words.
+    cramped: bool,
+    /// Some of the ending is outside the field.
+    hidden: bool,
+}
+
+/// Where the words of a suggested lyric start, after their bar and beat.
+const LINE_START: f32 = 52.;
+
 /// Room set aside for the control before its text is laid out.
 const CONTROL: Vec2 = vec2(440., 34.);
 
 pub(super) enum Press {
     Accept,
+    Listen,
     Cycle(isize),
 }
 
@@ -365,25 +381,28 @@ impl Ghost {
             .with_clip_rect(body.intersect(out.text_clip_rect));
         let g = p.layout_job(job);
         let end = out.galley_pos.x + g.rect.right();
+        let rows = g.rows.len();
+        // The ending starts on the caret's row and may wrap below the field.
+        let caret = out.galley.pos_from_cursor(out.galley.end()).top();
+        let seen = p.clip_rect();
+        let hidden = !suffix.is_empty()
+            && (out.galley_pos.y + g.rect.bottom() > seen.bottom() + 1.
+                || out.galley_pos.y + caret < seen.top() - 1.);
         p.galley(out.galley_pos, g, DIM);
-        // Stay on the line when there is room. Otherwise `lines` gives the
-        // control a row of its own, clear of the fields below.
-        let view = ui.ctx().screen_rect().shrink(4.);
-        let spot = if end + 330. < body.right() {
-            Spot {
-                at: body.right_center() - vec2(6., 0.),
-                pivot: Align2::RIGHT_CENTER,
-                bounds: view,
-            }
-        } else {
-            self.below.set(true);
-            Spot {
-                at: body.right_bottom() + vec2(-6., 6.),
-                pivot: Align2::RIGHT_TOP,
-                bounds: view,
-            }
-        };
-        self.show(spot);
+        // Stay on the line when there is room. Otherwise `lines` places the
+        // control, clear of the words and the fields below.
+        let cramped = end + CONTROL.x > body.right() || rows > 1;
+        self.field.set(Some(Field {
+            body,
+            index,
+            cramped,
+            hidden,
+        }));
+        self.show(Spot {
+            at: body.right_center() - vec2(6., 0.),
+            pivot: Align2::RIGHT_CENTER,
+            bounds: ui.ctx().screen_rect().shrink(4.),
+        });
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 out.response.id,
@@ -397,64 +416,156 @@ impl Ghost {
         });
     }
 
-    /// The lines after this one, each at the bar where it would start.
+    /// Every proposed line in full, each at the bar where it would start. They
+    /// sit under the lyric when the tray has room, and otherwise open in a card
+    /// beside the field, so a short tray never hides one.
     pub(crate) fn lines(&self, ui: &mut Ui, project: &Project) {
-        let below = self.below.replace(false);
-        let Some(s) = self.idea() else { return };
-        if !matches!(
-            self.preview.as_ref().map(|v| v.anchor),
-            Some(Anchor::Lyric(..))
-        ) {
+        let Some(field) = self.field.take() else {
             return;
-        }
-        let mut rows: Vec<_> = s
+        };
+        let (Some(s), Some(cue)) = (self.idea(), project.cues.get(field.index)) else {
+            return;
+        };
+        let place = |start: f32| {
+            let (bar, beat, _) = project.meter.parts(start);
+            format!("{bar}.{beat}")
+        };
+        let mut next: Vec<_> = s
             .text
             .iter()
-            .skip(1)
+            .filter(|(i, _)| *i != field.index)
             .filter_map(|(i, t)| Some((project.cues.get(*i)?.start, t.as_str())))
             .chain(s.cues.iter().map(|c| (c.start, c.text.as_str())))
             .collect();
-        rows.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if below {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::hover());
-            self.show(Spot {
-                at: r.left_center(),
-                pivot: Align2::LEFT_CENTER,
-                bounds: ui.clip_rect(),
+        next.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut rows: Vec<(String, String)> = vec![];
+        if field.hidden {
+            // The ending runs out of the field, so spell the line out here.
+            let suffix = s.text.iter().find(|t| t.0 == field.index);
+            let line = cue.text.rsplit('\n').next().unwrap_or("");
+            let line = format!("{line}{}", suffix.map_or("", |t| &t.1));
+            for (k, part) in line.split('\n').enumerate() {
+                let label = if k == 0 {
+                    place(cue.start)
+                } else {
+                    String::new()
+                };
+                rows.push((label, part.trim_start().into()));
+            }
+        }
+        for (start, words) in next {
+            for (k, part) in words.split('\n').enumerate() {
+                let label = if k == 0 { place(start) } else { String::new() };
+                rows.push((label, part.into()));
+            }
+        }
+        if rows.is_empty() && !field.cramped {
+            return;
+        }
+        let layout = |width: f32| -> Vec<(String, Arc<Galley>)> {
+            let wrap = (width - LINE_START - 8.).max(80.);
+            rows.iter()
+                .map(|(label, words)| {
+                    let format = TextFormat {
+                        font_id: FontId::proportional(15.),
+                        color: DIM,
+                        italics: true,
+                        ..Default::default()
+                    };
+                    let mut job = text::LayoutJob::single_section(words.clone(), format);
+                    job.wrap.max_width = wrap;
+                    (label.clone(), ui.painter().layout_job(job))
+                })
+                .collect()
+        };
+        let tall = |rows: &[(String, Arc<Galley>)]| -> f32 {
+            rows.iter().map(|(_, g)| line_height(g)).sum()
+        };
+
+        let clip = ui.clip_rect();
+        let control = if field.cramped { CONTROL.y } else { 4. };
+        let width = ui.available_width();
+        let listed = layout(width);
+        let need = control + tall(&listed) + ui.spacing().item_spacing.y * 2.;
+        if !field.hidden && ui.cursor().top() + need <= clip.bottom() {
+            if field.cramped {
+                let (r, _) = ui.allocate_exact_size(vec2(width, CONTROL.y), Sense::hover());
+                self.show(Spot {
+                    at: r.left_center(),
+                    pivot: Align2::LEFT_CENTER,
+                    bounds: clip,
+                });
+            } else {
+                ui.add_space(control);
+            }
+            let (r, _) = ui.allocate_exact_size(vec2(width, tall(&listed)), Sense::hover());
+            draw_lines(ui.painter(), r, listed);
+            return;
+        }
+
+        // Use the taller side of the field, and the whole window when the lines
+        // are too long for the width of the field.
+        let screen = ui.ctx().screen_rect().shrink(8.);
+        let body = field.body.intersect(clip);
+        let body = if body.is_positive() { body } else { clip };
+        let above = body.top() - 6. - screen.top();
+        let below = screen.bottom() - body.bottom() - 6.;
+        let pad = 9.;
+        let frame = pad * 2. + CONTROL.y;
+        let narrow = body.width().max(CONTROL.x + pad * 2.).min(screen.width());
+        let mut width = narrow - pad * 2.;
+        let mut listed = layout(width);
+        if frame + tall(&listed) > above.max(below) {
+            width = screen.width() - pad * 2.;
+            listed = layout(width);
+        }
+        let full = tall(&listed);
+        let up = frame + full <= above || above >= below;
+        let room = if up { above } else { below };
+        let height = full.min((room - frame).max(24.));
+        let size = vec2(width + pad * 2., height + frame);
+        let top = if up {
+            body.top() - 6. - size.y
+        } else {
+            body.bottom() + 6.
+        };
+        let left = body.left().min(screen.right() - size.x).max(screen.left());
+        let card = Rect::from_min_size(pos2(left, top.max(screen.top())), size);
+        self.lyric_card.set(Some(card));
+        Area::new(Id::new("suggested lines"))
+            // Over the panels and under the control.
+            .order(Order::Middle)
+            .fixed_pos(card.min)
+            .default_size(card.size())
+            .movable(false)
+            .constrain(false)
+            .fade_in(false)
+            .show(ui.ctx(), |ui| {
+                ui.allocate_rect(card, Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(card, 8., PANEL);
+                p.rect_stroke(card, 8., Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
+                let inner = card.shrink(pad);
+                let list = inner.with_max_y(inner.top() + height);
+                if full <= height + 0.5 {
+                    draw_lines(p, list, listed);
+                } else {
+                    // Only a passage longer than the window needs to scroll.
+                    let mut page = ui.new_child(UiBuilder::new().max_rect(list));
+                    ScrollArea::vertical()
+                        .id_salt("suggested lines")
+                        .auto_shrink(false)
+                        .show(&mut page, |ui| {
+                            let (r, _) = ui.allocate_exact_size(vec2(width, full), Sense::hover());
+                            draw_lines(ui.painter(), r, listed);
+                        });
+                }
             });
-        } else if !rows.is_empty() {
-            ui.add_space(4.);
-        }
-        for (start, words) in rows {
-            let (bar, beat, _) = project.meter.parts(start);
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 23.), Sense::hover());
-            let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(r));
-            anchored_text(
-                &p,
-                r.left_center() + vec2(9., 0.),
-                Align::Min,
-                &format!("{bar}.{beat}"),
-                bold(12.),
-                DIM.gamma_multiply(0.75),
-            );
-            let mut job = text::LayoutJob::default();
-            job.append(
-                words,
-                0.,
-                TextFormat {
-                    font_id: FontId::proportional(15.),
-                    color: DIM,
-                    italics: true,
-                    ..Default::default()
-                },
-            );
-            let g = p.layout_job(job);
-            p.galley(
-                ink_origin(&g, r.left_center() + vec2(52., 0.), Align::Min),
-                g,
-                DIM,
-            );
-        }
+        self.show(Spot {
+            at: card.left_bottom() + vec2(pad, -pad),
+            pivot: Align2::LEFT_BOTTOM,
+            bounds: screen,
+        });
     }
 
     /// Name the suggestion and its keys, with buttons for the same actions.
@@ -470,7 +581,8 @@ impl Ghost {
             n => format!("{} · {n} bars", idea.title),
         };
         let (index, count) = (v.index, v.ideas.len());
-        let learned = self.accepted >= 4;
+        let learned = self.accepted >= 4 || spot.bounds.width() < 390.;
+        let listening = self.listen_origin.is_some();
         let mut press = None;
         let area = Area::new(Id::new("suggestion"))
             .order(Order::Foreground)
@@ -486,6 +598,32 @@ impl Ghost {
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 2.;
                         ui.horizontal(|ui| {
+                            let (r, hit) = ui.allocate_exact_size(vec2(26., 20.), Sense::CLICK);
+                            ui.painter().rect_filled(
+                                r,
+                                4.,
+                                if hit.hovered() { BORDER } else { RAISED },
+                            );
+                            icon(
+                                ui.painter(),
+                                r.center(),
+                                if listening { Icon::Stop } else { Icon::Play },
+                                if listening { FG } else { MINT },
+                            );
+                            let tip = if listening {
+                                "Stop preview  Alt+P"
+                            } else if bars == 0 {
+                                "Play the backing track for these lines  Alt+P"
+                            } else {
+                                "Hear this idea in the mix  Alt+P"
+                            };
+                            if hit
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text(tip)
+                                .clicked()
+                            {
+                                press = Some(Press::Listen);
+                            }
                             let tab = if learned { "Tab" } else { "Tab to accept" };
                             if word(ui, tab, true, FG)
                                 .on_hover_text("Accept everything shown")
@@ -517,6 +655,30 @@ impl Ghost {
             });
         self.pill = Some(area.response.rect);
         press
+    }
+}
+
+fn line_height(g: &Galley) -> f32 {
+    (g.size().y + 6.).max(23.)
+}
+
+/// Lyric lines under each other, wrapped in full, with their place in the song.
+fn draw_lines(p: &Painter, r: Rect, rows: Vec<(String, Arc<Galley>)>) {
+    let mut y = r.top();
+    for (label, g) in rows {
+        let height = line_height(&g);
+        let at = pos2(r.left() + LINE_START, y + (height - g.size().y) / 2.);
+        let first = g.size().y / g.rows.len().max(1) as f32;
+        anchored_text(
+            p,
+            pos2(r.left() + 9., at.y + first / 2.),
+            Align::Min,
+            &label,
+            bold(12.),
+            DIM.gamma_multiply(0.75),
+        );
+        p.galley(at, g, DIM);
+        y += height;
     }
 }
 

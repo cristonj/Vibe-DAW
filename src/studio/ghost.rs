@@ -6,6 +6,7 @@ use crate::suggest::{self, Suggestion};
 use std::{cell::Cell, sync::mpsc, time::Duration};
 
 mod apply;
+mod listen;
 mod paint;
 #[cfg(test)]
 mod tests;
@@ -75,14 +76,17 @@ pub(crate) struct Ghost {
     visible: Cell<bool>,
     spot: Cell<Option<paint::Spot>>,
     pill: Option<Rect>,
-    /// The lyric field has no room for the control.
-    below: Cell<bool>,
+    lyric_card: Cell<Option<Rect>>,
+    /// The lyric field holding the caret in this frame.
+    field: Cell<Option<paint::Field>>,
     caret: bool,
     /// Scroll to the suggested section when it was asked for.
     reveal: bool,
     /// Put the caret in the lyric for a screenshot.
     focus: bool,
     accepted: u8,
+    /// Prior transport position while playing a disposable suggestion mix.
+    pub(super) listen_origin: Option<f32>,
 }
 
 impl Ghost {
@@ -115,6 +119,21 @@ impl Ghost {
             until: None,
             scope: Some(scope),
         })
+    }
+
+    /// egui surrenders the field's focus when constructing its response to a
+    /// click elsewhere. Restore it afterwards for clicks on its own preview.
+    pub(crate) fn retain_lyric_focus(&self, field: &Response) -> bool {
+        if let Some(Anchor::Lyric(_, id)) = self.preview.as_ref().map(|v| v.anchor)
+            && id == field.id
+            && field
+                .ctx
+                .input(|i| i.pointer.any_down() || i.pointer.any_released())
+        {
+            field.request_focus();
+            return true;
+        }
+        false
     }
 
     /// Only a screenshot holds the caret in the lyric.
@@ -159,7 +178,10 @@ impl Studio {
         let visible = self.ghost.visible.replace(false);
         let Some(v) = &self.ghost.preview else { return };
         let s = v.selection;
-        let on_control = |p: Pos2| self.ghost.pill.is_some_and(|r| r.contains(p));
+        let card = self.ghost.lyric_card.take();
+        let on_control = |p: Pos2| {
+            self.ghost.pill.is_some_and(|r| r.contains(p)) || card.is_some_and(|r| r.contains(p))
+        };
         let moved = ctx.input(|i| {
             i.events.iter().any(|e| match e {
                 Event::PointerButton {
@@ -174,6 +196,7 @@ impl Studio {
             || v.place != (self.workspace.id, self.dock)
             || (self.track, self.clip, self.note) != (s.track, s.clip, s.note)
         {
+            self.stop_idea();
             self.ghost.preview = None;
             return;
         }
@@ -181,17 +204,14 @@ impl Studio {
             self.ghost.caret = false;
             return;
         }
-        if let Anchor::Lyric(_, id) = v.anchor
-            && ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())
-        {
-            // Using the control must not take the caret out of the line.
-            ctx.memory_mut(|m| m.request_focus(id));
-        }
         self.ghost.caret = false;
         let plain = ctx.input(|i| !i.modifiers.any());
         let press = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
         if plain && press(Modifiers::NONE, Key::Escape) {
+            self.stop_idea();
             self.ghost.preview = None;
+        } else if press(Modifiers::ALT, Key::P) {
+            self.toggle_idea();
         } else if plain && press(Modifiers::NONE, Key::Tab) {
             self.ghost_accept(ctx, false);
         } else if press(Modifiers::CTRL, Key::ArrowRight) {
@@ -204,13 +224,18 @@ impl Studio {
     }
 
     fn ghost_cycle(&mut self, by: isize) {
+        let replay = self.stop_idea();
         if let Some(v) = &mut self.ghost.preview {
             let count = v.ideas.len() as isize;
             v.index = (v.index as isize + by).rem_euclid(count.max(1)) as usize;
         }
+        if replay {
+            self.toggle_idea();
+        }
     }
 
     fn ghost_accept(&mut self, ctx: &Context, partial: bool) {
+        self.stop_idea();
         let Some(mut v) = self.ghost.preview.take() else {
             return;
         };
@@ -407,8 +432,12 @@ impl Studio {
     /// Schedule a preview after input settles and poll its worker without
     /// blocking the interface. Audio never waits for it.
     pub(super) fn ghost_update(&mut self, ctx: &Context, changed: bool) {
+        if changed || self.ghost.trigger.is_some() {
+            self.stop_idea();
+        }
         self.ghost_schedule(ctx, changed);
         if self.ghost.preview.is_none() || !self.ghost.visible.get() {
+            self.stop_idea();
             self.ghost.pill = None;
             self.ghost.spot.set(None);
             return;
@@ -425,6 +454,7 @@ impl Studio {
                     self.changed();
                 }
             }
+            Some(paint::Press::Listen) => self.toggle_idea(),
             Some(paint::Press::Cycle(by)) => self.ghost_cycle(by),
             None => {}
         }
