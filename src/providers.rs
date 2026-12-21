@@ -22,6 +22,7 @@ use std::{
 };
 use tempfile::TempDir;
 
+mod claude;
 mod google;
 use crate::producer::Options;
 mod progress;
@@ -33,27 +34,49 @@ pub mod tools;
 pub mod work;
 pub use progress::Activity;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum Provider {
     #[default]
     OpenAI,
     Google,
+    Claude,
+}
+// Settings and archived chats before Claude used a boolean named "google".
+impl<'de> serde::Deserialize<'de> for Provider {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match Value::deserialize(d)? {
+            Value::Bool(true) => Ok(Self::Google),
+            Value::Bool(false) => Ok(Self::OpenAI),
+            Value::String(name) => Self::ALL
+                .into_iter()
+                .find(|p| format!("{p:?}") == name)
+                .ok_or_else(|| serde::de::Error::custom("Unknown provider")),
+            _ => Err(serde::de::Error::custom("Invalid provider")),
+        }
+    }
 }
 impl Provider {
+    pub const ALL: [Self; 3] = [Self::OpenAI, Self::Google, Self::Claude];
     pub fn title(self) -> &'static str {
         match self {
             Self::OpenAI => "OpenAI · Codex",
             Self::Google => "Google · Antigravity",
+            Self::Claude => "Anthropic · Claude Code",
         }
     }
     pub fn install(self) -> &'static str {
         match self {
             Self::OpenAI => "https://developers.openai.com/codex/cli/",
             Self::Google => "https://antigravity.google/docs/cli/",
+            Self::Claude => "https://code.claude.com/docs/en/setup",
         }
     }
     pub fn executable(self) -> Option<PathBuf> {
-        let name = if self == Self::OpenAI { "codex" } else { "agy" };
+        let name = match self {
+            Self::OpenAI => "codex",
+            Self::Google => "agy",
+            Self::Claude => "claude",
+        };
         let exe = format!("{name}{}", env::consts::EXE_SUFFIX);
         let mut candidates = vec![];
         if let Some(path) = env::var_os(format!("VIBE_{}", name.to_uppercase())) {
@@ -302,9 +325,10 @@ impl Job {
     ) -> Self {
         Self::spawn(move |shared| match request {
             Some(request) => {
-                lock(&shared.steering).connecting = true;
+                lock(&shared.steering).connecting = provider != Provider::Claude;
                 session::send(provider, shared, request, expected.as_ref(), options)
             }
+            None if provider == Provider::Claude => claude::connect().map(Output::Connected),
             None => connect(
                 &mut Rpc::configured(provider, shared, false)?,
                 provider,
@@ -316,6 +340,9 @@ impl Job {
     /// login: without a saved sign-in, or without the client, this yields `Output::SignedOut`.
     pub fn resume(provider: Provider) -> Self {
         Self::spawn(move |shared| {
+            if provider == Provider::Claude {
+                return resumed(claude::connect().map(Output::Connected));
+            }
             resumed(
                 Rpc::configured(provider, shared, false)
                     .and_then(|mut rpc| connect(&mut rpc, provider, false)),
@@ -388,6 +415,7 @@ impl Job {
 /// Checks the account and what it offers. `interactive` may open a browser to sign in.
 fn connect(rpc: &mut Rpc, provider: Provider, interactive: bool) -> Result<Output> {
     match provider {
+        Provider::Claude => claude::connect(),
         Provider::OpenAI => codex::connect(rpc, interactive),
         Provider::Google => google::connect(rpc, interactive, google::saved_personal_login),
     }
@@ -652,10 +680,11 @@ impl Rpc {
     }
 }
 fn is_prompt(message: &Value) -> bool {
-    matches!(
-        message["method"].as_str(),
-        Some("turn/start" | "session/prompt")
-    )
+    message["type"] == "user"
+        || matches!(
+            message["method"].as_str(),
+            Some("turn/start" | "session/prompt")
+        )
 }
 mod codex;
 use codex::*;

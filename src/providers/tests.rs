@@ -25,6 +25,29 @@ fn scripted_client() {
     let mut effort = "low".to_string();
     for line in std::io::stdin().lock().lines() {
         let msg: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        let answer = json!({"message":"Tempo","edits":[{"op":"tempo","bpm":111}]}).to_string();
+        if case == "claude" {
+            assert_eq!(msg["type"], "user");
+            let blocks = msg["message"]["content"].as_array().unwrap();
+            assert_eq!(blocks.len(), 2);
+            assert!(
+                blocks[0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Analysis only")
+            );
+            assert_eq!(blocks[1]["type"], "image");
+
+            println!(
+                "{}",
+                json!({"type":"assistant","message":{"content":[{"type":"text","text":"Checking the tempo"},{"type":"tool_use"}]}})
+            );
+            println!(
+                "{}",
+                json!({"type":"result","subtype":"success","is_error":false,"result":answer})
+            );
+            return;
+        }
         let params = &msg["params"];
         let id = &msg["id"];
         let answer =
@@ -517,6 +540,46 @@ fn both_harnesses_deliver_editable_audio_and_text_proposals() -> Result<()> {
         assert_eq!(p.project.bpm, 111.);
         assert_eq!(p.changes.len(), 1);
     }
+    Ok(())
+}
+#[test]
+fn claude_proposes_edits_without_sending_audio() -> Result<()> {
+    use crate::producer::attachments::File;
+    let mut session = Session::new(
+        fixture("claude")?,
+        (Provider::Claude, false),
+        "",
+        tools::Server::open()?,
+        Value::Null,
+    );
+    assert!(
+        session
+            .turn(request(true), None, Options::default())
+            .is_err()
+    );
+    let mut r = request(false);
+    r.attachments = vec![
+        File::new(
+            "clip.wav".into(),
+            include_bytes!("../producer/sample_catalog/guitar-e3.wav").to_vec(),
+        )?,
+        File::new(
+            "score.png".into(),
+            include_bytes!("../skin/wordmark.png").to_vec(),
+        )?,
+    ];
+    let Output::Reply(p) = session.turn(
+        r,
+        None,
+        Options {
+            listen: true,
+            ..Default::default()
+        },
+    )?
+    else {
+        bail!("Missing reply")
+    };
+    assert_eq!(p.project.bpm, 111.);
     Ok(())
 }
 #[test]

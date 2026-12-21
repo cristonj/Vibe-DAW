@@ -91,6 +91,7 @@ pub(super) fn command(provider: Provider, exe: &Path, dir: &Path, web: bool) -> 
                 },
             ]);
         }
+        Provider::Claude => {} // Arguments depend on the selected model and private relay.
         Provider::Google => {
             cmd.args([
                 "acp",

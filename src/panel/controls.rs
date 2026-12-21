@@ -44,7 +44,7 @@ fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: 
         return;
     }
     if let Some(c) = &a.connection {
-        if a.provider != Provider::Google {
+        if a.provider == Provider::OpenAI {
             ui.label(title(&c.identity, 14.));
         }
         ui.label(&c.model);
@@ -54,6 +54,11 @@ fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: 
                 "Signed in through Antigravity. The CLI keeps your email private.",
             );
             google_terms(ui);
+        } else if a.provider == Provider::Claude {
+            label(
+                ui,
+                "Claude Code handles sign-in and billing. Listening is disabled. Audio attachments share measurements only.",
+            );
         } else {
             label(
                 ui,
@@ -105,7 +110,11 @@ fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: 
                 ui.close()
             }
         } else if ui
-            .ink_button("Disconnect Google")
+            .ink_button(if a.provider == Provider::Claude {
+                "Disconnect Claude"
+            } else {
+                "Disconnect Google"
+            })
             .on_hover_text(
                 "Stop reconnecting and reset sharing approvals. Keeps the CLI signed in.",
             )
@@ -123,12 +132,23 @@ fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: 
     } else {
         label(
             ui,
-            "Vibe uses the official CLI and your existing plan. Your provider handles sign-in and usage limits. Vibe is independent of OpenAI and Google.",
+            if a.provider == Provider::Claude {
+                "Sign in through Claude Code with claude auth login, then check the connection here. Listening is disabled."
+            } else {
+                "Your provider handles sign-in and usage limits through its official CLI."
+            },
         );
         if a.provider == Provider::Google {
             google_terms(ui);
         }
-        if ui.ink_button("Sign in with this provider").clicked() {
+        if ui
+            .ink_button(if a.provider == Provider::Claude {
+                "Check Claude Code sign-in"
+            } else {
+                "Sign in with this provider"
+            })
+            .clicked()
+        {
             a.connect();
             ui.close();
         }
@@ -195,6 +215,9 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
             ui.separator();
 
             ui.label(title("Producer", 13.).color(MINT));
+            if a.provider == Provider::Claude {
+                ui.label("Listening disabled for Claude · Audio measurements only");
+            }
             if a.prefs.studio.producer_listen && a.connection.as_ref().is_some_and(|c| c.audio) {
                 ui.label("Producer may request audio excerpts of the song and draft.");
             }
@@ -315,7 +338,11 @@ fn insert_menu(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
             .right_text("12 s"),
         )
         .on_hover_text("Up to 12 seconds from the playhead for this message")
-        .on_disabled_hover_text("Choose a model with audio input")
+        .on_disabled_hover_text(if a.provider == Provider::Claude {
+            "Listening is disabled for Claude"
+        } else {
+            "Choose a model with audio input"
+        })
         .clicked()
     {
         a.audio = !a.audio;

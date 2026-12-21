@@ -79,7 +79,7 @@ pub enum ClientUpdate {
 #[derive(Default)]
 struct Shared {
     app: AppUpdate,
-    clients: [ClientUpdate; 2],
+    clients: [ClientUpdate; 3],
     package: Option<Package>,
 }
 
@@ -179,6 +179,7 @@ impl Updates {
                 latest: None,
                 managed: true,
             },
+            ClientUpdate::Unknown,
         ];
     }
 

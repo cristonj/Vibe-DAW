@@ -12,6 +12,12 @@ fn capitalized(word: &str) -> String {
 }
 
 pub(super) fn model_name(id: &str) -> String {
+    match id {
+        "sonnet" => return "Claude Sonnet".into(),
+        "opus" => return "Claude Opus".into(),
+        "haiku" => return "Claude Haiku".into(),
+        _ => {}
+    }
     let mut words = id.split('-');
     let mut name = match words.next() {
         Some("gpt") => "GPT".to_owned(),
@@ -46,6 +52,7 @@ pub(super) fn model_button(ui: &mut Ui, a: &mut Producer, width: f32, capture: b
     let name = match connection {
         Some(c) => model_name(&c.model),
         None if a.provider == Provider::OpenAI => "ChatGPT".into(),
+        None if a.provider == Provider::Claude => "Claude".into(),
         None => "Google".into(),
     };
     let effort = connection.and_then(|c| c.effort.as_deref());
@@ -110,8 +117,12 @@ fn picker(ui: &mut Ui, a: &mut Producer) {
     ui.spacing_mut().item_spacing = vec2(4., 4.);
     ui.spacing_mut().button_padding = vec2(6., 4.);
     ui.horizontal(|ui| {
-        let w = (ui.available_width() - ui.spacing().item_spacing.x) * 0.5;
-        for (provider, name) in [(Provider::OpenAI, "OpenAI"), (Provider::Google, "Google")] {
+        let w = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
+        for (provider, name) in [
+            (Provider::OpenAI, "OpenAI"),
+            (Provider::Google, "Google"),
+            (Provider::Claude, "Claude"),
+        ] {
             let tab = InkButton::selectable(a.provider == provider, name).wrap();
             if ui.add_sized([w, 28.], tab).clicked() {
                 a.change_provider(provider);
@@ -128,6 +139,7 @@ fn picker(ui: &mut Ui, a: &mut Producer) {
             match a.provider {
                 Provider::OpenAI => "Using your ChatGPT plan",
                 Provider::Google => "Using your Google plan",
+                Provider::Claude => "Claude Code · Listening disabled",
             },
         );
         if a.provider == Provider::OpenAI {

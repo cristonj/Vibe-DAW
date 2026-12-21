@@ -92,7 +92,7 @@ impl Server {
     pub fn attend(&self, work: Option<mpsc::Sender<Work>>) {
         *lock(&self.desk) = work
     }
-    fn env(&self) -> [(&'static str, String); 2] {
+    pub(super) fn env(&self) -> [(&'static str, String); 2] {
         [(PORT, self.port.to_string()), (KEY, self.key.clone())]
     }
     /// Codex thread configuration. The servers a musician set up for coding stay out of music
@@ -121,7 +121,7 @@ impl Server {
 }
 
 /// The program a client starts for the relay: Vibe itself.
-fn program() -> Result<PathBuf> {
+pub(super) fn program() -> Result<PathBuf> {
     let exe = env::current_exe()?;
     // Opt-in live diagnostics run inside the test binary, next to a built Vibe.
     #[cfg(test)]

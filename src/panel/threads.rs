@@ -47,7 +47,7 @@ impl Producer {
             updated: now(),
             provider: self.provider,
             connection: self.connection.clone(),
-            other: self.other.clone(),
+            accounts: self.accounts.clone(),
             prefs: self.prefs.clone(),
             mode: self.mode,
             skills: Skills {
@@ -62,16 +62,21 @@ impl Producer {
         // Prefer the thread's own route. Pick up any account first connected in
         // another tab, without replacing a pinned request's model or effort.
         if !next.busy() {
-            let (current, other) = if next.provider == self.provider {
-                (&self.connection, &self.other)
-            } else {
-                (&self.other, &self.connection)
-            };
-            if next.connection.is_none() {
-                next.connection = current.clone();
-            }
-            if next.other.is_none() {
-                next.other = other.clone();
+            for p in Provider::ALL {
+                let i = slot(p);
+                let source = if p == self.provider {
+                    &self.connection
+                } else {
+                    &self.accounts[i]
+                };
+                let target = if p == next.provider {
+                    &mut next.connection
+                } else {
+                    &mut next.accounts[i]
+                };
+                if target.is_none() {
+                    target.clone_from(source);
+                }
             }
             next.select_restored_model();
         }
@@ -177,7 +182,7 @@ impl Producer {
     pub(crate) fn forget_accounts(&mut self) {
         self.revoke_session();
         self.connection = None;
-        self.other = None;
+        self.accounts = Default::default();
     }
     pub(crate) fn is_working(&self) -> bool {
         self.sending
@@ -596,7 +601,8 @@ struct Saved {
     #[serde(default)]
     updated: u64,
     unread: bool,
-    google: bool,
+    #[serde(alias = "google")]
+    provider: Provider,
     mode: Mode,
     route: Option<(String, Option<String>)>,
     focus: Option<usize>,
@@ -617,7 +623,7 @@ impl Producer {
             self.archived,
             self.permission as u8,
             self.mode as u8,
-            self.provider == Provider::Google,
+            self.provider,
             self.skills.focus,
             self.skills.style,
         )
@@ -667,7 +673,7 @@ impl Producer {
                         archived: a.archived,
                         updated: a.updated,
                         unread: a.unread,
-                        google: a.provider == Provider::Google,
+                        provider: a.provider,
                         mode: a.mode,
                         route: a
                             .connection
@@ -713,14 +719,7 @@ impl Producer {
                 "Invalid Producer notes"
             );
             a.producer_notes = record.producer_notes;
-            if record.google != (a.provider == Provider::Google) {
-                std::mem::swap(&mut a.connection, &mut a.other);
-                a.provider = if record.google {
-                    Provider::Google
-                } else {
-                    Provider::OpenAI
-                };
-            }
+            a.switch_route(record.provider);
             a.history_thread = record.history_thread;
             a.restored_model = record.route;
             a.select_restored_model();

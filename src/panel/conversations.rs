@@ -135,7 +135,8 @@ pub(super) struct Turn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worked_secs: Option<u64>,
     pub mode: Mode,
-    pub google: bool,
+    #[serde(alias = "google")]
+    pub provider: Provider,
     pub shared: bool,
 }
 #[derive(Default, Clone, Deserialize, Serialize)]
@@ -644,7 +645,7 @@ mod tests {
                 origin: "model".into(),
                 worked_secs: None,
                 mode: Mode::Edit,
-                google: false,
+                provider: Provider::OpenAI,
                 shared: false,
             }],
             ..Default::default()

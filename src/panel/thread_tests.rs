@@ -11,7 +11,7 @@ fn sidebar_searches_titles_and_transcripts() {
         question: "Tame the cymbals".into(),
         answer: "Lowered the overheads".into(),
         mode: Mode::Ask,
-        google: false,
+        provider: Provider::OpenAI,
         worked_secs: None,
         origin: String::new(),
         shared: false,

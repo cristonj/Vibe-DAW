@@ -60,7 +60,7 @@ pub struct Producer {
     pub(crate) audition_end: Option<f32>,
     provider: Provider,
     connection: Option<Connected>,
-    other: Option<Connected>,
+    accounts: [Option<Connected>; 3],
     job: Option<Job>,
     #[cfg(test)]
     fixture: Option<thread_tests::Requests>,
@@ -149,7 +149,7 @@ impl Producer {
         self.history.push(Turn {
             work: Default::default(),
             mode: Mode::Ask,
-            google: false,
+            provider: Provider::OpenAI,
             worked_secs: Some(18),
             origin: "gpt-6.3-astra · high".into(),
             question: "How can the chorus feel wider without turning it up?".into(),
@@ -220,7 +220,7 @@ impl Producer {
                 ..Default::default()
             },
             mode: Mode::Edit,
-            google: true,
+            provider: Provider::Google,
             worked_secs: Some(41),
             origin: "gemini-4-neon · high".into(),
             question: "Fit these lyrics to this track. Leave room before each line for a breath.".into(),
@@ -489,7 +489,7 @@ impl Producer {
             .iter()
             .rev()
             .take(3)
-            .any(|t| t.google != (self.provider == Provider::Google) || t.shared)
+            .any(|t| t.provider != self.provider || t.shared)
     }
     /// The parent of the first applied edit is the thread's untouched starting mix.
     pub(crate) fn thread_start(&self, history: &crate::versions::Timeline) -> Option<String> {
@@ -648,7 +648,7 @@ impl Producer {
                     worked_secs: self.started.take().map(|t| job.worked_since(t).as_secs()),
                     origin: std::mem::take(&mut self.current_origin),
                     mode: self.mode,
-                    google: self.provider == Provider::Google,
+                    provider: self.provider,
                     shared: self.shared,
                 });
                 if let Some(notes) = reply.notes.clone() {
@@ -688,13 +688,19 @@ impl Producer {
             self.prompt = self.queue.remove(0);
         }
     }
+    fn switch_route(&mut self, p: Provider) {
+        if p != self.provider {
+            self.accounts[slot(self.provider)] = self.connection.take();
+            self.connection = self.accounts[slot(p)].take();
+            self.provider = p;
+        }
+    }
     fn change_provider(&mut self, p: Provider) {
         if p != self.provider && !self.pinned() {
-            std::mem::swap(&mut self.connection, &mut self.other);
+            self.switch_route(p);
             self.error = None;
             self.audio = false;
             self.confirm_logout = false;
-            self.provider = p;
             self.resume();
             self.remember();
         }
@@ -1248,7 +1254,7 @@ mod tests {
     fn mixed_history_requires_consent_and_an_edit_revokes_it() {
         let mut a = Producer::default();
         a.example();
-        a.other = Some(Connected {
+        a.accounts[slot(Provider::OpenAI)] = Some(Connected {
             model: "other".into(),
             ..Default::default()
         });
@@ -1431,7 +1437,7 @@ mod tests {
                     s.producer.history.push(Turn {
                         work: Default::default(),
                         mode: Mode::Ask,
-                        google: true,
+                        provider: Provider::Google,
                         origin: "old account".into(),
                         worked_secs: None,
                         question: "A".into(),

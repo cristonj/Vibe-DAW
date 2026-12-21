@@ -15,10 +15,14 @@ use std::{
 pub(super) struct Preferences {
     pub keys: std::collections::BTreeMap<String, Chord>,
     pub sounds: SoundSettings,
-    pub google: bool,
-    pub models: [String; 2],
-    pub efforts: [Option<String>; 2],
-    pub disconnected: [bool; 2],
+    #[serde(alias = "google")]
+    pub provider: Provider,
+    #[serde(deserialize_with = "routes")]
+    pub models: [String; 3],
+    #[serde(deserialize_with = "routes")]
+    pub efforts: [Option<String>; 3],
+    #[serde(deserialize_with = "routes")]
+    pub disconnected: [bool; 3],
     pub mode: Mode,
     pub focus: Option<usize>,
     pub style: Option<usize>,
@@ -91,7 +95,13 @@ impl StudioPrefs {
     }
 }
 pub(super) fn slot(p: Provider) -> usize {
-    usize::from(p == Provider::Google)
+    p as usize
+}
+fn routes<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Default>(
+    d: D,
+) -> Result<[T; 3], D::Error> {
+    let mut values = Vec::<T>::deserialize(d)?.into_iter();
+    Ok(std::array::from_fn(|_| values.next().unwrap_or_default()))
 }
 impl Preferences {
     fn read(path: &Path) -> Self {
@@ -134,7 +144,7 @@ pub(super) struct Settings {
     saved: Preferences,
     // Account checks follow the workspace, unlike a conversation's active
     // provider request. Loading or switching a thread cannot cancel a check.
-    checks: [Option<Job>; 2],
+    checks: [Option<Job>; 3],
     send: Option<mpsc::Sender<Preferences>>,
     failed: mpsc::Receiver<()>,
     worker: Option<thread::JoinHandle<()>>,
@@ -156,7 +166,7 @@ impl Settings {
         });
         Self {
             saved,
-            checks: [None, None],
+            checks: [None, None, None],
             send: Some(tx),
             failed,
             worker: Some(worker),
@@ -205,7 +215,7 @@ impl Producer {
     }
     pub(super) fn poll_accounts(&mut self, ctx: &Context) {
         use mpsc::TryRecvError;
-        for provider in [Provider::OpenAI, Provider::Google] {
+        for provider in Provider::ALL {
             let Some(settings) = self.settings.as_mut() else {
                 return;
             };
@@ -243,8 +253,8 @@ impl Producer {
                     self.select_restored_model();
                     self.remember();
                 }
-            } else if available && self.other.is_none() {
-                self.other = Some(account);
+            } else if available && self.accounts[i].is_none() {
+                self.accounts[i] = Some(account);
             }
         }
     }
@@ -294,11 +304,7 @@ impl Producer {
         let store = Settings::open(home.join(".vibe/producer.json"));
         let prefs = store.saved.clone();
         let mut a = Self {
-            provider: if prefs.google {
-                Provider::Google
-            } else {
-                Provider::OpenAI
-            },
+            provider: prefs.provider,
             mode: prefs.mode,
             skills: Skills {
                 focus: prefs.focus,
@@ -309,7 +315,7 @@ impl Producer {
             prefs,
             ..Default::default()
         };
-        for provider in [Provider::OpenAI, Provider::Google] {
+        for provider in Provider::ALL {
             // Only contact an additional CLI if the musician used it before.
             if provider == a.provider || !a.prefs.models[slot(provider)].is_empty() {
                 a.check_account(provider);
@@ -318,7 +324,7 @@ impl Producer {
         a
     }
     pub(super) fn remember(&mut self) {
-        self.prefs.google = self.provider == Provider::Google;
+        self.prefs.provider = self.provider;
         self.prefs.mode = self.mode;
         self.prefs.focus = self.skills.focus;
         self.prefs.style = self.skills.style;
@@ -339,18 +345,38 @@ impl Producer {
 mod tests {
     use super::*;
     #[test]
+    fn legacy_routes_and_claude_remain_distinct() {
+        let old = serde_json::json!({"google":true,"models":["o","g"],"disconnected":[true,false]});
+        let prefs: Preferences = serde_json::from_value(old).unwrap();
+        assert_eq!(prefs.provider, Provider::Google);
+        assert_eq!(prefs.models, ["o", "g", ""]);
+        assert_eq!(prefs.disconnected, [true, false, false]);
+        let mut a = Producer::default();
+        for p in Provider::ALL {
+            a.switch_route(p);
+            a.connection = Some(Connected {
+                model: p.title().into(),
+                ..Default::default()
+            });
+        }
+        for p in [Provider::Google, Provider::Claude, Provider::OpenAI] {
+            a.switch_route(p);
+            assert_eq!(a.connection.as_ref().unwrap().model, p.title());
+        }
+    }
+    #[test]
     fn saved_accounts_resume_across_thread_switches_and_respect_disconnect() {
         let folder = tempfile::tempdir().unwrap();
         let mut settings = Settings::open(folder.path().join("settings.json"));
         let (one, first) = Job::fixture();
         let (two, second) = Job::fixture();
-        settings.checks = [Some(one), Some(two)];
+        settings.checks = [Some(one), Some(two), None];
         let mut a = Producer {
             settings: Some(settings),
             ..Default::default()
         };
-        a.prefs.models = ["saved".into(), "second".into()];
-        a.prefs.efforts = [Some("high".into()), None];
+        a.prefs.models = ["saved".into(), "second".into(), String::new()];
+        a.prefs.efforts = [Some("high".into()), None, None];
         let mut other = a.fresh();
         other.provider = Provider::Google;
         a.exchange(&mut other);
@@ -364,7 +390,10 @@ mod tests {
         assert!(second.send(Ok(Output::Connected(account()))).is_ok());
         a.poll_accounts(&Context::default());
         assert_eq!(a.connection.as_ref().unwrap().model, "second");
-        assert_eq!(a.other.as_ref().unwrap().effort.as_deref(), Some("high"));
+        assert_eq!(
+            a.accounts[0].as_ref().unwrap().effort.as_deref(),
+            Some("high")
+        );
         assert!(!a.checking_account());
         a.disconnect();
         a.resume();
@@ -400,7 +429,7 @@ mod tests {
         a.remember();
         drop(a);
         let saved = Preferences::read(&path);
-        assert!(saved.google);
+        assert_eq!(saved.provider, Provider::Google);
         assert_eq!(
             saved.sounds,
             SoundSettings {

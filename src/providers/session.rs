@@ -50,6 +50,9 @@ static OPENED: Condvar = Condvar::new();
 
 /// Opens a conversation in the background unless one already fits the next message.
 pub fn warm(provider: Provider, web: bool, next: Option<Conversation>) {
+    if provider == Provider::Claude {
+        return;
+    }
     let kind = (provider, web);
     let mut pool = lock(&POOL);
     if pool.opening.contains(&kind) || pool.ready.iter().any(|s| s.fits(kind, next)) {
@@ -86,6 +89,9 @@ pub(super) fn send(
     expected: Option<&Connected>,
     options: Options,
 ) -> Result<Output> {
+    if provider == Provider::Claude {
+        return claude::send(shared, request, expected, options);
+    }
     let kind = (provider, options.web);
     let mut session = match take(kind, request.conversation, &shared) {
         Some(session) => session,
@@ -124,6 +130,7 @@ impl Session {
         let (provider, web) = kind;
         let rpc = Rpc::configured(provider, shared, web)?;
         match provider {
+            Provider::Claude => bail!("Claude Code starts per request"),
             Provider::OpenAI => codex::open(rpc, web),
             Provider::Google => google::open(rpc, web, google::saved_personal_login),
         }
@@ -192,6 +199,7 @@ impl Session {
         options: Options,
     ) -> Result<Output> {
         match self.kind.0 {
+            Provider::Claude => claude::turn(self, request, options),
             Provider::OpenAI => codex::turn(self, request, expected, options),
             Provider::Google => google::turn(
                 self,
