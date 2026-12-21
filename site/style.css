@@ -87,6 +87,10 @@ h2 {
           calc(16px + env(safe-area-inset-left,0px));
   text-align:center;
 }
+/* Keep the next heading below floating browser controls without moving the hero. */
+@media (hover:none) and (pointer:coarse) {
+  .hero {margin-bottom:calc(100lvh - 100svh + env(safe-area-inset-bottom,0px))}
+}
 .symbols {position:absolute}
 .vibe-layered {width:min(540px,75vw,59svh)}
 h1 {
