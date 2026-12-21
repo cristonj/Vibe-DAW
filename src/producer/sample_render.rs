@@ -5,9 +5,9 @@ use anyhow::{Result, ensure};
 use std::{f64::consts::PI, io::Cursor, sync::Arc};
 
 const RATE: usize = 48_000;
-const MAX_LENGTH: usize = 60 * RATE;
+const MAX_LENGTH: usize = 180 * RATE;
 // Bound work even if every hit overlaps or consumes a high-rate recording.
-const MAX_WORK: usize = 4 * MAX_LENGTH;
+const MAX_WORK: usize = 240 * RATE;
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -124,7 +124,7 @@ pub(super) fn render(
     let size = frame(length);
     ensure!(
         length >= 0.01 && size <= MAX_LENGTH,
-        "Sample clips must last at most 60 seconds"
+        "Sample clips must last at most 180 seconds"
     );
     ensure!(size <= limit, "Project audio limit reached");
     let peak = source.peak(0, source.frames.len());
@@ -337,7 +337,7 @@ mod tests {
             assert!(run(h).is_err());
         }
         assert!(render(&source, 60., 0.02, &[hit()], 959).is_err());
-        assert!(render(&source, 60., 61., &[hit()], usize::MAX).is_err());
+        assert!(render(&source, 60., 181., &[hit()], usize::MAX).is_err());
         let dense: Vec<_> = (0..257)
             .map(|_| Hit {
                 duration: 1.,

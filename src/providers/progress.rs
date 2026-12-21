@@ -95,6 +95,9 @@ impl Status {
             self.milestones.push_back((stage, self.started.elapsed()));
         }
     }
+    pub fn begin_round(&mut self) {
+        self.preview = None;
+    }
     pub fn sent(&mut self) {
         // The provider can reply before the writer thread gets scheduled again.
         if self.stage == "Sending request" {
@@ -157,6 +160,9 @@ pub(super) struct Stream {
     drafts: drafts::Scanner,
 }
 impl Stream {
+    pub fn drafted(&mut self) -> Vec<(&'static str, Value)> {
+        std::mem::take(&mut self.drafts.completed)
+    }
     /// Only process notifications that describe work on the current turn.
     pub fn update(&mut self, method: &str, params: &Value) -> Option<Event> {
         let item = &params["item"];

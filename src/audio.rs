@@ -48,7 +48,9 @@ use mac_timing::wait as audio_wait;
 #[cfg(test)]
 use offline::wav;
 #[allow(unused_imports)]
-pub use offline::{Stems, export, preview, preview_seconds, render_range, render_track};
+pub use offline::{
+    EXPORT_RATE, Stems, export, preview, preview_seconds, render_range, render_track,
+};
 #[cfg(not(target_os = "macos"))]
 use std::thread::sleep as audio_wait;
 #[cfg(test)]

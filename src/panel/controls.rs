@@ -186,10 +186,13 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
             ui.separator();
 
             ui.label(title("Producer", 13.).color(MINT));
+            if a.prefs.studio.producer_listen && a.connection.as_ref().is_some_and(|c| c.audio) {
+                ui.label("Producer may request audio excerpts of the song and draft.");
+            }
             let attachment = if r.audio {
                 " · Mix attached"
             } else {
-                " · No audio"
+                " · No initial attachment"
             };
             ui.label(format!(
                 "{} · {}{attachment}",
@@ -225,6 +228,7 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
     {
         if fresh {
             req.history.clear();
+            a.producer_notes.clear();
         }
         a.submit(req);
     } else if back {

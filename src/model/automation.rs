@@ -241,7 +241,7 @@ impl AutomationLane {
 /// Track envelopes indexed by target, with at most one lane per control.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct Automation(pub(super) SharedList<AutomationLane>);
+pub struct Automation(pub(crate) SharedList<AutomationLane>);
 
 impl Automation {
     pub fn is_empty(&self) -> bool {

@@ -407,6 +407,7 @@ impl Studio {
             && !self.auditioning
             && !self.file_job.as_ref().is_some_and(|j| j.reading)
             && !ctx.input(|i| i.pointer.primary_down());
+        let place = self.focused();
         let (changed, update) = self.producer.drive(
             ctx,
             &mut self.project,
@@ -421,7 +422,7 @@ impl Studio {
         if changed {
             self.projects.edited();
             self.dirty = self.baseline.as_ref() != Some(&self.project);
-            self.repair_selection();
+            self.refocus(place);
             self.status = shortcut!("Producer applied changes · ", "Z", " to undo").into();
             if self.playing
                 && let Some(player) = &self.player

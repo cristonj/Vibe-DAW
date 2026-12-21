@@ -186,7 +186,11 @@ impl Studio {
 
                 ui.label(title("Producer", 15.));
                 let mut options = self.producer.studio_prefs();
-                let mut enabled = !options.disable_specialists;
+                let changed=ui.add(switch(&mut options.producer_listen,"Let Producer listen to the song",ACCENT)).changed()
+ |ui.add(switch(&mut options.web_research,"Web research",ACCENT)).changed()
+ |ui.add(switch(&mut options.show_work,"Show work details",ACCENT)).changed();
+ if changed{self.producer.set_studio_prefs(options);}
+ let mut enabled = !options.disable_specialists;
                 if ui.add(switch(&mut enabled, "Automatic specialists", ACCENT)).changed() {
                     options.disable_specialists = !enabled;
                     self.producer.set_studio_prefs(options);

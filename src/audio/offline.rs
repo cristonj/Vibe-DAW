@@ -68,7 +68,7 @@ fn collect(mut r: Renderer, cancel: &dyn Fn() -> bool) -> Result<Vec<Frame>> {
     Ok(frames)
 }
 
-const EXPORT_RATE: u32 = 48_000;
+pub const EXPORT_RATE: u32 = 48_000;
 const PREVIEW_RATE: u32 = 24_000;
 const MAX_PREVIEW_SECONDS: f32 = 12.;
 

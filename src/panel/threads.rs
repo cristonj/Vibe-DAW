@@ -120,6 +120,13 @@ impl Producer {
             }
         }
     }
+    pub(crate) fn take_commands(&mut self) -> Vec<crate::producer::actions::Action> {
+        let mut out = std::mem::take(&mut self.commands);
+        for a in &mut self.chats {
+            out.append(&mut a.commands)
+        }
+        out
+    }
     pub(crate) fn all(&self) -> impl Iterator<Item = &Self> {
         std::iter::once(self).chain(self.chats.iter())
     }
@@ -175,9 +182,10 @@ impl Producer {
     }
     pub(crate) fn tag(&self) -> Option<(&'static str, Color32)> {
         if self.sending {
-            Some(("Working", MINT))
-        } else if self.pending.is_some() && self.outdated {
-            Some(("Earlier take", AMBER))
+            Some((
+                self.job.as_ref().map_or("Working", |j| j.activity().stage),
+                MINT,
+            ))
         } else if self.review.is_some() || self.pending.is_some() {
             Some(("Review", AMBER))
         } else if self.error.is_some() {
@@ -348,7 +356,7 @@ impl Producer {
             })
     }
     pub(super) fn can_chain(&self) -> bool {
-        self.sending && self.chain.is_some() && !self.outdated
+        self.sending && self.chain.is_some()
     }
     pub(super) fn enqueue_followup(&mut self) {
         if self.can_chain() && !self.prompt.trim().is_empty() && self.followups.len() < MAX_DRAFTS {
@@ -376,11 +384,7 @@ impl Producer {
         let Some(scope) = self.chain.take() else {
             return;
         };
-        if self.outdated
-            || self.pending.is_some()
-            || self.needs_review()
-            || self.connection.is_none()
-        {
+        if self.pending.is_some() || self.needs_review() || self.connection.is_none() {
             self.remaining = 0;
             return;
         }
@@ -430,7 +434,7 @@ impl Producer {
         finished
     }
     /// The UI thread is the sole writer of a project. Commit at most one new
-    /// version per pass, then mark sibling previews as belonging to an older take.
+    /// version per pass, then have sibling results land on top of it.
     pub(crate) fn drive(
         &mut self,
         ctx: &Context,
@@ -451,6 +455,13 @@ impl Producer {
             updated = true;
         }
         let mut author = None;
+        let repo = self
+            .repo
+            .get_or_insert_with(|| history.versions.repo())
+            .clone();
+        for a in &mut self.chats {
+            a.repo = Some(repo.clone());
+        }
         let process = |a: &mut Self,
                        project: &mut Project,
                        history: &mut History,
@@ -458,21 +469,37 @@ impl Producer {
             if !a.ready || author.is_some() {
                 return;
             }
-            if !can_edit && a.permission == Permission::AutoEdit && !a.outdated {
+            if !can_edit && a.permission == Permission::AutoEdit {
                 return;
             }
             a.ready = false;
-            if !a.outdated
-                && a.permission == Permission::AutoEdit
+            if a.permission == Permission::AutoEdit
                 && a.mode == Mode::Edit
                 && let Some(mut proposal) = a.pending.take()
             {
-                proposal.project.name.clone_from(&project.name);
+                if proposal.project.name == proposal.base.name {
+                    // It may have been renamed in the cloud meanwhile.
+                    proposal.project.name.clone_from(&project.name);
+                }
+                if std::mem::take(&mut a.outdated) {
+                    proposal.rebase(project);
+                    if let Some(turn) = a.history.last_mut()
+                        && let Some(note) = proposal.checks.last()
+                    {
+                        turn.answer.push_str(&format!("\n\n{note}"));
+                    }
+                }
                 if let Err(e) = proposal.project.validate() {
                     a.fail(format!("Could not apply changes · {e}"));
                     return;
                 }
                 crate::files::compact(&mut proposal.project);
+                crate::producer::actions::branch_first(
+                    &mut proposal.actions,
+                    &mut history.versions,
+                    project,
+                );
+                a.commands.append(&mut proposal.actions);
                 if proposal.project != *project {
                     a.checkpoint_turn(project, &proposal, history);
                     history.versions.edit(project, &proposal.project, None);
@@ -483,7 +510,9 @@ impl Producer {
                     );
                     *author = Some(a.chat_id);
                 }
-                if let Some(turn) = a.history.last_mut() {
+                if let Some(turn) = a.history.last_mut()
+                    && !proposal.changes.is_empty()
+                {
                     turn.answer
                         .push_str("\n\nApplied automatically · one undo step");
                 }
@@ -519,6 +548,8 @@ pub(crate) struct Archive {
 }
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    #[serde(default)]
+    producer_notes: String,
     #[serde(default)]
     history_thread: Option<u64>,
     chat: Conversation,
@@ -591,6 +622,7 @@ impl Producer {
                         );
                     }
                     Saved {
+                        producer_notes: a.producer_notes.clone(),
                         history_thread: a.history_thread,
                         chat,
                         read_only: a.permission == Permission::ReadOnly,
@@ -640,6 +672,11 @@ impl Producer {
                 "Invalid saved draft"
             );
             let mut a = self.fresh();
+            anyhow::ensure!(
+                record.producer_notes.len() <= 2048,
+                "Invalid Producer notes"
+            );
+            a.producer_notes = record.producer_notes;
             if record.google != (a.provider == Provider::Google) {
                 std::mem::swap(&mut a.connection, &mut a.other);
                 a.provider = if record.google {

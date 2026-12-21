@@ -48,6 +48,35 @@ impl Studio {
             .clips
             .get_mut(self.clip?)
     }
+    /// The selected track and clip by identity.
+    pub(crate) fn focused(&self) -> (Option<u64>, Option<u64>) {
+        let t = self.project.tracks.get(self.track);
+        let c = t.and_then(|t| t.clips.get(self.clip?));
+        (t.map(|t| t.id.0), c.map(|c| c.id.0))
+    }
+    /// Follows the same objects after an edit moved, deleted or reordered them.
+    pub(crate) fn refocus(&mut self, (track, clip): (Option<u64>, Option<u64>)) {
+        let (old, held) = (self.track, self.clip);
+        if let Some(i) = self
+            .project
+            .tracks
+            .iter()
+            .position(|t| Some(t.id.0) == track)
+        {
+            self.track = i;
+        }
+        if let Some(t) = self.project.tracks.get(self.track)
+            && clip.is_some()
+        {
+            self.clip = t.clips.iter().position(|c| Some(c.id.0) == clip);
+        }
+        if (old, held) != (self.track, self.clip) {
+            self.clips_selected.clear();
+            self.notes_selected.clear();
+            self.note = None;
+        }
+        self.repair_selection();
+    }
     pub(super) fn repair_selection(&mut self) {
         let len = self.selected().map_or(0, |c| c.notes.len());
         self.notes_selected.retain(|&i| i < len);

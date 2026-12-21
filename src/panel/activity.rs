@@ -20,7 +20,7 @@ pub(super) fn freshness(activity: Activity) -> String {
 
 fn demo() -> Activity {
     Activity {
-        stage: "Receiving edits",
+        stage: "Listening to bars 5–8",
         idle: Duration::from_secs(1),
         output_chars: 684,
         events: 17,
@@ -39,7 +39,7 @@ pub(super) fn status(a: &Producer) -> Option<Activity> {
         .or_else(|| a.demo_reply.then(demo))
 }
 
-pub(super) fn show(ui: &mut Ui, a: &Producer) {
+pub(super) fn show(ui: &mut Ui, a: &mut Producer) {
     let Some(now) = status(a) else { return };
     let (steps, message) = if let Some(job) = &a.job {
         let text = job.progress();
@@ -69,6 +69,14 @@ pub(super) fn show(ui: &mut Ui, a: &Producer) {
     };
     if a.sending {
         conversations::assistant_message(ui, a.mode, &a.current_origin, &message, None);
+    }
+    let rows = a
+        .job
+        .as_ref()
+        .map_or_else(work::demo, |job| job.rows(false));
+    if !rows.is_empty() {
+        work::show(ui, &rows, &mut a.commands, None, a.prefs.studio.show_work);
+        return;
     }
     let elapsed = a.started.filter(|_| a.sending).map(|t| t.elapsed());
     timeline(ui, now, &steps, elapsed);

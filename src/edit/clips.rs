@@ -13,7 +13,7 @@ fn interpolate(m: &[WarpMarker], x: f32, inverse: bool) -> f32 {
     let (c, d) = pair(m[i]);
     b + (x - a) * (d - b) / (c - a)
 }
-pub(super) fn source(k: &Clock, c: &Clip, b: f32) -> f32 {
+pub(crate) fn source(k: &Clock, c: &Clip, b: f32) -> f32 {
     let d = b - c.start;
     if c.time.markers.len() >= 2 {
         return interpolate(&c.time.markers, d, false);

@@ -5,6 +5,13 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 mod context;
+mod inspect;
+mod ops;
+use ops::{Ids, separate};
+mod workspace;
+pub use workspace::Options;
+pub mod actions;
+use actions::Action;
 mod sample_catalog;
 mod sample_render;
 mod sample_sources;
@@ -15,15 +22,21 @@ pub use context::Prompt;
 pub mod skills;
 pub use skills::Skills;
 
-const AUTOMATION_BUDGET: usize = 512;
-const POINTS_PER_EDIT: usize = 128;
+const AUTOMATION_BUDGET: usize = 4096;
+const POINTS_PER_EDIT: usize = 1024;
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Reply {
     message: String,
     #[serde(default)]
-    edits: Vec<Edit>,
+    notes: Option<String>,
+    #[serde(default)]
+    edits: Vec<serde_json::Value>,
+    #[serde(default)]
+    inspect: Vec<serde_json::Value>,
+    #[serde(default)]
+    actions: Vec<Action>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -33,6 +46,11 @@ enum Edit {
     Track {
         name: String,
         sound: Sound,
+        /// Lets a bus or a track to record on start without a clip.
+        #[serde(default)]
+        bus: bool,
+        #[serde(default)]
+        empty: bool,
     },
     Clip {
         track: usize,
@@ -65,8 +83,8 @@ enum Edit {
     },
     Automation {
         track: usize,
-        target: AutomationTarget,
-        points: Vec<(f32, f32)>,
+        target: ops::Lane,
+        points: Vec<ops::Knot>,
     },
     Mix {
         track: usize,
@@ -92,10 +110,30 @@ enum Edit {
     },
 }
 
+enum Step {
+    Basic(Edit),
+    More(Box<ops::Op>),
+}
+impl Step {
+    fn read(value: &serde_json::Value) -> Result<Self> {
+        match ops::Op::deserialize(value) {
+            Ok(op) => Ok(Self::More(Box::new(op))),
+            Err(e) if e.to_string().starts_with("unknown variant") => {
+                Ok(Self::Basic(Edit::deserialize(value)?))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
 /// A complete edit in a streaming reply can identify a draft, never authorize a change.
 /// The whole proposal still has to pass all project and permission checks.
 pub(crate) fn draft_stage(bytes: &[u8]) -> Option<&'static str> {
-    Some(match serde_json::from_slice::<Edit>(bytes).ok()? {
+    let edit = match Step::read(&serde_json::from_slice(bytes).ok()?).ok()? {
+        Step::Basic(edit) => edit,
+        Step::More(op) => return Some(op.stage()),
+    };
+    Some(match edit {
         Edit::Sample(_) => "Drafting a sample arrangement",
         Edit::Track { .. } => "Drafting a track",
         Edit::Clip { .. } => "Drafting a MIDI clip",
@@ -147,33 +185,55 @@ fn grid(name: &str, start: f32, lanes: BTreeMap<String, String>, meter: &MeterMa
     Ok(c)
 }
 
+/// Limits on one request, by object identity so they survive reordering.
+#[derive(Clone, Default)]
+struct Scope {
+    /// The only clip that may change.
+    target: Option<u64>,
+    /// Clips and lanes too dense to send whole. Reading one lifts its limit.
+    omitted: HashSet<u64>,
+    omitted_lanes: HashSet<(u64, AutomationTarget)>,
+}
+
 #[derive(Debug)]
 pub struct Proposal {
     pub message: String,
     pub changes: Vec<String>,
+    pub notes: Option<String>,
+    pub checks: Vec<String>,
+    pub actions: Vec<Action>,
+    /// The song this started from, for combining it with later edits.
+    pub base: Project,
     pub project: Project,
 }
 impl Proposal {
+    /// Moves the proposal onto a song that changed while it was being written.
+    pub fn rebase(&mut self, current: &Project) {
+        let (song, report) = crate::versions::land(&self.base, &self.project, current);
+        self.project = song;
+        self.base = current.clone();
+        self.checks.push(match report.conflicts.len() {
+            0 => "Combined with the edits made meanwhile".into(),
+            1 => format!("Combined with the edits made meanwhile · 1 conflict · {}", report.conflicts[0]),
+            n => format!("Combined with the edits made meanwhile · {n} conflicts, both sides kept where possible"),
+        });
+    }
     #[cfg(test)]
     pub fn parse(raw: &str, source: &Project, ask: bool) -> Result<Self> {
         Self::parse_scoped(
             raw,
             source,
             ask,
-            None,
-            &HashSet::new(),
-            &HashSet::new(),
-            sampling::Sampler::new(&|| false, &|_| {}),
+            &Scope::default(),
+            &mut sampling::Sampler::new(&|| false, &|_| {}),
         )
     }
     fn parse_scoped(
         raw: &str,
         source: &Project,
         ask: bool,
-        target: Option<(usize, usize)>,
-        omitted: &HashSet<(usize, usize)>,
-        omitted_lanes: &HashSet<(usize, AutomationTarget)>,
-        mut sampler: sampling::Sampler<'_>,
+        scope: &Scope,
+        sampler: &mut sampling::Sampler<'_>,
     ) -> Result<Self> {
         let raw = raw.trim().trim_start_matches("\u{feff}");
         let raw = raw
@@ -186,12 +246,15 @@ impl Proposal {
             Ok(r) => r,
             Err(_) if !raw.starts_with('{') && !raw.is_empty() => Reply {
                 message: raw.chars().take(8192).collect(),
+                notes: None,
                 edits: vec![],
+                inspect: vec![],
+                actions: vec![],
             },
             Err(e) => bail!("Producer returned an invalid proposal ({e}). No edits applied."),
         };
         ensure!(
-            reply.edits.len() <= 128 && reply.message.len() <= 16384,
+            reply.edits.len() <= 2048 && reply.message.len() <= 16384,
             "Response too large"
         );
         ensure!(
@@ -199,36 +262,82 @@ impl Proposal {
             "Producer tried to edit in Ask mode. Nothing was changed."
         );
         let mut p = source.clone();
+        separate(&mut p);
         let mut changes = vec![];
         let mut touched = HashSet::new();
         let mut written_lanes = HashSet::new();
         let mut points_left = AUTOMATION_BUDGET;
-        for edit in reply.edits {
+        let mut new_tracks = vec![];
+        let mut ids = Ids::new(&p);
+        let mut apply = |index: usize, value: serde_json::Value| -> Result<()> {
+            let mut edit = match Step::read(&value)? {
+                Step::Basic(edit) => edit,
+                Step::More(op) => {
+                    ensure!(
+                        scope.target.is_none(),
+                        "Only notes in the locked clip can change"
+                    );
+                    changes.push(op.apply(&mut p, &ids, sampler)?);
+                    p.validate()?;
+                    ids.absorb(&p);
+                    return Ok(());
+                }
+            };
+            // From here on these are positions, not the model's IDs.
+            match &mut edit {
+                Edit::Patch { track, clip, .. }
+                | Edit::Notes { track, clip, .. }
+                | Edit::Repeat { track, clip, .. } => {
+                    (*track, *clip) = ids.clip(&p, (*track, *clip))?
+                }
+                Edit::Sample(sampling::Part { track, .. })
+                | Edit::Clip { track, .. }
+                | Edit::Drums { track, .. }
+                | Edit::Automation { track, .. }
+                | Edit::Mix { track, .. } => *track = ids.track(&p, *track)?,
+                _ => {}
+            }
             if let Edit::Patch { track, clip, .. } | Edit::Notes { track, clip, .. } = &edit {
-                let id = (*track, *clip);
+                let t = &p.tracks[*track];
+                let id = t.clips[*clip].id.0;
                 ensure!(
-                    target.is_none_or(|lock| lock == id),
+                    scope.target.is_none_or(|lock| lock == id),
                     "Edit outside the locked clip"
                 );
                 ensure!(
-                    !omitted.contains(&id),
-                    "Select the target clip so Producer can read all its notes"
+                    !scope.omitted.contains(&id),
+                    "Read this clip with inspect notes before rewriting it"
                 );
                 ensure!(touched.insert(id), "Repeated rewrite of the same clip");
                 ensure!(
-                    p.tracks
-                        .get(*track)
-                        .is_some_and(|t| t.sound != Sound::Audio),
+                    t.sound != Sound::Audio,
                     "Choose a MIDI track to write notes"
                 );
             } else {
-                ensure!(target.is_none(), "Only notes in the locked clip can change");
+                ensure!(
+                    scope.target.is_none(),
+                    "Only notes in the locked clip can change"
+                );
             }
             let detail = match edit {
                 Edit::Sample(part) => sampler.clip(source, &mut p, part)?,
-                Edit::Track { name, sound } => {
-                    let label = format!("New track · {name} ({})", sound.name());
-                    p.tracks.push(Track::new(&name, sound));
+                Edit::Track {
+                    name,
+                    sound,
+                    bus,
+                    empty,
+                } => {
+                    let label = if bus {
+                        format!("New bus · {name}")
+                    } else {
+                        format!("New track · {name} ({})", sound.name())
+                    };
+                    let mut t = Track::new(&name, if bus { Sound::Audio } else { sound });
+                    t.bus = bus;
+                    if !bus && !empty {
+                        new_tracks.push((index, t.id.0));
+                    }
+                    p.tracks.push(t);
                     label
                 }
                 Edit::Clip {
@@ -364,13 +473,16 @@ impl Proposal {
                     target,
                     points,
                 } => {
+                    let t = p.tracks.get(track).context("Missing automation track")?;
+                    let target = target.resolve(t)?;
+                    let points: Vec<AutomationPoint> = points.into_iter().map(Into::into).collect();
                     ensure!(
-                        written_lanes.insert((track, target)),
+                        written_lanes.insert((t.id.0, target)),
                         "Repeated automation rewrite"
                     );
                     ensure!(
-                        !omitted_lanes.contains(&(track, target)),
-                        "Cannot rewrite unseen automation"
+                        !scope.omitted_lanes.contains(&(t.id.0, target)),
+                        "Read this lane with inspect automation before rewriting it"
                     );
                     ensure!(
                         (1..=POINTS_PER_EDIT).contains(&points.len())
@@ -379,9 +491,10 @@ impl Proposal {
                     );
                     points_left -= points.len();
                     ensure!(
-                        points.windows(2).all(|pair| pair[0].0 < pair[1].0)
-                            && points.iter().all(|&(beat, value)| {
-                                (0.0..=MAX_BEATS).contains(&beat) && target.range().contains(&value)
+                        points.windows(2).all(|pair| pair[0].beat < pair[1].beat)
+                            && points.iter().all(|k| {
+                                (0.0..=MAX_BEATS).contains(&k.beat)
+                                    && target.range().contains(&k.value)
                             }),
                         "Invalid automation point order, time or value"
                     );
@@ -395,8 +508,8 @@ impl Proposal {
                         "Enable {} automation before editing it",
                         target.label()
                     );
-                    let start = points[0].0;
-                    let end = points[points.len() - 1].0;
+                    let start = points[0].beat;
+                    let end = points[points.len() - 1].beat;
                     let label = format!(
                         "{} · {} automation · {} points · {} – {}",
                         t.name,
@@ -409,12 +522,7 @@ impl Proposal {
                     // points, other parameters and the mixer base stay intact.
                     let first = lane.points.partition_point(|k| k.beat < start);
                     let after = lane.points.partition_point(|k| k.beat <= end);
-                    lane.points.splice(
-                        first..after,
-                        points
-                            .into_iter()
-                            .map(|(beat, value)| AutomationPoint::new(beat, value)),
-                    );
+                    lane.points.splice(first..after, points);
                     label
                 }
                 Edit::Mix {
@@ -474,25 +582,39 @@ impl Proposal {
             };
             // Validate before any later operation can reuse values from an untrusted edit.
             p.validate()?;
+            ids.absorb(&p);
             changes.push(detail);
+            Ok(())
+        };
+        for (index, value) in reply.edits.into_iter().enumerate() {
+            apply(index, value).map_err(|e| anyhow::anyhow!("edit[{index}]: {e:#}"))?;
         }
-        for track in p.tracks.iter().skip(source.tracks.len()) {
+        for (index, id) in new_tracks {
             ensure!(
-                track
+                p.tracks.iter().filter(|t| t.id.0 == id).all(|t| t
                     .clips
                     .iter()
-                    .any(|c| c.sample.is_some() || !c.notes.is_empty()),
-                "New tracks need a playable clip"
+                    .any(|c| c.sample.is_some() || !c.notes.is_empty())),
+                "edit[{index}]: New tracks need a playable clip, or empty:true to record on"
             );
         }
+        crate::edit::sync_links(source, &mut p);
         if source.tracks.is_empty() && !p.tracks.is_empty() {
             p.loop_end = p.beats()
         }
         p.validate()?;
         Ok(Self {
+            base: source.clone(),
             project: p,
             message: reply.message,
             changes,
+            notes: reply.notes,
+            checks: vec![],
+            actions: reply
+                .actions
+                .into_iter()
+                .filter(|a| !ask || a.read_only())
+                .collect(),
         })
     }
 }

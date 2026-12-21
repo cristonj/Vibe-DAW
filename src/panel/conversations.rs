@@ -11,6 +11,7 @@ use std::{
 #[derive(Default, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Work {
+    pub rows: Vec<crate::providers::work::Row>,
     pub steps: Vec<String>,
     pub advice: Vec<(String, String)>,
     pub summary: Option<String>,
@@ -85,30 +86,37 @@ impl Work {
                 ui.label(body);
             });
         }
-        if self.steps.is_empty() && self.summary.is_none() {
+        if (self.steps.is_empty() || !self.rows.is_empty()) && self.summary.is_none() {
             return;
         }
-        ui.collapsing("Work log", |ui| {
-            for step in &self.steps {
-                ui.label(step);
-            }
-            if let Some(summary) = &self.summary {
-                ui.label(summary);
-                let available = self
-                    .checkpoint
-                    .and_then(|id| history.versions.turn(id))
-                    .is_some();
-                if ui
-                    .add_enabled(available, InkButton::new("Revert to here"))
-                    .clicked()
-                {
-                    *revert = self.checkpoint
+        ui.collapsing(
+            if self.rows.is_empty() {
+                "Work log"
+            } else {
+                "Changes"
+            },
+            |ui| {
+                for step in self.steps.iter().filter(|_| self.rows.is_empty()) {
+                    ui.label(step);
                 }
-                if !available {
-                    ui.label("Checkpoint unavailable in this song.");
+                if let Some(summary) = &self.summary {
+                    ui.label(summary);
+                    let available = self
+                        .checkpoint
+                        .and_then(|id| history.versions.turn(id))
+                        .is_some();
+                    if ui
+                        .add_enabled(available, InkButton::new("Revert to here"))
+                        .clicked()
+                    {
+                        *revert = self.checkpoint
+                    }
+                    if !available {
+                        ui.label("Checkpoint unavailable in this song.");
+                    }
                 }
-            }
-        });
+            },
+        );
     }
 }
 
@@ -175,7 +183,9 @@ pub(super) fn validate_chat(chat: &Conversation) -> anyhow::Result<()> {
     );
     for t in &chat.history {
         ensure!(
-            t.answer.len() <= 20000
+            t.work.rows.len() <= 200
+                && serde_json::to_vec(&t.work.rows)?.len() <= 256 * 1024
+                && t.answer.len() <= 20000
                 && t.origin.len() <= 256
                 && t.question.chars().count() <= MAX_PROMPT_CHARS,
             "Invalid chat message."
@@ -477,7 +487,16 @@ impl Producer {
         }
         for (i, t) in self.history.iter().enumerate().skip(first) {
             user_message(ui, &t.question);
-            ui.push_id((self.chat_id, i), |ui| t.work.show(ui, history, revert));
+            ui.push_id((self.chat_id, i), |ui| {
+                work::show(
+                    ui,
+                    &t.work.rows,
+                    &mut self.commands,
+                    t.worked_secs,
+                    self.prefs.studio.show_work,
+                );
+                t.work.show(ui, history, revert)
+            });
             assistant_message(ui, t.mode, &t.origin, &t.answer, t.worked_secs);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;

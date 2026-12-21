@@ -14,6 +14,7 @@ fn scripted_client() {
     println!();
     let mut authenticated = false;
     let mut logins = 0;
+    let mut round = 0;
     let mut prompt_id = Value::Null;
     let mut model = if matches!(case.as_str(), "google-model-change" | "google-select") {
         "gemini-different"
@@ -85,6 +86,58 @@ fn scripted_client() {
                 reply(
                     json!({"thread":{"id":"demo"},"modelProvider":"openai","sandbox":{"type":"readOnly"},"model":if case=="no-audio"{"other"}else{"mock"}}),
                 )
+            }
+            "turn/start" | "session/prompt" if case.contains("rounds") => {
+                let google = case.starts_with("google");
+                let input = if google {
+                    assert_eq!(params["sessionId"], "demo");
+                    &params["prompt"]
+                } else {
+                    assert_eq!(params["threadId"], "demo");
+                    &params["input"]
+                };
+                let text = input[0]["text"].as_str().unwrap();
+                if round == 1 && case.contains("repair") {
+                    assert!(text.contains("edit[1]") && text.contains("Nothing from this batch"))
+                }
+                if round == 1 && case.contains("listen") {
+                    assert_eq!(
+                        input[1]["type"],
+                        if google { "audio" } else { "localAudio" }
+                    )
+                }
+                if round == 1 && case.contains("stall") {
+                    thread::sleep(Duration::from_secs(60))
+                }
+                let answer = if round == 0 && case.contains("repair") {
+                    json!({"message":"Try","edits":[{"op":"tempo","bpm":100},{"op":"mix","track":99,"pan":0}]}).to_string()
+                } else if round == 0 && case.contains("malformed") {
+                    "{broken".into()
+                } else if case.contains("limit") {
+                    json!({"message":"Read","inspect":[{"get":"lyrics"}]}).to_string()
+                } else if round == 0 {
+                    json!({"message":"Read","notes":"Check verse","edits":[{"op":"cue","text":"Intro","start":0.5,"lyric":false}],"inspect":[if case.contains("listen"){json!({"get":"listen","from":0,"to":0.1,"stems":false})}else{json!({"get":"lyrics"})}]}).to_string()
+                } else {
+                    json!({"message":"Done","actions":[{"action":"seek","beat":1}]}).to_string()
+                };
+                round += 1;
+                if google {
+                    notice(
+                        "session/update",
+                        json!({"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":answer}}}),
+                    );
+                    reply(json!({"stopReason":"end_turn"}))
+                } else {
+                    reply(json!({"turn":{"id":"turn"}}));
+                    notice(
+                        "item/completed",
+                        json!({"item":{"type":"agentMessage","text":answer}}),
+                    );
+                    notice(
+                        "turn/completed",
+                        json!({"turn":{"id":"turn","status":"completed"}}),
+                    )
+                }
             }
             "turn/start" => {
                 assert_eq!(
@@ -466,215 +519,67 @@ fn google_resume_requires_a_recorded_personal_login() -> Result<()> {
     }
     Ok(())
 }
-#[test]
-fn progress_shows_only_assistant_text_and_labels() {
-    use super::progress::{Stream, visible};
-    assert_eq!(
-        visible(r#"{"message":"Warm \"pad\" add"#).unwrap(),
-        "Warm \"pad\" add"
-    );
-    assert_eq!(visible(r#"{"message":"Up \ud83d\ude"#).unwrap(), "Up");
-    assert_eq!(
-        visible("Listening.\n```json\n{\"edits\":[").unwrap(),
-        "Listening."
-    );
-    assert!(visible(r#"{"edits":[{"op":"tempo""#).is_none());
-    let (job, _tx) = Job::fixture();
-    let mut s = Stream::default();
-    let mut notify = |method: &str, params: &Value| {
-        if let Some(event) = s.update(method, params) {
-            lock(&job.shared.progress).event(event);
-        }
-    };
-    let started = |kind: &str| json!({"item":{"type":kind,"id":"x","command":"secret"}});
-    notify("item/started", &started("commandExecution"));
-    assert_eq!(job.progress(), "Working…");
-    let count = job.activity().events;
-    notify("item/started", &started("reasoning"));
-    assert_eq!(job.progress(), "Thinking…");
-    let private = json!({"delta":"private","itemId":"x"});
-    notify("item/reasoning/textDelta", &private);
-    let thought = json!({"update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}});
-    notify("session/update", &thought);
-    notify("item/started", &started("userMessage"));
-    notify("account/updated", &private);
-    assert_eq!(job.progress(), "Thinking…");
-    // The three activity signals count. Their payload, background events
-    // and echoes of the user's own message never reach the display.
-    assert_eq!(job.activity().events, count + 3);
-    assert_eq!(job.activity().output_chars, 0);
-    let delta = |id: &str, text: &str| json!({"itemId":id,"delta":text});
-    let method = "item/agentMessage/delta";
-    notify(method, &delta("a", "Hello "));
-    assert_eq!(job.progress(), "Hello");
-    notify(method, &delta("a", "there"));
-    notify("item/started", &started("reasoning"));
-    assert_eq!(job.progress(), "Hello there");
-    notify(method, &delta("b", "Next"));
-    assert_eq!(job.progress(), "Next");
-    notify(method, &delta("c", &"é".repeat(100_000)));
-    let long = job.progress();
-    assert_eq!(long.chars().count(), 4000);
-    notify(method, &delta("c", "more"));
-    assert_eq!(job.progress(), long);
-    assert_eq!(job.activity().output_chars, 11 + 4 + 100_000 + 4);
-}
-#[test]
-fn milestones_record_only_distinct_recent_stages() {
-    let (job, _tx) = Job::fixture();
-    assert_eq!(job.milestones(), [("Connecting", Duration::ZERO)]);
-    {
-        let mut status = lock(&job.shared.progress);
-        for stage in [
-            "Checking sign-in",
-            "Checking available models",
-            "Preparing your project",
-            "Opening session",
-            "Sending request",
-        ] {
-            status.stage(stage);
-        }
-        status.sent();
-        status.event(progress::Event::Stage("Waiting for a reply"));
-        status.event(progress::Event::Thinking);
-        status.event(progress::Event::Stage("Working"));
-        status.event(progress::Event::Thinking);
-        status.event(progress::Event::Stage("Receiving reply"));
-        status.event(progress::Event::Stage("Receiving reply"));
-        status.stage("Checking response");
-    }
-    let stages = job.milestones();
-    assert_eq!(
-        stages.iter().map(|(stage, _)| *stage).collect::<Vec<_>>(),
-        [
-            "Checking available models",
-            "Preparing your project",
-            "Opening session",
-            "Sending request",
-            "Waiting for a reply",
-            "Thinking",
-            "Receiving reply",
-            "Checking response"
-        ]
-    );
-    assert!(stages.windows(2).all(|pair| pair[0].1 <= pair[1].1));
-}
-#[test]
-fn both_clients_report_edits_without_exposing_json_or_counting_replays() {
-    for codex in [true, false] {
-        let (job, _tx) = Job::fixture();
-        let mut s = progress::Stream::default();
-        let mut send = |text: &str| {
-            let event = if codex {
-                s.update(
-                    "item/agentMessage/delta",
-                    &json!({"itemId":"a","delta":text}),
-                )
-            } else {
-                s.update("session/update", &json!({"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}))
-            };
-            lock(&job.shared.progress).event(event.unwrap());
-        };
-        assert_eq!(job.activity().stage, "Connecting");
-        let first = r#"{"message":"Café","edi"#;
-        let second = r#"ts": [{"op":"tempo","#;
-        let last = r#""bpm":110}]}"#;
-        send(first);
-        assert_eq!(job.activity().stage, "Receiving reply");
-        send(second);
-        assert_eq!(job.activity().stage, "Receiving edits");
-        let start = Instant::now();
-        send(last);
-        assert!(job.activity().idle <= start.elapsed());
-        assert_eq!(job.activity().events, 3);
-        let answer = [first, second, last].concat();
-        if codex {
-            let item = json!({"item":{"type":"agentMessage","id":"a","text":answer}});
-            let replay = s.update("item/completed", &item).unwrap();
-            lock(&job.shared.progress).event(replay);
-        }
-        lock(&job.shared.progress).sent();
-        assert_eq!(job.activity().stage, "Drafting a tempo change");
-        assert_eq!(job.activity().output_chars, answer.chars().count());
-        assert_eq!(job.progress(), "Café");
+
+#[path = "tests/progress.rs"]
+mod progress_tests;
+fn rounds(case: &str, rpc: &mut Rpc) -> Result<Output> {
+    rpc.options.listen = true;
+    if case.starts_with("google") {
+        google::exchange(rpc, request(false), None, true, || true)
+    } else {
+        codex(rpc, request(false), None, true)
     }
 }
 #[test]
-fn only_complete_recognized_edits_generate_musical_milestones() {
-    let stages = |chunks: &[&str]| {
-        let mut stream = progress::Stream::default();
-        let mut status = progress::Status::default();
-        for delta in chunks {
-            let params = json!({"itemId":"x","delta":delta});
-            status.event(stream.update("item/agentMessage/delta", &params).unwrap());
-        }
-        status
-            .milestones()
-            .into_iter()
-            .map(|(s, _)| s)
-            .filter(|s| s.starts_with("Drafting"))
-            .collect::<Vec<_>>()
-    };
-    let intro = r#"{"message":"[\"edits\", {\"op\":\"mix\"}]","edits":["#;
-    let track = r#"{"op":"track","name":"A } \\ \" [ {","sound":"lead"}"#;
-    let clip = r#"{"op":"clip","track":1,"name":"A","start":0,"length":4,"notes":[{"pitch":72,"start":0,"duration":1,"velocity":0.8}]}"#;
-    let all = format!("{intro}{track}, {clip}]}}");
-    let expected = ["Drafting a track", "Drafting a MIDI clip"];
-    assert_eq!(stages(&[&all]), expected);
-    let pieces: Vec<_> = (0..all.len()).map(|i| &all[i..i + 1]).collect();
-    assert_eq!(stages(&pieces), expected);
-    for bad in [
-        r#"{"op":"track","name":"A","sound":"lead""#,
-        r#"{"op":"mix","track":0,"untrusted":true}"#,
-        r#"{"op":"tool","command":"secret"}"#,
-        r#"{"op":"tempo","bpm":"fast"}"#,
-        r#"{"op":"sample","track":0,"url":"https://untrusted.invalid"}"#,
+fn inspect_repair_listen_and_actions() -> Result<()> {
+    for case in [
+        "rounds",
+        "google-rounds",
+        "rounds-repair",
+        "rounds-malformed",
+        "rounds-listen",
+        "google-rounds-listen",
     ] {
-        assert!(stages(&[intro, bad]).is_empty());
+        let mut rpc = fixture(case)?;
+        let Output::Reply(p) = rounds(case, &mut rpc)? else {
+            panic!()
+        };
+        assert_eq!(p.project.bpm, Project::demo().bpm);
+        assert_eq!(p.message, "Done");
+        assert_eq!(p.actions.len(), 1);
+        if !case.contains("repair") && !case.contains("malformed") {
+            assert_eq!(p.notes.as_deref(), Some("Check verse"));
+            assert_eq!(p.changes.len(), 1);
+        }
     }
-    assert!(stages(&[r#"{"other":["#, track]).is_empty());
-    assert!(stages(&[r#"{"message":"[\"edits\"]","edits":[]}"#]).is_empty());
-}
-#[test]
-fn long_turns_outlive_setup_but_still_cancel_and_release_the_mix() -> Result<()> {
-    let mut rpc = fixture("stall")?;
-    let path = rpc.dir.path().to_owned();
-    assert!(!can_reclaim(&path));
-    rpc.deadline = Instant::now();
-    assert!(rpc.check().is_err(), "setup must still time out");
-    rpc.deadline = Instant::now() + Duration::from_secs(10);
-    rpc.send(json!({"method":"stall"}))?;
-    rpc.send(json!({"method":"turn/start","params":{}}))?;
-    while !rpc.shared.submitted.load(SeqCst) {
-        rpc.check()?;
-        thread::sleep(Duration::from_millis(5));
-    }
-    rpc.deadline = Instant::now() - Duration::from_secs(5 * 60);
-    rpc.check()?;
-    rpc.shared.cancel.store(true, SeqCst);
-    assert!(rpc.receive().is_err());
-    drop(rpc);
-    assert!(!path.exists());
     Ok(())
 }
-
 #[test]
-fn dropping_a_stalled_job_returns_at_once_and_reaps_its_process() {
-    let job = Job::spawn(|shared| {
-        fixture_with("stall", shared)?.call("stall", Value::Null)?;
-        bail!("The fixture never answers")
-    });
-    let shared = job.shared.clone();
-    let wait = |running: bool| {
-        let start = Instant::now();
-        while lock(&shared.process).is_some() != running {
-            assert!(start.elapsed() < Duration::from_secs(10));
-            thread::sleep(Duration::from_millis(5));
-        }
-    };
-    wait(true);
-    let start = Instant::now();
-    drop(job);
-    assert!(start.elapsed() < Duration::from_secs(1));
-    wait(false);
+fn max_rounds_requires_final() -> Result<()> {
+    let mut rpc = fixture("rounds-limit")?;
+    let error = rounds("rounds-limit", &mut rpc).err().unwrap();
+    assert!(error.to_string().contains("Inspection limit"), "{error}");
+    Ok(())
+}
+#[test]
+fn cancel_followup() -> Result<()> {
+    let mut rpc = fixture("rounds-stall")?;
+    let shared = rpc.shared.clone();
+    let worker = thread::spawn(move || rounds("rounds-stall", &mut rpc));
+    let end = Instant::now() + Duration::from_secs(10);
+    while shared.log.snapshot(false).is_empty() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(10))
+    }
+    assert!(!shared.log.snapshot(false).is_empty());
+    shared.cancel.store(true, SeqCst);
+    assert!(
+        worker
+            .join()
+            .unwrap()
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("Cancelled")
+    );
+    Ok(())
 }

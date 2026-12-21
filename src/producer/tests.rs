@@ -194,11 +194,11 @@ fn meter_context_and_drum_bars_follow_signature_changes() -> Result<()> {
 #[test]
 fn dense_context_prioritizes_selected_clip_and_protects_omitted_notes() -> Result<()> {
     let mut r = request("Change this ending");
-    r.project.tracks[0].clips[0].notes = vec![Note::new(51, 0., 1., 0.75); 4000].into();
+    r.project.tracks[0].clips[0].notes = vec![Note::new(51, 0., 1., 0.75); 12000].into();
     let prompt = r.prepare(None)?;
     let data: Value = serde_json::from_str(&prompt.data)?;
     let clips = &data["session"]["tracks"][0]["clips"];
-    assert_eq!(clips[0]["notes_omitted"], 4000);
+    assert_eq!(clips[0]["notes_omitted"], 12000);
     assert!(clips[1]["notes"].is_array());
     assert!(prompt.parse(r#"{"message":"Clear notes","edits":[{"op":"notes","track":0,"clip":0,"notes":[]}]}"#,&r).is_err());
     Ok(())
@@ -289,8 +289,13 @@ fn producer_automation_protects_unseen_points_and_omits_private_plugin_data() ->
     let mut r = request("Review the keys");
     r.project.tracks[0]
         .automation
+        .lane_mut(AutomationTarget::Volume)
+        .points
+        .push(AutomationPoint::new(0., -3.));
+    r.project.tracks[0]
+        .automation
         .lane_mut(AutomationTarget::Pan)
-        .points = (0..=AUTOMATION_BUDGET)
+        .points = (0..AUTOMATION_BUDGET)
         .map(|i| AutomationPoint {
             beat: i as f32 / 32.,
             value: 0.2,
@@ -308,12 +313,12 @@ fn producer_automation_protects_unseen_points_and_omits_private_plugin_data() ->
     let data: Value = serde_json::from_str(&prompt.data)?;
     let channel = &data["session"]["tracks"][0];
     assert_eq!(
-        channel["automation"][0]["points_omitted"],
-        AUTOMATION_BUDGET + 1
+        channel["automation"][1]["points_omitted"],
+        AUTOMATION_BUDGET
     );
     assert_eq!(
         channel["vst3"][0],
-        serde_json::json!({"name":"My keys","instrument":true,"bypass":false})
+        serde_json::json!({"name":"My keys","insert":0,"instrument":true,"bypass":false})
     );
     assert!(!prompt.data.contains(id) && !prompt.data.contains("45158"));
     for raw in [

@@ -93,7 +93,15 @@ impl Run {
     fn start(provider: Provider, connection: Connected, request: Request) -> Self {
         let source = format!("{} · {}", vendor(provider), connection.model);
         let heard_mix = request.audio;
-        let job = Job::start(provider, Some(request), Some(connection));
+        let job = Job::with_options(
+            provider,
+            Some(request),
+            Some(connection),
+            crate::producer::Options {
+                specialist: true,
+                ..Default::default()
+            },
+        );
         Self {
             source,
             heard_mix,

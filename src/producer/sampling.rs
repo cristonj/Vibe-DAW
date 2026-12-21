@@ -14,7 +14,9 @@ use std::{collections::HashMap, sync::Arc};
 
 pub(super) struct Sampler<'a> {
     cache: HashMap<&'static str, Arc<Sample>>,
-    cancel: &'a dyn Fn() -> bool,
+    pub cancel: &'a dyn Fn() -> bool,
+    /// Song history, when the song has one.
+    pub repo: Option<crate::versions::Repo>,
     progress: &'a dyn Fn(&'static str),
     rendered: usize,
 }
@@ -23,9 +25,40 @@ impl<'a> Sampler<'a> {
         Self {
             cache: HashMap::new(),
             cancel,
+            repo: None,
             progress,
             rendered: 0,
         }
+    }
+    pub fn repo(&self) -> Result<crate::versions::Repo> {
+        self.repo
+            .clone()
+            .context("This song has no version history yet")
+    }
+    /// Resolves `project-N` or a library ID. Library recordings download once.
+    pub fn find(&mut self, samples: &[Arc<Sample>], source: &str) -> Result<(Arc<Sample>, String)> {
+        if let Some(n) = source.strip_prefix("project-") {
+            let i = n.parse::<usize>().context("Unknown project recording")?;
+            let sample = samples.get(i).context("Missing source recording")?;
+            return Ok((sample.clone(), format!("Project sample {}", i + 1)));
+        }
+        let item = RECORDINGS
+            .iter()
+            .find(|x| x.id == source)
+            .context("Choose a recording from the sample library")?;
+        if !self.cache.contains_key(item.id) {
+            ensure!(
+                self.cache.len() < 32,
+                "Use at most 32 source recordings in one pass"
+            );
+            (self.progress)("Finding a recording");
+            self.cache
+                .insert(item.id, sample_sources::load(item, self.cancel)?);
+        }
+        Ok((
+            self.cache[item.id].clone(),
+            format!("{} · {} · CC0", item.name, item.source),
+        ))
     }
     pub fn clip(&mut self, original: &Project, p: &mut Project, part: Part) -> Result<String> {
         let Part {
@@ -46,8 +79,8 @@ impl<'a> Sampler<'a> {
             "Sample clips need empty space on an audio track"
         );
         ensure!(
-            self.rendered < 24 && !(self.cancel)(),
-            "Sample pass cancelled or over 24 clips"
+            self.rendered < 96 && !(self.cancel)(),
+            "Sample pass cancelled or over 96 clips"
         );
         if hits.is_empty() {
             hits.push(Hit {
@@ -59,49 +92,21 @@ impl<'a> Sampler<'a> {
                 reverse: false,
             });
         }
-        let (sample, origin) = if let Some(n) = source.strip_prefix("project-") {
-            let i = n.parse::<usize>().context("Unknown project recording")?;
-            let sample = original
-                .samples
-                .get(i)
-                .context("Missing source recording")?;
-            (sample.clone(), format!("Project sample {}", i + 1))
-        } else {
-            let item = RECORDINGS
-                .iter()
-                .find(|x| x.id == source)
-                .context("Choose a recording from the sample library")?;
-            if !self.cache.contains_key(item.id) {
-                ensure!(
-                    self.cache.len() < 12,
-                    "Use at most 12 source recordings in one pass"
-                );
-                (self.progress)("Finding a recording");
-                self.cache
-                    .insert(item.id, sample_sources::load(item, self.cancel)?);
-            }
-            (
-                self.cache[item.id].clone(),
-                format!("{} · {} · CC0", item.name, item.source),
-            )
-        };
+        let (sample, origin) = self.find(&original.samples, &source)?;
         ensure!(!(self.cancel)(), "Cancelled");
         (self.progress)("Chopping and pitching samples");
         let remaining = MAX_FRAMES.saturating_sub(p.samples.iter().map(|s| s.frames.len()).sum());
         let audio = sample_render::render(&sample, p.bpm, length, &hits, remaining)?;
-        ensure!(
-            p.samples.iter().map(|s| s.encoded_len()).sum::<usize>() + audio.encoded_len()
-                < (MAX_FILE as usize * 3 / 4).saturating_sub(1024 * 1024),
-            "Too much audio for a portable Vibe project"
-        );
         let mut clip = Clip::new(&name, start, length);
         clip.sample = Some(p.samples.len());
         p.samples.push(audio);
         t.clips.push(clip);
+        let track = t.name.clone();
+        room(p)?;
         self.rendered += 1;
         Ok(format!(
             "{} / {} · {} cuts · {}",
-            t.name,
+            track,
             name,
             hits.len(),
             origin
@@ -109,10 +114,21 @@ impl<'a> Sampler<'a> {
     }
 }
 
+/// Keeps the song within what one portable file can hold.
+pub(super) fn room(p: &Project) -> Result<()> {
+    let frames: usize = p.samples.iter().map(|s| s.frames.len()).sum();
+    let bytes: usize = p.samples.iter().map(|s| s.encoded_len()).sum();
+    ensure!(
+        frames <= MAX_FRAMES && bytes < (MAX_FILE as usize * 3 / 4).saturating_sub(1024 * 1024),
+        "Too much audio for a portable Vibe project"
+    );
+    Ok(())
+}
+
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Part {
-    track: usize,
+    pub track: usize,
     name: String,
     source: String,
     start: f32,

@@ -98,6 +98,16 @@ impl Repo {
         let (a, b) = (from.to_owned(), into.to_owned());
         self.call(move |s| s.merge(&a, &b))
     }
+    /// Combines a version with an unsaved song that grew from HEAD. Writes nothing.
+    pub fn merge_onto(&self, from: &str, onto: &Project) -> Result<(Project, Report)> {
+        let (f, p) = (from.to_owned(), onto.clone());
+        self.call(move |s| {
+            let refs = s.refs()?;
+            let (ours, theirs) = (s.resolve(&refs, "HEAD")?, s.resolve(&refs, &f)?);
+            let base = s.restore(&s.ancestor(ours, theirs.clone())?)?;
+            Ok(combine(&base, &p, &s.restore(&theirs)?))
+        })
+    }
     pub fn revert(&self, reference: &str, onto: &Project) -> Result<(Project, Report)> {
         let (r, p) = (reference.to_owned(), onto.clone());
         self.call(move |s| {

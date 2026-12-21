@@ -459,7 +459,11 @@ fn same_name_and_count_proposals_identify_the_position() -> Result<()> {
     p.tracks[0].clips.push(second);
     let body = r#"{"message":"Voicing","edits":[{"op":"notes","track":0,"clip":1,"notes":[{"pitch":51,"start":0,"duration":1,"velocity":0.8}]}]}"#;
     let preview = Proposal::parse(body, &p, false)?;
-    assert!(preview.changes[0].contains("Bass / Intro · bars 2–2"));
+    assert!(
+        preview.changes[0].contains("Bass / Intro · bars 2–2"),
+        "{:?}",
+        preview.changes
+    );
     assert_eq!(p.tracks[0].clips[1].notes[0].pitch, 45);
     assert_eq!(preview.project.tracks[0].clips[1].notes[0].pitch, 51);
     drop(preview);

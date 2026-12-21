@@ -1,7 +1,7 @@
 //! Deliver deterministic replies directly to the UI. No client is started, even
 //! if a test leaves an automatic follow-up in the queue.
 use super::*;
-use crate::model::{History, Selection};
+use crate::model::{History, Selection, Sound, Track};
 
 #[test]
 fn sidebar_searches_titles_and_transcripts() {
@@ -206,48 +206,55 @@ fn out_of_order_project_replies_follow_their_own_song() {
 }
 
 #[test]
-fn simultaneous_edits_on_one_song_commit_once_and_pause_the_older_chain() {
+fn simultaneous_threads_on_one_song_both_land() {
     let mut s = Song::new("Two takes");
     let old_id = s.producer.id();
     let older = s.start(Permission::AutoEdit, "Slow down");
-    s.follow_up("Make the intro longer");
     s.producer.new_chat();
     assert_eq!(s.producer.permission, Permission::AutoEdit);
     let foreground = s.start(Permission::AutoEdit, "Speed up");
     assert!(older.send(reply(&s.project, 84)).is_ok());
     assert!(foreground.send(reply(&s.project, 132)).is_ok());
+    // One commit per frame, so each stays its own undo step.
     assert!(s.tick(true, true));
+    assert_eq!((s.project.bpm, s.project.cues.len()), (132., 1));
     s.producer.choose_thread(old_id);
-    assert!(!s.tick(true, true));
-    assert!(s.producer.outdated && !s.producer.can_chain());
-    assert_eq!(s.producer.preview().unwrap().bpm, 84.);
-    assert_eq!(s.producer.followups, ["Make the intro longer"]);
-    assert_eq!(s.project.bpm, 132.);
-    assert_eq!(s.project.cues.len(), 1);
-    assert!(
-        s.undo
-            .step(&mut s.project, Selection::default(), false)
-            .is_some()
-    );
-    assert!(!s.undo.can_undo() && s.project.cues.is_empty());
+    assert!(s.tick(true, true));
+    // Both markers arrive. Two tempos cannot, so the song keeps its own.
+    assert_eq!((s.project.bpm, s.project.cues.len()), (132., 2));
+    assert!(s.producer.history[0].answer.contains("1 conflict"));
+    assert!(!s.producer.outdated && s.producer.pending.is_none());
+    for cues in [1, 0] {
+        s.undo.step(&mut s.project, Selection::default(), false);
+        assert_eq!(s.project.cues.len(), cues);
+    }
+    assert!(!s.undo.can_undo());
 }
 
 #[test]
-fn manual_edits_invalidate_automatic_followups_before_the_reply_arrives() {
-    let mut s = Song::new("Manual edit");
-    let tx = s.start(Permission::AutoEdit, "Push the tempo");
-    let result = reply(&s.project, 142);
-    s.follow_up("Build a new chorus");
-    s.project.bpm = 123.;
-    assert!(s.producer.invalidate());
-    assert!(!s.producer.can_chain() && s.producer.chain.is_none());
-    assert!(tx.send(result).is_ok());
-    assert!(!s.tick(false, true));
-    assert!(s.producer.outdated && !s.producer.busy());
-    assert_eq!(s.producer.followups, ["Build a new chorus"]);
-    assert!(s.producer.chain.is_none());
-    assert_eq!(s.project.bpm, 123.);
-    assert!(!s.undo.can_undo());
+fn a_result_lands_on_top_of_manual_edits_made_meanwhile() {
+    for permission in [Permission::AutoEdit, Permission::Review] {
+        let mut s = Song::new("Manual edit");
+        s.project.tracks.push(Track::new("Keys", Sound::Keys));
+        let tx = s.start(permission, "Push the tempo");
+        let result = reply(&s.project, 142);
+        s.project.tracks[0].volume_db = -9.;
+        assert!(!s.producer.invalidate());
+        assert!(tx.send(result).is_ok());
+        let applied = s.tick(false, true);
+        assert_eq!(applied, permission == Permission::AutoEdit);
+        if applied {
+            assert_eq!(s.project.bpm, 142.);
+            assert!(s.undo.can_undo());
+        } else {
+            let mut p = s.producer.pending.take().unwrap();
+            assert!(s.producer.outdated);
+            p.rebase(&s.project);
+            assert_eq!(p.project.bpm, 142.);
+            assert_eq!(p.project.tracks[0].volume_db, -9.);
+        }
+        assert_eq!(s.project.tracks[0].volume_db, -9.);
+    }
 }
 
 #[test]
@@ -406,6 +413,10 @@ fn no_edits_ends_passes_and_an_explicit_followup_replaces_the_remainder() {
         tx.send(Ok(Output::Reply(Proposal {
             message: "Done".into(),
             changes: vec![],
+            notes: None,
+            checks: vec![],
+            actions: vec![],
+            base: request.project.clone(),
             project: request.project
         })))
         .is_ok()
@@ -443,6 +454,10 @@ fn read_only_followups_run_in_order_and_keep_the_unsent_draft() {
             tx.send(Ok(Output::Reply(Proposal {
                 message: "Answer".into(),
                 changes: vec![],
+                notes: None,
+                checks: vec![],
+                actions: vec![],
+                base: song.project.clone(),
                 project: song.project.clone()
             })))
             .is_ok()
@@ -494,4 +509,31 @@ fn turn_checkpoint_survives_undo_eviction_and_serialization() {
             .bpm,
         144.
     );
+}
+
+#[test]
+fn notes_survive_restart_and_actions_wait_for_acceptance() {
+    for permission in [Permission::Review, Permission::AutoEdit] {
+        let mut song = Song::new("Session");
+        let tx = song.start(permission, "Select the bass");
+        let p=Proposal::parse(r#"{"message":"Ready","notes":"Check the bridge","actions":[{"action":"select","track":1}]}"#,&song.project,false).unwrap();
+        assert!(tx.send(Ok(Output::Reply(p))).is_ok());
+        song.tick(false, true);
+        assert_eq!(
+            song.producer.take_commands().len(),
+            usize::from(permission == Permission::AutoEdit)
+        );
+        assert_eq!(
+            song.producer.pending.is_some(),
+            permission == Permission::Review
+        );
+        let saved = serde_json::to_vec(&song.producer.archive().unwrap()).unwrap();
+        let mut restored = Producer::default();
+        restored
+            .load_threads(serde_json::from_slice(&saved).unwrap())
+            .unwrap();
+        assert_eq!(restored.producer_notes, "Check the bridge");
+        assert!(restored.take_commands().is_empty());
+        assert!(restored.fresh().producer_notes.is_empty());
+    }
 }
