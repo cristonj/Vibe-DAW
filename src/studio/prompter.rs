@@ -634,12 +634,12 @@ fn rest_cycles(
     (
         steps,
         steps - 1 - (left - 1) % steps,
-        (total > steps).then_some(left.div_ceil(steps)),
+        (left > steps).then_some(left.div_ceil(steps)),
     )
 }
 
 fn slide(now: f64, start: f64, end: f64) -> f32 {
-    let t = ((now - start) / (end - start).clamp(0.001, 0.32)).clamp(0., 1.) as f32;
+    let t = ((now - start) / (end - start).clamp(0.001, 0.18)).clamp(0., 1.) as f32;
     1. - t * t * (3. - 2. * t)
 }
 
@@ -690,7 +690,9 @@ pub(super) fn stage(
         let start = clock.seconds(release as f64);
         let space = clock.seconds(next.start as f64) - start;
         if next.start - release >= 0.5 {
-            advance = Some((start + (space * 0.4).min(0.65), start + space));
+            // Keep the countdown below the current lyric until the incoming swipe.
+            let onset = start + space;
+            advance = Some((onset - (space * 0.6).min(0.18), onset));
         }
     }
     let gap = lines.get(n).is_some_and(|l| pause == Some(l.start))
@@ -728,7 +730,7 @@ pub(super) fn stage(
     }
     let motion = o.lift && ui.style().animation_time > 0.;
     // Finish a short transition before the next onset, even at high tempos.
-    let shift = if small || !motion || o.lines == 1 {
+    let shift = if !motion {
         0.
     } else if gap {
         advance.map_or(0., |(start, onset)| slide(now, start, onset))
@@ -742,8 +744,9 @@ pub(super) fn stage(
         )
     };
     let mut previous_bottom = None;
+    let breath = pause.filter(|&at| at > c.start && at < end);
     for k in -1i32..=2 {
-        if k == -1 && (o.lines < 4 || small)
+        if k == -1 && (o.lines < 4 || small) && shift == 0.
             || k > 0 && k as usize >= o.lines.clamp(1, 3)
             || small && k == 2
         {
@@ -752,22 +755,24 @@ pub(super) fn stage(
         let Some(l) = lines.get((i as i32 + k) as usize) else {
             continue;
         };
+        let distance = k as f32 + shift;
+        let emphasis = (1. - distance.abs()).max(0.);
+        let mut paint = paint.clone();
+        if k == -1 && (o.lines < 4 || small) {
+            paint.multiply_opacity(shift);
+        } else if k == 0 && o.lines == 1 || k == 2 || k == 1 && (small || o.lines == 2) {
+            paint.multiply_opacity(1. - shift);
+        }
         let drift = if motion {
             brand_phase(ui.ctx(), Id::new(("lyric stage", i as i32 + k)))
         } else {
             0.
         };
         let color_at = |t: f32| o.color((t.clamp(0., 1.) - drift).abs());
-        let y = focus.y + row * (k as f32 + shift);
+        let y = focus.y + row * distance;
         let big = k == 0;
-        let size = o.size.clamp(26., 84.).min(row * 0.51) * if big { 1. } else { 0.60 };
-        let base = if big {
-            FG
-        } else if k < 0 {
-            DIM.gamma_multiply(0.55 + shift * 0.4)
-        } else {
-            DIM
-        };
+        let size = o.size.clamp(26., 84.).min(row * 0.51) * (0.60 + 0.40 * emphasis);
+        let base = if k < 0 { DIM.gamma_multiply(0.55) } else { DIM }.lerp_to_gamma(FG, emphasis);
         let fallback = [Word {
             text: l.text.clone(),
             ..Default::default()
@@ -786,13 +791,13 @@ pub(super) fn stage(
                         w.text.clone(),
                         match o.weight {
                             2 => FontId::new(size, FontFamily::Name("stage-bold".into())),
-                            1 if big || w.stress => bold(size),
+                            1 if emphasis > 0.5 || w.stress => bold(size),
                             _ => FontId::proportional(size),
                         },
                         base,
                     );
                     let say = paint.layout_no_wrap(
-                        if o.say && big {
+                        if o.say && emphasis > 0. {
                             w.say.clone()
                         } else {
                             String::new()
@@ -800,7 +805,7 @@ pub(super) fn stage(
                         FontId::proportional(size * 0.44),
                         DIM,
                     );
-                    let width = g.size().x.max(say.size().x);
+                    let width = g.size().x.max(say.size().x * emphasis);
                     (
                         g,
                         say,
@@ -836,32 +841,35 @@ pub(super) fn stage(
         };
         let tip_gap = (row * 0.06).clamp(2., 8.);
         let (height, tip) = extents(&glyphs);
-        let limit = row * 0.56 - tip_gap;
-        if big && tip > 0. && height * 0.55 + tip > limit {
+        // Keep a clear band below the pronunciation even at minimum spacing.
+        let limit = row * 0.52 - tip_gap;
+        if tip > 0. && height * 0.55 + tip > limit {
             glyphs = layout((fitted * limit / (height * 0.55 + tip)).max(8.));
         }
         let (lyric_height, tip) = extents(&glyphs);
         // The same separator travels with the lyrics before and after a pause.
-        if o.count_rests {
+        if o.count_rests && !(k == 1 && breath.is_some()) {
             let idx = (i as i32 + k) as usize;
             let from = if idx == 0 {
                 0.
             } else {
                 release(lines[idx - 1], p)
             };
-            let internal = idx == i
-                && pause.is_some_and(|at| at > l.start && (at != end || o.lines == 1 || small));
+            let internal =
+                idx == i && (breath.is_some() || (pause == Some(end) && (o.lines == 1 || small)));
             let target = if internal { pause.unwrap() } else { l.start };
             let active = pause == Some(target);
             if (internal || target - from >= 0.5) && (!small || (active && k == 0)) {
-                let mid = if small {
+                let mid = if internal {
+                    y + row * 0.68
+                } else if small {
                     r.top() + 9.
                 } else {
                     let top = y - lyric_height / 2.;
                     let bottom = previous_bottom.unwrap_or(y - row + row * 0.18);
-                    let offset = if k == 1 { 0.36 } else { 0.50 - 0.14 * shift };
+                    let offset = 0.50 - 0.18 * distance.clamp(0., 1.);
                     let preferred = y - row * offset;
-                    let padding = ((top - bottom) * 0.5).clamp(0., 12.);
+                    let padding = ((top - bottom) * 0.5).clamp(0., (row * 0.14).clamp(8., 20.));
                     preferred.max(bottom + padding).min(top - padding)
                 };
                 let meter = p.meter.signature_at(beat.max(0.));
@@ -1045,7 +1053,8 @@ pub(super) fn stage(
                         accent.lerp_to_gamma(FG, 0.55)
                     } else {
                         DIM
-                    },
+                    }
+                    .gamma_multiply(emphasis),
                     false,
                 );
             }
@@ -1059,7 +1068,7 @@ pub(super) fn stage(
 fn long_rests_finish_on_the_last_pass() {
     assert_eq!(rest_cycles(0., 17., 0., 1., 8), (8, 7, Some(3)));
     assert_eq!(rest_cycles(0., 17., 1., 1., 8), (8, 0, Some(2)));
-    assert_eq!(rest_cycles(0., 17., 16.75, 1., 8), (8, 7, Some(1)));
+    assert_eq!(rest_cycles(0., 17., 16.75, 1., 8), (8, 7, None));
     assert_eq!(rest_cycles(0., 4., 3.5, 0.5, 8), (8, 7, None));
     assert_eq!(slide(0.1, 0., 0.1), 0.);
 }

@@ -2,6 +2,7 @@ name: Desktop packages
 on:
   push:
     branches: [main]
+    tags: ['v*.*.*']
     paths:
       - '.github/workflows/desktop.yml'
       - 'Cargo.*'
@@ -27,6 +28,8 @@ env:
 
 jobs:
   windows:
+    # Release commits are pushed atomically with their tag. Build only the tag.
+    if: github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'Release v')
     name: Build and verify the Windows installer
     runs-on: windows-2025
     timeout-minutes: 40
@@ -53,6 +56,8 @@ jobs:
           retention-days: 7
 
   native:
+    # Release commits are pushed atomically with their tag. Build only the tag.
+    if: github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'Release v')
     strategy:
       fail-fast: false
       matrix:
@@ -144,3 +149,50 @@ jobs:
           path: |
             target/dist/*.dmg
             target/screens/*.png
+
+  publish:
+    name: Verify packages and publish GitHub release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, native, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify tag and stage download links
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          python scripts/release.py --stage-links "$GITHUB_REF_NAME"
+          python -m pip install Pillow
+          python scripts/test_portal.py
+      - uses: actions/download-artifact@v7
+        with:
+          path: target/packages
+      - name: Validate all seven packages and generate checksums
+        run: python scripts/release.py target/packages target/publish
+      - name: Publish only after all assets upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" target/publish/* --verify-tag --draft \
+            --title "Vibe ${GITHUB_REF_NAME#v}" --notes-file RELEASE_NOTES.md
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+      - name: Point the site and guide at the published packages
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add scripts/portal.py site/index.html docs/guide.md
+          git commit -m "Update downloads for $GITHUB_REF_NAME"
+          git fetch origin main
+          git rebase origin/main
+          git push origin HEAD:main

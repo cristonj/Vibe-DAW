@@ -3,6 +3,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import argparse
+import sys
 import tarfile
 import tomllib
 
@@ -80,8 +81,27 @@ def prepare(source, output):
     print(manifest, end="")
 
 
+def stage_links(tag):
+    root = Path(__file__).resolve().parents[1]
+    version = tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"]
+    require(tag == f"v{version}", "Tag must match Cargo.toml")
+    require(tuple(map(int, version.split("."))) > tuple(map(int, portal.VERSION.split("."))),
+            "Release must be newer than the published downloads")
+    for path in (root / "scripts/portal.py", root / "site/index.html", root / "docs/guide.md"):
+        text = path.read_text(encoding="utf-8")
+        if path.name == "portal.py":
+            text = text.replace(f'VERSION = "{portal.VERSION}"', f'VERSION = "{version}"')
+        else:
+            text = text.replace(f"v{portal.VERSION}", tag).replace(f"Vibe {portal.VERSION}", f"Vibe {version}")
+        path.write_text(text, encoding="utf-8")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage-links", metavar="TAG", help="Stage the next release links in a disposable checkout")
+    if "--stage-links" in sys.argv:
+        stage_links(parser.parse_args().stage_links)
+        raise SystemExit
     parser.add_argument("source", type=Path, help="Directory containing the extracted workflow artifacts")
     parser.add_argument("output", type=Path, help="Empty directory outside the website")
     args = parser.parse_args()
