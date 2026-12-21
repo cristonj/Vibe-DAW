@@ -53,6 +53,7 @@ fn split(c: &mut Clip, at: f32, offset: Option<f32>) -> Clip {
 }
 
 fn slice(p: &mut Project, at: f32) {
+    let clock = p.clock();
     for t in &mut p.tracks {
         for j in 0..t.clips.len() {
             let c = &t.clips[j];
@@ -60,7 +61,8 @@ fn slice(p: &mut Project, at: f32) {
                 continue;
             }
             let offset = c.sample.map(|k| {
-                let pos = c.offset + (at - c.start) * 60. / p.bpm * 2f32.powf(c.semitones / 12.);
+                let pos = c.offset
+                    + clock.span(c.start as f64, at as f64) as f32 * 2f32.powf(c.semitones / 12.);
                 if c.repeat {
                     pos % p.samples[k].seconds()
                 } else {
@@ -330,7 +332,7 @@ impl Menus {
                     continue;
                 }
                 let offset = clip.sample.map(|k| {
-                    let seconds = (at - clip.start) * 60. / s.project.bpm;
+                    let seconds = s.project.clock().span(clip.start as f64, at as f64) as f32;
                     let pos = clip.offset + seconds * 2f32.powf(clip.semitones / 12.);
                     if clip.repeat {
                         pos % s.project.samples[k].seconds()

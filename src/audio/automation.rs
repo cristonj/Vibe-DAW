@@ -17,19 +17,24 @@ pub(super) fn levels(values: [f32; 6], rate: u32, audible: bool) -> Levels {
 }
 
 pub(super) struct Motion {
-    lanes: Automation,
+    pub(super) lanes: Automation,
     base: [f32; 6],
-    spb: f64,
+    pub(super) clock: Clock,
     pub(super) next: u64,
 }
 
 impl Motion {
-    pub(super) fn prepare(t: &Track, base: [f32; 6], spb: f64, audible: bool) -> Option<Box<Self>> {
+    pub(super) fn prepare(
+        t: &Track,
+        base: [f32; 6],
+        clock: Clock,
+        audible: bool,
+    ) -> Option<Box<Self>> {
         (audible && t.automation.active().next().is_some()).then(|| {
             Box::new(Self {
                 lanes: t.automation.clone(),
                 base,
-                spb,
+                clock,
                 next: 0,
             })
         })
@@ -37,7 +42,7 @@ impl Motion {
 
     fn at(&self, frame: u64, rate: u32) -> Levels {
         let mut values = self.base;
-        let beat = (frame as f64 / self.spb) as f32;
+        let beat = (self.clock.beat(frame as f64 / rate as f64)) as f32;
         for lane in self.lanes.active() {
             if let Some(i) = lane.target.basic() {
                 values[i] = lane.at(beat);
@@ -61,7 +66,9 @@ impl Motion {
     pub(super) fn advance(&mut self, f: u64, rate: u32, gain: &mut Gain<2>, fx: &mut Gain<4>) {
         let mut end = u64::MAX;
         for lane in self.lanes.active() {
-            let frame = |p: &AutomationPoint| (p.beat as f64 * self.spb).round() as u64;
+            let frame = |p: &AutomationPoint| {
+                (self.clock.seconds(p.beat as f64) * rate as f64).round() as u64
+            };
             let i = lane.points.partition_point(|p| frame(p) < f);
             if let Some(knot) = lane.points.get(i) {
                 end = end.min(frame(knot));

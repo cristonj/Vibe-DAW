@@ -61,16 +61,23 @@ pub(super) fn draw_clip(
     let area = Rect::from_min_max(r.min + vec2(3., height + 3.), r.max - vec2(3., 4.));
     let col = col.lerp_to_gamma(FG, if selected { 0.65 } else { 0.32 });
     if let Some(s) = c.sample.and_then(|i| project.samples.get(i)) {
-        let recording = crate::audio::Recording::new(s.clone(), c);
+        let clock = project.clock();
+        let Some(data) = crate::dsp::stretch::ready(s, c, &clock) else {
+            return;
+        };
+        let recording = crate::audio::Recording::prepared(data, c);
         let pixels = area.width().ceil() as usize;
         let first = (p.clip_rect().left() - area.left()).max(0.) as usize;
         let last = ((p.clip_rect().right() - area.left()).ceil() as usize).min(pixels);
-        let duration = c.length as f64 * 60. / project.bpm as f64;
+        let duration = clock.span(c.start as f64, c.end() as f64);
         for i in first..last {
-            let step = duration / pixels as f64;
-            let peak = recording
-                .peak(i as f64 * step, (i + 1) as f64 * step, duration)
-                .min(1.);
+            let time = |i: usize| {
+                clock.span(
+                    c.start as f64,
+                    c.start as f64 + i as f64 * c.length as f64 / pixels as f64,
+                )
+            };
+            let peak = recording.peak(time(i), time(i + 1), duration).min(1.);
             let x = area.left() + i as f32 * area.width() / pixels as f32;
             let amp = area.height() * 0.5 * peak;
             line(

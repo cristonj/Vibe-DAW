@@ -51,9 +51,9 @@ impl Studio {
         }
         let mono = FontId::monospace(12.);
         let body = FontId::proportional(12.);
-        let bpm = self.project.bpm;
+        let clock = self.project.clock();
         let duration = move |beat: f32| {
-            let ms = (beat * 60_000. / bpm).round() as u64;
+            let ms = (clock.seconds(beat as f64) * 1_000.).round() as u64;
             format!(
                 "{:02}:{:02}.{:01}",
                 ms / 60000,

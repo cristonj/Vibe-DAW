@@ -1,0 +1,382 @@
+//! Optional strip. Delay memory and filter coefficients are built off the render thread.
+use super::*;
+#[derive(Default)]
+struct Filter {
+    z: [Frame; 2],
+    c: [f32; 5],
+}
+impl Filter {
+    fn set(&mut self, b: Band, sr: f32) {
+        use BandKind::*;
+        let (s, c) = (TAU * (b.freq / sr).min(0.49)).sin_cos();
+        let a = s / (2. * b.q);
+        let g = db(b.gain_db * 0.5);
+        let r = 2. * g.sqrt() * a;
+        let (u, v) = (g + 1., g - 1.);
+        let [b0, b1, b2, a0, a1, a2] = match b.kind {
+            Peak => [
+                1. + a * g,
+                -2. * c,
+                1. - a * g,
+                1. + a / g,
+                -2. * c,
+                1. - a / g,
+            ],
+            Notch => [1., -2. * c, 1., 1. + a, -2. * c, 1. - a],
+            LowPass => [
+                (1. - c) * 0.5,
+                1. - c,
+                (1. - c) * 0.5,
+                1. + a,
+                -2. * c,
+                1. - a,
+            ],
+            HighPass => [
+                (1. + c) * 0.5,
+                -1. - c,
+                (1. + c) * 0.5,
+                1. + a,
+                -2. * c,
+                1. - a,
+            ],
+            LowShelf => [
+                g * (u - v * c + r),
+                2. * g * (v - u * c),
+                g * (u - v * c - r),
+                u + v * c + r,
+                -2. * (v + u * c),
+                u + v * c - r,
+            ],
+            HighShelf => [
+                g * (u + v * c + r),
+                -2. * g * (v + u * c),
+                g * (u + v * c - r),
+                u - v * c + r,
+                2. * (v - u * c),
+                u - v * c - r,
+            ],
+        };
+        self.c = [b0, b1, b2, -a1, -a2].map(|x| x / a0);
+    }
+    fn run(&mut self, x: Frame) -> Frame {
+        let [a, b, c, d, e] = self.c;
+        std::array::from_fn(|k| {
+            let y = x[k] * a + self.z[0][k];
+            self.z[0][k] = x[k] * b + d * y + self.z[1][k];
+            self.z[1][k] = x[k] * c + e * y;
+            y
+        })
+    }
+}
+#[derive(Default)]
+struct Memory {
+    filters: [Filter; 9],
+    gate: f32,
+    hold: usize,
+    compression: f32,
+    limit: f32,
+    wait: usize,
+    index: usize,
+    echo: Vec<Frame>,
+    low: Frame,
+    high: Frame,
+    pre: Vec<Frame>,
+    room: [Vec<f32>; 8],
+    damped: [f32; 8],
+    bass: Frame,
+    look: Vec<Frame>,
+    last: Frame,
+    blend: u32,
+    anchor: Frame,
+}
+pub(super) struct Strip {
+    pub(super) cfg: ChannelFx,
+    sr: f32,
+    m: Memory,
+}
+type Unit = Option<Box<Strip>>;
+pub(super) fn prepare(cfg: &ChannelFx, sr: u32, force: bool) -> Unit {
+    if !force && cfg.is_default() {
+        return None;
+    }
+    let mut m = Memory {
+        limit: 1.,
+        ..Memory::default()
+    };
+    if cfg.echo.is_some() {
+        m.echo = vec![[0.; 2]; 16 * sr as usize + 1]
+    }
+    if cfg.reverb.is_some() {
+        m.pre = vec![[0.; 2]; sr as usize / 4 + 1];
+        m.room = std::array::from_fn(|_| vec![0.; sr as usize / 10 + 1]);
+    }
+    if cfg.limiter_db.is_some() {
+        m.look = vec![[0.; 2]; (sr as usize / 1000).max(1)]
+    }
+    let mut unit = Box::new(Strip {
+        cfg: cfg.clone(),
+        sr: sr as f32,
+        m,
+    });
+    unit.configure();
+    Some(unit)
+}
+pub(super) fn install(current: &mut Unit, new: &mut Unit) {
+    if let (Some(a), Some(b)) = (&mut *current, &mut *new) {
+        if a.cfg != b.cfg {
+            a.m.anchor = a.m.last;
+            a.m.blend = (a.sr / 250.) as u32;
+        }
+        std::mem::swap(&mut a.cfg, &mut b.cfg);
+        if a.m.echo.is_empty() {
+            std::mem::swap(&mut a.m.echo, &mut b.m.echo)
+        }
+        if a.m.pre.is_empty() {
+            std::mem::swap(&mut a.m.pre, &mut b.m.pre);
+            std::mem::swap(&mut a.m.room, &mut b.m.room)
+        }
+        if a.m.look.is_empty() {
+            std::mem::swap(&mut a.m.look, &mut b.m.look)
+        }
+        a.configure()
+    } else {
+        std::mem::swap(current, new)
+    }
+}
+impl Strip {
+    fn configure(&mut self) {
+        if let Some(freq) = self.cfg.high_pass {
+            self.m.filters[0].set(
+                Band {
+                    kind: BandKind::HighPass,
+                    freq,
+                    gain_db: 0.,
+                    q: 0.707,
+                },
+                self.sr,
+            )
+        }
+        for (i, b) in self.cfg.eq.iter().enumerate() {
+            self.m.filters[i + 1].set(*b, self.sr)
+        }
+    }
+    pub(super) fn automate(&mut self, a: &Automation, beat: f32) {
+        use AutomationTarget::*;
+        for l in a.active() {
+            let v = l.at(beat);
+            match l.target {
+                Width => self.cfg.width = v,
+                HighPass => self.cfg.high_pass = Some(v),
+                EqGain(i) => {
+                    if let Some(b) = self.cfg.eq.get_mut(i as usize) {
+                        b.gain_db = v
+                    }
+                }
+                CompThreshold => {
+                    if let Some(c) = &mut self.cfg.compressor {
+                        c.threshold_db = v
+                    }
+                }
+                EchoFeedback => {
+                    if let Some(e) = &mut self.cfg.echo {
+                        e.feedback = v
+                    }
+                }
+                ReverbDecay => {
+                    if let Some(r) = &mut self.cfg.reverb {
+                        r.decay = v
+                    }
+                }
+                _ => (),
+            }
+        }
+        self.configure()
+    }
+    pub(super) fn before(&mut self, mut x: Frame) -> Frame {
+        let c = &self.cfg;
+        let m = &mut self.m;
+        if c.invert_left {
+            x[0] = -x[0]
+        }
+        if c.invert_right {
+            x[1] = -x[1]
+        }
+        if c.high_pass.is_some() {
+            x = m.filters[0].run(x)
+        }
+        for f in &mut m.filters[1..1 + c.eq.len()] {
+            x = f.run(x)
+        }
+        let peak = x[0].abs().max(x[1].abs());
+        let slew = |ms: f32| 1. - (-1000. / (self.sr * ms.max(0.01))).exp();
+        if let Some(g) = c.gate {
+            if peak >= db(g.threshold_db) {
+                m.hold = (g.hold_ms * self.sr / 1000.) as usize + 1
+            }
+            let open = m.hold > 0;
+            m.hold = m.hold.saturating_sub(1);
+            let (target, ms) = if open {
+                (1., g.attack_ms)
+            } else {
+                (db(g.floor_db), g.release_ms)
+            };
+            m.gate += (target - m.gate) * slew(ms);
+            x = x.map(|v| v * m.gate)
+        }
+        if let Some(g) = c.compressor {
+            let over = 20. * (peak.max(1e-9)).log10() - g.threshold_db;
+            let k = g.knee_db;
+            let reduction = if over.abs() < k * 0.5 {
+                (over + k * 0.5).powi(2) / (2. * k)
+            } else {
+                over.max(0.)
+            } * (1. - 1. / g.ratio);
+            m.compression += (reduction - m.compression)
+                * slew(if reduction > m.compression {
+                    g.attack_ms
+                } else {
+                    g.release_ms
+                });
+            x = x.map(|v| v * (1. + g.mix * (db(g.makeup_db - m.compression) - 1.)))
+        }
+        x
+    }
+    pub(super) fn after(&mut self, mut x: Frame, delay: f32, space: f32, bpm: f32) -> Frame {
+        let c = &self.cfg;
+        let m = &mut self.m;
+        let i = m.index;
+        m.index = i.wrapping_add(1);
+        let alpha = |hz: f32| 1. - (-TAU * hz / self.sr).exp();
+        if let Some(e) = c.echo {
+            let n = m.echo.len();
+            let d = ((self.sr * 60. * e.beats / bpm) as usize).clamp(1, n - 1);
+            let tap = m.echo[(i + n - d) % n];
+            for k in 0..2 {
+                let v = tap[if e.ping_pong { 1 - k } else { k }];
+                m.low[k] += alpha(e.low_cut) * (v - m.low[k]);
+                m.high[k] += alpha(e.high_cut) * (v - m.low[k] - m.high[k]);
+                m.echo[i % n][k] = x[k] + e.feedback * m.high[k];
+                x[k] += delay * m.high[k];
+            }
+        }
+        if let Some(r) = c.reverb {
+            let n = m.pre.len();
+            m.pre[i % n] = x;
+            let mut input = m.pre[(i + n - (self.sr * r.predelay_ms / 1000.) as usize) % n];
+            for (v, b) in input.iter_mut().zip(&mut m.bass) {
+                *b += alpha(r.low_cut) * (*v - *b);
+                *v -= *b
+            }
+            let lengths = [29, 31, 37, 41, 43, 47, 53, 59]
+                .map(|ms| ((ms as f32 * self.sr * 0.001) * (0.45 + r.size)) as usize);
+            for (j, line) in m.room.iter().enumerate() {
+                let d = lengths[j].max(1);
+                let v = line[i % d];
+                m.damped[j] += (v - m.damped[j]) * (1. - 0.95 * r.damping);
+                x[j % 2] += space * v * 0.25;
+            }
+            let reflected = m.damped.iter().sum::<f32>() * 0.25;
+            for (j, line) in m.room.iter_mut().enumerate() {
+                let d = lengths[j].max(1);
+                line[i % d] = input[j % 2]
+                    + (m.damped[j] - reflected) * db(-60. * d as f32 / (self.sr * r.decay));
+            }
+        }
+        let side = (x[0] - x[1]) * 0.5 * (c.width - 1.);
+        x[0] += side;
+        x[1] -= side;
+        if m.blend > 0 {
+            let proportion = m.blend as f32 / (self.sr / 250.).max(1.);
+            x = std::array::from_fn(|k| x[k] + (m.anchor[k] - x[k]) * proportion);
+            m.blend -= 1;
+        }
+        m.last = x;
+        if let Some(ceiling) = c.limiter_db {
+            let ceiling = db(ceiling);
+            let n = m.look.len();
+            let target = (ceiling / x[0].abs().max(x[1].abs()).max(1e-9)).min(1.);
+            if target <= m.limit {
+                m.limit = target;
+                m.wait = n
+            } else if m.wait > 0 {
+                m.wait -= 1
+            } else {
+                m.limit += (1. - m.limit) * alpha(3.)
+            }
+            std::mem::swap(&mut x, &mut m.look[i % n]);
+            x = x.map(|v| (v * m.limit).clamp(-ceiling, ceiling))
+        }
+        x
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn unit(c: ChannelFx) -> Box<Strip> {
+        prepare(&c, 48000, false).unwrap()
+    }
+    #[test]
+    fn phase_width_and_ceiling() {
+        let mut s = unit(ChannelFx {
+            invert_left: true,
+            width: 0.,
+            limiter_db: Some(-6.),
+            ..Default::default()
+        });
+        for i in 0..500 {
+            let x = s.before([4., 0.]);
+            let y = s.after(x, 0., 0., 120.);
+            assert_eq!(y[0], y[1]);
+            assert!(y[0].abs() <= db(-6.));
+            if i > 48 {
+                assert!(y[0] < 0.)
+            }
+        }
+    }
+    #[test]
+    fn dynamics() {
+        let mut s = unit(ChannelFx {
+            compressor: Some(Compressor {
+                ratio: 4.,
+                threshold_db: -20.,
+                knee_db: 0.,
+                attack_ms: 1.,
+                makeup_db: 0.,
+                mix: 1.,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        for _ in 0..2000 {
+            s.before([1., 0.]);
+        }
+        assert!((s.before([1., 0.])[0] - db(-15.)).abs() < 0.001);
+        let mut s = unit(ChannelFx {
+            gate: Some(Gate {
+                threshold_db: -20.,
+                floor_db: -60.,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        assert!(s.before([0.01; 2])[0] < 0.001)
+    }
+    #[test]
+    fn peak_gain() {
+        let mut s = unit(ChannelFx {
+            eq: vec![Band {
+                kind: BandKind::Peak,
+                freq: 1000.,
+                q: 1.,
+                gain_db: 6.,
+            }],
+            ..Default::default()
+        });
+        let peak = (0..4800)
+            .map(|i| s.before([(TAU * i as f32 / 48.).sin(); 2])[0])
+            .skip(2400)
+            .fold(0., f32::max);
+        assert!((peak - db(6.)).abs() < 0.001)
+    }
+}

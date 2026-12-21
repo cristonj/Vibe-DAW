@@ -1,0 +1,264 @@
+use super::*;
+#[allow(dead_code)]
+pub fn render_range(
+    p: &Project,
+    from: f32,
+    to: f32,
+    solo: Option<&[usize]>,
+    master: bool,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<[f32; 2]>> {
+    ensure!(
+        from >= 0. && to > from && to.is_finite(),
+        "Invalid render range"
+    );
+    let mut song = p.clone();
+    if let Some(ids) = solo {
+        ensure!(
+            ids.iter().all(|&i| i < song.tracks.len()),
+            "Missing solo track"
+        );
+        let empty = ids.iter().all(|&i| song.tracks[i].disabled);
+        for (i, t) in song.tracks.iter_mut().enumerate() {
+            t.disabled |= empty;
+            t.solo = ids.contains(&i);
+            if t.solo {
+                t.mute = false;
+            }
+        }
+    }
+    let mut r = Renderer::new(&song, EXPORT_RATE, false);
+    r.dry = !master;
+    r.seek(from);
+    r.end = (r.clock.seconds(to as f64) * r.rate).round() as u64;
+    collect(r, cancel)
+}
+#[allow(dead_code)]
+pub fn render_track(p: &Project, track: usize, cancel: &dyn Fn() -> bool) -> Result<Vec<[f32; 2]>> {
+    let mut t = p.tracks.get(track).context("Missing track")?.clone();
+    t.routing = Routing::default();
+    t.mute = false;
+    t.solo = false;
+    let mut song = p.clone();
+    song.master_fx = ChannelFx::default();
+    song.tracks = vec![t];
+    let mut r = Renderer::new(&song, EXPORT_RATE, false);
+    r.dry = true;
+    r.tracks[0].1.pre_fader = true;
+    r.end = r
+        .end
+        .max(r.tracks[0].1.events.last().map_or(0, |e| e.through));
+    collect(r, cancel)
+}
+fn collect(mut r: Renderer, cancel: &dyn Fn() -> bool) -> Result<Vec<Frame>> {
+    r.check_plugins()?;
+    let mut frames = Vec::new();
+    while r.position < r.end {
+        if frames.len().is_multiple_of(4096) {
+            ensure!(!cancel(), "Render cancelled");
+            frames.try_reserve(4096)?;
+        }
+        if let Some(x) = r.next() {
+            frames.push(x)
+        } else {
+            break;
+        }
+    }
+    r.check_plugins()?;
+    Ok(frames)
+}
+
+const EXPORT_RATE: u32 = 48_000;
+const PREVIEW_RATE: u32 = 24_000;
+const MAX_PREVIEW_SECONDS: f32 = 12.;
+
+pub(super) fn wav<W: Write + Seek>(
+    out: W,
+    p: &Project,
+    sr: u32,
+    beat: f32,
+    max: u64,
+    mono: bool,
+) -> Result<()> {
+    let mut engine = Renderer::new(p, sr, false);
+    engine.check_plugins()?;
+    engine.seek(beat);
+    ensure!(
+        engine.position < engine.end,
+        "Place the playhead inside the song"
+    );
+    let mut w = hound::WavWriter::new(
+        out,
+        hound::WavSpec {
+            channels: if mono { 1 } else { 2 },
+            sample_rate: sr,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )?;
+    for _ in 0..max {
+        let Some([left, right]) = engine.next() else {
+            break;
+        };
+        if mono {
+            w.write_sample(((left + right) * 16383.5).round() as i16)?
+        } else {
+            w.write_sample((left * 32767.).round() as i16)?;
+            w.write_sample((right * 32767.).round() as i16)?;
+        }
+    }
+    engine.check_plugins()?;
+    w.finalize()?;
+    Ok(())
+}
+#[derive(Default, Clone)]
+pub struct Stems {
+    pub master: bool,
+    pub normalize: bool,
+    pub tail: f32,
+    pub progress: Arc<AtomicU32>,
+    pub cancel: Arc<AtomicBool>,
+}
+impl Stems {
+    fn write_stem<W: Write + Seek>(
+        &self,
+        out: W,
+        song: &Project,
+        number: usize,
+        total: usize,
+    ) -> Result<()> {
+        let mut writer = hound::WavWriter::new(
+            out,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: EXPORT_RATE,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )?;
+        let mut peak = 0f32;
+        let passes = if self.normalize { 2 } else { 1 };
+        for pass in 0..passes {
+            let mut engine = Renderer::new(song, EXPORT_RATE, false);
+            engine.dry = !self.master;
+            engine.end = (engine.clock.seconds(song.beats() as f64) * engine.rate).round() as u64
+                + (self.tail.clamp(0., 10.) * EXPORT_RATE as f32).round() as u64;
+            engine.check_plugins()?;
+            while let Some(frame) = engine.next() {
+                if engine.position % 1024 == 1 {
+                    ensure!(!self.cancel.load(Relaxed), "Stem export cancelled");
+                    let frac = engine.position as f64 / engine.end as f64;
+                    self.progress.store(
+                        (100. * (number as f64 + (pass as f64 + frac) / passes as f64)
+                            / total as f64) as u32,
+                        Relaxed,
+                    );
+                }
+                for v in frame {
+                    if pass + 1 < passes {
+                        peak = peak.max(v.abs())
+                    } else {
+                        writer.write_sample(if peak > 0. { v / peak } else { v })?;
+                    }
+                }
+            }
+            engine.check_plugins()?;
+        }
+        writer.finalize()?;
+        Ok(())
+    }
+
+    /// Solo each populated track in turn, retaining its bus routing.
+    pub fn export(&self, p: &Project, folder: &Path) -> Result<String> {
+        let mut song = p.clone();
+        let total = p.tracks.iter().filter(|t| !t.clips.is_empty()).count();
+        ensure!(total > 0, "No clips to export");
+        for (number, (i, t)) in p
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !t.clips.is_empty())
+            .enumerate()
+        {
+            for (j, ch) in song.tracks.iter_mut().enumerate() {
+                ch.solo = i == j;
+                ch.mute = i != j && !ch.bus;
+            }
+            let name = t
+                .name
+                .replace(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c), "_");
+            let path = folder.join(format!("{:02} {name}.wav", i + 1));
+            files::atomic(&path, |f| {
+                self.write_stem(std::io::BufWriter::new(f), &song, number, total)
+            })?;
+        }
+        Ok(format!("Exported {total} stems to {}", folder.display()))
+    }
+}
+pub fn export(p: &Project, path: &Path) -> Result<()> {
+    files::atomic(path, |f| {
+        wav(
+            std::io::BufWriter::new(f),
+            p,
+            EXPORT_RATE,
+            0.,
+            u64::MAX,
+            false,
+        )
+    })
+}
+pub fn preview_seconds(p: &Project, beat: f32) -> f32 {
+    (p.clock().span(beat as f64, p.beats() as f64) as f32).clamp(0., MAX_PREVIEW_SECONDS)
+}
+/// Encode a bounded mono WAV starting at the playhead.
+pub fn preview(p: &Project, beat: f32) -> Result<Vec<u8>> {
+    let mut bytes = Cursor::new(vec![]);
+    let frames = (preview_seconds(p, beat) * PREVIEW_RATE as f32).floor() as u64;
+    ensure!(
+        frames > 0,
+        "Move the playhead inside the arrangement to attach audio"
+    );
+    wav(&mut bytes, p, PREVIEW_RATE, beat, frames, true)?;
+    Ok(bytes.into_inner())
+}
+
+#[test]
+fn routing_and_stems() {
+    let mut p = Project::default();
+    let mut t = Track::new("Tone", Sound::Keys);
+    let mut c = Clip::new("A", 0., 1.);
+    c.notes.push(Note::new(60, 0., 0.5, 1.));
+    t.clips.push(c);
+    p.tracks.push(t.clone());
+    let mut old = serde_json::to_value(&p).unwrap();
+    let row = old["tracks"][0].as_object_mut().unwrap();
+    row.remove("routing");
+    row.remove("bus");
+    assert_eq!(serde_json::from_value::<Project>(old).unwrap(), p);
+    let mut bus = Track::new("Bus", Sound::Audio);
+    bus.bus = true;
+    t.routing.output = Some(0);
+    p.tracks = vec![bus, t.clone(), t];
+    assert_eq!(p.order().unwrap(), [1, 2, 0]);
+    p.tracks[1].routing.duck = Some(0);
+    assert!(p.order().is_none());
+    p.tracks[1].routing.duck = None;
+    let mut env = 0.;
+    assert!(duck(&mut env, 1., 0.9, 0.8) < 0.3);
+    assert!(duck(&mut env, 0., 0.9, 0.8) < 1.);
+    let dir = tempfile::tempdir().unwrap();
+    Stems {
+        tail: 0.5,
+        ..Default::default()
+    }
+    .export(&p, dir.path())
+    .unwrap();
+    assert_eq!(dir.path().read_dir().unwrap().count(), 2);
+    for entry in dir.path().read_dir().unwrap() {
+        let w = hound::WavReader::open(entry.unwrap().path()).unwrap();
+        assert_eq!(
+            w.duration(),
+            (p.beats() as f64 * 48000. * 60. / p.bpm as f64).round() as u32 + 24000
+        );
+    }
+}
