@@ -388,6 +388,7 @@ impl Default for Meter {
     }
 }
 struct Command {
+    exact_end: Option<f32>,
     project: Project,
     beat: f32,
     generation: u32,
@@ -451,6 +452,24 @@ impl Player {
         self.meter.feedback.fire(sound, volume);
     }
     pub fn update(&self, p: &Project, beat: f32, playing: bool) {
+        self.start_song(
+            if playing {
+                p.clone()
+            } else {
+                Project::default()
+            },
+            beat,
+            playing,
+            None,
+        )
+    }
+    pub(crate) fn start_song(
+        &self,
+        project: Project,
+        beat: f32,
+        playing: bool,
+        exact_end: Option<f32>,
+    ) {
         let m = &self.meter;
         let generation = m.generation.fetch_add(1, Relaxed) + 1;
         let epoch = m.epoch.fetch_add(1, Relaxed).wrapping_add(1);
@@ -458,11 +477,8 @@ impl Player {
         m.beat.store(beat.to_bits(), Relaxed);
         m.peak.store(0, Relaxed);
         let _ = self.tx.send(Command {
-            project: if playing {
-                p.clone()
-            } else {
-                Project::default()
-            },
+            project,
+            exact_end,
             jump: true,
             epoch,
             beat,
@@ -471,6 +487,15 @@ impl Player {
         });
     }
     pub fn refresh(&self, project: &Project, beat: f32, jump: bool) {
+        self.refresh_song(project.clone(), beat, jump, None)
+    }
+    pub(crate) fn refresh_song(
+        &self,
+        project: Project,
+        beat: f32,
+        jump: bool,
+        exact_end: Option<f32>,
+    ) {
         let epoch = if jump {
             let epoch = self.meter.epoch.fetch_add(1, Relaxed).wrapping_add(1);
             self.meter.beat.store(beat.to_bits(), Relaxed);
@@ -480,7 +505,8 @@ impl Player {
         };
         let _ = self.tx.send(Command {
             epoch,
-            project: project.clone(),
+            project,
+            exact_end,
             jump,
             beat,
             generation: self.meter.generation.load(Relaxed),

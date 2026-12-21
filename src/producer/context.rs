@@ -355,6 +355,7 @@ impl Request {
             "selection":{"track":track.map(|_|self.track),"clip":clip.and(self.clip),"note":note,
                 "note_absolute_start":note.and_then(|i|clip.map(|c| c.start+c.notes[i].start)),"playhead":self.beat},
             "excerpt":wav.map(|bytes|meters(bytes,self.beat,p.bpm)).transpose()?,
+            "name_thread":self.history.is_empty() && self.conversation.is_none_or(|(_,n)| n==0),
             "recent_chat":self.history,"musician_request":self.prompt
         });
         Ok(Prompt {

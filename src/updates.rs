@@ -167,7 +167,7 @@ impl Updates {
     /// Sample states for documentation captures. Never touches the network.
     pub fn example(&self) {
         let mut shared = self.shared.lock().unwrap();
-        shared.app = AppUpdate::Available("0.5.0".into());
+        shared.app = AppUpdate::UpToDate;
         shared.clients = [
             ClientUpdate::Installed {
                 version: "0.179.0".into(),

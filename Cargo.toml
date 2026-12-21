@@ -30,6 +30,7 @@ zstd = "0.14.5"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 rustfft = "6.4.1"
 midir = "0.10"
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [profile.dev]
 debug = 0

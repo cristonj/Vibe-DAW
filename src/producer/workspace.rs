@@ -423,6 +423,53 @@ impl Workspace<'_> {
     }
     fn act(&mut self, list: Vec<Value>) -> Result<Reading> {
         ensure!(list.len() + self.actions.len() <= 64, "Too many actions");
+        if let [a] = list.as_slice()
+            && a["action"] == "alternative"
+        {
+            self.can_edit()?;
+            let name = a["name"].as_str().unwrap_or_default().trim();
+            ensure!(
+                !name.is_empty()
+                    && name.len() <= 128
+                    && !name.contains(['/', '~'])
+                    && !name.chars().any(char::is_control)
+                    && !matches!(name, "HEAD" | "Main"),
+                "Choose a short musical version name"
+            );
+            let mut names = self.actions.iter().filter_map(|a| match a {
+                Action::Alternative { name, .. } => Some(name.as_str()),
+                _ => None,
+            });
+            ensure!(
+                names.clone().count() < 4 && !names.any(|n| n == name),
+                "Use up to four distinct alternatives"
+            );
+            ensure!(
+                self.draft.project != self.request.project,
+                "Edit the draft before staging an alternative"
+            );
+            self.draft.project.validate()?;
+            let base = &self.request.project;
+            let song = std::mem::replace(&mut self.draft.project, base.clone());
+            self.actions.push(Action::Alternative {
+                name: name.into(),
+                base: Box::new(base.clone()),
+                song: Box::new(song),
+                thread: self
+                    .request
+                    .conversation
+                    .map_or_else(String::new, |(id, _)| format!("{id:016x}")),
+            });
+            self.draft.changes.clear();
+            self.check = None;
+            self.cache.changed();
+            self.show();
+            let result = json!({"staged":name,"draft":"Reset to the original song and IDs. No version written until accepted."});
+            let log = &self.options.log;
+            let step = log.start(&format!("Staged {name}"), a.clone());
+            log.finish(step, result.clone(), false);
+            return Ok((result, None));
+        }
         let mut queued = vec![];
         for a in list {
             let action: Action = serde_json::from_value(a.clone())?;
@@ -540,12 +587,15 @@ impl Workspace<'_> {
     /// Turns the client's last message and the draft into a proposal. A client that cannot
     /// reach the tools may put the whole result in that message as one JSON object.
     pub fn finish(mut self, raw: &str) -> Result<Proposal> {
+        let raw = raw.trim().trim_start_matches('\u{feff}').trim();
+        // Only unwrap a protocol envelope. Ordinary Markdown can start or end in code.
         let text = raw
-            .trim()
-            .trim_start_matches('\u{feff}')
-            .trim_start_matches("```json")
-            .trim_matches('`')
-            .trim();
+            .strip_prefix("```json")
+            .or_else(|| raw.strip_prefix("```"))
+            .and_then(|s| s.trim().strip_suffix("```"))
+            .map(str::trim)
+            .filter(|s| s.starts_with('{'))
+            .unwrap_or(raw);
         ensure!(!text.is_empty(), "Producer returned an empty reply");
         let mut message = text.to_string();
         if text.starts_with('{') {

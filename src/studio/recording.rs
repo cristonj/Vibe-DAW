@@ -355,6 +355,7 @@ impl Studio {
             self.status = "Finish opening or saving your project first.".into();
             return;
         }
+        self.section = None;
         self.playing = false;
         self.auditioning = false;
         self.scrubbing = None;

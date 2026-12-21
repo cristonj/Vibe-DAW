@@ -16,6 +16,20 @@ impl Timeline {
         self.start();
         self.run(|s| s.loaded())
     }
+    pub fn alternative(
+        &mut self,
+        name: String,
+        base: Box<Project>,
+        song: Box<Project>,
+        thread: String,
+    ) {
+        self.flush();
+        self.start();
+        self.run(move |s| {
+            s.alternative(name, &base, &song, thread)?;
+            s.loaded()
+        });
+    }
     pub fn change(&mut self, op: String, name: String, from: String, p: &Project) {
         self.flush();
         self.start();

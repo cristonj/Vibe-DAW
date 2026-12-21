@@ -12,7 +12,11 @@ use std::{
 #[serde(default)]
 pub(super) struct Work {
     pub rows: Vec<crate::providers::work::Row>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub boundaries: Vec<usize>,
     pub steps: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<u64>,
@@ -80,7 +84,10 @@ impl Work {
         self.summary = Some(summary);
     }
     fn show(&self, ui: &mut Ui, history: &crate::model::History, revert: &mut Option<u64>) {
-        if (self.steps.is_empty() || !self.rows.is_empty()) && self.summary.is_none() {
+        if (self.steps.is_empty() || !self.rows.is_empty())
+            && self.summary.is_none()
+            && self.checks.is_empty()
+        {
             return;
         }
         ui.collapsing(
@@ -92,6 +99,9 @@ impl Work {
             |ui| {
                 for step in self.steps.iter().filter(|_| self.rows.is_empty()) {
                     ui.label(step);
+                }
+                for check in &self.checks {
+                    ui.add(Label::new(RichText::new(check).size(12.).color(DIM)).wrap());
                 }
                 if let Some(summary) = &self.summary {
                     ui.label(summary);
@@ -181,7 +191,22 @@ pub(super) fn validate_chat(chat: &Conversation) -> anyhow::Result<()> {
                 && serde_json::to_vec(&t.work.rows)?.len() <= 256 * 1024
                 && t.answer.len() <= 20000
                 && t.origin.len() <= 256
-                && t.question.chars().count() <= MAX_PROMPT_CHARS,
+                && t.work.boundaries.len() <= 64
+                && {
+                    let mut from = 0;
+                    t.work
+                        .boundaries
+                        .iter()
+                        .copied()
+                        .chain([t.question.len()])
+                        .all(|end| {
+                            let part = t.question.get(from..end);
+                            from = end.saturating_add(2);
+                            part.is_some_and(|s| s.chars().count() <= MAX_PROMPT_CHARS)
+                                && (end == t.question.len()
+                                    || t.question.get(end..from) == Some("\n\n"))
+                        })
+                },
             "Invalid chat message."
         );
     }
@@ -239,14 +264,72 @@ fn message_text(message: &str) -> Label {
     .selectable(true)
 }
 
+pub(super) fn extract_title(answer: &mut String) -> Option<String> {
+    let (body, title) = answer.rsplit_once("\nThread title: ")?;
+    if body.trim().is_empty() || title.contains('\n') || title.trim().is_empty() {
+        return None;
+    }
+    let name = title.trim().chars().take(60).collect();
+    answer.truncate(body.trim_end().len());
+    Some(name)
+}
+pub(super) fn short_title(prompt: &str) -> String {
+    let mut name = prompt
+        .split_whitespace()
+        .filter(|word| {
+            !matches!(
+                word.to_lowercase().as_str(),
+                "can"
+                    | "could"
+                    | "you"
+                    | "please"
+                    | "just"
+                    | "i"
+                    | "want"
+                    | "to"
+                    | "me"
+                    | "a"
+                    | "the"
+                    | "some"
+                    | "something"
+                    | "like"
+                    | "make"
+                    | "this"
+            )
+        })
+        .take(6)
+        .collect::<Vec<_>>()
+        .join(" ");
+    if name.is_empty() {
+        return "Studio session".into();
+    }
+    if let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase()
+    }
+    name.trim_end_matches(['.', ',', '?', '!'])
+        .chars()
+        .take(60)
+        .collect()
+}
+pub(super) fn steer_message(ui: &mut Ui, text: &str, status: &str) {
+    ui.with_layout(Layout::top_down(Align::Max), |ui| {
+        ui.label(RichText::new(status).size(11.).color(DIM));
+    });
+    user_message(ui, text);
+}
 pub(super) fn user_message(ui: &mut Ui, message: &str) {
     ui.add_space(6.);
     ui.with_layout(Layout::top_down(Align::Max), |ui| {
         ui.set_max_width(ui.available_width() * 0.9);
-        frame(PANEL.lerp_to_gamma(ACCENT, 0.17), 12, 8)
+        frame(Color32::from_rgb(65, 54, 96), 12, 8)
             .corner_radius(12.)
             .show(ui, |ui| {
-                ui.add(message_text(message));
+                ui.add(message_text(message)).context_menu(|ui| {
+                    if ui.ink_button("Copy message").clicked() {
+                        ui.ctx().copy_text(message.to_owned());
+                        ui.close();
+                    }
+                });
             });
     });
 }
@@ -318,36 +401,12 @@ pub(super) fn assistant_message(
 ) {
     ui.add_space(8.);
     let caption = byline(mode, origin);
-    let font = FontId::proportional(12.);
-    let duration = worked_secs.map(|s| {
-        ui.painter()
-            .layout_no_wrap(worked_for(s), font.clone(), DIM)
-    });
-    let width = ui.available_width();
-    let mut job = text::LayoutJob::simple_singleline(caption.clone(), font, DIM);
-    job.wrap = text::TextWrapping::truncate_at_width(width);
-    let route = ui.painter().layout_job(job);
-    let stacked = duration
-        .as_ref()
-        .is_some_and(|t| route.size().x + t.size().x + 12. > width);
-    let (r, hit) =
-        ui.allocate_exact_size(vec2(width, if stacked { 34. } else { 16. }), Sense::hover());
-    let anchor = r.left_top() + vec2(0., 8.);
-    // These two labels share the same face, so use one baseline even
-    // when only the model name contains a descender.
-    let origin = ink_origin(&route, anchor, Align::Min);
-    ui.painter().galley(origin, route, DIM);
-    if let Some(time) = duration {
-        let pos = if stacked {
-            ink_origin(&time, anchor + vec2(0., 18.), Align::Min)
-        } else {
-            pos2(r.right() - time.mesh_bounds.right(), origin.y)
-        };
-        ui.painter().galley(pos, time, DIM);
-    }
-    hit.on_hover_text(caption);
     if !message.is_empty() {
-        ui.add(message_text(message));
+        let response = ui.add(markdown::reply(message));
+        let detail = worked_secs.map_or(caption.clone(), |s| {
+            format!("{caption}  ·  {}", worked_for(s))
+        });
+        response.on_hover_text(detail);
     }
 }
 
@@ -363,6 +422,11 @@ impl Producer {
     fn swap_thread(&mut self, next: Conversation) {
         let mut thread = self.fresh();
         thread.chat_name = next.title;
+        if thread.chat_name.is_empty()
+            && let Some(first) = next.history.first()
+        {
+            thread.chat_name = short_title(&first.question);
+        }
         thread.prompt = next.draft;
         thread.history = next.history;
         thread.queue = next.queue;
@@ -474,16 +538,26 @@ impl Producer {
             self.library.older += 8;
         }
         for (i, t) in self.history.iter().enumerate().skip(first) {
-            user_message(ui, &t.question);
+            let mut from = 0;
+            for end in t.work.boundaries.iter().copied().chain([t.question.len()]) {
+                if let Some(part) = t.question.get(from..end) {
+                    if from == 0 {
+                        user_message(ui, part)
+                    } else {
+                        steer_message(ui, part.trim_start(), "Steered")
+                    }
+                    from = end;
+                }
+            }
             ui.push_id((self.chat_id, i), |ui| {
                 work::show(
                     ui,
                     &t.work.rows,
                     &mut self.commands,
-                    t.worked_secs,
-                    self.prefs.studio.show_work,
+                    None,
+                    self.prefs.studio.expand_work,
+                    |ui| t.work.show(ui, history, revert),
                 );
-                t.work.show(ui, history, revert)
             });
             assistant_message(ui, t.mode, &t.origin, &t.answer, t.worked_secs);
             ui.horizontal(|ui| {

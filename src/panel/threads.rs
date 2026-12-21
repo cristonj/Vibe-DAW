@@ -178,6 +178,9 @@ impl Producer {
         self.connection = None;
         self.other = None;
     }
+    pub(crate) fn is_working(&self) -> bool {
+        self.sending
+    }
     pub(crate) fn tag(&self) -> Option<(&'static str, Color32)> {
         if self.sending {
             Some((
@@ -364,8 +367,6 @@ impl Producer {
         let Some(job) = &self.job else { return };
         let text = self.prompt.trim();
         if !text.is_empty() && job.steer(text) {
-            self.sent.push_str("\n\n");
-            self.sent.push_str(text);
             self.prompt.clear();
         }
     }
@@ -653,7 +654,7 @@ impl Producer {
                         focus: a.skills.focus,
                         style: a.skills.style,
                         stopped: if a.sending {
-                            Some(a.sent.clone())
+                            Some(a.recovery_prompt())
                         } else {
                             a.failed_prompt.clone()
                         },
@@ -715,6 +716,11 @@ impl Producer {
                 Permission::default()
             });
             a.chat_name = record.chat.title;
+            if a.chat_name.is_empty()
+                && let Some(first) = record.chat.history.first()
+            {
+                a.chat_name = conversations::short_title(&first.question);
+            }
             a.prompt = record.chat.draft;
             a.queue = record.chat.queue;
             a.followups = record.followups;

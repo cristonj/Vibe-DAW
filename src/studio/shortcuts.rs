@@ -2,7 +2,191 @@
 
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Debug)]
+pub(crate) struct Chord {
+    key: Key,
+    command: bool,
+    shift: bool,
+    alt: bool,
+}
+impl Chord {
+    fn read(events: &[Event]) -> Option<Self> {
+        events.iter().find_map(|e| match e {
+            Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers: m,
+                ..
+            } => Some(Self {
+                key: *key,
+                command: m.command || m.ctrl,
+                shift: m.shift,
+                alt: m.alt,
+            }),
+            _ => None,
+        })
+    }
+    fn display(self) -> String {
+        format!(
+            "{}{}{}{}",
+            if self.command {
+                if cfg!(target_os = "macos") {
+                    "Cmd+"
+                } else {
+                    "Ctrl+"
+                }
+            } else {
+                ""
+            },
+            if self.alt { "Alt+" } else { "" },
+            if self.shift { "Shift+" } else { "" },
+            self.key.name()
+        )
+    }
+}
+macro_rules! commands {
+    ($($id:ident,$label:literal,$key:ident,$ctrl:literal,$shift:literal;)*)=>{
+        #[derive(Clone,Copy,PartialEq,Eq)]
+        pub(super) enum Command {$($id,)*}
+        const ALL:&[(Command,&str,Chord)]=&[$((Command::$id,$label,Chord{key:Key::$key,command:$ctrl,shift:$shift,alt:false}),)*];
+    }
+}
+commands! {
+    Play,"Play or pause",Space,false,false;
+    Stop,"Stop and rewind",Home,false,false;
+    Listen,"Listen to selection",Space,false,true;
+    Loop,"Loop selection",Space,true,true;
+    Undo,"Undo",Z,true,false;
+    Redo,"Redo",Z,true,true;
+    AltRedo,"Redo (alternate)",Y,true,false;
+    Duplicate,"Duplicate",D,true,false;
+    Delete,"Delete selection",Delete,false,false;
+    Producer,"Focus Producer",K,true,false;
+    Threads,"Find threads",P,true,false;
+    NewThread,"New thread",T,true,false;
+    Sidebar,"Toggle sidebar",B,true,false;
+    History,"Version history",H,true,false;
+    Projects,"Browse projects",O,true,true;
+    Open,"Open file",O,true,false;
+    New,"New project",N,true,false;
+    Fork,"Fork project",N,true,true;
+    Close,"Close project",W,true,false;
+    Next,"Next project",Tab,true,false;
+    Previous,"Previous project",Tab,true,true;
+    Save,"Save",S,true,false;
+    SaveAs,"Save as",S,true,true;
+    Import,"Import audio",I,true,false;
+    Export,"Export WAV",E,true,false;
+    Settings,"Settings",Comma,true,false;
+}
+#[derive(Default)]
+pub(super) struct KeyEditor {
+    pub page: usize,
+    search: String,
+    pub recording: Option<usize>,
+    pub error: String,
+}
 impl Studio {
+    pub(super) fn key_hint(&self, command: Command) -> String {
+        let (_, name, default) = ALL[command as usize];
+        self.producer.key_binding(name, default).display()
+    }
+    fn binding(&self, chord: Chord) -> Option<Command> {
+        ALL.iter()
+            .find(|(_, name, default)| self.producer.key_binding(name, *default) == chord)
+            .map(|row| row.0)
+    }
+    pub(super) fn edit_keys(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.add(
+                TextEdit::singleline(&mut self.keys.search)
+                    .desired_width(ui.available_width() - 106.)
+                    .hint_text("Find an action or shortcut"),
+            );
+            if ui.ink_button("Reset keys").clicked() {
+                self.producer.reset_keys();
+                self.keys = KeyEditor {
+                    page: self.keys.page,
+                    ..Default::default()
+                };
+            }
+        });
+        if let Some(i) = self.keys.recording
+            && let Some(chord) = ui.input(|input| Chord::read(&input.events))
+        {
+            let (cmd, name, default) = ALL[i];
+            if chord.key == Key::Escape {
+                self.keys.recording = None;
+                self.keys.error.clear();
+            } else if let Some(other) = self.binding(chord).filter(|c| *c != cmd) {
+                self.keys.error = format!("Already assigned to {}", ALL[other as usize].1);
+            } else if matches!(
+                chord.key,
+                Key::Enter
+                    | Key::ArrowUp
+                    | Key::ArrowDown
+                    | Key::ArrowLeft
+                    | Key::ArrowRight
+                    | Key::F2
+            ) || (!chord.command && matches!(chord.key, Key::L | Key::S | Key::Tab))
+                || (chord.command
+                    && matches!(chord.key, Key::A | Key::C | Key::V | Key::X | Key::F))
+            {
+                self.keys.error = "Reserved for editing or navigation".into();
+            } else {
+                self.producer.set_key(name, chord, default);
+                self.keys.recording = None;
+                self.keys.error.clear();
+            }
+        }
+        if self.keys.error.is_empty() {
+            label(ui, "Select a shortcut and press the new keys. Esc cancels.")
+        } else {
+            ui.colored_label(PINK, &self.keys.error);
+        }
+        let query = self.keys.search.trim().to_lowercase();
+        for (i, &(_, name, default)) in ALL.iter().enumerate() {
+            let value = self.producer.key_binding(name, default);
+            let text = value.display();
+            if !query.is_empty() && !format!("{name} {text}").to_lowercase().contains(&query) {
+                continue;
+            }
+            ui.push_id(i, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(name);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let active = self.keys.recording == Some(i);
+                        if ui
+                            .add(
+                                InkButton::selectable(
+                                    active,
+                                    if active { "Press keys…" } else { &text },
+                                )
+                                .fill(if active { ACCENT } else { RAISED })
+                                .min_size(vec2(132., 26.)),
+                            )
+                            .on_hover_text(format!("Default  {}", default.display()))
+                            .clicked()
+                        {
+                            self.keys.recording = Some(i);
+                            self.keys.error.clear();
+                        }
+                        if value != default && ui.small_button("Reset").clicked() {
+                            if let Some(other) = self.binding(default) {
+                                self.keys.error =
+                                    format!("Already assigned to {}", ALL[other as usize].1)
+                            } else {
+                                self.producer.set_key(name, default, default);
+                                self.keys.error.clear()
+                            }
+                        }
+                    });
+                })
+            });
+        }
+    }
+
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
         if self.recording.open
             || self.projects.open
@@ -12,22 +196,22 @@ impl Studio {
         {
             return;
         }
-        if self.prompt_keys(ctx) {
+        if self.settings_open && self.keys.recording.is_some() {
             return;
         }
-        if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Comma)) {
+        let key = ctx.input(|i| Chord::read(&i.events));
+        let command = key.and_then(|c| self.binding(c));
+        if command == Some(Command::Settings) {
             self.settings_open = !self.settings_open;
             return;
         }
         if self.settings_open {
-            if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.settings_open = false;
             }
             return;
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::H)) {
-            self.history.versions.open ^= true;
-            self.history.versions.flush();
+        if self.prompt_keys(ctx) {
             return;
         }
         if self.history.versions.open
@@ -36,59 +220,83 @@ impl Studio {
             self.history.versions.open = false;
             return;
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::B)) {
-            self.toggle_sidebar();
-            return;
-        }
-        if self.workspace_keys(ctx) {
-            return;
-        }
-        let pressed = |k| ctx.input(|i| i.key_pressed(k));
-        if ctx.wants_keyboard_input()
-            && !ctx
-                .input(|i| i.modifiers.command && (i.key_pressed(Key::S) || i.key_pressed(Key::K)))
-        {
-            return;
-        }
-        if self.selection_keys(ctx) {
-            return;
-        }
-        if ctx.input(|i| i.modifiers.command) {
-            let shift = ctx.input(|i| i.modifiers.shift);
-            if shift && pressed(Key::O) {
-                self.projects.open = true;
+        let focused = ctx.wants_keyboard_input();
+        let song_text = ctx
+            .data(|d| d.get_temp::<Id>(Id::new("song text focus")))
+            .is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+        if let Some(cmd) = command {
+            use Command::*;
+            let global = matches!(
+                cmd,
+                History
+                    | Sidebar
+                    | Save
+                    | Producer
+                    | Threads
+                    | NewThread
+                    | Close
+                    | Fork
+                    | Next
+                    | Previous
+            );
+            if focused
+                && !(global && key.unwrap().command
+                    || song_text && matches!(cmd, Undo | Redo | AltRedo) && key.unwrap().command)
+            {
                 return;
             }
-            for (key, a) in [
-                (Key::N, Action::New),
-                (Key::O, Action::Open),
-                (Key::S, if shift { Action::SaveAs } else { Action::Save }),
-                (Key::Z, if shift { Action::Redo } else { Action::Undo }),
-                (Key::Y, Action::Redo),
-                (Key::I, Action::Import),
-                (Key::E, Action::Wav),
-            ] {
-                if pressed(key) {
-                    self.queue(a)
+            // Consume before egui's TextEdit sees Undo, otherwise both histories move.
+            let chord = key.unwrap();
+            ctx.input_mut(|i| {
+                i.events
+                    .retain(|e| !matches!(e,Event::Key{key,pressed:true,..} if *key==chord.key))
+            });
+            match cmd {
+                Settings => unreachable!(),
+                History => {
+                    self.history.versions.open ^= true;
+                    self.history.versions.flush();
                 }
+                Sidebar => self.toggle_sidebar(),
+                Producer => {
+                    self.workspace.browser = false;
+                    self.show_producer = true;
+                    self.focus_prompt = true;
+                }
+                Threads => self.open_threads(),
+                NewThread => self.queue(Action::NewThread(self.project_index())),
+                Close => self.queue(Action::CloseProject),
+                Fork => self.queue(Action::Fork),
+                Next | Previous => {
+                    let n = self.project_count();
+                    self.queue(Action::SwitchProject(
+                        (self.project_index() + if cmd == Previous { n - 1 } else { 1 }) % n,
+                    ))
+                }
+                Projects => self.projects.open = true,
+                New => self.queue(Action::New),
+                Open => self.queue(Action::Open),
+                Save => self.queue(Action::Save),
+                SaveAs => self.queue(Action::SaveAs),
+                Undo => self.queue(Action::Undo),
+                Redo | AltRedo => self.queue(Action::Redo),
+                Import => self.queue(Action::Import),
+                Export => self.queue(Action::Wav),
+                Duplicate => self.duplicate(),
+                Play => self.play(),
+                Stop => self.stop(),
+                Listen => self.listen_selection(false),
+                Loop => self.listen_selection(true),
+                Delete => self.delete_selection(),
             }
-            if pressed(Key::K) {
-                self.show_producer = true;
-                self.focus_prompt = true
-            }
-            if pressed(Key::D) {
-                self.duplicate()
-            }
-        } else {
-            if pressed(Key::Space) {
-                self.play()
-            }
-            if pressed(Key::Home) {
-                self.stop()
-            }
-            if pressed(Key::Delete) || (cfg!(target_os = "macos") && pressed(Key::Backspace)) {
-                self.delete_selection()
-            }
+            return;
+        }
+        if !focused
+            && !self.selection_keys(ctx)
+            && cfg!(target_os = "macos")
+            && ctx.input(|i| i.key_pressed(Key::Backspace))
+        {
+            self.delete_selection()
         }
     }
 }

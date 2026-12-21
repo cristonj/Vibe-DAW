@@ -34,11 +34,11 @@ Producer picks the tempo, pulls real recordings from its [sample library](docs/s
 
 **Version control for songs.** Vibe records checkpoints as you and Producer work. Branch a version from any point, compare versions as a musical diff with A/B playback, merge by ear when both sides changed the same part, and revert a single change while keeping everything after it. Press **Ctrl+H** for the history. See the [format guide](docs/versions.md).
 
-**Deep audio editing.** Warp markers, time-stretching, pitch and formant shifts, beat and key detection, vocal tuning, noise repair and estimated stem separation, all on your computer.
+**Deep audio editing.** Listen to selected clips once or loop them while you edit. Remap playback and editing keys in **Settings → Shortcuts**. Audio tools include warp markers, time-stretching, pitch and formant shifts, beat and key detection, vocal tuning, noise repair and estimated stem separation, all on your computer.
 
 **Lyrics that sing.** A word lane with timing, "say it like" pronunciation, tap-along sync, a teleprompter and loop or punch recording.
 
-**Watch Producer work.** Every measurement, edit, listen and fix appears live in the thread, with before and after values for each step.
+**Steer Producer as it works.** With Codex, send a correction mid-turn or queue a follow-up. Expand the status to inspect measurements and edits. Ask for multiple takes to compare them alongside your original.
 
 **Many songs, many threads.** Keep several songs open in tabs, each with its own Producer threads. Threads keep working in the background, and **Ctrl+P** finds any song, thread or message.
 

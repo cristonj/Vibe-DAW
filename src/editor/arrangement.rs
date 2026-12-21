@@ -81,14 +81,32 @@ impl Studio {
         let mut drop_clip = None;
         let mut move_cue = None;
         let width = ui.available_width() - 10.;
-        let height = ui.available_height() - 4.;
         let (left, ppb, w) = self.arrangement_scale(width);
+        // Reserve a real gutter so neither the clips nor the pinned divider
+        // paint underneath the thumb. Keep both scrollbar margins symmetric.
+        let bars = style::ScrollStyle {
+            bar_width: 6.,
+            bar_inner_margin: 2.,
+            bar_outer_margin: 2.,
+            ..style::ScrollStyle::solid()
+        };
+        let mut rail = ui.available_rect_before_wrap();
+        rail.min.x += left;
+        rail.max.x -= bars.allocated_width();
+        let height = ui.available_height()
+            - if w > width {
+                bars.allocated_width()
+            } else {
+                4.
+            };
         let visible = self.producer.preview().unwrap_or(&self.project);
         let cue_h = if visible.cues.is_empty() { 0. } else { 24. };
         let row = ((height - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
         let rows = folders::Rows::new(ui.ctx(), visible, row);
         let h = height.max(32. + cue_h + rows.height);
+        let previous = std::mem::replace(&mut ui.spacing_mut().scroll, bars);
         let scroll = ScrollArea::both()
+            .scroll_bar_rect(rail)
             .id_salt("lanes")
             .horizontal_scroll_offset(self.lane.offset)
             .auto_shrink([false, false])
@@ -598,6 +616,7 @@ impl Studio {
                     r.bottom(),
                 )
             });
+        ui.spacing_mut().scroll = previous;
         self.lane.offset = scroll.state.offset.x;
         if !self.panes.tracks_hidden {
             let area = scroll.inner_rect;

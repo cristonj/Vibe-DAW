@@ -62,6 +62,20 @@ fn forks_and_recovery() -> Result<()> {
     let repo = t.repo();
     let mut p = song();
     let root = repo.commit("HEAD", &p, Author::Musician, "Start")?;
+    let mut alt = p.clone();
+    alt.bpm = 88.;
+    t.alternative(
+        "Half time".into(),
+        Box::new(p.clone()),
+        Box::new(alt.clone()),
+        "thread".into(),
+    );
+    assert_eq!(repo.checkout("Half time")?, alt);
+    assert_eq!(
+        repo.show("Half time")?.checkpoint.parents.as_slice(),
+        std::slice::from_ref(&root)
+    );
+    assert_eq!(repo.show("HEAD")?.hash, root);
     repo.branch("Hook", &root[..12])?;
     repo.tag("Original", "HEAD")?;
     p.bpm = 132.;

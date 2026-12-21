@@ -255,6 +255,7 @@ pub(super) fn visible(reply: &str) -> Option<String> {
         let end = reply.find(['{', '`']).unwrap_or(reply.len());
         reply[..end].into()
     });
+    let found = found.split("\nThread title:").next().unwrap_or_default();
     let shown: String = found
         .trim()
         .chars()

@@ -3,6 +3,12 @@
 use super::*;
 
 impl Studio {
+    pub(super) fn listen_buttons(&mut self, ui: &mut Ui) {
+        for (looping, label) in [(false, "Listen"), (true, "Loop selection")] {
+            let active = self.section.as_ref().is_some_and(|s| s.looping == looping);
+            if ui.add(InkButton::selectable(active,if active{"Stop"}else{label})).on_hover_text("Hear selected clips in isolation while editing. The song loop stays unchanged.").clicked(){self.listen_selection(looping)}
+        }
+    }
     pub fn dock_ui(&mut self, ui: &mut Ui) {
         let sound = self.project.tracks.get(self.track).map(|t| t.sound);
         let folded = self.panes.collapsed;
@@ -68,6 +74,7 @@ impl Studio {
                             self.duplicate()
                         }
                         ui.ink_menu_button("Clip", |ui| {
+                            ui.horizontal(|ui| self.listen_buttons(ui));
                             if let Some(j) = self.clip
                                 && let Some(original) = self.selected()
                             {

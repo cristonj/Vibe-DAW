@@ -26,7 +26,7 @@ fn heading(ui: &mut Ui) -> bool {
         .clicked()
 }
 
-fn search(ui: &mut Ui, value: &mut String, focus: bool) -> (bool, bool) {
+pub(super) fn search(ui: &mut Ui, value: &mut String, focus: bool, hint: &str) -> (bool, bool) {
     let id = ui.id().with("thread search");
     let submit = ui.memory(|m| m.has_focus(id)) && ui.input(|i| i.key_pressed(Key::Enter));
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::hover());
@@ -52,7 +52,7 @@ fn search(ui: &mut Ui, value: &mut String, focus: bool) -> (bool, bool) {
             .font(FontId::proportional(13.))
             .text_color(FG)
             .char_limit(120)
-            .hint_text("Find a song, thread or message"),
+            .hint_text(RichText::new(hint).color(DIM)),
     );
     let clear = !value.is_empty()
         && icon_button(
@@ -95,7 +95,14 @@ fn icon_button(ui: &Ui, center: Pos2, id: Id, glyph: Icon, ink: Color32, hint: &
         .clicked()
 }
 
-fn clipped(p: &Painter, at: Pos2, width: f32, value: &str, font: FontId, ink: Color32) -> f32 {
+pub(super) fn clipped(
+    p: &Painter,
+    at: Pos2,
+    width: f32,
+    value: &str,
+    font: FontId,
+    ink: Color32,
+) -> f32 {
     let mut job = text::LayoutJob::simple_singleline(value.into(), font, ink);
     job.wrap = text::TextWrapping::truncate_at_width(width.max(1.));
     let g = p.layout_job(job);
@@ -248,6 +255,7 @@ impl Studio {
             ui,
             &mut self.workspace.search,
             std::mem::take(&mut self.workspace.focus_search),
+            "Find a song, thread or message",
         );
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;

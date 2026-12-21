@@ -616,6 +616,8 @@ fn cue_editor(
     }
     ui.painter().rect_filled(body, 6., BASE);
     let id = ui.id().with("cue text");
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(Id::new("song text focus"), id));
     // Caret and typing history belong to one cue. Start fresh after a switch,
     // and after undo or Producer replaced the words underneath.
     if view.edited != Some(index) || view.text != cue.text {

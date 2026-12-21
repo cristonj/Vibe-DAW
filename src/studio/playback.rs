@@ -7,7 +7,88 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 /// Set when a note preview found no output device.
 static NO_OUTPUT: AtomicBool = AtomicBool::new(false);
 
+pub(crate) struct Section {
+    ids: std::collections::HashSet<u64>,
+    pub looping: bool,
+    origin: f32,
+}
+impl Section {
+    // Retain routing, automation and effects. Stable IDs survive track reordering.
+    fn song(&self, source: &Project) -> Option<Project> {
+        let mut song = source.clone();
+        let mut start = MAX_BEATS;
+        let mut end = 0_f32;
+        for t in &mut song.tracks {
+            t.clips.retain(|c| self.ids.contains(&c.id.0));
+            for c in &t.clips {
+                start = start.min(c.start);
+                end = end.max(c.end());
+            }
+        }
+        if end <= start {
+            return None;
+        }
+        song.repeat = self.looping;
+        song.loop_start = start;
+        song.loop_end = end;
+        Some(song)
+    }
+}
 impl Studio {
+    pub(crate) fn listen_selection(&mut self, looping: bool) {
+        if self.section.as_ref().is_some_and(|s| s.looping == looping) {
+            self.stop();
+            return;
+        }
+        let Some(c) = self.selected() else {
+            self.status = "Select a clip to listen".into();
+            return;
+        };
+        let mut ids = std::collections::HashSet::from([c.id.0]);
+        for &(i, j) in &self.clips_selected {
+            if let Some(c) = self.project.tracks.get(i).and_then(|t| t.clips.get(j)) {
+                ids.insert(c.id.0);
+            }
+        }
+        let section = Section {
+            ids,
+            looping,
+            origin: self.section.as_ref().map_or(self.beat, |s| s.origin),
+        };
+        let Some(song) = section.song(&self.project) else {
+            return;
+        };
+        self.open_player();
+        let Some(player) = &self.player else { return };
+        self.auditioning = false;
+        self.scrubbing = None;
+        self.playing = true;
+        self.beat = song.loop_start;
+        let end = song.loop_end;
+        player.start_song(song, self.beat, true, Some(end));
+        self.section = Some(section);
+    }
+    pub(super) fn refresh_playback(&mut self) {
+        if !self.playing {
+            return;
+        }
+        if let Some(section) = &self.section {
+            let Some(song) = section.song(&self.project) else {
+                self.stop();
+                return;
+            };
+            let jump = self.beat < song.loop_start || self.beat >= song.loop_end;
+            if jump {
+                self.beat = song.loop_start;
+            }
+            let end = song.loop_end;
+            if let Some(player) = &self.player {
+                player.refresh_song(song, self.beat, jump, Some(end));
+            }
+        } else if let Some(player) = &self.player {
+            player.refresh(&self.project, self.beat, false)
+        }
+    }
     pub(super) fn sync(&self) {
         if let Some(player) = &self.player {
             if self.auditioning
@@ -25,6 +106,7 @@ impl Studio {
         self.scrubbing.unwrap_or(self.beat)
     }
     pub fn seek(&mut self, beat: f32) {
+        self.section = None;
         self.scrubbing = None;
         self.beat = beat.clamp(0., MAX_BEATS);
         if self.playing
@@ -110,6 +192,7 @@ impl Studio {
         }
     }
     pub fn preview_changes(&mut self, listen: bool) {
+        self.section = None;
         if listen {
             self.open_player();
             if self.player.is_none() {
@@ -128,6 +211,10 @@ impl Studio {
         self.sync();
     }
     pub(super) fn play(&mut self) {
+        if self.section.is_some() {
+            self.stop();
+            return;
+        }
         self.open_player();
         if self.player.is_none() {
             return;
@@ -157,12 +244,43 @@ impl Studio {
         self.playing = false;
         self.levels.fill(0.);
         self.peak = 0.;
-        self.seek(if self.project.repeat {
+        let section = self.section.take();
+        self.seek(if let Some(s) = section {
+            s.origin
+        } else if self.project.repeat {
             self.project.loop_start
         } else {
             0.
         })
     }
+}
+#[test]
+fn selection_tracks_edits_without_changing_song_loop() {
+    let mut p = Project::demo();
+    let id = p.tracks[0].clips[0].id.0;
+    let section = Section {
+        ids: [id].into(),
+        looping: true,
+        origin: 3.,
+    };
+    let before = (p.loop_start, p.loop_end, p.repeat);
+    for beat in [4., 7.] {
+        let c = &mut p.tracks[0].clips[0];
+        c.start = beat;
+        c.length = 2.;
+        let preview = section.song(&p).unwrap();
+        assert_eq!(
+            (preview.loop_start, preview.loop_end, preview.repeat),
+            (beat, beat + 2., true)
+        );
+        assert_eq!(
+            preview.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
+            1
+        );
+        assert_eq!(before, (p.loop_start, p.loop_end, p.repeat));
+    }
+    p.tracks[0].clips.remove(0);
+    assert!(section.song(&p).is_none());
 }
 #[test]
 fn note_preview_preserves_ghost_and_accent_velocities() {

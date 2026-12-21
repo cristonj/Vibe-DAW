@@ -70,9 +70,6 @@ impl Studio {
             track.min(self.project.tracks.len() - 1),
             number("VIBE_CLIP"),
         );
-        if let Some(zoom) = number("VIBE_ZOOM") {
-            self.zoom = zoom;
-        }
         if let Some(top) = number("VIBE_TOP") {
             self.pitch_top = top;
         }

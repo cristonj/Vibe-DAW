@@ -276,12 +276,7 @@ fn settings_shows_workspace_sound_and_provider_controls() {
         h.tick(vec![]);
     }
     let out = h.tick(vec![]);
-    for name in [
-        "Workspace",
-        "Clicks and dial ticks",
-        "Provider sign-in…",
-        "Vibe cloud…",
-    ] {
+    for name in ["Workspace", "Clicks and dial ticks", "Shortcuts", "Updates"] {
         assert!(Harness::ink(&out, name).right() < 1000.);
     }
     h.click("Reset layout");
@@ -298,6 +293,8 @@ fn settings_shows_workspace_sound_and_provider_controls() {
     for _ in 0..3 {
         h.tick(vec![]);
     }
+    h.click("Producer & accounts");
+    h.tick(vec![]);
     h.click("Provider sign-in…");
     for _ in 0..3 {
         h.tick(vec![]);
@@ -394,8 +391,10 @@ fn project_and_sound_headers_share_the_close_button_midline() {
             let out = h.tick(vec![]);
             let title = Harness::ink(&out, caption);
             assert!((title.center().x - 500.).abs() * scale <= 1.5);
-            let padding = if caption == "Projects" { 211. } else { 137. };
+            let padding = if caption == "Projects" { 488. } else { 292. } / 2. - 15.;
             let pos = title.center() + vec2(padding, 0.);
+            let hover = h.tick(vec![Event::PointerMoved(pos + vec2(13., 0.))]);
+            assert!(hover.shapes.iter().any(|s|matches!(&s.shape,Shape::Rect(r) if r.rect.contains(pos) && r.rect.size()==Vec2::splat(30.) && s.clip_rect.contains_rect(r.rect))),"clipped {caption} hover at {scale}");
             for pressed in [true, false] {
                 h.tick(vec![
                     Event::PointerMoved(pos),
@@ -612,6 +611,58 @@ fn meter_popup_targets_the_selected_bar_at_desktop_scales() {
 }
 
 // Lyrics
+#[test]
+fn rebind_shortcut_rejects_conflicts_and_dispatches_the_new_key() {
+    let mut h = Harness::new(1200., 1.);
+    h.studio.settings_open = true;
+    h.studio.keys.page = 2;
+    for _ in 0..4 {
+        h.tick(vec![]);
+    }
+    h.click("Home");
+    h.key(Key::Space);
+    assert!(h.studio.keys.recording.is_some());
+    h.key(Key::F8);
+    assert!(h.studio.keys.recording.is_none());
+    h.key(Key::Escape);
+    h.studio.project.repeat = false;
+    h.studio.beat = 8.;
+    h.key(Key::Home);
+    assert_eq!(h.studio.beat, 8.);
+    h.key(Key::F8);
+    assert_eq!(h.studio.beat, 0.);
+}
+
+#[test]
+fn undo_empty_lyric_with_or_without_text_focus() {
+    for blur in [false, true] {
+        let mut h = Harness::lyrics();
+        h.click("+  Lyric");
+        h.tick(vec![]);
+        if blur {
+            h.ctx.memory_mut(|m| m.stop_text_input());
+        }
+        let key = |shift| Event::Key {
+            key: Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers {
+                shift,
+                ..Modifiers::COMMAND
+            },
+        };
+        h.tick(vec![key(false)]);
+        assert!(h.studio.project.cues.is_empty(), "blur={blur}");
+        let mut release = key(false);
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        h.tick(vec![release]);
+        h.tick(vec![key(true)]);
+        assert_eq!(h.studio.project.cues.len(), 1);
+    }
+}
 
 #[test]
 fn lyrics_accept_multiline_input_and_empty_delete_is_safe() {

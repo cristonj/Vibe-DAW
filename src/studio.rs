@@ -20,7 +20,7 @@ mod recent;
 mod recording;
 mod selection;
 mod settings;
-mod shortcuts;
+pub(crate) mod shortcuts;
 mod showcase;
 mod storage;
 mod tabs;

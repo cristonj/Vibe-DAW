@@ -3,45 +3,6 @@
 use super::*;
 
 impl Studio {
-    pub(super) fn workspace_keys(&mut self, ctx: &Context) -> bool {
-        let n = self.project_count();
-        let command = ctx.input(|i| i.modifiers.command);
-        let shift = ctx.input(|i| i.modifiers.shift);
-        let pressed = |k| ctx.input(|i| i.key_pressed(k));
-        if command && pressed(Key::P) {
-            self.open_threads();
-            return true;
-        }
-        if command && pressed(Key::K) {
-            self.workspace.browser = false;
-        }
-        if command && pressed(Key::T) {
-            self.queue(Action::NewThread(self.project_index()));
-            return true;
-        }
-        if command && pressed(Key::W) {
-            self.queue(Action::CloseProject);
-            return true;
-        }
-        if command && shift && pressed(Key::N) {
-            self.queue(Action::Fork);
-            return true;
-        }
-        if (command || ctx.input(|i| i.modifiers.ctrl)) && pressed(Key::Tab) {
-            ctx.input_mut(|i| {
-                i.events
-                    .retain(|e| !matches!(e, Event::Key { key: Key::Tab, .. }))
-            });
-            self.queue(Action::SwitchProject(
-                (self.project_index() + if shift { n - 1 } else { 1 }) % n,
-            ));
-            return true;
-        }
-        self.workspace.browser
-            && self.show_producer
-            && !command
-            && (ctx.wants_keyboard_input() || pressed(Key::Escape))
-    }
     pub(super) fn project_strip(&mut self, ctx: &Context) {
         let n = self.project_count();
         self.advance_tab_menu(ctx);
@@ -60,7 +21,6 @@ impl Studio {
             .show(ctx, |ui| {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
-                    history::switcher(ui, self);
                     let width = ui.available_width() - 108.;
                     ui.allocate_ui(vec2(width, 36.), |ui| {
                         ScrollArea::horizontal()
@@ -86,7 +46,10 @@ impl Studio {
                                         let right = if current { 33. } else { 16. }
                                             + if dirty { 10. } else { 0. };
                                         let mut job = text::LayoutJob::simple_singleline(
-                                            name.into(),
+                                            match self.project_version(i) {
+                                                "Main" | "" => name.into(),
+                                                version => format!("{name} · {version}"),
+                                            },
                                             bold(13.),
                                             if current { FG } else { DIM },
                                         );

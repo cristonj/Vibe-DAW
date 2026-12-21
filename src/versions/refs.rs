@@ -177,6 +177,52 @@ impl Store {
             .map(|(_, h)| h)
             .context("No shared checkpoint")
     }
+    /// Record a sibling from the actual request base, even if another thread
+    /// finished meanwhile. Never move HEAD or overwrite an existing version.
+    pub(crate) fn alternative(
+        &self,
+        name: String,
+        base: &Project,
+        song: &Project,
+        thread: String,
+    ) -> Result<()> {
+        let _lock = self.lock()?;
+        let mut refs = self.refs()?;
+        available(&refs, &name)?;
+        let head = refs["HEAD"].clone();
+        let root = self.snapshot(base)?;
+        let parent = match refs.get(&head) {
+            Some(h) if self.node(h)?.root == root => h.clone(),
+            existing => {
+                let branch = if existing.is_some() {
+                    name.clone()
+                } else {
+                    head.clone()
+                };
+                if let Some(h) = existing {
+                    refs.insert(branch.clone(), h.clone());
+                }
+                self.append(
+                    &mut refs,
+                    branch,
+                    base,
+                    Author::Musician,
+                    "Starting mix".into(),
+                    None,
+                )?
+                .0
+            }
+        };
+        refs.insert(name.clone(), parent);
+        let author = Author::Producer {
+            thread,
+            model: String::new(),
+            title: name.clone(),
+            turn: String::new(),
+        };
+        self.append(&mut refs, name.clone(), song, author, name, None)?;
+        Ok(())
+    }
     pub(crate) fn change(&self, op: &str, name: &str, from: &str) -> Result<()> {
         let _lock = self.lock()?;
         let mut r = self.refs()?;

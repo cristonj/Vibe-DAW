@@ -195,6 +195,7 @@ impl Session {
         studio.levels_master = 0.;
         studio.peak = 0.;
         studio.auditioning = false;
+        studio.section = None;
         studio.playing = false;
         studio.scrubbing = None;
         studio.drag = None;
@@ -211,6 +212,14 @@ impl Studio {
     }
     pub(crate) fn project_count(&self) -> usize {
         self.workspace.parked.len() + 1
+    }
+    pub(super) fn project_version(&self, index: usize) -> &str {
+        let history = if index == self.workspace.active {
+            &self.history
+        } else {
+            &self.workspace.parked[self.workspace.offset(index)].history
+        };
+        &history.versions.status.current
     }
     pub(crate) fn project_at(&self, index: usize) -> (&Project, &Producer, bool) {
         if index == self.workspace.active {
@@ -424,11 +433,7 @@ impl Studio {
             self.dirty = self.baseline.as_ref() != Some(&self.project);
             self.refocus(place);
             self.status = shortcut!("Producer applied changes · ", "Z", " to undo").into();
-            if self.playing
-                && let Some(player) = &self.player
-            {
-                player.refresh(&self.project, self.beat, false);
-            }
+            self.refresh_playback();
         }
         let w = &mut self.workspace;
         let mut failure = w.store.error();

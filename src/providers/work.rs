@@ -156,6 +156,25 @@ impl Log {
                 }
             }
         }
+        if item["type"] == "collabAgentToolCall"
+            && let Some(id) = item["id"].as_str()
+        {
+            if method == "item/started" {
+                let label = match item["tool"].as_str() {
+                    Some("spawnAgent") => "Started a specialist",
+                    Some("wait") => "Waited for specialists",
+                    _ => "Coordinated specialists",
+                };
+                self.start(label, json!({"collaboration":id}));
+            } else if method == "item/completed"
+                && let Some(row) = lock(&self.0)
+                    .iter_mut()
+                    .rfind(|r| r.started.is_some() && r.args["collaboration"] == id)
+            {
+                row.args = Value::Null;
+                row.finish(Value::Null, item["status"] == "failed");
+            }
+        }
         if item["type"] == "webSearch" {
             let query = item["query"].as_str().unwrap_or_default();
             if method == "item/started" {

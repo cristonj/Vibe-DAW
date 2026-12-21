@@ -70,16 +70,24 @@ pub(super) fn show(ui: &mut Ui, a: &mut Producer) {
     if a.sending {
         conversations::assistant_message(ui, a.mode, &a.current_origin, &message, None);
     }
-    let rows = a
+    let mut rows = a
         .job
         .as_ref()
         .map_or_else(work::demo, |job| job.rows(false));
-    if !rows.is_empty() {
-        work::show(ui, &rows, &mut a.commands, None, a.prefs.studio.show_work);
-        return;
+    if a.sending {
+        rows.retain(|r| !r.text || r.label.trim() != message.trim());
     }
     let elapsed = a.started.filter(|_| a.sending).map(|t| t.elapsed());
-    timeline(ui, now, &steps, elapsed);
+    ui.push_id((a.chat_id, a.started), |ui| {
+        work::show(
+            ui,
+            &rows,
+            &mut a.commands,
+            Some(now.stage),
+            a.prefs.studio.expand_work,
+            |ui| timeline(ui, now, &steps, elapsed),
+        );
+    });
 }
 
 /// This is a traffic indicator. It never advances a progress estimate or
@@ -115,70 +123,18 @@ fn meter(p: &Painter, r: Rect, now: Activity) {
 }
 
 fn timeline(ui: &mut Ui, now: Activity, steps: &[(&str, Duration)], elapsed: Option<Duration>) {
-    let id = ui.make_persistent_id("activity expanded");
-    let expanded = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let quiet = now.idle >= Duration::from_secs(60);
-    ui.add_space(4.);
-    let toggle = steps.len() > 4;
-    let (r, hit) = ui.allocate_exact_size(
-        vec2(ui.available_width(), 24.),
-        if toggle {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let p = ui.painter();
-    let summary = if now.output_chars > 0 {
-        format!("{} characters", now.output_chars)
-    } else {
-        match now.events {
-            0 => "Activity".into(),
-            1 => "1 update".into(),
-            n => format!("{n} updates"),
+    ui.horizontal(|ui| {
+        ui.small(freshness(now)).on_hover_text(format!(
+            "{} updates · {} characters",
+            now.events, now.output_chars
+        ));
+        if ui.available_width() > 80. {
+            let (r, _) = ui.allocate_exact_size(vec2(80., 16.), Sense::hover());
+            meter(ui.painter(), r, now);
         }
-    };
-    let color = if toggle && hit.hovered() { FG } else { DIM };
-    let g = p.layout_no_wrap(summary, bold(12.), color);
-    let start = r.left() + g.size().x + 12.;
-    p.galley(ink_origin(&g, r.left_center(), Align::Min), g, color);
-    let end = r.right() - if toggle { 30. } else { 0. };
-    if now.events > 0 && end - start >= 75. {
-        meter(p, r.with_min_x(start.max(end - 105.)).with_max_x(end), now);
-    }
-    let hit = hit.on_hover_text(format!("{} updates from the provider. Each bar shows two seconds of activity, newest on the right.", now.events));
-    if toggle {
-        icon(
-            p,
-            r.right_center() - vec2(10., 0.),
-            if expanded {
-                Icon::Expand
-            } else {
-                Icon::Collapse
-            },
-            color,
-        );
-        let hint = if expanded {
-            "Show recent activity"
-        } else {
-            "Show earlier activity"
-        };
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, hint));
-        if hit
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(hint)
-            .clicked()
-        {
-            ui.data_mut(|d| d.insert_temp(id, !expanded));
-        }
-    }
-
-    let start = if expanded {
-        0
-    } else {
-        steps.len().saturating_sub(4)
-    };
-    let rows = &steps[start..];
+    });
+    let rows = steps;
     let (r, _) = ui.allocate_exact_size(
         vec2(ui.available_width(), rows.len() as f32 * 23.),
         Sense::hover(),

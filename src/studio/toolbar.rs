@@ -1,4 +1,5 @@
 //! Align transport and project actions on one baseline at every window width.
+use super::shortcuts::Command as Hotkey;
 use super::*;
 
 const STRIP: f32 = 450.;
@@ -171,7 +172,7 @@ impl Studio {
         if export {
             self.capture_menu(&hit, "midi-selection");
         }
-        Popup::menu(&hit).gap(6.).show(|ui| {
+        Popup::menu(&hit).frame(glass_menu(ui)).gap(6.).show(|ui| {
             ui.set_width(248.);
             let height = (ui.ctx().screen_rect().bottom() - hit.rect.bottom() - 32.).max(140.);
             ui.spacing_mut().item_spacing.y = if height < 580. { 1. } else { 2. };
@@ -180,31 +181,39 @@ impl Studio {
                 .min_scrolled_height(height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    if action_item(ui, "Threads…", shortcut!("", "P")) {
+                    if action_item(ui, "Threads…", &self.key_hint(Hotkey::Threads)) {
                         self.open_threads();
                         ui.close();
                     }
-                    if action_item(ui, "Projects…", shortcut!("", "Shift+O")) {
+                    if action_item(ui, "Projects…", &self.key_hint(Hotkey::Projects)) {
                         self.projects.open = true;
                         ui.close();
                     }
                     ui.separator();
                     for (name, shortcut, a) in [
-                        ("New project", shortcut!("", "N"), Action::New),
-                        ("Open…", shortcut!("", "O"), Action::Open),
-                        ("Fork project", shortcut!("", "Shift+N"), Action::Fork),
-                        ("Close project", shortcut!("", "W"), Action::CloseProject),
+                        ("New project", &*self.key_hint(Hotkey::New), Action::New),
+                        ("Open…", &*self.key_hint(Hotkey::Open), Action::Open),
+                        ("Fork project", &*self.key_hint(Hotkey::Fork), Action::Fork),
+                        (
+                            "Close project",
+                            &*self.key_hint(Hotkey::Close),
+                            Action::CloseProject,
+                        ),
                         (
                             if self.autosaving() {
                                 "Save now"
                             } else {
                                 "Save"
                             },
-                            shortcut!("", "S"),
+                            &*self.key_hint(Hotkey::Save),
                             Action::Save,
                         ),
-                        ("Save as…", shortcut!("", "Shift+S"), Action::SaveAs),
-                        ("Import audio or MIDI…", shortcut!("", "I"), Action::Import),
+                        ("Save as…", &*self.key_hint(Hotkey::SaveAs), Action::SaveAs),
+                        (
+                            "Import audio or MIDI…",
+                            &*self.key_hint(Hotkey::Import),
+                            Action::Import,
+                        ),
                         ("Open demo", "", Action::Demo),
                     ] {
                         if matches!(a, Action::Save | Action::Import) {
@@ -218,7 +227,7 @@ impl Studio {
                     ui.separator();
                     if export {
                         self.stem_menu(ui);
-                        if action_item(ui, "Export WAV…", shortcut!("", "E")) {
+                        if action_item(ui, "Export WAV…", &self.key_hint(Hotkey::Export)) {
                             self.queue(Action::Wav);
                             ui.close();
                         }
@@ -246,7 +255,7 @@ impl Studio {
 
                         crate::editor::context::actions(ui, self)
                     });
-                    if action_item(ui, "History", shortcut!("", "H")) {
+                    if action_item(ui, "History", &self.key_hint(Hotkey::History)) {
                         self.history.versions.open = true;
                         self.history.versions.flush();
                         ui.close();
@@ -255,13 +264,13 @@ impl Studio {
                         for (label, keys, enabled, action) in [
                             (
                                 "Undo",
-                                shortcut!("", "Z"),
+                                &*self.key_hint(Hotkey::Undo),
                                 self.history.can_undo(),
                                 Action::Undo,
                             ),
                             (
                                 "Redo",
-                                shortcut!("", "Y"),
+                                &*self.key_hint(Hotkey::AltRedo),
                                 self.history.can_redo(),
                                 Action::Redo,
                             ),
@@ -276,7 +285,7 @@ impl Studio {
                         }
                         ui.separator();
                     }
-                    if action_item(ui, "Settings…", shortcut!("", ",")) {
+                    if action_item(ui, "Settings…", &self.key_hint(Hotkey::Settings)) {
                         self.settings_open = true;
                         ui.close();
                     }
@@ -373,11 +382,11 @@ impl Studio {
         let hit = action_key(ui, "Export", EXPORT_WIDTH, Adornment::Menu, FG);
         self.capture_menu(&hit, "export");
         self.capture_menu(&hit, "midi-selection");
-        Popup::menu(&hit).gap(6.).show(|ui| {
+        Popup::menu(&hit).frame(glass_menu(ui)).gap(6.).show(|ui| {
             ui.set_width(211.);
             ui.spacing_mut().item_spacing.y = 2.;
             self.stem_menu(ui);
-            if action_item(ui, "WAV · 48 kHz stereo", shortcut!("", "E")) {
+            if action_item(ui, "WAV · 48 kHz stereo", &self.key_hint(Hotkey::Export)) {
                 self.queue(Action::Wav);
                 ui.close();
             }
@@ -575,16 +584,18 @@ impl Studio {
         );
         let c = r.left_center();
         let repeat = self.project.repeat;
+        let stop = format!("Stop · {}", self.key_hint(Hotkey::Stop));
+        let play = format!("Play or pause · {}", self.key_hint(Hotkey::Play));
         let keys = [
             (Icon::Start, "Return to the beginning", RAISED, FG),
-            (Icon::Stop, "Stop · Home", RAISED, FG),
+            (Icon::Stop, stop.as_str(), RAISED, FG),
             (
                 if self.playing {
                     Icon::Pause
                 } else {
                     Icon::Play
                 },
-                "Play or pause · Space",
+                play.as_str(),
                 MINT,
                 BASE,
             ),
@@ -726,7 +737,7 @@ impl Studio {
                 ui.add_space((ui.available_width() - PAIR_WIDTH).max(0.));
                 ui.add_enabled_ui(self.history.can_undo(), |ui| {
                     if icon_key(ui, Icon::Undo, "Undo", false)
-                        .on_hover_text(shortcut!("Undo · ", "Z"))
+                        .on_hover_text(format!("Undo · {}", self.key_hint(Hotkey::Undo)))
                         .clicked()
                     {
                         self.queue(Action::Undo)
@@ -734,7 +745,7 @@ impl Studio {
                 });
                 ui.add_enabled_ui(self.history.can_redo(), |ui| {
                     if icon_key(ui, Icon::Redo, "Redo", false)
-                        .on_hover_text(shortcut!("Redo · ", "Y"))
+                        .on_hover_text(format!("Redo · {}", self.key_hint(Hotkey::AltRedo)))
                         .clicked()
                     {
                         self.queue(Action::Redo)
@@ -775,7 +786,7 @@ impl Studio {
                     }
                 });
                 if icon_key(ui, Icon::Settings, "Settings", self.settings_open)
-                    .on_hover_text(shortcut!("Settings · ", ","))
+                    .on_hover_text(format!("Settings · {}", self.key_hint(Hotkey::Settings)))
                     .clicked()
                 {
                     self.settings_open = !self.settings_open;
@@ -838,7 +849,7 @@ impl Studio {
                     action_key(ui, "Save", SAVE_WIDTH, Adornment::Leading(Icon::Save), ink)
                 };
                 if save
-                    .on_hover_text(shortcut!("Save project · ", "S"))
+                    .on_hover_text(format!("Save project · {}", self.key_hint(Hotkey::Save)))
                     .clicked()
                 {
                     self.queue(Action::Save)

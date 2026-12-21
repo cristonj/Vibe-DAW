@@ -235,6 +235,7 @@ mod tests {
         let send = |beat, jump, generation, playing| {
             control
                 .send(Command {
+                    exact_end: None,
                     project: Project::default(),
                     beat,
                     jump,
@@ -263,6 +264,7 @@ struct TrackEdit {
 pub(super) struct Edit {
     strip: Option<Box<strip::Strip>>,
     clock: Clock,
+    exact_end: Option<u64>,
     end: u64,
     cycle: Option<(u64, u64)>,
     graph: Vec<(usize, Routing, f32)>,
@@ -396,6 +398,7 @@ impl Compiler {
         Edit {
             strip: strip::prepare(&after.master_fx, rate, false),
             clock: clock.clone(),
+            exact_end: None,
             end: frame(after.beats()) + tail,
             cycle: after
                 .repeat
@@ -462,6 +465,9 @@ impl Edit {
             ch.mix(&mut e.mix, rate);
         }
         engine.include_releases();
+        if let Some(end) = self.exact_end {
+            engine.end = end;
+        }
     }
 }
 
@@ -533,6 +539,10 @@ pub(super) fn launch(
                 let Some(command) = pending.lock().unwrap().take() else {
                     continue;
                 };
+                // A clip audition stops on the musical boundary, without the song's FX tail.
+                let exact_end = command.exact_end.map(|b| {
+                    (command.project.clock().seconds(b as f64) * rate as f64).round() as u64
+                });
                 let update = if !command.playing {
                     Update::Replace(None)
                 } else if let Some(old) = &previous
@@ -540,12 +550,19 @@ pub(super) fn launch(
                     && old.playing
                 {
                     Update::Change(
-                        compiler.prepare(&old.project, &command.project, rate),
+                        {
+                            let mut edit = compiler.prepare(&old.project, &command.project, rate);
+                            edit.exact_end = exact_end;
+                            edit
+                        },
                         command.jump.then_some(command.beat),
                     )
                 } else {
                     compiler = Compiler::default();
                     let mut player = Box::new(Renderer::new(&command.project, rate, true));
+                    if let Some(end) = exact_end {
+                        player.end = end;
+                    }
                     player.seek(command.beat);
                     Update::Replace(Some(player))
                 };

@@ -19,6 +19,14 @@ pub enum Action {
     },
     Undo,
     Redo,
+    /// Only Vibe can attach audio and project data to a queued alternative.
+    #[serde(skip)]
+    Alternative {
+        name: String,
+        base: Box<crate::model::Project>,
+        song: Box<crate::model::Project>,
+        thread: String,
+    },
     SaveVersion {
         name: String,
     },
@@ -100,6 +108,7 @@ impl Action {
             }
             Self::Undo => "Undo".into(),
             Self::Redo => "Redo".into(),
+            Self::Alternative { name, .. } => format!("Keep alternative · {name}"),
             Self::SaveVersion { name } => format!("Save version {name}"),
             Self::Branch { name } => format!("Start version {name}"),
             Self::Switch { name } => format!("Switch to {name}"),

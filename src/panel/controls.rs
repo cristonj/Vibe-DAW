@@ -501,7 +501,7 @@ fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
         };
         let (r, hint_hit) = ui.allocate_exact_size(vec2(ui.available_width(), 27.), Sense::hover());
         anchored_text(
-            ui.painter(),
+            &ui.painter().with_clip_rect(r),
             r.right_center(),
             Align::Max,
             info,
@@ -530,7 +530,7 @@ fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Respons
     let ink = if stop {
         FG
     } else {
-        ACCENT.lerp_to_gamma(FG, 0.30)
+        PINK.lerp_to_gamma(FG, 0.38)
     };
     let fill = if !available {
         BORDER
@@ -579,13 +579,7 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
         live.map_or("Working", |v| v.stage)
     };
     let time = format!("{}:{:02}", elapsed / 60, elapsed % 60);
-    let text = if !a.sending {
-        stage.to_owned()
-    } else if drafting {
-        time
-    } else {
-        format!("{stage} · {time}")
-    };
+    let text = if a.sending { time } else { stage.to_owned() };
     // The timeline and this pinned status both follow real events. Avoid an
     // always-animating spinner while the provider is silent for several minutes.
     let p = ui.painter().clone();
@@ -621,10 +615,10 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
             let steer = a.can_steer();
             if steer
                 && (ui
-                    .add(InkButton::new(title("Add now", 12.).color(MINT)))
+                    .add(InkButton::new(title("Steer", 12.).color(MINT)))
                     .on_hover_text("Producer reads this while it works and adjusts the same reply.")
                     .clicked()
-                    || submit)
+                    || (submit && !ui.input(|i|i.modifiers.command)))
             {
                 a.steer();
                 return;
@@ -633,9 +627,9 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
                 let room = a.followups.len() < MAX_DRAFTS;
                 let next = ui
                     .add_enabled(room, InkButton::new(title("Send next", 12.).color(if steer { DIM } else { MINT })))
-                    .on_hover_text("Send automatically after this reply using the latest song and recent chat. Uses your provider plan.")
+                    .on_hover_text("Ctrl/Cmd+Enter · Send after this reply using the latest song and recent chat. Uses your provider plan.")
                     .on_disabled_hover_text("Eight automatic follow-ups queued");
-                if room && (next.clicked() || submit) {
+                if room && (next.clicked() || submit && ui.input(|i|i.modifiers.command)) {
                     a.enqueue_followup();
                 }
                 if steer {
@@ -647,14 +641,23 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
                 .add_enabled(room, InkButton::new(title("Queue draft", 12.)))
                 .on_hover_text("Save for review. Nothing sends automatically.")
                 .on_disabled_hover_text("Eight drafts queued");
-            if room && (queue.clicked() || (submit && !chain)) {
+            if room && (queue.clicked() || (submit && (!chain || !ui.input(|i|i.modifiers.command)))) {
                 a.queue.push(std::mem::take(&mut a.prompt));
             }
         }
     });
 }
 
-const COMMANDS: [&str; 6] = ["/ask", "/plan", "/edit", "/new", "/clear", "/model"];
+const COMMANDS: [&str; 8] = [
+    "/ask",
+    "/plan",
+    "/edit",
+    "/new",
+    "/clear",
+    "/model",
+    "/variations",
+    "/compare",
+];
 
 fn query(prompt: &str, cursor: usize) -> Option<std::ops::Range<usize>> {
     let end = prompt
@@ -859,9 +862,15 @@ impl Suggestions {
                 "/new" => *new_thread = true,
                 "/clear" => a.prompt.clear(),
                 "/model" => *open_model = true,
+                "/variations" => {
+                    a.mode = Mode::Edit;
+                    a.prompt.insert_str(0,"Keep the original safe and make two named alternatives for ");
+                }
+                "/compare" => a.prompt.insert_str(0,"Compare the current mix with the other versions and explain what to listen for. "),
+
                 _ => unreachable!(),
             }
-            0
+            a.prompt.chars().count()
         } else {
             let Some(cursor) = insert_mention(&mut a.prompt, self.range.clone(), item) else {
                 return;
@@ -1008,6 +1017,22 @@ pub(super) fn composer(
     let mut submit = false;
     let id = ui.make_persistent_id(("prompt", a.chat_id));
     let active = ui.memory(|m| m.has_focus(id));
+    if active
+        && a.prompt.is_empty()
+        && !a.busy()
+        && let Some(last) = a.history.last()
+        && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp))
+    {
+        a.prompt.clone_from(&last.question);
+        if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {
+            state
+                .cursor
+                .set_char_range(Some(text::CCursorRange::one(text::CCursor::new(
+                    a.prompt.chars().count(),
+                ))));
+            state.store(ui.ctx(), id);
+        }
+    }
     let fill = Color32::from_rgb(24, 27, 42);
     let border = if active {
         ACCENT.lerp_to_gamma(BORDER, 0.32)
@@ -1070,11 +1095,15 @@ pub(super) fn composer(
                                     && i.consume_key(Modifiers::NONE, Key::Enter))
                         });
                     let hint = if a.sending {
-                        "Draft a follow-up…"
+                        if a.can_steer() {
+                            "Steer now or queue a follow-up…"
+                        } else {
+                            "Draft a follow-up…"
+                        }
                     } else {
                         match a.mode {
-                            Mode::Edit => "Describe a change…",
-                            Mode::Ask => "Ask about this song…",
+                            Mode::Edit => "Describe a change, @ track or / command",
+                            Mode::Ask => "Ask about this song or @ a track…",
                             Mode::Plan => "What should the plan achieve?",
                         }
                     };

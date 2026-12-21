@@ -85,6 +85,7 @@ pub struct Studio {
     pub producer: Producer,
     pub show_producer: bool,
     pub producer_left: bool,
+    pub(super) keys: super::shortcuts::KeyEditor,
     pub(super) settings_open: bool,
     pub(crate) producer_settings: Option<ProducerSettings>,
     pub(super) credits: bool,
@@ -92,6 +93,7 @@ pub struct Studio {
     pub(super) sounds: feedback::Sounds,
     pub focus_prompt: bool,
     pub levels: [f32; MAX_TRACKS],
+    pub(crate) section: Option<super::playback::Section>,
     pub auditioning: bool,
     pub roll_focus: bool,
     pub drum_lanes: Vec<(u8, String)>,
@@ -161,6 +163,7 @@ impl Studio {
             },
             show_producer: true,
             producer_left: false,
+            keys: Default::default(),
             settings_open: false,
             producer_settings: None,
             credits: false,
@@ -169,6 +172,7 @@ impl Studio {
             focus_prompt: false,
             levels: [0.; MAX_TRACKS],
             prompt: Default::default(),
+            section: None,
             auditioning: false,
             roll_focus: true,
             drum_lanes: vec![],
@@ -219,7 +223,7 @@ impl Studio {
                 Ok("producer") => s.producer.example(),
                 Ok("auto") => s.producer.example_auto(),
                 Ok("busy") => s.producer.example_busy(),
-                Ok("threads") | Ok("tabs") => {
+                Ok("threads" | "tabs" | "sidebar") => {
                     s.producer.example_threads();
                     s.workspace_action(Action::New);
                     s.project.name = "Last Light".into();
@@ -232,11 +236,36 @@ impl Studio {
                     if std::env::var("VIBE_VIEW").as_deref() == Ok("threads") {
                         s.open_threads();
                         s.workspace.focus_search = false;
+                    } else if std::env::var("VIBE_VIEW").as_deref() == Ok("sidebar") {
+                        s.toggle_sidebar();
                     }
                 }
-                Ok("projects") => s.projects.open = true,
+                Ok("projects") => {
+                    s.projects.open = true;
+                    for name in [
+                        "Slow bloom",
+                        "Window Seat",
+                        "Untitled - 4ca656d9",
+                        "Last Light",
+                        "Untitled - 82307770",
+                    ] {
+                        let path = std::env::temp_dir()
+                            .join("Vibe Projects")
+                            .join(format!("{name}.vibe"));
+                        s.projects.recent.remember(&path);
+                    }
+                }
                 Ok("cloud") => s.projects.example(),
                 Ok("sounds") => s.sounds.open = true,
+                Ok("keys") => {
+                    s.settings_open = true;
+                    s.keys.page = 2;
+                }
+                Ok("updates") => {
+                    s.settings_open = true;
+                    s.keys.page = 4;
+                    s.updates.example();
+                }
                 Ok("settings") => {
                     s.settings_open = true;
                     s.updates.example();
@@ -328,6 +357,13 @@ impl Studio {
             }
         }
         s.apply_prefs();
+        if s.capture.is_some()
+            && let Ok(zoom) = std::env::var("VIBE_ZOOM")
+            && let Ok(value) = zoom.parse::<f32>()
+            && value.is_finite()
+        {
+            s.zoom = value.clamp(0.5, 10.);
+        }
         if s.capture.is_some()
             && matches!(std::env::var("VIBE_VIEW").as_deref(), Ok("words" | "audio"))
         {

@@ -2,6 +2,14 @@
 
 use eframe::egui::*;
 
+pub(crate) fn glass_menu(ui: &Ui) -> Frame {
+    Frame::popup(ui.style())
+        .fill(Color32::from_rgba_unmultiplied(25, 25, 40, 242))
+        .inner_margin(6)
+        .corner_radius(11.)
+        .stroke(Stroke::new(1_f32, Color32::from_white_alpha(38)))
+}
+
 /// Position the visible glyphs at a vertical midline and a horizontal anchor.
 pub fn ink_origin(g: &Galley, at: Pos2, align: Align) -> Pos2 {
     let bounds = if g.mesh_bounds.is_positive() {
@@ -233,7 +241,10 @@ impl InkUi for Ui {
         hit
     }
     fn ink_menu_button(&mut self, label: impl Into<WidgetText>, content: impl FnOnce(&mut Ui)) {
-        Popup::menu(&self.ink_button(label)).show(content);
+        let frame = glass_menu(self);
+        Popup::menu(&self.ink_button(label))
+            .frame(frame)
+            .show(content);
     }
 }
 

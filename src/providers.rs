@@ -301,7 +301,10 @@ impl Job {
         options: Options,
     ) -> Self {
         Self::spawn(move |shared| match request {
-            Some(request) => session::send(provider, shared, request, expected.as_ref(), options),
+            Some(request) => {
+                lock(&shared.steering).connecting = provider == Provider::OpenAI;
+                session::send(provider, shared, request, expected.as_ref(), options)
+            }
             None => connect(
                 &mut Rpc::configured(provider, shared, false)?,
                 provider,
@@ -330,6 +333,9 @@ impl Job {
     /// Adds to the message in progress. False when its client cannot take more now.
     pub fn steer(&self, text: &str) -> bool {
         lock(&self.shared.steering).add(text)
+    }
+    pub fn steering_updates(&self) -> Vec<(String, &'static str)> {
+        lock(&self.shared.steering).updates()
     }
     pub fn can_steer(&self) -> bool {
         lock(&self.shared.steering).open()
@@ -434,6 +440,7 @@ struct Rpc {
     deadline: Instant,
     shared: Arc<Shared>,
     seq: u32,
+    root_thread: Option<String>,
     answer: String,
     stream: progress::Stream,
 }
@@ -509,6 +516,7 @@ impl Rpc {
             deadline: Instant::now() + SETUP,
             shared,
             seq: 0,
+            root_thread: None,
             answer: String::new(),
             stream: Default::default(),
         };
@@ -567,6 +575,12 @@ impl Rpc {
             }
             let params = &v["params"];
             let update = &params["update"];
+            // Child output and completion belong to the child, never the musician's turn.
+            if let (Some(root), Some(id)) = (&self.root_thread, params["threadId"].as_str())
+                && root != id
+            {
+                continue;
+            }
             if method == "session/update"
                 && update["sessionUpdate"] == "agent_message_chunk"
                 && update["content"]["type"] == "text"

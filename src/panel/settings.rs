@@ -1,5 +1,6 @@
 //! The preference file is deliberately incapable of storing identities, tokens, chat or attachments.
 use super::*;
+use crate::studio::shortcuts::Chord;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -12,6 +13,7 @@ use std::{
 #[derive(Default, Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub(super) struct Preferences {
+    pub keys: std::collections::BTreeMap<String, Chord>,
     pub sounds: SoundSettings,
     pub google: bool,
     pub models: [String; 2],
@@ -40,7 +42,7 @@ pub(crate) struct StudioPrefs {
     pub tracks_hidden: bool,
     pub editor_collapsed: bool,
     pub producer_listen: bool,
-    pub show_work: bool,
+    pub expand_work: bool,
     pub web_research: bool,
     pub reopen_last: bool,
     pub autocomplete: [bool; 4],
@@ -60,7 +62,7 @@ impl Default for StudioPrefs {
             tracks_hidden: false,
             editor_collapsed: false,
             producer_listen: true,
-            show_work: true,
+            expand_work: false,
             web_research: true,
             reopen_last: false,
             autocomplete: [true; 4],
@@ -248,6 +250,21 @@ impl Producer {
     }
     pub(crate) fn sound_settings(&self) -> SoundSettings {
         self.prefs.sounds
+    }
+    pub(crate) fn key_binding(&self, name: &str, default: Chord) -> Chord {
+        self.prefs.keys.get(name).copied().unwrap_or(default)
+    }
+    pub(crate) fn set_key(&mut self, name: &str, value: Chord, default: Chord) {
+        if value == default {
+            self.prefs.keys.remove(name);
+        } else {
+            self.prefs.keys.insert(name.into(), value);
+        }
+        self.remember();
+    }
+    pub(crate) fn reset_keys(&mut self) {
+        self.prefs.keys.clear();
+        self.remember();
     }
     pub(crate) fn studio_prefs(&self) -> StudioPrefs {
         self.prefs.studio.sanitized()

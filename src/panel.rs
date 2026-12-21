@@ -16,6 +16,7 @@ mod activity;
 mod controls;
 mod conversations;
 mod ideas;
+mod markdown;
 mod picker;
 mod settings;
 #[cfg(test)]
@@ -51,6 +52,7 @@ impl Mode {
 }
 #[derive(Default)]
 pub struct Producer {
+    preview_take: Option<usize>,
     producer_notes: String,
     commands: Vec<crate::producer::actions::Action>,
     pub(crate) audition_end: Option<f32>,
@@ -148,7 +150,7 @@ impl Producer {
             worked_secs: Some(18),
             origin: "gpt-6.3-astra · high".into(),
             question: "How can the chorus feel wider without turning it up?".into(),
-            answer: "Keep the kick and bass centered. Double the high keys on the last two beats of bar 8, then let the sides open up on the downbeat.".into(),
+            answer: "**Keep the kick and bass centered.**\n\n1. Double the high keys on the last two beats of bar 8.\n2. Pan the doubles to `L60` and `R60`.\n3. Let the sides open up on the *downbeat*.".into(),
             shared: false,
         });
         self.chat_name = "Widen the chorus".into();
@@ -251,7 +253,15 @@ impl Producer {
     }
     pub fn preview(&self) -> Option<&Project> {
         let drafting = self.draft.as_ref().filter(|_| !self.outdated);
-        self.pending.as_ref().map(|p| &p.project).or(drafting)
+        let Some(p) = &self.pending else {
+            return drafting;
+        };
+        if let Some(crate::producer::actions::Action::Alternative { song, .. }) =
+            self.preview_take.and_then(|i| p.actions.get(i))
+        {
+            return Some(song);
+        }
+        Some(&p.project)
     }
     pub fn first_change(&self, before: &Project) -> Option<f32> {
         let preview = self.preview()?;
@@ -466,6 +476,20 @@ impl Producer {
             .take(3)
             .any(|t| t.google != (self.provider == Provider::Google) || t.shared)
     }
+    /// The parent of the first applied edit is the thread's untouched starting mix.
+    pub(crate) fn thread_start(&self, history: &crate::versions::Timeline) -> Option<String> {
+        let id = format!("{:016x}", self.history_thread?);
+        history
+            .rows
+            .iter()
+            .rev()
+            .find_map(|(_, cp)| match &cp.author {
+                crate::versions::Author::Producer { thread, .. } if *thread == id => {
+                    cp.parents.first().cloned()
+                }
+                _ => None,
+            })
+    }
     fn checkpoint_turn(
         &mut self,
         old: &Project,
@@ -506,7 +530,20 @@ impl Producer {
             c.model.clone()
         }
     }
+    fn recovery_prompt(&self) -> String {
+        let mut prompt = self.sent.clone();
+        if let Some(job) = &self.job {
+            for (s, _) in job.steering_updates() {
+                prompt.push_str("\n\n");
+                prompt.push_str(&s);
+            }
+        }
+        prompt
+    }
     fn fail(&mut self, msg: String) {
+        if self.sending {
+            self.sent = self.recovery_prompt();
+        }
         if self.sending {
             if self.prompt.is_empty() {
                 self.prompt = std::mem::take(&mut self.sent)
@@ -545,7 +582,20 @@ impl Producer {
                     self.disconnect();
                 }
             }
-            Ok(Ok(Output::Reply(reply))) => {
+            Ok(Ok(Output::Reply(mut reply))) => {
+                let mut boundaries = vec![];
+                for (text, status) in job.steering_updates() {
+                    if status == "Steered" {
+                        boundaries.push(self.sent.len());
+                        self.sent.push_str("\n\n");
+                        self.sent.push_str(&text);
+                    }
+                }
+                let generated = conversations::extract_title(&mut reply.message);
+                if self.history.is_empty() && self.chat_name.trim().is_empty() {
+                    self.chat_name =
+                        generated.unwrap_or_else(|| conversations::short_title(&self.sent));
+                }
                 for text in job.unsent() {
                     // Too late for this reply, so it becomes the next message.
                     if self.chain.is_some() {
@@ -556,7 +606,9 @@ impl Producer {
                 }
                 self.history.push(Turn {
                     work: conversations::Work {
+                        boundaries,
                         rows: job.rows(true),
+                        checks: reply.checks.clone(),
                         steps: job
                             .milestones()
                             .into_iter()
@@ -565,10 +617,7 @@ impl Producer {
                         ..Default::default()
                     },
                     question: std::mem::take(&mut self.sent),
-                    answer: std::iter::once(reply.message.as_str())
-                        .chain(reply.checks.iter().map(String::as_str))
-                        .collect::<Vec<_>>()
-                        .join("\n\n"),
+                    answer: reply.message.clone(),
                     worked_secs: self.started.take().map(|t| job.worked_since(t).as_secs()),
                     origin: std::mem::take(&mut self.current_origin),
                     mode: self.mode,
@@ -582,6 +631,7 @@ impl Producer {
                     && self.permission != Permission::ReadOnly
                     && self.mode == Mode::Edit
                 {
+                    self.preview_take = None;
                     self.pending = Some(reply);
                 } else {
                     self.commands
@@ -849,6 +899,7 @@ fn request_error(ui: &mut Ui, a: &mut Producer) {
 #[derive(Default)]
 struct ProposalActions {
     preview: bool,
+    take: Option<usize>,
     fork: bool,
     apply: bool,
     discard: bool,
@@ -863,20 +914,31 @@ fn proposal_controls(ui: &mut Ui, a: &Producer, auditioning: bool) -> ProposalAc
             if a.outdated {
                 label(ui, "The song changed during this request. Keep combines both. Fork opens this result on its own.");
             }
-            for action in &p.actions {label(ui,&format!("After Keep: {}",action.description()));}
- for change in p.changes.iter().chain(&p.checks) {
+            for (i,action) in p.actions.iter().enumerate() {
+                if let crate::producer::actions::Action::Alternative{name,..}=action {
+                    let playing=auditioning && a.preview_take==Some(i);
+                    let verb=if playing {"Stop"}else{"Listen"};
+                    if ui.add(InkButton::selectable(playing,format!("{verb} · {name}"))).on_hover_text("Keep saves this version alongside your original").clicked(){
+                        actions.take=Some(i);
+                        actions.preview=true;
+                    }
+                }else{label(ui,&format!("After Keep · {}",action.description()));}
+            }
+            for change in p.changes.iter().chain(&p.checks) {
                 ui.label(RichText::new(change).size(13.));
             }
             ui.separator();
-            actions.preview = control(
-                ui,
-                if auditioning { Icon::Stop } else { Icon::Play },
-                if auditioning { "Stop preview" } else { "Audition changes" },
-                "Preview without editing the song",
-                RAISED,
-                PINK,
-            )
-            .clicked();
+            if !p.changes.is_empty(){
+                let playing=auditioning && a.preview_take.is_none();
+                actions.preview |= control(
+                    ui,
+                    if playing { Icon::Stop } else { Icon::Play },
+                    if playing { "Stop preview" } else { "Audition changes" },
+                    "Preview without editing the song",
+                    RAISED,
+                    PINK,
+                ).clicked();
+            }
             ui.horizontal(|ui| {
                 actions.apply = control(ui, Icon::Check, "Keep", "Apply as one undo step", MINT, BASE).clicked();
                 if a.outdated {
@@ -929,6 +991,7 @@ impl Studio {
         let mut revert = None;
         let mut browse = false;
         let mut toggle_column = false;
+        let mut show_history = false;
         let mut proposal = ProposalActions::default();
         let mut new_thread = false;
         let other_busy = (0..self.project_count())
@@ -951,7 +1014,7 @@ impl Studio {
                         .circle_filled(threads.rect.right_top() + vec2(-2., 5.), 3., col);
                 }
                 browse = threads
-                    .on_hover_text(shortcut!("All project threads · ", "P"))
+                    .on_hover_text(shortcut!("Browse all threads · ", "P"))
                     .clicked();
             });
         });
@@ -959,6 +1022,7 @@ impl Studio {
         // resizable side panel's saved width on every repaint.
         ui.allocate_ui_with_layout(vec2(w, 30.), Layout::right_to_left(Align::Center), |ui| {
             let chats = tool(ui, Icon::Pen, "Rename, pin or manage threads");
+            show_history = tool(ui, Icon::History, shortcut!("Project history · ", "H")).clicked();
             toggle_column =
                 tool(ui, Icon::Panel, shortcut!("Toggle thread column · ", "B")).clicked();
             let name = if !a.chat_name.trim().is_empty() {
@@ -968,14 +1032,16 @@ impl Studio {
             } else {
                 self.project.name.as_str()
             };
-            let gutter = chats.rect.width() + ui.spacing().item_spacing.x;
+            let gutter = ui.spacing().item_spacing.x;
             let details = ui.add_sized(
                 [ui.available_width() - gutter, 30.],
                 InkButton::new(RichText::new(name).size(12.5).color(DIM))
                     .frame_when_inactive(false)
                     .truncate(),
             );
-            browse |= details.on_hover_text(a.caption()).clicked();
+            browse |= details
+                .on_hover_text(shortcut!("Browse all threads · ", "P"))
+                .clicked();
             Popup::menu(&chats)
                 .gap(4.)
                 .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -986,8 +1052,9 @@ impl Studio {
         });
         ui.separator();
         let reserve = composer_height(a);
+        let stick = ui.id().with(("latest message", a.chat_id));
         let h = (ui.available_height() - reserve).max(42.);
-        ScrollArea::vertical()
+        let chat = ScrollArea::vertical()
             .id_salt(("producer_chat", a.chat_id))
             .auto_shrink([false, false])
             .max_height(h)
@@ -1005,6 +1072,11 @@ impl Studio {
                 }
                 if a.sending {
                     conversations::user_message(ui, &a.sent);
+                    if let Some(job) = &a.job {
+                        for (text, state) in job.steering_updates() {
+                            conversations::steer_message(ui, &text, state);
+                        }
+                    }
                 }
                 if a.busy() {
                     activity::show(ui, a);
@@ -1013,7 +1085,29 @@ impl Studio {
                 proposal = proposal_controls(ui, a, self.auditioning);
                 request_error(ui, a);
                 controls::confirm(ui, a);
+                if ui
+                    .data_mut(|d| d.remove_temp::<bool>(stick))
+                    .unwrap_or(false)
+                {
+                    ui.scroll_to_cursor(Some(Align::BOTTOM));
+                }
             });
+        if chat.content_size.y - chat.inner_rect.height() - chat.state.offset.y > 80. {
+            let rect = Rect::from_center_size(
+                chat.inner_rect.center_bottom() - vec2(0., 18.),
+                vec2(114., 28.),
+            );
+            if ui
+                .place(
+                    rect,
+                    InkButton::new(title("Jump to latest", 12.)).fill(RAISED),
+                )
+                .clicked()
+            {
+                ui.data_mut(|d| d.insert_temp(stick, true));
+                ui.ctx().request_repaint();
+            }
+        }
         if a.pending.is_none() && a.review.is_none() {
             controls::composer(
                 ui,
@@ -1037,6 +1131,10 @@ impl Studio {
         if browse {
             self.open_threads();
         }
+        if show_history {
+            self.history.versions.open = true;
+            self.history.versions.refresh();
+        }
         if toggle_column {
             self.toggle_sidebar();
         }
@@ -1045,6 +1143,7 @@ impl Studio {
         }
         let ProposalActions {
             preview,
+            take,
             fork,
             apply,
             discard,
@@ -1056,7 +1155,9 @@ impl Studio {
             self.queue(Action::Revert(id));
         }
         if preview {
-            self.preview_changes(!self.auditioning)
+            let start = !self.auditioning || take != self.producer.preview_take;
+            self.producer.preview_take = take;
+            self.preview_changes(start)
         }
         if (apply && self.producer.permission != Permission::ReadOnly) || discard {
             if self.auditioning {

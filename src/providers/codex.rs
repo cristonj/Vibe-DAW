@@ -142,12 +142,15 @@ pub(super) fn open(mut rpc: Rpc, web: bool) -> Result<Session> {
     rpc.stage("Opening session");
     let server = tools::Server::open()?;
     let mut config = server.codex(&coding_servers(&mut rpc)?)?;
+    config["features.multi_agent_v2"] = json!(true);
+    config["agents.max_depth"] = json!(1);
+    config["agents.max_threads"] = json!(4);
     config["web_search"] = json!(if web { "live" } else { "disabled" });
     let thread = rpc.call(
         "thread/start",
         json!({
             "model":default_model(&rows)?,"modelProvider":"openai","sandbox":"read-only","approvalPolicy":"never",
-            "config":config,"ephemeral":true,"cwd":rpc.dir.path(),"developerInstructions":*crate::producer::INSTRUCTIONS
+            "config":config,"ephemeral":true,"cwd":rpc.dir.path(),"developerInstructions":format!("{}\nWhen explicitly asked to use subagents, use native Codex delegation if available. Give each specialist only the musical context needed for independent analysis, no tools or writes. Wait for their advice and perform all edits yourself in the shared draft. Report unavailable delegation honestly.",*crate::producer::INSTRUCTIONS)
         }),
     )?;
     ensure!(
@@ -157,6 +160,7 @@ pub(super) fn open(mut rpc: Rpc, web: bool) -> Result<Session> {
     let id = thread["thread"]["id"]
         .as_str()
         .context("Missing Codex thread ID")?;
+    rpc.root_thread = Some(id.to_owned());
     let kind = (Provider::OpenAI, web);
     Ok(Session::new(rpc, kind, id, server, rows.into()))
 }

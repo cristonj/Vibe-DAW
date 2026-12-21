@@ -30,11 +30,7 @@ impl Studio {
         if self.producer.invalidate() && self.auditioning {
             self.preview_changes(false)
         }
-        if self.playing
-            && let Some(player) = &self.player
-        {
-            player.refresh(&self.project, self.beat, false)
-        }
+        self.refresh_playback();
     }
     pub fn queue(&mut self, a: Action) {
         self.action = Some(a)
@@ -182,6 +178,15 @@ impl Studio {
             }
             A::Undo => self.perform(Action::Undo)?,
             A::Redo => self.perform(Action::Redo)?,
+            A::Alternative {
+                name,
+                base,
+                song,
+                thread,
+            } => {
+                self.history.versions.alternative(name, base, song, thread);
+                self.history.versions.open = true;
+            }
             A::SaveVersion { name } => {
                 let v = &mut self.history.versions;
                 v.proposal = Some((crate::versions::Author::Musician, name));

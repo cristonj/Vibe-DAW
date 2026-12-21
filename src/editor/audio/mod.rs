@@ -170,6 +170,7 @@ impl Studio {
             .unwrap_or_else(|| Controls::new(sample.clone(), ui.ctx().clone()));
         let mut draft = c.clone();
         ui.horizontal_wrapped(|ui| {
+            self.listen_buttons(ui);
             let tools = ui.add(InkButton::new("Audio tools").dropdown());
             Popup::menu(&tools).show(|ui| tools_menu(ui, self, &ids, &mut v));
             let tempo = ui.add(InkButton::new("Match song tempo").dropdown());

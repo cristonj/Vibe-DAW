@@ -88,7 +88,7 @@ Changing the meter redraws the bar lines. Clips, automation points and lyrics st
 
 ### Notes and drums
 
-Select a clip to open its editor. Click a grid cell to write a note and drag it to change position or pitch. Drum steps toggle with a click. Scroll to reach all pitches, and click the keyboard to audition a note while stopped. Edit instrument and track settings from the colored track name in the dock.
+Select a clip to open its editor. **Listen** (Shift+Space) plays the selected clips once in isolation. **Loop selection** (Ctrl+Shift+Space) repeats them while you edit. Both are in the Clip menu and on the audio toolbar. Stop returns to the previous playhead without changing the song loop. Change these defaults in **Settings → Shortcuts**. Click a grid cell to write a note and drag it to change position or pitch. Drum steps toggle with a click. Scroll to reach all pitches, and click the keyboard to audition a note while stopped. Edit instrument and track settings from the colored track name in the dock.
 
 **Select several notes** with **Ctrl+click** to toggle, **Shift+click** to extend or a drag on empty space to draw a selection box. **Ctrl+A** selects the whole clip. Drag, resize or delete the selection together. **Up/Down** moves it a semitone, **Shift+Up/Down** an octave, and **Left/Right** one snap step. The same selection works for clips in the arrangement.
 
@@ -190,7 +190,7 @@ Every surface has a context menu with the actions you would expect from a full D
 
 ### Autocomplete
 
-As you write drums, notes, lyrics or arrange clips, Vibe can suggest what comes next: the rest of a drum bar, a continuation of your melody built from the song's own motifs, the next lyric line, or the next section's clips. Suggestions appear as faint ghosts. Press **Tab** to accept, **Ctrl+Right** to accept one step, or **Esc** to dismiss. Suggestions run entirely on your computer. Turn each kind on or off in **Settings → Autocomplete**.
+As you write drums, notes, lyrics or arrange clips, Vibe can suggest what comes next: the rest of a drum bar, a continuation of your melody built from the song's own motifs, the next lyric line, or the next section's clips. Suggestions appear as faint ghosts. Press **Tab** to accept, **Ctrl+Right** to accept one step, or **Esc** to dismiss. Suggestions run entirely on your computer. Turn each kind on or off in **Settings → Editing → Autocomplete**.
 
 ### Shortcuts
 
@@ -283,7 +283,7 @@ Vibe keeps its local Antigravity sessions in `~/.gemini/vibe-desktop`. To clear 
 
 Producer can inspect your song, try changes privately and compare the draft with the original before answering. It can check notes, lyrics, audio, timing, levels, frequency balance, automation and approved plug-in parameters. A bad batch leaves previous batches intact while Producer retries. You can stop the job at any point before acceptance.
 
-Open a step in the conversation to see the request and result, copy details or jump to a target. **Show work details** sets the default expansion. Each thread keeps its own short plan. A new thread starts fresh.
+Open a step in the conversation to see the request and result, copy details or jump to a target. Press ↑ in an empty composer to recall your last prompt. Use **Jump to latest** after scrolling up. Tool calls start folded into one summary per reply. Turn on **Expand work logs** in Settings to open them automatically. Each thread keeps its own short plan. A new thread starts fresh.
 
 In **Settings**, **Let Producer listen to the song** lets compatible models request audio of your song or draft, up to 90 seconds at a time, even without an initial attachment. **Web research** lets Codex search for references. Both start on. Turn listening off and leave **Attach mix** off to share only text and measurements. Antigravity has no web option in this integration.
 
@@ -293,17 +293,21 @@ Pick a provider, then choose a model and the reasoning effort that model offers.
 
 In a new thread, **Session ideas** suggests moves based on your song and selection. Try picking a drum clip, then a melody. Click an idea to add it to your draft, or **Refresh** to see more. Vibe generates these suggestions locally without using your plan.
 
-**Watch Producer work.** The green dot pulses on real provider updates, including during Thinking. The little meter shows the last minute, with the newest activity on the right. Each bar represents two seconds. Gaps mean Vibe received no signals during that interval. Open the update count to see earlier steps. The active row shows total elapsed time.
+**Watch Producer work.** The green dot pulses on real provider updates, including during Thinking. The little meter shows the last minute, with the newest activity on the right. Each bar represents two seconds. Gaps mean Vibe received no signals during that interval. Click the live status to see the meter, earlier steps and any public summaries the provider sends. The active row shows total elapsed time.
 
-When a reply arrives, **Worked for** records how long the request took. Open the reply's work log to see the steps it took and what it changed in the song. **Revert to here** takes the song back to how it was right after that reply. Take as long as you like to audition the result. The clock has already stopped. Saved threads retain these times for new replies.
+Hover a reply to see the model and elapsed time. Open the reply's work log to see the steps it took and what it changed in the song. **Revert to here** takes the song back to how it was right after that reply. Take as long as you like to audition the result. The clock has already stopped. Saved threads retain these times for new replies.
 
 After a minute without an update, **Quiet for** shows how long it has been. You can keep waiting or press **Stop**. If a follow-up is already in the composer, choose **Restore stopped request** to recover the original prompt. Vibe has no time limit on a submitted turn. The provider can still reject or disconnect a request.
 
 ![A sample Producer reply with time-stamped activity and a follow-up draft](../site/activity.webp)
 
-Press **Ctrl+B** for the thread list beside the chat. It groups threads by song with pinned ones on top, searches titles and messages as you type, and lets you rename, pin, archive or delete from the right-click menu. **Threads** opens the larger browser across projects. The pencil next to a thread title lets you rename, pin, export, import or delete it. Use the branch icon below a reply to continue from there or its pencil to start just before that turn with the question ready to edit. Use **+** beside the model to attach a mix, mention a track or add a prompt starter.
+Press **Ctrl+B** for the thread list beside the chat. It groups threads by song with pinned ones on top, searches titles and messages as you type, and lets you rename, pin, archive or delete from the right-click menu. **Working** shows only active requests. Producer suggests a short title with its first reply. Renaming the thread takes precedence. **Threads** opens the larger browser across projects. The pencil next to a thread title lets you rename, pin, export, import or delete it. Use the branch icon below a reply to continue from there or its pencil to start just before that turn with the question ready to edit. Use **+** beside the model to attach a mix, mention a track or add a prompt starter.
 
-In the composer, type **@** to mention a track, clip or marker, and **/** for commands: `/ask`, `/plan`, `/edit`, `/new`, `/clear` and `/model`. The model and reasoning picker sits in the composer and is remembered per thread. While Producer works, its draft takes shape in pink in the arrangement. With Codex, **Add now** or **Ctrl+Enter** gives it another instruction for the same reply. Otherwise **Queue draft** or **Ctrl+Enter** stores a follow-up for you to review. Only **Send next** explicitly schedules a follow-up for automatic delivery. It appears on eligible Auto edit requests. Up to eight follow-ups can wait in order, replacing the remaining automatic passes. Each one uses your provider plan. The square button stops that thread.
+In the composer, type **@** to mention a track, clip or marker, and **/** for commands: `/ask`, `/plan`, `/edit`, `/new`, `/clear`, `/model`, `/variations` and `/compare`. The model and reasoning picker sits in the composer and is remembered per thread. While Producer works, its draft takes shape in pink in the arrangement. On an active Codex turn, **Steer** or **Enter** adds a separate message. **Steered** confirms delivery. **Send next** (Ctrl/Cmd+Enter when available) schedules a follow-up after the current reply. Late messages become follow-ups when eligible or return to drafts. **Queue draft** stores text for review. Click the live status for public summaries, timing and tool activity. Up to eight follow-ups can wait in order, replacing the remaining automatic passes. Each one uses your provider plan. The square button stops that thread.
+
+Ask for variations to hear different directions from the same starting point. In Review mode, click **Listen** beside a named take to audition it. **Keep** saves staged alternatives in History. The original stays active unless you also accept changes to it. **Compare with thread start** uses the checkpoint before the thread’s first applied edit.
+
+With a supported Codex client you can explicitly ask Producer to consult subagents on separate parts. Producer applies their suggestions to its draft. Delegation can use additional provider capacity.
 
 **Plan** creates a read-only sequence of changes. **Use plan** prepares an Edit request for review. **Ask** is read-only. **Edit** can propose tracks, sampled audio clips, MIDI clips, note changes, drum patterns, repeated phrases, mix settings, automation curves, time signatures, tempo and cues. In Review, inspect the highlighted clips, use **Audition changes** for a preview, then choose **Keep** or **Discard**. One undo reverses the entire accepted change. An earlier version can be recovered with **Fork result**. Producer has no access to your files or other programs.
 
@@ -369,7 +373,7 @@ Vibe is an independent project. OpenAI, Google and Steinberg do not make, sponso
 
 ## Projects and sync
 
-Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. **Forget** removes a shortcut and leaves the file alone.
+Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. **Remove from recents** removes a shortcut and leaves the file alone.
 
 ![A demo account with desktop songs and original web projects](../site/projects.webp)
 
@@ -388,7 +392,7 @@ Vibe does not merge simultaneous edits. The cloud limit is about 900 KB of proje
 
 Open **File → History** or press **Ctrl+H** (**Cmd+H** on macOS) to browse checkpoints. Select a row to read the full summary. Double-click to restore, or right-click for **Restore** and **Copy summary**. Restore keeps later work in the timeline and takes one undo step. **Revert to here** in a Producer work log restores the song as it sounded just after that turn.
 
-Open **Main** beside the song tabs to create a version, switch versions or combine a draft into Main. Select **New version from here** to start from an earlier checkpoint. **Name this** gives a checkpoint a permanent label. Switch away from a draft before deleting it. **Recently deleted** can recover it for 30 days.
+Type `/variations` in Edit mode for independent alternatives, or `/compare` to ask what changed. Producer stages alternatives privately until the turn is accepted. Each starts from the original mix. Each song owns its versions. Threads share the current arrangement. In **History**, choose **Compare with thread start** to hear the song before that thread’s first applied edit. Use the **Version** menu to create, switch or combine versions. Alternate version names appear on the song tab. Select **New version from here** to start from an earlier checkpoint. **Name this** gives a checkpoint a permanent label. Switch away from a draft before deleting it. **Recently deleted** can recover it for 30 days.
 
 **Compare with current** outlines changed parts in the arrangement and piano roll. Use the strip to jump to a track. Switch between **A · Current** and **B · Checkpoint** to listen at the same beat, then choose **Done**. **Take parts of this** selects individual changes. **Revert only this change** applies the inverse of that checkpoint and keeps unrelated later edits.
 

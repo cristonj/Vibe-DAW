@@ -20,6 +20,7 @@ fn live_edit_stress() {
     let (control, worker) = live::launch(send, RATE, meter.clone()).unwrap();
     control
         .send(Command {
+            exact_end: None,
             project: song.clone(),
             beat: 0.,
             playing: true,
@@ -43,6 +44,7 @@ fn live_edit_stress() {
             tweak(&mut song, n);
             control
                 .send(Command {
+                    exact_end: None,
                     project: song.clone(),
                     beat: 0.,
                     playing: true,
@@ -170,6 +172,7 @@ fn silent_device_edits() -> Result<()> {
         let jump = edits.is_multiple_of(67);
         control
             .send(Command {
+                exact_end: None,
                 project: song.clone(),
                 playing: true,
                 generation: 0,

@@ -28,7 +28,7 @@ pub(super) fn studio_window(
             ui.set_width(width);
             let (header, _) = ui.allocate_exact_size(vec2(width, 48.), Sense::hover());
             let close =
-                Rect::from_center_size(header.right_center() - vec2(9., 0.), vec2(30., 30.));
+                Rect::from_center_size(header.right_center() - vec2(15., 0.), vec2(30., 30.));
             let hit = ui.interact(close, ui.id().with("dismiss"), Sense::click());
             let p = ui.painter();
             centered_text(p, header.center(), name, bold(17.), FG);

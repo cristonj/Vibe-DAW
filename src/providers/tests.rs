@@ -158,6 +158,10 @@ fn scripted_client() {
                         "item/completed",
                         json!({"item":{"type":"agentMessage","text":text}}),
                     );
+                    notice(
+                        "item/completed",
+                        json!({"threadId":"child","item":{"type":"agentMessage","text":"Child output"}}),
+                    );
                 }
             }
             "turn/start" => {
@@ -661,6 +665,13 @@ fn a_message_can_join_the_reply_in_progress() -> Result<()> {
         panic!()
     };
     assert_eq!(p.message, "Brighter");
+    assert_eq!(
+        lock(&shared.steering).updates(),
+        [
+            ("Brighter".into(), "Steered"),
+            ("Late".into(), "Too late for this turn")
+        ]
+    );
     let left = lock(&shared.steering).close();
     assert_eq!(left, ["Late"]);
     assert!(!lock(&shared.steering).add("Later"));

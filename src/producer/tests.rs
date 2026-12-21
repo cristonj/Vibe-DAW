@@ -19,6 +19,29 @@ fn request(text: &str) -> Request {
     }
 }
 #[test]
+fn alternatives_reset_the_draft_and_wait_for_acceptance() -> Result<()> {
+    let req = request("Two verse options");
+    let prompt = req.prepare(None)?;
+    let mut draft = prompt.workspace(&req, Options::default(), false, &|| false, &|_| {});
+    for name in ["Quiet", "Bright"] {
+        let edit = draft.call(
+            "edit",
+            &serde_json::json!({"edits":[{"op":"cue","start":4,"text":name,"lyric":false}]}),
+        );
+        assert!(!edit.failed, "{}", edit.text);
+        let staged = draft.call(
+            "act",
+            &serde_json::json!({"actions":[{"action":"alternative","name":name}]}),
+        );
+        assert!(!staged.failed, "{}", staged.text);
+    }
+    let reply = draft.finish("Compare both versions")?;
+    assert_eq!(reply.project, req.project);
+    assert_eq!(reply.actions.len(), 2);
+    Ok(())
+}
+
+#[test]
 fn producer_chooses_skills_and_only_pins_and_facts_are_forced() -> Result<()> {
     let titles = |skills: Skills, note, audio| -> Vec<_> {
         let guides = skills.guides(note, audio);

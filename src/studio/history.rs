@@ -36,8 +36,13 @@ pub(super) fn show(ctx: &Context, studio: &mut Studio) {
     studio_window(ctx, "History", &mut open, 510., |ui| {
         ui.add_space(8.);
         ui.horizontal(|ui| {
-            ui.label(title(&history.status.current, 14.).color(ACCENT));
-            label(ui, " · Song history");
+            switcher(ui, history, project);
+            ui.add(Label::new(title(&project.name, 13.).color(DIM)).truncate());
+            if let Some(base) = studio.producer.thread_start(history)
+                && ui.ink_button("Compare with thread start").clicked()
+            {
+                action = Some(("Compare with current", base));
+            }
         });
         if history.rows.is_empty() {
             label(ui, "Edit or save this song to create a checkpoint.");
@@ -266,59 +271,55 @@ fn lanes(h: &Timeline) -> Vec<GraphRow> {
         })
         .collect()
 }
-pub(super) fn switcher(ui: &mut Ui, s: &mut Studio) {
-    let h = &mut s.history.versions;
-    let p = &s.project;
+fn switcher(ui: &mut Ui, h: &mut Timeline, p: &Project) {
     let current = h.status.current.clone();
-    let button = ui.menu_button(current.chars().take(12).collect::<String>(), |ui| {
-        ui.set_min_width(180.);
-        if ui.add(InkButton::new("History")).clicked() {
-            h.open = true;
-            h.refresh();
-            ui.close();
-        }
-        ui.separator();
-        for name in h.status.branches.keys().cloned().collect::<Vec<_>>() {
-            ui.horizontal(|ui| {
-                if ui.selectable_label(name == current, &name).clicked() {
-                    if name != current {
-                        h.apply("switch", name.clone(), p);
-                    }
-                    ui.close();
-                }
-                if name != "Main" && name != current && ui.ink_small_button("Delete").clicked() {
-                    h.change("delete".into(), name.clone(), String::new(), p);
-                    ui.close();
-                }
-            });
-        }
-        ui.separator();
-        if ui.add(InkButton::new("New version")).clicked() {
-            h.prompt = Some(("branch".into(), "HEAD".into(), String::new()));
-            ui.close();
-        }
-        if current != "Main" {
-            if ui.add(InkButton::new("Rename")).clicked() {
-                h.prompt = Some(("rename".into(), current.clone(), current.clone()));
-                ui.close();
-            }
-            if ui.add(InkButton::new("Combine into Main")).clicked() {
-                h.apply("combine", current.clone(), p);
-                ui.close();
-            }
-        }
-        if !h.status.deleted.is_empty() {
-            ui.menu_button("Recently deleted", |ui| {
-                for key in h.status.deleted.keys() {
-                    let name = key.rsplit('/').next().unwrap_or_default();
-                    if ui.button(name).clicked() {
-                        h.prompt = Some(("recover".into(), key.clone(), name.into()));
+    let button = ui.menu_button(
+        format!("Version · {}", current.chars().take(20).collect::<String>()),
+        |ui| {
+            ui.set_min_width(180.);
+            for name in h.status.branches.keys().cloned().collect::<Vec<_>>() {
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(name == current, &name).clicked() {
+                        if name != current {
+                            h.apply("switch", name.clone(), p);
+                        }
                         ui.close();
                     }
+                    if name != "Main" && name != current && ui.ink_small_button("Delete").clicked()
+                    {
+                        h.change("delete".into(), name.clone(), String::new(), p);
+                        ui.close();
+                    }
+                });
+            }
+            ui.separator();
+            if ui.add(InkButton::new("New version")).clicked() {
+                h.prompt = Some(("branch".into(), "HEAD".into(), String::new()));
+                ui.close();
+            }
+            if current != "Main" {
+                if ui.add(InkButton::new("Rename")).clicked() {
+                    h.prompt = Some(("rename".into(), current.clone(), current.clone()));
+                    ui.close();
                 }
-            });
-        }
-    });
+                if ui.add(InkButton::new("Combine into Main")).clicked() {
+                    h.apply("combine", current.clone(), p);
+                    ui.close();
+                }
+            }
+            if !h.status.deleted.is_empty() {
+                ui.menu_button("Recently deleted", |ui| {
+                    for key in h.status.deleted.keys() {
+                        let name = key.rsplit('/').next().unwrap_or_default();
+                        if ui.button(name).clicked() {
+                            h.prompt = Some(("recover".into(), key.clone(), name.into()));
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        },
+    );
     if button.response.clicked() {
         h.refresh();
     }
