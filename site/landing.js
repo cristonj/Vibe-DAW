@@ -74,3 +74,16 @@ document.querySelectorAll('.copy-address').forEach(button => {
     }, 2200);
   });
 });
+
+// Compare actual piano-roll captures without taking over keyboard navigation.
+(() => {
+  const button = document.querySelector('.chord button');
+  if (!button) return;
+  const [hint, chord] = button.parentElement.querySelectorAll('img');
+  button.hidden = false;
+  button.addEventListener('click', () => {
+    hint.hidden = !hint.hidden;
+    chord.hidden = !hint.hidden;
+    button.textContent = hint.hidden ? 'Show suggestion' : 'Accept suggestion';
+  });
+})();

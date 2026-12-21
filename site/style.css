@@ -184,7 +184,7 @@ h1 {
   font-weight:500;
 }
 .detail:hover svg {transform:translate(1px,-1px)}
-.detail:hover,.release-info a:hover,.site-links a:hover,.links a:not(.get):hover {color:white}
+.detail:hover,.release-info a:hover,.site-links a:hover,.links a:not(.get,.star):hover {color:white}
 @media(max-width:485px) {
   .download {font-size:16px}
   .download summary,.download .primary {min-height:52px;padding-inline:16px}
@@ -203,7 +203,7 @@ h1 {
 .plan {color:var(--muted)}
 
 /* Alternating the full arrangement with one focused, inspectable editor. */
-.pitch,.features,.tools,.private,.community,.closing {text-align:center;margin:0 auto var(--space);padding-inline:var(--gutter)}
+.pitch,.features,.tools,.community,.closing {text-align:center;margin:0 auto var(--space);padding-inline:var(--gutter)}
 .pitch .ink {letter-spacing:-.016em}
 .pitch p,.tools figcaption,.closing p {margin:24px auto 0;max-width:55ch}
 .studio,.editor {
@@ -351,15 +351,26 @@ kbd {
   text-align:center;
 }
 
-/* Autocomplete: ghost notes finish the bar, then Tab accepts them. */
-.roll {position:relative;margin:auto clamp(24px,2.6vw,36px) clamp(24px,2.6vw,36px)}
-.roll svg {width:100%;height:auto;border-radius:10px;background:#0d0c15;outline:1px solid #ffffff17}
-.roll .lines {stroke:#ffffff0d;stroke-width:1}
-.roll .bar {stroke:#ffffff2e;stroke-width:1.5}
-.roll .ghost rect {fill:#ffffff08;stroke:#ffffff70;stroke-width:1.2;stroke-dasharray:3 3}
-.roll .accepted {opacity:0}
-.tab {position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:6px;padding:6px 10px 6px 6px;border-radius:10px;background:#17151fe6;border:1px solid #ffffff1f;font-size:13px;color:var(--muted)}
-.tab kbd {margin:0}
+.chord {
+  margin:0 clamp(24px,2.6vw,36px) clamp(24px,2.6vw,36px);
+  display:grid;
+  justify-items:center;
+  gap:20px;
+}
+.chord [hidden],.cycle[hidden] {display:none}
+.cycle {margin-top:10px;min-height:40px;padding:0 16px;background:none;border:0;color:var(--subtle);font:inherit;font-size:14px;cursor:pointer}
+.cycle:hover {color:white}
+.chord img {max-width:400px;width:100%;height:auto;border-radius:10px;outline:1px solid #ffffff24}
+.chord button {
+  font:inherit;font-weight:600;font-size:15px;color:#fff;cursor:pointer;
+  padding:12px 20px;border-radius:12px;border:1px solid #ffffff26;
+  background:linear-gradient(#303140,#1b1c27);box-shadow:0 3px 0 #05050a;
+}
+.chord button:hover {filter:brightness(1.2)}
+.chord button:active {transform:translateY(2px)}
+.chord button:focus-visible,.links .star:focus-visible {outline:3px solid #bf9aff;outline-offset:5px}
+.card.complete,.card.history {justify-content:space-evenly}
+.card.history > img {margin-top:0;max-width:430px}
 
 /* Spec list under the editor views. */
 .specs {
@@ -374,41 +385,6 @@ kbd {
 }
 .specs li {padding-top:20px;border-top:1px solid #ffffff1c;font-size:16px;line-height:1.55;color:var(--muted);text-wrap:pretty}
 .specs strong {display:block;margin-bottom:6px;font-size:17px;font-weight:650;color:#fff;letter-spacing:-.01em}
-
-/* Privacy: statement on the left, promises on the right. */
-.private {
-  display:grid;
-  grid-template-columns:1fr 1fr;
-  align-items:center;
-  gap:40px clamp(40px,7vw,110px);
-  max-width:calc(1140px + 2 * var(--gutter));
-  text-align:left;
-}
-.private p {margin-top:24px;max-width:40ch}
-.private ul {list-style:none;margin:0;padding:0;display:grid;gap:14px}
-.private li {
-  padding:20px 24px 20px 58px;
-  position:relative;
-  border-radius:16px;
-  background:#ffffff08;
-  border:1px solid #ffffff12;
-  font-size:16px;
-  line-height:1.5;
-  color:var(--muted);
-}
-.private li::before {
-  content:"";
-  position:absolute;
-  left:22px;
-  top:23px;
-  width:18px;
-  height:18px;
-  border-radius:50%;
-  background:var(--glaze);
-  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 0a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.6 7.3-5.3 5.9a1 1 0 0 1-1.5 0L5.4 10.7a1 1 0 1 1 1.5-1.3l1.7 1.6 4.5-5a1 1 0 1 1 1.5 1.3Z'/%3E%3C/svg%3E") center/contain no-repeat;
-  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M10 0a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.6 7.3-5.3 5.9a1 1 0 0 1-1.5 0L5.4 10.7a1 1 0 1 1 1.5-1.3l1.7 1.6 4.5-5a1 1 0 1 1 1.5 1.3Z'/%3E%3C/svg%3E") center/contain no-repeat;
-}
-.private strong {color:#fff;font-weight:650}
 
 /* Open source and donations. */
 .community > p {margin:24px auto 0;max-width:52ch}
@@ -492,9 +468,6 @@ footer {
   .bento {grid-template-columns:1fr}
   .card,.card.wide,.card.tall {grid-column:auto;min-height:0}
   .card.tall > img {height:300px}
-  .private {grid-template-columns:1fr;text-align:center}
-  .private p {margin-inline:auto}
-  .private li {text-align:left}
 }
 @media(max-width:840px) {
   .studio img {border-radius:5px}
@@ -545,10 +518,4 @@ footer {
 @media(prefers-reduced-motion:no-preference) {
   html {scroll-behavior:smooth}
   .ink-letter.bop > span {animation:vibe-bop 640ms linear}
-  .roll .accepted {animation:accept 5.2s ease-in-out infinite}
-  .roll .ghost {animation:ghost 5.2s ease-in-out infinite}
-  .tab kbd {animation:press 5.2s ease-in-out infinite}
 }
-@keyframes accept {0%,52% {opacity:0} 58%,88% {opacity:1} 96%,100% {opacity:0}}
-@keyframes ghost {0%,8% {opacity:0} 18%,54% {opacity:1} 58%,100% {opacity:0}}
-@keyframes press {0%,50%,60%,100% {transform:none;background:#ffffff14} 54% {transform:translateY(2px);background:#ff3d9366}}

@@ -305,7 +305,7 @@ impl Studio {
                     s.automation_example();
                     s.baseline = Some(s.project.clone());
                 }
-                Ok("roll" | "expression") => {
+                Ok("roll" | "expression" | "autocomplete" | "accepted") => {
                     let keys = &mut s.project.tracks[0].clips[0];
                     keys.notes.clear();
                     // A two-bar broken Fm9, with a softer answer in the second bar.
@@ -329,6 +329,21 @@ impl Studio {
                     }
                     s.select(0, Some(0));
                     s.pitch_top = 65;
+                    if let Ok(mode @ ("autocomplete" | "accepted")) =
+                        std::env::var("VIBE_VIEW").as_deref()
+                    {
+                        let clip = &mut s.project.tracks[0].clips[0];
+                        clip.notes.clear();
+                        for (beat, pitch) in
+                            [(0., 58), (0.5, 60), (1., 61), (1.5, 58), (2., 53), (2., 60)]
+                        {
+                            clip.add(pitch, beat, 0.5, 0.8);
+                        }
+                        s.pitch_top = 61;
+                        cc.egui_ctx
+                            .data_mut(|d| d.insert_temp(Id::new("demo chord"), true));
+                        s.capture_chord_hint(2., mode == "accepted");
+                    }
                     if std::env::var("VIBE_VIEW").as_deref() == Ok("expression") {
                         cc.egui_ctx
                             .data_mut(|d| d.insert_temp(Id::new("demo modulation"), true));

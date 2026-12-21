@@ -92,7 +92,7 @@
       <a class="studio" href="studio.webp" aria-label="View the full-size studio screenshot">
         <img src="studio.webp" width="1800" height="1125" loading="lazy" alt="Vibe’s arrangement, mixer and AI Producer with Last Light.">
       </a>
-      <p class="plan">Producer is optional. Connect a supported ChatGPT or Google AI plan through the official Codex or Antigravity client.</p>
+      <p class="plan">Work offline without an account. For Producer, connect a supported plan through Codex or Antigravity. You choose whether to share audio clips with your provider.</p>
     </section>
 
     <section class="features" aria-labelledby="made">
@@ -114,35 +114,13 @@
         </article>
         <article class="card complete">
           <div class="copy">
-            <h3>Tab to finish the bar.</h3>
-            <p>Autocomplete suggests the rest of a drum bar, the next phrase, the next lyric line or the next section. It learns from your song and runs on your computer.</p>
+            <h3>Tab to complete a chord.</h3>
+            <p>Play F and C. Vibe suggests G♯ to make it F minor. Press <kbd>Tab</kbd> in the piano roll to keep it. Autocomplete also suggests drum patterns, melodies and lyrics, all offline.</p>
           </div>
-          <div class="roll" aria-hidden="true">
-            <svg viewBox="0 0 320 160" width="320" height="160">
-              <defs>
-                <linearGradient id="note-glaze" x1="0" x2="1" y1="0" y2="1">
-                  <stop offset="0" stop-color="#a567ff"/><stop offset=".5" stop-color="#ff3d93"/><stop offset="1" stop-color="#ffa119"/>
-                </linearGradient>
-              </defs>
-              <path class="lines" d="M0 20h320M0 40h320M0 60h320M0 80h320M0 100h320M0 120h320M0 140h320M80 0v160M240 0v160"/>
-              <path class="bar" d="M160 0v160"/>
-              <g class="played" fill="url(#note-glaze)">
-                <rect x="2" y="103" width="36" height="14" rx="3"/><rect x="42" y="63" width="16" height="14" rx="3"/>
-                <rect x="62" y="83" width="16" height="14" rx="3"/><rect x="82" y="43" width="36" height="14" rx="3"/>
-                <rect x="122" y="83" width="16" height="14" rx="3"/><rect x="142" y="63" width="16" height="14" rx="3"/>
-              </g>
-              <g class="ghost">
-                <rect x="162" y="103" width="36" height="14" rx="3"/><rect x="202" y="63" width="16" height="14" rx="3"/>
-                <rect x="222" y="23" width="16" height="14" rx="3"/><rect x="242" y="43" width="36" height="14" rx="3"/>
-                <rect x="282" y="83" width="36" height="14" rx="3"/>
-              </g>
-              <g class="accepted" fill="url(#note-glaze)">
-                <rect x="162" y="103" width="36" height="14" rx="3"/><rect x="202" y="63" width="16" height="14" rx="3"/>
-                <rect x="222" y="23" width="16" height="14" rx="3"/><rect x="242" y="43" width="36" height="14" rx="3"/>
-                <rect x="282" y="83" width="36" height="14" rx="3"/>
-              </g>
-            </svg>
-            <span class="tab"><kbd>Tab</kbd> to accept</span>
+          <div class="chord">
+            <img src="autocomplete.webp" width="332" height="198" loading="lazy" alt="Vibe’s piano roll with a suggested note between F3 and C4 and the Tab to accept hint.">
+            <img src="accepted.webp" width="332" height="198" loading="lazy" hidden alt="The accepted G sharp fills out the F minor chord.">
+            <button type="button" hidden>Accept suggestion</button>
           </div>
         </article>
         <article class="card history">
@@ -179,7 +157,7 @@
       </nav>
       <figure>
         <a class="editor" href="drums.webp" aria-label="View the full-size editor screenshot">
-          <img src="drums.webp" width="889" height="306" loading="lazy" alt="Kick pattern in the Heartbeat step grid.">
+          <img src="drums.webp" width="889" height="306" fetchpriority="low" alt="Kick pattern in the Heartbeat step grid.">
         </a>
         <figcaption aria-live="polite">
           <span>Start with a kick. Sneak in three claps at the end of bar eight. Try the whole groove in 7/8.</span>
@@ -187,6 +165,7 @@
           <span hidden>Draw a filter sweep into the chorus. Let the last word of the verse trail off in an echo.</span>
           <span hidden>Give each line a place on the timeline. Click a lyric to jump there, then record a take.</span>
         </figcaption>
+        <button type="button" class="cycle" hidden>Pause slideshow</button>
       </figure>
       <ul class="specs">
         <li><strong>VST3 instruments and effects</strong>Play your favorite synths and stack effects on any channel.</li>
@@ -198,19 +177,6 @@
         <li><strong>Lyrics that sing</strong>A word lane with timing, “say it like” pronunciation, tap-along sync, a teleprompter and loop or punch recording.</li>
         <li><strong>Move between studios</strong>Import supported arrangements from Live, REAPER and LMMS. Exchange DAWproject files or export stems and MIDI.</li>
         <li><strong>Finish the mix</strong>Render WAV directly or use an installed FFmpeg for FLAC, AIFF, MP3, AAC, Opus and Vorbis.</li>
-      </ul>
-    </section>
-
-    <section class="private" aria-labelledby="yours">
-      <div>
-        <h2 id="yours">Your plan.<br><span class="ink">Your computer.</span></h2>
-        <p>Vibe is a native app with a Rust audio engine. No account, no subscription and no upload to start making music.</p>
-      </div>
-      <ul>
-        <li><strong>Works offline.</strong> The whole studio runs locally on Windows, macOS and Linux.</li>
-        <li><strong>You control listening.</strong> With listening on, Producer can send clips of your song to your model provider, and the work log shows each one. Switch it off in Settings.</li>
-        <li><strong>Your threads stay home.</strong> Conversations live on your computer. Cloud sync is opt-in.</li>
-        <li><strong>Bring your own plan.</strong> Producer uses your ChatGPT or Google AI plan through its official client.</li>
       </ul>
     </section>
 

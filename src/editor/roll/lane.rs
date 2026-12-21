@@ -36,7 +36,11 @@ impl Lane {
                         .unwrap_or_default()
                 });
                 Self {
-                    open: ui.available_height() >= 245. || demo,
+                    open: (ui.available_height() >= 245. || demo)
+                        && !ui.data(|d| {
+                            d.get_temp::<bool>(Id::new("demo chord"))
+                                .unwrap_or_default()
+                        }),
                     height: 66.,
                     control: demo.then_some(Control::Modulation),
                     cc: 74,

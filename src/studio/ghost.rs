@@ -252,7 +252,7 @@ impl Studio {
             || self.error.is_some()
             || self.recording.open
             || self.producer.preview().is_some()
-            || !ctx.input(|i| i.focused)
+            || (self.capture.is_none() && !ctx.input(|i| i.focused))
         {
             return false;
         }
@@ -331,6 +331,29 @@ impl Studio {
         }
         ctx.request_repaint();
     }
+    // Hidden screenshot windows have no keyboard focus. Resolve the real prediction
+    // synchronously so the capture never races the interactive debounce timer.
+    pub(super) fn capture_chord_hint(&mut self, beat: f32, accept: bool) {
+        let anchor = Anchor::Roll(beat, None, false);
+        let selection = self.selection();
+        let Some(mut result) = anchor.predict(self.project.clone(), selection) else {
+            return;
+        };
+        if accept {
+            apply(&mut self.project, anchor, &mut result, false);
+            return;
+        }
+        self.ghost.preview = Some(Preview {
+            anchor,
+            selection,
+            project: self.project.clone(),
+            due: 0.,
+            worker: None,
+            result: Some(result),
+            announced: true,
+        });
+    }
+
     /// Schedule a preview after input settles and poll its worker without blocking the UI.
     pub(super) fn ghost_update(&mut self, ctx: &Context, changed: bool) {
         // During a drag keep only the latest anchor. Snapshot once on release.

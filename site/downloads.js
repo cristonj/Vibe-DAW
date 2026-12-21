@@ -57,19 +57,50 @@
 })();
 
 // The view links still open real screenshots with JavaScript disabled.
-// Decode just the requested view and keep the editor's footprint steady.
+// Warm all four views before the first switch. Keep the active image until decode finishes.
 (() => {
   const links = [...document.querySelectorAll('.views a')];
   const descriptions = document.querySelectorAll('.tools figcaption span');
   const viewer = document.querySelector('.editor');
+  const images = links.map((link, index) => {
+    if (!index) return viewer.querySelector('img');
+    const image = new Image();
+    image.alt = link.textContent + ' in Vibe’s editor.';
+    image.fetchPriority = 'low';
+    image.src = link.href;
+    return image;
+  });
   let requested = links[0];
-  function show(link) {
+  const cycle = document.querySelector('.cycle');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  let playing = !motion.matches;
+  let visible = false;
+  let timer;
+  function schedule() {
+    clearInterval(timer);
+    cycle.textContent = playing ? 'Pause slideshow' : 'Play slideshow';
+    descriptions[0].parentElement.setAttribute('aria-live', playing ? 'off' : 'polite');
+    if (playing && visible && !document.hidden) {
+      timer = setInterval(() => show(links[(links.indexOf(requested) + 1) % links.length], true), 6000);
+    }
+  }
+  cycle.hidden = false;
+  cycle.addEventListener('click', () => { playing = !playing; schedule(); });
+  motion.addEventListener('change', () => { playing = !motion.matches; schedule(); });
+  document.addEventListener('visibilitychange', schedule);
+  new IntersectionObserver(([entry]) => {
+    visible = entry.intersectionRatio >= 0.5;
+    schedule();
+  }, {threshold: 0.5}).observe(viewer);
+  function show(link, automatic = false) {
+    if (!automatic) {
+      playing = false;
+      schedule();
+    }
     requested = link;
     if (link.hasAttribute('aria-current')) return;
     const index = links.indexOf(link);
-    const next = new Image();
-    next.alt = link.textContent + ' in Vibe’s editor.';
-    next.src = link.href;
+    const next = images[index];
     next.decode().then(() => {
       if (requested !== link) return;
       viewer.replaceChildren(next);
@@ -78,7 +109,7 @@
       link.setAttribute('aria-current', 'true');
       descriptions.forEach((line, i) => { line.hidden = index !== i; });
     }, () => {
-      if (requested === link) location.href = link.href;
+      if (!automatic && requested === link) location.href = link.href;
     });
   }
   links.forEach((link, i) => {
