@@ -24,7 +24,7 @@ Producer picks the tempo, pulls real recordings from its [sample library](docs/s
 
 ## Highlights
 
-**A real studio, locally, for free.** A Rust audio engine with MIDI and audio tracks, a piano roll and drum grid, automation, VST® 3 instruments and effects, bus routing with sends and sidechain ducking, mixed meters, recording, and WAV, stem and MIDI export. No account needed.
+**A real studio, locally, for free.** A Rust audio engine with MIDI and audio tracks, a piano roll and drum grid, automation, VST® 3 instruments and effects, bus routing with sends and sidechain ducking, mixed meters, punch and loop recording, DAWproject exchange, stems and MIDI. Export native WAV or use an installed FFmpeg for FLAC, AIFF, MP3, AAC, Opus and Vorbis. No account needed.
 
 **Producer, your second pair of ears.** Ask, plan or let it edit. It reads the whole arrangement, measures and listens to what it is working on, writes scripts for the fiddly parts, and makes changes you can undo in one step. It runs on your existing ChatGPT or Google AI plan through the official Codex or Antigravity client.
 
@@ -36,7 +36,7 @@ Producer picks the tempo, pulls real recordings from its [sample library](docs/s
 
 **Deep audio editing.** Listen to selected clips once or loop them while you edit. Remap playback and editing keys in **Settings → Shortcuts**. Audio tools include warp markers, time-stretching, pitch and formant shifts, beat and key detection, vocal tuning, noise repair and estimated stem separation, all on your computer.
 
-**Lyrics that sing.** A word lane with timing, "say it like" pronunciation, tap-along sync, a teleprompter and loop or punch recording.
+**Lyrics that sing.** A word lane with timing, "say it like" pronunciation, tap-along sync, a customizable teleprompter with syllable cues and breath countdowns, and quick retakes.
 
 **Steer Producer as it works.** With Codex, send a correction mid-turn or queue a follow-up. Expand the status to inspect measurements and edits. Ask for multiple takes to compare them alongside your original.
 

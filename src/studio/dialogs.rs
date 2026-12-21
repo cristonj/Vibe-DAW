@@ -14,12 +14,16 @@ pub(super) fn studio_window(
     let mut dismiss = false;
     Window::new(name)
         .open(open)
-        .frame(Frame::window(&ctx.style()).inner_margin(Margin {
-            left: 14,
-            right: 14,
-            top: 0,
-            bottom: 11,
-        }))
+        .frame(
+            Frame::window(&ctx.style())
+                .fill(PANEL)
+                .inner_margin(Margin {
+                    left: 14,
+                    right: 14,
+                    top: 0,
+                    bottom: 11,
+                }),
+        )
         .title_bar(false)
         .resizable(false)
         .collapsible(false)

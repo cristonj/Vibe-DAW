@@ -464,7 +464,7 @@ fn narrow_window_preserves_project_tempo_and_file_commands() {
             h.click("File");
             let menu = h.tick(vec![]);
             for item in [
-                "Export WAV…",
+                "Export audio…",
                 "Export MIDI…",
                 "Undo",
                 "Redo",
@@ -1184,6 +1184,10 @@ fn lyric_lane_drag_tap_and_stage() {
     h.tick(vec![]);
     h.key(Key::L);
     assert!(h.studio.prompt.open);
+    h.tick(vec![]);
+    h.click("Back to studio");
+    assert!(!h.studio.prompt.open);
+    h.key(Key::L);
     h.key(Key::Escape);
     assert!(!h.studio.prompt.open);
 }

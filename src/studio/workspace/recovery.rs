@@ -491,7 +491,7 @@ impl Studio {
                 CentralPanel::default()
                     .frame(frame(BASE, 16, 16))
                     .show(ctx, |ui| {
-                        ui.centered_and_justified(|ui| ui.label(title("Opening projects…", 17.)));
+                        self.wordmark.loading(ui);
                     });
                 return true;
             }

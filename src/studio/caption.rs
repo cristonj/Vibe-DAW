@@ -46,12 +46,27 @@ impl Caption {
     }
 
     pub fn show(&self, ui: &mut Ui, studio: &mut Studio, left_gap: Rect, right_gap: Rect) {
+        if self.controls(ui, studio.integrated_header, left_gap, right_gap)
+            && !studio.recording.open
+            && studio.pending.is_none()
+        {
+            studio.queue(Action::Close);
+        }
+    }
+
+    pub fn controls(
+        &self,
+        ui: &mut Ui,
+        _integrated: bool,
+        left_gap: Rect,
+        right_gap: Rect,
+    ) -> bool {
         if !self.enabled {
             #[cfg(windows)]
-            if studio.integrated_header {
+            if _integrated {
                 windows_frame::update(ui.ctx(), &[], Rect::NOTHING);
             }
-            return;
+            return false;
         }
         let free = self.bar.with_max_x(self.button(0).left());
         let areas = [
@@ -70,7 +85,7 @@ impl Caption {
             (false, false)
         };
         if self.width == 0. {
-            return;
+            return false;
         }
 
         let p = ui.painter_at(self.bar);
@@ -116,13 +131,11 @@ impl Caption {
                     1 => ui
                         .ctx()
                         .send_viewport_cmd(ViewportCommand::Maximized(!maximized)),
-                    _ if !studio.recording.open && studio.pending.is_none() => {
-                        studio.queue(Action::Close)
-                    }
-                    _ => {}
+                    _ => return true,
                 }
             }
         }
+        false
     }
 }
 

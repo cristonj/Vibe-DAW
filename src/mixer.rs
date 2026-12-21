@@ -302,7 +302,12 @@ impl Studio {
         let size = vec2(fx.width() / 2., (h - 36.) / 2.);
         for (n, (name, val, target, accent)) in [
             ("Low pass", &mut t.cutoff, Target::Cutoff, ACCENT),
-            ("Drive", &mut t.drive, Target::Drive, PINK),
+            (
+                "Drive",
+                &mut t.drive,
+                Target::Drive,
+                VIOLET.lerp_to_gamma(FG, 0.28),
+            ),
             ("Echo", &mut t.delay, Target::Delay, color(3)),
             ("Space", &mut t.space, Target::Space, MINT),
         ]

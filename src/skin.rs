@@ -61,6 +61,19 @@ pub fn install_fonts(ctx: &Context) {
             .insert(0, "inter".into());
         bold.insert(0, "inter-bold".into());
     }
+    #[allow(unused_mut)]
+    let mut stage = bold.clone();
+    #[cfg(windows)]
+    if let Ok(data) = std::fs::read(
+        std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into()))
+            .join("Fonts/segoeuib.ttf"),
+    ) {
+        f.font_data
+            .insert("stage-bold".into(), FontData::from_owned(data).into());
+        stage.insert(0, "stage-bold".into());
+    }
+    f.families
+        .insert(FontFamily::Name("stage-bold".into()), stage);
     f.families.insert(FontFamily::Name("semibold".into()), bold);
     ctx.set_fonts(f);
 }
@@ -69,28 +82,6 @@ pub fn bold(size: f32) -> FontId {
 }
 pub fn title(s: impl Into<String>, size: f32) -> RichText {
     RichText::new(s).font(bold(size))
-}
-pub fn ink(t: f32) -> Color32 {
-    if t < 0.5 {
-        VIOLET.lerp_to_gamma(PINK, t * 2.)
-    } else {
-        PINK.lerp_to_gamma(AMBER, t * 2. - 1.)
-    }
-}
-pub fn gradient(p: &Painter, r: Rect) {
-    let mut m = Mesh::default();
-    for i in 0..=8 {
-        let t = i as f32 / 8.;
-        let x = r.left() + r.width() * t;
-        m.colored_vertex(pos2(x, r.top()), ink(t));
-        m.colored_vertex(pos2(x, r.bottom()), ink(t));
-        let j = i * 2;
-        if i > 0 {
-            m.add_triangle(j - 2, j - 1, j);
-            m.add_triangle(j, j - 1, j + 1)
-        }
-    }
-    p.add(m);
 }
 mod wordmark;
 pub use wordmark::Wordmark;
@@ -117,6 +108,114 @@ pub fn anchored_text(
     }
 }
 
+/// One shared phase per frame. The landing page slides one gradient width
+/// over twelve seconds and then eases back, without moving the lettering.
+pub fn brand_phase(ctx: &Context) -> f32 {
+    if ctx.style().animation_time == 0. {
+        return 0.;
+    }
+    let (time, visible) = ctx.input(|i| {
+        (
+            i.time,
+            i.focused && !i.viewport().minimized.unwrap_or(false),
+        )
+    });
+    if visible {
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    }
+    0.5 - 0.5 * (time * std::f64::consts::PI / 12.).cos() as f32
+}
+
+pub fn brand(t: f32) -> Color32 {
+    let t = t.clamp(0., 1.);
+    if t < 0.5 {
+        VIOLET.lerp_to_gamma(PINK, t * 2.)
+    } else {
+        PINK.lerp_to_gamma(AMBER, t * 2. - 1.)
+    }
+}
+
+/// Vertical slices keep the gradient continuous through rounded corners.
+pub fn brand_face(p: &Painter, rect: Rect, radius: f32, cap: bool, light: f32) {
+    if !rect.is_positive() || !p.clip_rect().intersects(rect) {
+        return;
+    }
+    let drift = brand_phase(p.ctx());
+    let radius = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    let mut mesh = Mesh::default();
+    for i in 0..=17 {
+        let d = i.min(17 - i) as f32;
+        let angle = d.min(6.) * std::f32::consts::FRAC_PI_2 / 6.;
+        let inset = radius * (1. - angle.sin());
+        let dx = if d <= 6. {
+            radius * (1. - angle.cos())
+        } else {
+            radius + (rect.width() - 2. * radius) * (d - 6.) / 5.
+        };
+        let x = if i <= 8 {
+            rect.left() + dx
+        } else {
+            rect.right() - dx
+        };
+        let color =
+            brand(((x - rect.left()) / rect.width() - drift).abs()).lerp_to_gamma(FG, light);
+        mesh.colored_vertex(pos2(x, rect.top() + inset), color);
+        mesh.colored_vertex(pos2(x, rect.bottom() - if cap { 0. } else { inset }), color);
+        if i > 0 {
+            let n = i * 2;
+            mesh.add_triangle(n - 2, n - 1, n);
+            mesh.add_triangle(n, n - 1, n + 1);
+        }
+    }
+    if !cap {
+        // Feather the perimeter continuously, retaining the local gradient color.
+        let mut halo = Mesh::default();
+        for idx in (0..18)
+            .map(|i| i * 2)
+            .chain((0..18).rev().map(|i| i * 2 + 1))
+            .chain([0])
+        {
+            let v = mesh.vertices[idx];
+            let inner = rect.shrink(radius);
+            let normal = (v.pos - inner.clamp(v.pos)).normalized();
+            let n = halo.vertices.len() as u32;
+            halo.colored_vertex(v.pos, v.color.gamma_multiply(0.22));
+            halo.colored_vertex(v.pos + normal * 4., v.color.gamma_multiply(0.07));
+            halo.colored_vertex(v.pos + normal * 11., Color32::TRANSPARENT);
+            if n > 0 {
+                for k in [n, n + 1] {
+                    halo.add_triangle(k - 3, k - 2, k);
+                    halo.add_triangle(k, k - 2, k + 1);
+                }
+            }
+        }
+        p.add(halo);
+    }
+    p.add(mesh);
+}
+
+pub fn brand_dot(p: &Painter, at: Pos2, r: f32) {
+    brand_face(
+        p,
+        Rect::from_center_size(at, Vec2::splat(2. * r)),
+        r,
+        false,
+        0.12,
+    );
+}
+
+pub fn keep_control(ui: &mut Ui) -> Response {
+    control_face(
+        ui,
+        Icon::Check,
+        "Keep",
+        "Apply as one undo step",
+        VIOLET,
+        BASE,
+        true,
+    )
+}
+
 pub fn control(
     ui: &mut Ui,
     i: Icon,
@@ -124,6 +223,18 @@ pub fn control(
     hint: &str,
     fill: Color32,
     col: Color32,
+) -> Response {
+    control_face(ui, i, name, hint, fill, col, false)
+}
+
+fn control_face(
+    ui: &mut Ui,
+    i: Icon,
+    name: &str,
+    hint: &str,
+    fill: Color32,
+    col: Color32,
+    branded: bool,
 ) -> Response {
     let color = if ui.is_enabled() { col } else { DIM };
     let label =
@@ -136,6 +247,9 @@ pub fn control(
     } else {
         quiet_face(p, r, &hit, false)
     };
+    if branded && ui.is_enabled() {
+        brand_face(p, face, 6., false, if hit.hovered() { 0.24 } else { 0.12 });
+    }
     if let Some(g) = label {
         // Center the icon and visible label together, including the gap.
         let left = face.center() - vec2((g.mesh_bounds.width() + 22.) * 0.5, 0.);

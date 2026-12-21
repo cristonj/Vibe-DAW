@@ -49,7 +49,7 @@ impl Studio {
                     if lane.is_some() || changed {
                         let y = hit.rect.bottom() - 1.;
                         let tint = if changed {
-                            PINK
+                            VIOLET.lerp_to_gamma(FG, 0.28)
                         } else if lane.is_some_and(|l| l.bypass) {
                             DIM
                         } else {

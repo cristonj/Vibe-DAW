@@ -50,9 +50,18 @@ fn read(mut from: impl Read, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>> {
 }
 
 fn verified(data: &[u8], item: &Recording) -> bool {
-    !data.is_empty()
-        && data.len() <= MAX_BYTES
-        && format!("{:x}", Sha256::digest(data)) == item.sha256
+    if data.is_empty() || data.len() > MAX_BYTES {
+        return false;
+    }
+    if item.id.starts_with("vcsl-") {
+        // Match Git's pinned blob ID, including the object type and byte count.
+        let hash = sha1::Sha1::new()
+            .chain_update(format!("blob {}\0", data.len()))
+            .chain_update(data);
+        format!("{:x}", hash.finalize()) == item.digest
+    } else {
+        format!("{:x}", Sha256::digest(data)) == item.digest
+    }
 }
 
 fn decode(bytes: Vec<u8>, cancel: &dyn Fn() -> bool) -> Result<Arc<Sample>> {
@@ -92,7 +101,7 @@ fn cached(
     retrieve: impl FnOnce() -> Result<Vec<u8>>,
 ) -> Result<Arc<Sample>> {
     check(cancel)?;
-    let path = root.map(|dir| dir.join(format!("{}.audio", item.sha256)));
+    let path = root.map(|dir| dir.join(format!("{}.audio", item.digest)));
     if let Some(path) = &path
         && let Ok(meta) = path.symlink_metadata()
         && meta.is_file()
@@ -122,7 +131,7 @@ fn cached(
     Ok(sample)
 }
 
-pub(super) fn load(item: &Recording, cancel: &dyn Fn() -> bool) -> Result<Arc<Sample>> {
+pub(crate) fn load(item: &Recording, cancel: &dyn Fn() -> bool) -> Result<Arc<Sample>> {
     check(cancel)?;
     ensure!(
         RECORDINGS.iter().any(|r| std::ptr::eq(r, item)),
@@ -169,7 +178,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = Some(tmp.path());
         let item = entry("guitar-e3");
-        let path = tmp.path().join(format!("{}.audio", item.sha256));
+        let path = tmp.path().join(format!("{}.audio", item.digest));
         fs::write(&path, b"corrupt").unwrap();
         assert!(cached(item, dir, &|| false, || Ok(vec![1, 2, 3])).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"corrupt");
@@ -205,7 +214,10 @@ mod tests {
     #[ignore = "makes one HTTPS request for a public CC0 recording"]
     fn live_sample_retrieval() {
         let tmp = tempfile::tempdir().unwrap();
-        let item = entry("kick");
+        let item = RECORDINGS
+            .iter()
+            .find(|r| r.id.starts_with("vcsl-") && r.name.starts_with("Bongos"))
+            .unwrap();
         let sample = cached(item, Some(tmp.path()), &|| false, || fetch(item, &|| false)).unwrap();
         assert!(sample.peak(0, sample.frames.len()) > 0.01);
     }

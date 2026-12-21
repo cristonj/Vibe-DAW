@@ -6,6 +6,7 @@
 //! maps, takes and timed lyrics.
 //! Missing and duplicate IDs are repaired from the original file bytes on disk
 //! or the serialized JSON value in the cloud. Keep these inputs distinct.
+pub(crate) mod exchange;
 use crate::model::*;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -173,10 +174,22 @@ pub fn add_audio(p: &mut Project, path: &Path, start: f32) -> Result<()> {
         bytes,
         MAX_FRAMES.saturating_sub(p.samples.iter().map(|s| s.frames.len()).sum()),
     )?;
-    let mut t = Track::new(&name, Sound::Audio);
+    add_sample(p, &name, sample, start)
+}
+pub(crate) fn add_sample(
+    p: &mut Project,
+    name: &str,
+    sample: Arc<Sample>,
+    start: f32,
+) -> Result<()> {
+    ensure!(
+        p.samples.iter().map(|s| s.frames.len()).sum::<usize>() + sample.frames.len() <= MAX_FRAMES,
+        "Project audio limit reached"
+    );
+    let mut t = Track::new(name, Sound::Audio);
     let clock = p.clock();
     let mut clip = Clip::new(
-        &name,
+        name,
         start,
         (clock.beat(clock.seconds(start as f64) + sample.seconds() as f64) as f32 - start)
             .max(0.01),
@@ -185,7 +198,12 @@ pub fn add_audio(p: &mut Project, path: &Path, start: f32) -> Result<()> {
     t.clips.push(clip);
     p.samples.push(sample);
     p.tracks.push(t);
-    p.validate()
+    if let Err(e) = p.validate() {
+        p.tracks.pop();
+        p.samples.pop();
+        return Err(e);
+    }
+    Ok(())
 }
 const FORMAT: &str = "vibe-project";
 const WEB: u8 = 1;

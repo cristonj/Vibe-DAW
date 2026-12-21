@@ -530,7 +530,7 @@ fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Respons
     let ink = if stop {
         FG
     } else {
-        PINK.lerp_to_gamma(FG, 0.38)
+        VIOLET.lerp_to_gamma(FG, 0.38)
     };
     let fill = if !available {
         BORDER
@@ -542,7 +542,17 @@ fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Respons
         ink
     };
     let p = ui.painter();
-    p.circle_filled(r.center(), 14.5, fill);
+    if !stop && available {
+        brand_face(
+            p,
+            Rect::from_center_size(r.center(), Vec2::splat(29.)),
+            14.5,
+            false,
+            if hit.hovered() { 0.35 } else { 0.17 },
+        );
+    } else {
+        p.circle_filled(r.center(), 14.5, fill);
+    }
     if hit.has_focus() {
         p.circle_stroke(r.center(), 16., Stroke::new(1.0_f32, FG));
     }

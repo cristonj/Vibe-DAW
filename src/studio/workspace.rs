@@ -59,6 +59,9 @@ impl Memory {
 pub(super) struct Workspace {
     recovery: recovery::Recovery,
     parked: Vec<Session>,
+    // Creation is a workspace action. Keep document histories with their tabs.
+    created: std::collections::HashMap<u64, u64>,
+    restore: Vec<(u64, usize, Session)>,
     active: usize,
     pub(super) id: u64,
     next_id: u64,
@@ -76,6 +79,8 @@ impl Workspace {
         Self {
             recovery: recovery::Recovery::default(),
             parked: vec![],
+            created: Default::default(),
+            restore: vec![],
             active: 0,
             id: 0,
             next_id: 1,
@@ -320,7 +325,67 @@ impl Studio {
         self.workspace.active = index;
         self.repair_selection();
     }
+    fn creation_parent(&self) -> Option<usize> {
+        let w = &self.workspace;
+        let parent = w.created.get(&w.id)?;
+        if self.history.can_undo()
+            || self.dirty
+            || self.path.is_some()
+            || self.projects.linked()
+            || self.projects.awaiting_link()
+            || self.producer.has_content()
+            || w.memory.key.is_some()
+            || self.file_job.is_some()
+            || self.projects.saving()
+            || self.recording.open
+        {
+            return None;
+        }
+        let i = w.parked.iter().position(|s| s.id == *parent)?;
+        Some(i + usize::from(i >= w.active))
+    }
+    pub(super) fn can_undo(&self) -> bool {
+        self.history.can_undo() || self.creation_parent().is_some()
+    }
+    fn restore_ready(&self) -> bool {
+        self.workspace
+            .restore
+            .last()
+            .is_some_and(|(id, _, _)| *id == self.workspace.id)
+            && self.file_job.is_none()
+            && !self.projects.saving()
+            && !self.recording.open
+    }
+    pub(super) fn can_redo(&self) -> bool {
+        self.restore_ready() || self.history.can_redo()
+    }
+    pub(super) fn clear_tab_redo(&mut self) {
+        for (_, _, s) in self.workspace.restore.drain(..) {
+            self.workspace.created.remove(&s.id);
+        }
+    }
+    pub(super) fn step_creation(&mut self, redo: bool) -> bool {
+        if redo && self.restore_ready() {
+            let (_, at, mut next) = self.workspace.restore.pop().unwrap();
+            next.exchange(self);
+            self.workspace.parked.insert(self.workspace.active, next);
+            self.workspace.active = at.min(self.workspace.parked.len());
+        } else if !redo && let Some(parent) = self.creation_parent() {
+            let at = self.workspace.active;
+            let mut prior = self.workspace.parked.remove(self.workspace.offset(parent));
+            prior.exchange(self);
+            self.workspace.active = parent - usize::from(parent > at);
+            self.workspace.restore.push((self.workspace.id, at, prior));
+        } else {
+            return false;
+        }
+        self.workspace.browser = false;
+        self.repair_selection();
+        true
+    }
     pub(super) fn close_project(&mut self) {
+        self.clear_tab_redo();
+        self.workspace.created.remove(&self.workspace.id);
         self.workspace
             .memory
             .flush(&self.workspace.store, &self.producer);
@@ -368,7 +433,12 @@ impl Studio {
                     p.name = format!("{base} {n}");
                     n += 1;
                 }
+                let parent = self.workspace.id;
+                self.clear_tab_redo();
                 self.open_project(p, None);
+                if matches!(a, Action::New) {
+                    self.workspace.created.insert(self.workspace.id, parent);
+                }
                 if fork {
                     self.dirty = true;
                     self.baseline = None;
@@ -569,6 +639,22 @@ mod tests {
             }
         }
         let _ = ctx.run(input, |ctx| s.update(ctx, &mut frame));
+    }
+    #[test]
+    fn undo_and_redo_project_creation_from_middle_tab() {
+        let ctx = Context::default();
+        let mut s = studio(&ctx);
+        s.workspace_action(Action::New);
+        s.switch_project(0);
+        let id = s.workspace.id;
+        s.workspace_action(Action::New);
+        let new = s.workspace.id;
+        s.perform(Action::Undo).unwrap();
+        assert_eq!((s.workspace.id, s.project_count()), (id, 2));
+        s.perform(Action::Redo).unwrap();
+        assert_eq!((s.workspace.id, s.project_index()), (new, 2));
+        s.producer.example_busy();
+        assert!(!s.can_undo());
     }
     #[test]
     fn tabs_keep_order_editor_and_dirty_state_through_every_switch() {

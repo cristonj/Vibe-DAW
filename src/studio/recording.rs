@@ -27,6 +27,8 @@ pub(super) struct Recorder {
     backing: bool,
     live: Option<Capture>,
     close_after: bool,
+    another: bool,
+    levels: std::collections::VecDeque<f32>,
     confirm_discard: bool,
     peak: f32,
     clipped: bool,
@@ -39,6 +41,7 @@ enum Command {
     Check,
     Record,
     Stop,
+    Another,
     Discard,
 }
 
@@ -112,6 +115,8 @@ impl Recorder {
         self.reset_meter();
     }
     fn reset_meter(&mut self) {
+        self.levels.clear();
+        self.another = false;
         self.peak = 0.;
         self.clipped = false;
         self.confirm_discard = false;
@@ -147,12 +152,36 @@ impl Recorder {
             format!("Start   {position}")
         };
 
-        ui.set_width(412.);
+        let singing = live && project.cues.iter().any(|c| c.lyric);
+        let width = if singing {
+            (ui.ctx().screen_rect().width() - 80.).clamp(412., 820.)
+        } else {
+            412.
+        };
+        let time = match &self.live {
+            Some(c) if live && c.playing && c.frames() == 0 && beat < self.start => {
+                let beats =
+                    ((self.start - beat) / project.meter.signature_at(self.start).unit()).ceil();
+                format!("In {beats:.0}")
+            }
+            Some(c) if live && self.plan.looping => {
+                let pass = c.frames() as f64
+                    / c.rate as f64
+                    / self.plan.period(project, self.start).max(0.001);
+                format!("Pass {}   ·   {time}", pass.floor() as usize + 1)
+            }
+            _ => time,
+        };
+        ui.set_width(width);
         ui.spacing_mut().item_spacing = vec2(8., 11.);
-        let (head, _) = ui.allocate_exact_size(vec2(412., 25.), Sense::hover());
+        let (head, _) = ui.allocate_exact_size(vec2(width, 25.), Sense::hover());
         let p = ui.painter();
         let left = head.left_center();
-        p.circle_filled(left + vec2(6., 0.), 5.5, if checking { MINT } else { PINK });
+        if checking {
+            p.circle_filled(left + vec2(6., 0.), 5.5, MINT);
+        } else {
+            brand_dot(p, left + vec2(6., 0.), 5.5);
+        }
         let g = p.layout_no_wrap(title.into(), bold(18.), FG);
         p.galley(ink_origin(&g, left + vec2(21., 0.), Align::Min), g, FG);
         text(
@@ -161,7 +190,7 @@ impl Recorder {
             Align2::RIGHT_CENTER,
             time,
             14.,
-            if live { PINK } else { DIM },
+            if live { FG } else { DIM },
         );
         line(
             p,
@@ -179,8 +208,14 @@ impl Recorder {
         }
         let mut enabled = false;
         if !self.inputs.is_empty() {
-            if live && project.cues.iter().any(|c| c.lyric) {
-                let (rect, _) = ui.allocate_exact_size(vec2(412., 176.), Sense::hover());
+            if singing {
+                let (rect, _) = ui.allocate_exact_size(
+                    vec2(
+                        width,
+                        (ui.ctx().screen_rect().height() * 0.35).clamp(150., 310.),
+                    ),
+                    Sense::hover(),
+                );
                 let clock = project.clock();
                 let shown =
                     clock.beat(clock.seconds(beat as f64) + opts.lead as f64 / 1000.) as f32;
@@ -225,8 +260,30 @@ impl Recorder {
                 .as_ref()
                 .map_or_else(|| self.room.limit(rate, self.route), |c| c.limit);
             enabled = limit > 0;
-            meter(ui, self.peak, self.clipped);
-            let (spec, _) = ui.allocate_exact_size(vec2(412., 14.), Sense::hover());
+            if active {
+                let (area, _) = ui.allocate_exact_size(vec2(width, 44.), Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(area, 6., BASE);
+                let drift = brand_phase(ui.ctx());
+                for (i, &v) in self.levels.iter().rev().enumerate() {
+                    let x = area.right() - 4. - i as f32 * (width - 8.) / 127.;
+                    let dy = (v.min(1.).sqrt() * 18.).max(0.8);
+                    let mid = pos2(x, area.center().y);
+                    p.line_segment(
+                        [mid - vec2(0., dy), mid + vec2(0., dy)],
+                        Stroke::new(
+                            2_f32,
+                            if v >= 1. {
+                                PINK
+                            } else {
+                                brand((1. - i as f32 / 127. - drift).abs())
+                            },
+                        ),
+                    );
+                }
+            }
+            meter(ui, self.peak, self.clipped, width);
+            let (spec, _) = ui.allocate_exact_size(vec2(width, 14.), Sense::hover());
             text(
                 ui.painter(),
                 spec.left_center(),
@@ -253,8 +310,14 @@ impl Recorder {
             }
             let help = if self.confirm_discard {
                 "Discard this take? Recording continues until you choose."
+            } else if checking && self.clipped {
+                "Clipping detected. Lower input gain and check again."
+            } else if checking && self.peak < 0.01 {
+                "Sing or play your loudest part. Check the input if the meter stays low."
+            } else if checking {
+                "Aim for peaks between −12 and −6 dB. Leave room for louder notes."
             } else if live {
-                "Space stops recording and keeps your take."
+                "Space keeps this take. Keep & retry returns to the same start."
             } else if has_music && self.backing {
                 "Use headphones to keep playback out of the microphone."
             } else {
@@ -299,9 +362,18 @@ impl Recorder {
                     if button(ui, "Stop & keep", MINT).clicked() {
                         cmd = Some(Command::Stop);
                     }
+                    if !self.confirm_discard && ui.ink_button("Keep & retry").clicked() {
+                        cmd = Some(Command::Another);
+                    }
                 } else {
                     if enabled {
-                        if button(ui, "Record", PINK).clicked() {
+                        if ui
+                            .add(
+                                InkButton::new(RichText::new("Record").strong().color(BASE))
+                                    .branded(),
+                            )
+                            .clicked()
+                        {
                             cmd = Some(Command::Record);
                         }
                         if ui
@@ -341,8 +413,13 @@ impl Studio {
         });
         let armed = self.recording.live.is_some();
         let p = ui.painter();
-        let face = key_face(p, key, &hit, if armed { PINK } else { RAISED }, armed);
-        p.circle_filled(face.center(), 7., if armed { BASE } else { PINK });
+        let face = key_face(p, key, &hit, if armed { VIOLET } else { RAISED }, armed);
+        if armed {
+            brand_face(p, face, 6., false, 0.12);
+            p.circle_filled(face.center(), 7., BASE);
+        } else {
+            brand_dot(p, face.center(), 7.);
+        }
         if hit
             .on_hover_text("Record audio or right-click for MIDI")
             .clicked()
@@ -448,6 +525,10 @@ impl Studio {
         let Some(c) = &mut r.live else { return };
         ctx.request_repaint_after(Duration::from_millis(16));
         let level = c.level();
+        if r.levels.len() == 128 {
+            r.levels.pop_front();
+        }
+        r.levels.push_back(level);
         r.clipped |= level >= 1.;
         r.peak = level.max(r.peak * (-5. * ctx.input(|i| i.unstable_dt).clamp(0., 0.25)).exp());
         if !c.checking()
@@ -511,8 +592,15 @@ impl Studio {
                 if r.punch_limit.is_some() && take.notice == Some("Recording limit reached.") {
                     take.notice = None;
                 }
+                let another = r.another;
                 r.close();
                 self.insert_take(take);
+                if another {
+                    let r = &mut self.recording;
+                    r.open = true;
+                    r.scan(&self.project);
+                    r.notice = Some(format!("{} · Ready for another pass", self.status));
+                }
             }
             Ok(None) if r.close_after => r.close(),
             Ok(None) => r.reset_meter(),
@@ -597,7 +685,7 @@ impl Studio {
         });
         let has_music = !self.project.tracks.is_empty() && r.start < self.project.beats();
         let modal = Modal::new("record-input".into())
-            .frame(Frame::window(&ctx.style()).inner_margin(18.))
+            .frame(Frame::window(&ctx.style()).fill(PANEL).inner_margin(18.))
             .show(ctx, |ui| {
                 r.draw(
                     ui,
@@ -628,6 +716,10 @@ impl Studio {
                     }
                 }
                 Command::Cancel | Command::Discard => self.finish_input(false, true),
+                Command::Another => {
+                    r.another = true;
+                    self.finish_input(true, false);
+                }
                 Command::Stop => self.finish_input(true, true),
                 Command::Check if r.live.is_some() => self.finish_input(false, false),
                 Command::Record if r.live.is_some() => {

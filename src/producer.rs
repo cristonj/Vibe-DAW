@@ -15,9 +15,9 @@ pub(crate) use workspace::tools;
 pub use workspace::{Answer, Options};
 pub mod actions;
 use actions::Action;
-mod sample_catalog;
+pub(crate) mod sample_catalog;
 mod sample_render;
-mod sample_sources;
+pub(crate) mod sample_sources;
 mod sampling;
 #[cfg(test)]
 mod tests;

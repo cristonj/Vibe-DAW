@@ -34,10 +34,11 @@ impl Studio {
                 spare -= extra;
                 true
             };
+            let show_samples = fits(button_width("Samples") + gap);
+            let show_heading = fits(text_width("Arrangement", 16.) + gap + 7.);
             let show_range = fits(button_width(&bars) - 30.);
             let show_add = fits(button_width("+  Add track") - 30.);
             let show_import = fits(text_width("Import", 13.) + 42. - 30.);
-            let show_heading = fits(text_width("Arrangement", 16.) + gap + 7.);
             let hidden = self.panes.tracks_hidden;
             let hint = if hidden {
                 "Show track headers"
@@ -66,6 +67,10 @@ impl Studio {
                             ui.close()
                         }
                     }
+                    if ui.ink_button("Sample library…").clicked() {
+                        self.library.open = true;
+                        ui.close();
+                    }
                     if ui.ink_button("Import recording…").clicked() {
                         self.queue(Action::Import);
                         ui.close()
@@ -85,6 +90,14 @@ impl Studio {
             .clicked()
             {
                 self.queue(Action::Import)
+            }
+            if show_samples
+                && ui
+                    .ink_button("Samples")
+                    .on_hover_text("Browse and preview the sample library")
+                    .clicked()
+            {
+                self.library.open = true;
             }
             aligned_field(ui, &mut self.project.key, 62., 16, Align::Center)
                 .on_hover_text("Song key");

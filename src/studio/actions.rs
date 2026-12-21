@@ -24,6 +24,7 @@ impl Studio {
         self.status.clear();
     }
     pub(super) fn changed(&mut self) {
+        self.clear_tab_redo();
         self.projects.edited();
         self.repair_selection();
         self.dirty = self.baseline.as_ref() != Some(&self.project);
@@ -43,6 +44,9 @@ impl Studio {
                 }
             }
             Action::Undo | Action::Redo => {
+                if self.step_creation(matches!(a, Action::Redo)) {
+                    return Ok(());
+                }
                 let focus = self.editor_selection();
                 let old = self.project.clone();
                 self.history.versions.flush();
@@ -67,7 +71,12 @@ impl Studio {
             }
             Action::Open => {
                 if let Some(path) = FileDialog::new()
+                    .add_filter(
+                        "All supported projects",
+                        &["vibe", "dawproject", "als", "rpp", "mmp", "mmpz"],
+                    )
                     .add_filter("Vibe project", &["vibe"])
+                    .add_filter("Other DAW projects", files::exchange::EXTENSIONS)
                     .pick_file()
                 {
                     self.open(&path)
@@ -96,21 +105,7 @@ impl Studio {
                     self.import(&path)?
                 }
             }
-            Action::Wav => {
-                if self.exporting.is_none()
-                    && let Some(path) = dialog("Stereo mix", "wav", &self.project.name)
-                {
-                    let p = self.project.clone();
-                    let (tx, rx) = mpsc::channel();
-                    self.exporting = Some(rx);
-                    std::thread::spawn(move || {
-                        let _ = tx.send(
-                            audio::export(&p, &path)
-                                .map(|_| format!("Exported · {}", path.display())),
-                        );
-                    });
-                }
-            }
+            Action::Wav => self.mix.open = true,
             scope @ (Action::Midi | Action::MidiTrack | Action::MidiClip) => {
                 if let Some(path) = dialog("MIDI", "mid", &self.project.name) {
                     let mut song = self.project.clone();

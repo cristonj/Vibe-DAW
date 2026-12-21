@@ -5,7 +5,7 @@ use super::*;
 use anyhow::ensure;
 
 enum Finished {
-    Opened(Project, PathBuf, bool, Option<Stamp>),
+    Opened(Project, PathBuf, bool, Option<Stamp>, Option<String>),
     Imported(Project, usize, bool),
     Saved(PathBuf, Option<Action>, Option<Stamp>),
 }
@@ -64,9 +64,15 @@ impl Studio {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
         self.file_job("Opening project…", true, move |_| {
             let before = stamp(&path);
-            let (p, legacy) = files::load(&path)?;
+            let (p, legacy, notice) = if files::exchange::supports(&path) {
+                let (p, msg) = files::exchange::read(&path)?;
+                (p, false, Some(msg))
+            } else {
+                let (p, legacy) = files::load(&path)?;
+                (p, legacy, None)
+            };
             ensure!(before == stamp(&path), "The file changed while opening");
-            Ok(Finished::Opened(p, path, legacy, before))
+            Ok(Finished::Opened(p, path, legacy, before, notice))
         });
     }
     pub(super) fn save(&mut self, save_as: bool, then: Option<Action>) {
@@ -197,7 +203,7 @@ impl Studio {
                     self.queue(next);
                 }
             }
-            Ok(Finished::Opened(p, path, legacy, seen)) => {
+            Ok(Finished::Opened(p, path, legacy, seen, notice)) => {
                 self.projects.recent.remember(&path);
                 let copy = legacy
                     || !path
@@ -210,7 +216,9 @@ impl Studio {
                     self.dirty = true;
                     self.baseline = None;
                 }
-                if legacy {
+                if let Some(msg) = notice {
+                    self.status = msg;
+                } else if legacy {
                     self.legacy_notice();
                 }
             }

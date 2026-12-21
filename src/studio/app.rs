@@ -63,6 +63,8 @@ pub struct Studio {
     pub(super) file_job: Option<storage::FileJob>,
     pub(super) projects: projects::Projects,
     pub(super) stems: Option<audio::Stems>,
+    pub(crate) library: super::library::Library,
+    pub(super) mix: super::mix::MixDialog,
     pub(super) stem_options: audio::Stems,
     pub(super) exporting: Option<Receiver<Result<String>>>,
     pub track: usize,
@@ -137,6 +139,8 @@ impl Studio {
             file_job: None,
             projects: projects::Projects::new(capture.is_some()),
             stems: None,
+            library: Default::default(),
+            mix: Default::default(),
             stem_options: Default::default(),
             exporting: None,
             track: 0,
@@ -222,6 +226,13 @@ impl Studio {
                 Ok("song") => s.showcase(),
                 Ok("producer") => s.producer.example(),
                 Ok("auto") => s.producer.example_auto(),
+                Ok("samples") => s.library.open = true,
+                Ok("mix") => s.mix.open = true,
+                Ok("draft" | "draft-hidden") => {
+                    s.producer.example_draft(&s.project);
+                    s.project.tracks.truncate(2);
+                    s.baseline = Some(s.project.clone());
+                }
                 Ok("busy") => s.producer.example_busy(),
                 Ok("threads" | "tabs" | "sidebar") => {
                     s.producer.example_threads();
@@ -344,7 +355,7 @@ impl Studio {
                     s.select(2, Some(2));
                     s.dock = Dock::Editor
                 }
-                Ok("words" | "prompter") => s.lyric_example(),
+                Ok("words" | "prompter" | "rest") => s.lyric_example(),
                 Ok("cues") => s.dock = Dock::Cues,
                 Ok("lyrics") => {
                     s.dock = Dock::Cues;
@@ -357,6 +368,9 @@ impl Studio {
             }
         }
         s.apply_prefs();
+        if s.capture.is_some() && std::env::var("VIBE_VIEW").as_deref() == Ok("draft-hidden") {
+            s.panes.tracks_hidden = true;
+        }
         if s.capture.is_some()
             && let Ok(zoom) = std::env::var("VIBE_ZOOM")
             && let Ok(value) = zoom.parse::<f32>()

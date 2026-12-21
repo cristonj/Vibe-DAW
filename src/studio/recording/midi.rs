@@ -444,7 +444,7 @@ impl Studio {
         let mut close = false;
         let mut save = false;
         Modal::new("midi input".into())
-            .frame(Frame::window(&ctx.style()).inner_margin(18.))
+            .frame(Frame::window(&ctx.style()).fill(PANEL).inner_margin(18.))
             .show(ctx, |ui| {
                 ui.set_width(380.);
                 ui.heading(format!("MIDI  ·  {}", self.project.tracks[self.track].name));

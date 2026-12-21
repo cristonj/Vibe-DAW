@@ -35,7 +35,7 @@ const DROP: &[(f32, f32, f32, f32)] = &[
 ];
 
 #[cfg(windows)]
-fn motion_allowed() -> bool {
+pub(super) fn motion_allowed() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
@@ -52,7 +52,7 @@ fn motion_allowed() -> bool {
     }
 }
 #[cfg(not(windows))]
-fn motion_allowed() -> bool {
+pub(super) fn motion_allowed() -> bool {
     true
 }
 
@@ -97,42 +97,97 @@ impl Wordmark {
         let png = image::load_from_memory(include_bytes!("wordmark.png"))
             .expect("embedded wordmark")
             .into_rgba8();
-        let image = ColorImage::from_rgba_unmultiplied(
+        let motion = !capturing && motion_allowed();
+        let mut image = ColorImage::from_rgba_unmultiplied(
             [png.width() as usize, png.height() as usize],
             png.as_raw(),
         );
+        // Preserve coverage and the baked bevel. Tint the mask on the GPU.
+        if motion {
+            for px in &mut image.pixels {
+                let l = px.r().max(px.g()).max(px.b());
+                *px = Color32::from_rgba_premultiplied(l, l, l, px.a());
+            }
+        }
         Self {
             atlas_size: vec2(png.width() as f32, png.height() as f32),
             atlas: ctx.load_texture("Vibe", image, TextureOptions::LINEAR),
-            motion: !capturing && motion_allowed(),
+            motion,
             born: None,
             hovered: None,
             springs: [f64::NEG_INFINITY; 4],
         }
     }
     pub fn draw(&mut self, ui: &mut Ui, music: Option<(f32, f32)>) {
-        let (r, hit) = ui.allocate_exact_size(SIZE, Sense::hover());
+        self.paint(ui, music, 1.);
+    }
+    pub fn loading(&mut self, ui: &mut Ui) {
+        let scale = (ui.available_width() / SIZE.x * 0.6).min(3.5);
+        let center = ui.available_rect_before_wrap().center();
+        let r = Rect::from_center_size(center - vec2(0., 18.), SIZE * scale);
+        ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
+            self.paint(ui, None, scale)
+        });
+        ui.painter().text(
+            r.center_bottom() + vec2(0., 26.),
+            Align2::CENTER_TOP,
+            "Opening projects…",
+            FontId::proportional(14.),
+            super::DIM,
+        );
+    }
+    fn paint(&mut self, ui: &mut Ui, music: Option<(f32, f32)>, magnification: f32) {
+        let (r, hit) = ui.allocate_exact_size(SIZE * magnification, Sense::hover());
         let p = ui.painter();
         // Each row is rasterized directly from the SVG for one display scale.
         // Snap the resting quad to physical pixels before mapping its letters.
         let density = p.pixels_per_point();
-        let q = (density * 4.).round().clamp(3., 16.) as u32;
+        let q = (density * magnification * 4.).round().clamp(3., 16.) as u32;
         let row_height = |q: u32| (27 * q + 2) / 4;
         let y = (3..q).map(|j| row_height(j) + 2).sum::<u32>() as f32;
         let size = vec2((17 * q) as f32, row_height(q) as f32);
         let top = (r.min.to_vec2() * density).round() / density;
-        let r = Rect::from_min_size(top.to_pos2(), (SIZE * density).round() / density);
+        let r = Rect::from_min_size(top.to_pos2(), (r.size() * density).round() / density);
         let uv = |x: f32, y: f32| pos2(x / 269., y / 107.);
+        let drift = if self.motion {
+            super::brand_phase(ui.ctx())
+        } else {
+            0.
+        };
         let paint = |dest: Rect, src: Rect, alpha: f32| {
-            p.image(
-                self.atlas.id(),
-                dest,
-                Rect::from_min_max(
-                    ((vec2(0., y) + src.min.to_vec2() * size) / self.atlas_size).to_pos2(),
-                    ((vec2(0., y) + src.max.to_vec2() * size) / self.atlas_size).to_pos2(),
-                ),
-                Color32::WHITE.gamma_multiply(alpha),
-            )
+            let tex = Rect::from_min_max(
+                ((vec2(0., y) + src.min.to_vec2() * size) / self.atlas_size).to_pos2(),
+                ((vec2(0., y) + src.max.to_vec2() * size) / self.atlas_size).to_pos2(),
+            );
+            if !self.motion || src.bottom() <= 28. / 107. {
+                p.image(
+                    self.atlas.id(),
+                    dest,
+                    tex,
+                    Color32::WHITE.gamma_multiply(alpha),
+                );
+                return;
+            }
+            let mut mesh = Mesh::with_texture(self.atlas.id());
+            for i in 0..=10 {
+                let t = i as f32 / 10.;
+                let color = super::brand((lerp(src.x_range(), t) - drift).abs())
+                    .lerp_to_gamma(Color32::WHITE, 0.1)
+                    .gamma_multiply(alpha);
+                for v in [0., 1.] {
+                    mesh.vertices.push(epaint::Vertex {
+                        pos: dest.lerp_inside(vec2(t, v)),
+                        uv: tex.lerp_inside(vec2(t, v)),
+                        color,
+                    });
+                }
+                if i > 0 {
+                    let n = 2 * i;
+                    mesh.add_triangle(n - 2, n - 1, n);
+                    mesh.add_triangle(n, n - 1, n + 1);
+                }
+            }
+            p.add(mesh);
         };
         let full = Rect::from_min_max(Pos2::ZERO, pos2(1., 1.));
         if !self.motion {
@@ -154,10 +209,7 @@ impl Wordmark {
             self.hovered = over;
         }
         let active = age < INTRO_END || self.springs.iter().any(|&t| now - t < 0.64);
-        if !active && music.is_none() {
-            paint(r, full, 1.);
-            return;
-        }
+
         if active {
             ui.ctx().request_repaint();
         }
@@ -187,7 +239,11 @@ impl Wordmark {
                 let pulse = music.map_or(0., |(b, peak)| {
                     (1. - b.fract()).powi(4) * (peak * 12.).min(1.)
                 });
-                let dot = transform(dot, lift + drop * 4. - hop, stretch * (1. + pulse * 0.21));
+                let dot = transform(
+                    dot,
+                    lift + (drop * 4. - hop) * magnification,
+                    stretch * (1. + pulse * 0.21),
+                );
                 paint(dot, src, (t / 0.12).clamp(0., 1.));
             }
         }

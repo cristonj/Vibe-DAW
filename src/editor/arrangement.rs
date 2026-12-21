@@ -4,7 +4,7 @@ pub(super) mod commands;
 mod folders;
 mod header;
 mod lanes;
-use super::clip::draw_clip;
+use super::clip::{ClipState, draw_clip};
 use super::*;
 
 impl Studio {
@@ -187,7 +187,7 @@ impl Studio {
                         let col = if proposed {
                             ACCENT
                         } else if c.lyric {
-                            PINK
+                            VIOLET.lerp_to_gamma(FG, 0.28)
                         } else {
                             AMBER
                         };
@@ -477,8 +477,13 @@ impl Studio {
                             c,
                             &self.project,
                             tint(c.tint, col),
-                            (selected && self.clip == Some(j))
-                                || self.clips_selected.contains(&(i, j)),
+                            if (selected && self.clip == Some(j))
+                                || self.clips_selected.contains(&(i, j))
+                            {
+                                ClipState::Selected
+                            } else {
+                                ClipState::Normal
+                            },
                             t.disabled || t.mute || c.muted,
                         );
                         let left_edge =
@@ -560,33 +565,60 @@ impl Studio {
                 self.compare_clips(ui, &p, pos2(x0, y0), ppb, row);
                 if let Some(proposal) = self.producer.preview() {
                     for (i, t) in proposal.tracks.iter().enumerate() {
+                        let Some(top) = rows.positions.get(i).copied().flatten() else {
+                            continue;
+                        };
+                        let y = y0 + top;
+                        let col = tint(t.tint, color(i));
+                        let head = Rect::from_min_size(pos2(pinned.x, y), vec2(left, row));
+                        if !ui.is_rect_visible(Rect::from_min_size(head.min, vec2(w, row))) {
+                            continue;
+                        }
+                        if i >= self.project.tracks.len() && !self.panes.tracks_hidden {
+                            header.rect_filled(head, 0., PANEL);
+                            brand_face(
+                                &header,
+                                Rect::from_min_size(head.min + vec2(1., 4.), vec2(5., row - 8.)),
+                                2.,
+                                false,
+                                0.1,
+                            );
+                            let names = header
+                                .with_clip_rect(header.clip_rect().intersect(head.shrink(6.)));
+                            text(
+                                &names,
+                                head.left_center() + vec2(13., -9.),
+                                Align2::LEFT_CENTER,
+                                &t.name,
+                                13.5,
+                                FG,
+                            );
+                            text(
+                                &names,
+                                head.left_center() + vec2(13., 10.),
+                                Align2::LEFT_CENTER,
+                                "Draft",
+                                11.6,
+                                VIOLET.lerp_to_gamma(FG, 0.35),
+                            );
+                        }
                         for (j, c) in t.clips.iter().enumerate() {
                             if self.project.tracks.get(i).and_then(|t| t.clips.get(j)) == Some(c) {
                                 continue;
-                            }
-                            let Some(top) = rows.positions.get(i).copied().flatten() else {
-                                continue;
-                            };
-                            let y = y0 + top;
-                            if i >= self.project.tracks.len() {
-                                text(
-                                    &header,
-                                    pos2(pinned.x + 14., y + row / 2.),
-                                    Align2::LEFT_CENTER,
-                                    &t.name,
-                                    14.,
-                                    PINK,
-                                );
                             }
                             let rect = Rect::from_min_size(
                                 pos2(x0 + c.start * ppb + 1., y + 3.),
                                 vec2((c.length * ppb - 2.).max(4.), row - 6.),
                             );
-                            draw_clip(&p, rect, c, proposal, PINK, true, false);
-                            gradient(&p, Rect::from_min_size(rect.min, vec2(rect.width(), 3.)));
-                            if rect.width() > 50. {
-                                icon(&p, rect.right_top() + vec2(-13., 10.), Icon::Stars, BASE)
-                            }
+                            draw_clip(
+                                &p,
+                                rect,
+                                c,
+                                proposal,
+                                tint(c.tint, col),
+                                ClipState::Draft,
+                                t.disabled || t.mute || c.muted,
+                            );
                         }
                     }
                 }

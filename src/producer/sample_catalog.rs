@@ -1,14 +1,15 @@
 //! Verified CC0 recordings. Each ID resolves to a single pinned file.
 //! Keep IDs stable across releases. See docs/samples.md for sources and tuning.
 
-pub(super) struct Recording {
+#[derive(Clone, Copy)]
+pub(crate) struct Recording {
     pub id: &'static str,
     pub name: &'static str,
     pub tags: &'static str,
     pub root: Option<u8>,
     pub url: &'static str,
     pub source: &'static str,
-    pub sha256: &'static str,
+    pub digest: &'static str,
 }
 
 const ELECTRIC: &str = "electric guitar clean picked sustain chord riff emo rock";
@@ -23,11 +24,11 @@ macro_rules! catalog {
             ($id:literal, $label:literal, $tags:expr, $root:expr, $path:literal, $hash:literal),
         )+]
     )+) => {
-        pub(super) static RECORDINGS: &[Recording] = &[
+        pub(super) static STARTERS: &[Recording] = &[
             $($(Recording {
                 id: $id, name: $label, tags: $tags, root: $root,
                 url: concat!("https://raw.githubusercontent.com/", $base, $path),
-                source: $source, sha256: $hash,
+                source: $source, digest: $hash,
             },)+)+
         ];
     };
@@ -248,6 +249,36 @@ catalog! {
     ]
 }
 
+// Static backing storage lets search results borrow the index without allocating
+// thousands of strings or contacting a third party on every query.
+use std::sync::LazyLock;
+static INDEX: LazyLock<String> = LazyLock::new(|| {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(&include_bytes!("sample_catalog/vcsl.tsv.gz")[..])
+        .read_to_string(&mut text)
+        .expect("bundled VCSL index");
+    text
+});
+pub(crate) static RECORDINGS: LazyLock<Vec<Recording>> = LazyLock::new(|| {
+    STARTERS
+        .iter()
+        .copied()
+        .chain(INDEX.lines().map(|line| {
+            let mut fields = line.split('\t');
+            Recording {
+                id: fields.next().unwrap(),
+                name: fields.next().unwrap(),
+                tags: fields.next().unwrap(),
+                root: fields.next().unwrap().parse().ok(),
+                url: fields.next().unwrap(),
+                source: "Versilian · VCSL",
+                digest: fields.next().unwrap(),
+            }
+        }))
+        .collect()
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,7 +289,7 @@ mod tests {
         let mut ids = HashSet::new();
         let mut hashes = HashSet::new();
         let hex = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit());
-        for recording in RECORDINGS {
+        for recording in RECORDINGS.iter() {
             let id = recording.id;
             assert!(!id.is_empty() && ids.insert(id), "{id}");
             assert!(
@@ -272,7 +303,10 @@ mod tests {
             );
             assert!(recording.root.is_none_or(|pitch| pitch <= 127));
             assert!(
-                hex(recording.sha256, 64) && hashes.insert(recording.sha256),
+                hex(
+                    recording.digest,
+                    if id.starts_with("vcsl-") { 40 } else { 64 }
+                ) && hashes.insert(recording.digest),
                 "{id}"
             );
             let path = recording

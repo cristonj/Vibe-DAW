@@ -50,9 +50,10 @@ pub(crate) fn theme(ctx: &Context) {
     let mut v = Visuals::dark();
     v.disabled_alpha = 0.46;
     v.panel_fill = PANEL;
-    v.window_fill = PANEL;
+    // Native egui menus, submenus and context popovers all use window_fill.
+    v.window_fill = Color32::from_rgba_unmultiplied(25, 25, 40, 233);
     v.window_stroke = Stroke::new(1.0_f32, BORDER);
-    v.menu_corner_radius = CornerRadius::same(8);
+    v.menu_corner_radius = CornerRadius::same(11);
     v.extreme_bg_color = BASE;
     v.faint_bg_color = BASE;
     v.override_text_color = Some(FG);
@@ -86,7 +87,7 @@ pub(crate) fn theme(ctx: &Context) {
         s.spacing.button_padding = vec2(9., 5.);
         s.spacing.interact_size.y = 27.;
         s.spacing.slider_width = 106.;
-        s.animation_time = 0.10;
+        s.animation_time = if wordmark::motion_allowed() { 0.10 } else { 0. };
         s.drag_value_text_style = TextStyle::Button;
         s.text_styles
             .insert(TextStyle::Body, FontId::proportional(14.));

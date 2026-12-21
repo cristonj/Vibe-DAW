@@ -4,7 +4,7 @@ use eframe::egui::*;
 
 pub(crate) fn glass_menu(ui: &Ui) -> Frame {
     Frame::popup(ui.style())
-        .fill(Color32::from_rgba_unmultiplied(25, 25, 40, 242))
+        .fill(ui.visuals().window_fill)
         .inner_margin(6)
         .corner_radius(11.)
         .stroke(Stroke::new(1_f32, Color32::from_white_alpha(38)))
@@ -28,6 +28,7 @@ pub struct InkButton {
     layout: AtomLayout<'static>,
     min_size: Vec2,
     fill: Option<Color32>,
+    branded: bool,
     stroke: Option<Stroke>,
     radius: Option<CornerRadius>,
     frame: Option<bool>,
@@ -47,6 +48,7 @@ impl InkButton {
             frame_when_inactive: true,
             min_size: Vec2::ZERO,
             fill: None,
+            branded: false,
             stroke: None,
             radius: None,
             frame: None,
@@ -62,6 +64,10 @@ impl InkButton {
         }
         .frame(true)
         .frame_when_inactive(selected)
+    }
+    pub fn branded(mut self) -> Self {
+        self.branded = true;
+        self
     }
     pub fn fill(mut self, fill: impl Into<Color32>) -> Self {
         self.fill = Some(fill.into());
@@ -158,13 +164,37 @@ impl Widget for InkButton {
                     || hit.has_focus()
                     || hit.is_pointer_button_down_on())
             {
-                p.rect(
-                    hit.rect.expand(v.expansion),
-                    self.radius.unwrap_or(v.corner_radius),
-                    self.fill.unwrap_or(v.weak_bg_fill),
-                    self.stroke.unwrap_or(v.bg_stroke),
-                    StrokeKind::Inside,
-                );
+                if self.branded {
+                    super::brand_face(
+                        p,
+                        hit.rect,
+                        5.,
+                        false,
+                        if hit.is_pointer_button_down_on() {
+                            0.
+                        } else if hit.hovered() {
+                            0.3
+                        } else {
+                            0.14
+                        },
+                    );
+                    if hit.has_focus() {
+                        p.rect_stroke(
+                            hit.rect,
+                            5.,
+                            Stroke::new(1_f32, super::FG),
+                            StrokeKind::Inside,
+                        );
+                    }
+                } else {
+                    p.rect(
+                        hit.rect.expand(v.expansion),
+                        self.radius.unwrap_or(v.corner_radius),
+                        self.fill.unwrap_or(v.weak_bg_fill),
+                        self.stroke.unwrap_or(v.bg_stroke),
+                        StrokeKind::Inside,
+                    );
+                }
             }
             let content = hit.rect.shrink2(padding);
             let row = trailing.is_some()

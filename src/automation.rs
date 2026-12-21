@@ -562,7 +562,7 @@ impl Studio {
                     {
                         proposed = true;
                         plot.paint(ui, t, selected, hover, DIM);
-                        plot.paint(ui, proposal, None, None, PINK);
+                        plot.paint(ui, proposal, None, None, VIOLET.lerp_to_gamma(FG, 0.28));
                     } else {
                         plot.paint(ui, t, selected, hover, accent);
                     }

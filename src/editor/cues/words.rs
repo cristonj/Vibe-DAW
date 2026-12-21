@@ -194,18 +194,18 @@ impl Studio {
                     v.unit = i;
                 }
                 let active = i == v.unit;
-                ui.painter().rect_filled(
-                    block,
-                    4.,
-                    if active { shade(PINK, 0.28) } else { RAISED },
-                );
+                if active {
+                    brand_face(ui.painter(), block, 4., false, 0.14);
+                } else {
+                    ui.painter().rect_filled(block, 4., RAISED);
+                }
                 let p = ui.painter().with_clip_rect(block.intersect(ui.clip_rect()));
                 centered_text(
                     &p,
                     block.center(),
                     &w.text,
                     bold(13.),
-                    if active { PINK } else { FG },
+                    if active { BASE } else { FG },
                 );
                 if hit.drag_started() {
                     let o = ui.input(|s| s.pointer.press_origin()).unwrap_or(pointer);
@@ -245,7 +245,12 @@ impl Studio {
             }
             let xx = x(self.beat - c.start);
             if r.x_range().contains(xx) {
-                line(ui.painter(), pos2(xx, r.top()), pos2(xx, r.bottom()), PINK);
+                line(
+                    ui.painter(),
+                    pos2(xx, r.top()),
+                    pos2(xx, r.bottom()),
+                    VIOLET,
+                );
             }
         });
         let i = v.unit;

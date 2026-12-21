@@ -137,6 +137,13 @@ impl Studio {
 }
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if self.capture.is_some() && std::env::var("VIBE_VIEW").as_deref() == Ok("loading") {
+            CentralPanel::default()
+                .frame(frame(BASE, 16, 16))
+                .show(ctx, |ui| self.wordmark.loading(ui));
+            self.capture(ctx);
+            return;
+        }
         if self.loading_workspace(ctx) {
             return;
         }
@@ -273,9 +280,10 @@ impl eframe::App for Studio {
             if let Some(path) =
                 ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
             {
-                if path
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case("vibe"))
+                if files::exchange::supports(&path)
+                    || path
+                        .extension()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("vibe"))
                 {
                     self.dropped = Some(path);
                     self.queue(Action::Open);
@@ -295,7 +303,7 @@ impl eframe::App for Studio {
                         self.projects.show_pending_save();
                     }
                 } else if matches!(a, Action::Close) && self.exporting.is_some() {
-                    self.error = Some("Wait for the WAV export to finish before closing.".into())
+                    self.error = Some("Wait for the export to finish before closing.".into())
                 } else if self.sync_before_switch(a) || self.wait_for_save(ctx, a) {
                     // The worker will requeue this action after saving.
                 } else if matches!(a, Action::Save)
@@ -342,6 +350,8 @@ impl eframe::App for Studio {
         self.project_window(ctx);
         self.sound_controls(ctx);
         self.settings_window(ctx);
+        self.sample_window(ctx);
+        self.mix_window(ctx);
         self.store_prefs();
         self.dialogs(ctx);
         self.play_control_sound(ctx);

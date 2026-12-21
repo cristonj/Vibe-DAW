@@ -11,7 +11,9 @@ mod history;
 mod inserts;
 #[cfg(test)]
 mod interaction;
+pub(crate) mod library;
 mod link;
+mod mix;
 mod panes;
 mod playback;
 mod projects;

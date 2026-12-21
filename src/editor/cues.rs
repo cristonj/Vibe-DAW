@@ -139,7 +139,11 @@ fn spoken(meter: &MeterMap, start: f32) -> String {
     format!("bar {bar}, beat {beat}")
 }
 fn accent(lyric: bool) -> Color32 {
-    if lyric { PINK } else { AMBER }
+    if lyric {
+        VIOLET.lerp_to_gamma(FG, 0.32)
+    } else {
+        AMBER
+    }
 }
 fn first_line(s: &str) -> Option<&str> {
     s.lines().map(str::trim).find(|l| !l.is_empty())
@@ -282,12 +286,19 @@ fn cue_list(
     let mut head = pane(ui, "cue add", top, Layout::left_to_right(Align::Center));
     for (name, lyric) in [("+  Note", false), ("+  Lyric", true)] {
         let col = accent(lyric);
-        let add = InkButton::new(RichText::new(name).font(bold(13.)).color(col))
-            .fill(PANEL.lerp_to_gamma(col, 0.14))
-            .corner_radius(5.)
-            .min_size(vec2(0., 28.));
+        let add = InkButton::new(RichText::new(name).font(bold(13.)).color(if lyric {
+            BASE
+        } else {
+            col
+        }))
+        .fill(PANEL.lerp_to_gamma(col, 0.14))
+        .corner_radius(5.)
+        .min_size(vec2(0., 28.));
         if head
-            .add_enabled(cues.len() < CUE_LIMIT, add)
+            .add_enabled(
+                cues.len() < CUE_LIMIT,
+                if lyric { add.branded() } else { add },
+            )
             .on_hover_ui(|ui| {
                 ui.label(format!(
                     "Add at the playhead, {}",
@@ -460,7 +471,9 @@ fn cue_kind(ui: &mut Ui, lyric: bool) -> Option<bool> {
             WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), on, name)
         });
         let p = ui.painter();
-        if on {
+        if on && value {
+            brand_face(p, half, 5., false, 0.14);
+        } else if on {
             p.rect_filled(half, 5., PANEL.lerp_to_gamma(col, 0.2));
         }
         if hit.has_focus() {
@@ -471,7 +484,9 @@ fn cue_kind(ui: &mut Ui, lyric: bool) -> Option<bool> {
             half.center(),
             name,
             bold(13.),
-            if on {
+            if on && value {
+                BASE
+            } else if on {
                 col
             } else if hit.hovered() {
                 FG

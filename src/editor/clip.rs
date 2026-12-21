@@ -2,27 +2,50 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum ClipState {
+    Normal,
+    Selected,
+    Draft,
+}
+
 pub(super) fn draw_clip(
     p: &Painter,
     r: Rect,
     c: &Clip,
     project: &Project,
     col: Color32,
-    selected: bool,
+    state: ClipState,
     muted: bool,
 ) {
     if !p.clip_rect().intersects(r) {
         return;
     }
-    let col = if muted { DIM } else { col };
+    let selected = matches!(state, ClipState::Selected);
+    let draft = matches!(state, ClipState::Draft);
+    let col = if muted {
+        DIM
+    } else if draft {
+        VIOLET
+    } else {
+        col
+    };
     let strength = if muted {
         0.10
+    } else if draft {
+        0.20
     } else if selected {
         0.50
     } else {
         0.30
     };
-    let outline = if selected { ACCENT } else { shade(col, 0.5) };
+    let outline = if selected {
+        ACCENT
+    } else if draft {
+        col
+    } else {
+        shade(col, 0.5)
+    };
     let radius = CornerRadius {
         nw: 4,
         ne: 4,
@@ -42,35 +65,61 @@ pub(super) fn draw_clip(
     let p = &p.with_clip_rect(p.clip_rect().intersect(r));
     let height = if r.height() < 47. { 15. } else { 18. };
     let head = Rect::from_min_size(r.min, vec2(r.width(), height));
-    p.rect_filled(
-        head,
-        CornerRadius {
-            nw: 4,
-            ne: 4,
-            sw: 0,
-            se: 0,
-        },
-        col,
-    );
-    let name = if c.link.is_some() {
-        for dx in [6., 12.] {
+    if draft && !muted {
+        brand_face(p, head, 4., true, 0.13);
+    } else {
+        p.rect_filled(
+            head,
+            CornerRadius {
+                nw: 4,
+                ne: 4,
+                sw: 0,
+                se: 0,
+            },
+            col,
+        );
+    }
+    // Keep the rounded cap uninterrupted. Reserve badge space before laying out
+    // the name so the preview stays readable even on linked or very short clips.
+    let mut title = head.shrink2(vec2(5., 0.));
+    if draft {
+        if head.width() >= 90. {
+            let tag = p.layout_no_wrap("Draft".into(), bold(10.), FG);
+            let width = tag.size().x + 10.;
+            let badge = Rect::from_center_size(
+                title.right_center() - vec2(width / 2., 0.),
+                vec2(width, height - 3.),
+            );
+            p.rect_filled(badge, 3., BASE.gamma_multiply(0.83));
+            p.galley(ink_origin(&tag, badge.center(), Align::Center), tag, FG);
+            title.max.x = badge.left() - 4.;
+        } else if head.width() >= 14. {
+            p.circle_filled(head.right_center() - vec2(7., 0.), 2.5, BASE);
+            title.max.x = head.right() - 13.;
+        }
+    }
+    if c.link.is_some() && title.width() >= 18. {
+        for dx in [5., 11.] {
             p.rect_stroke(
-                Rect::from_center_size(head.left_center() + vec2(dx + 3., 0.), vec2(9., 6.)),
+                Rect::from_center_size(title.left_center() + vec2(dx, 0.), vec2(9., 6.)),
                 3.,
                 Stroke::new(1.3_f32, BASE),
                 StrokeKind::Inside,
             );
         }
-        format!("      {}", c.name)
-    } else {
-        c.name.clone()
-    };
-    let label = p.layout_no_wrap(name, bold(11.8), BASE);
-    p.galley(
-        ink_origin(&label, head.left_center() + vec2(6., 0.), Align::Min),
-        label,
-        BASE,
-    );
+        title.min.x += 19.;
+    }
+    if title.width() >= 12. {
+        let mut job =
+            eframe::egui::text::LayoutJob::simple_singleline(c.name.clone(), bold(11.8), BASE);
+        job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(title.width());
+        let label = p.layout_job(job);
+        p.galley(
+            ink_origin(&label, title.left_center(), Align::Min),
+            label,
+            BASE,
+        );
+    }
     let area = Rect::from_min_max(r.min + vec2(3., height + 3.), r.max - vec2(3., 4.));
     let col = col.lerp_to_gamma(FG, if selected { 0.65 } else { 0.32 });
     if let Some(s) = c.sample.and_then(|i| project.samples.get(i)) {

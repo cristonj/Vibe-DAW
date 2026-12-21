@@ -1,7 +1,7 @@
 //! Producer selects opaque recording IDs. Only this native worker can resolve
 //! them. No provider-supplied URL, shell command, file path or credential.
 use super::{
-    sample_catalog::RECORDINGS,
+    sample_catalog::{RECORDINGS, STARTERS},
     sample_render::{self, Hit},
     sample_sources,
 };
@@ -139,20 +139,27 @@ pub(super) struct Part {
 
 pub(super) fn catalog(request: &str) -> Vec<serde_json::Value> {
     let lower = request.to_lowercase();
-    let words = lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() > 2)
-        .collect::<Vec<_>>();
-    let mut rows = RECORDINGS.iter().collect::<Vec<_>>();
-    // Rank by descriptive tags, never echo the brief to a search provider.
-    rows.sort_by_cached_key(|r| {
-        std::cmp::Reverse(
-            words
-                .iter()
-                .filter(|w| r.tags.contains(**w) || r.id.contains(**w))
-                .count(),
-        )
-    });
+    let words: Vec<_> = lower.split_whitespace().take(12).collect();
+    // Keep initial context compact. Search the extended index only on demand.
+    let mut rows = if words.is_empty() {
+        STARTERS.iter().collect::<Vec<_>>()
+    } else {
+        let mut matches = RECORDINGS
+            .iter()
+            .filter_map(|r| {
+                let score = words
+                    .iter()
+                    .filter(|w| r.tags.contains(**w) || r.id.contains(**w))
+                    .count();
+                (score > 0).then_some((score, r))
+            })
+            .collect::<Vec<_>>();
+        matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        matches.into_iter().map(|(_, r)| r).collect()
+    };
+    if !words.is_empty() {
+        rows.truncate(32);
+    }
     rows.iter()
         .map(|r| serde_json::json!([r.id, r.name, r.root]))
         .collect()

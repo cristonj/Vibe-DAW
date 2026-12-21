@@ -80,6 +80,17 @@ pub(super) fn wav<W: Write + Seek>(
     max: u64,
     mono: bool,
 ) -> Result<()> {
+    write_pcm(out, p, sr, beat, max, mono, 16)
+}
+pub(super) fn write_pcm<W: Write + Seek>(
+    out: W,
+    p: &Project,
+    sr: u32,
+    beat: f32,
+    max: u64,
+    mono: bool,
+    bits: u16,
+) -> Result<()> {
     let mut engine = Renderer::new(p, sr, false);
     engine.check_plugins()?;
     engine.seek(beat);
@@ -92,19 +103,29 @@ pub(super) fn wav<W: Write + Seek>(
         hound::WavSpec {
             channels: if mono { 1 } else { 2 },
             sample_rate: sr,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
+            bits_per_sample: bits,
+            sample_format: if bits == 32 {
+                hound::SampleFormat::Float
+            } else {
+                hound::SampleFormat::Int
+            },
         },
     )?;
     for _ in 0..max {
         let Some([left, right]) = engine.next_offline() else {
             break;
         };
-        if mono {
-            w.write_sample(((left + right) * 16383.5).round() as i16)?
+        let frame = if mono {
+            [(left + right) * 0.5, 0.]
         } else {
-            w.write_sample((left * 32767.).round() as i16)?;
-            w.write_sample((right * 32767.).round() as i16)?;
+            [left, right]
+        };
+        for &value in &frame[..if mono { 1 } else { 2 }] {
+            match bits {
+                32 => w.write_sample(value)?,
+                24 => w.write_sample((value.clamp(-1., 1.) * 8388607.).round() as i32)?,
+                _ => w.write_sample((value * 32767.).round() as i16)?,
+            }
         }
     }
     engine.check_plugins()?;

@@ -238,6 +238,14 @@ impl Producer {
     pub(crate) fn example_title(&mut self, title: &str) {
         self.chat_name = title.into();
     }
+    pub(crate) fn example_draft(&mut self, project: &Project) {
+        self.example_busy();
+        let mut song = project.clone();
+        if let Some(c) = song.tracks.first_mut().and_then(|t| t.clips.first_mut()) {
+            c.name = "A long revised phrase in the first verse".into();
+        }
+        self.draft = Some(song);
+    }
     pub fn example_busy(&mut self) {
         self.example();
         self.history.clear();
@@ -936,11 +944,11 @@ fn proposal_controls(ui: &mut Ui, a: &Producer, auditioning: bool) -> ProposalAc
                     if playing { "Stop preview" } else { "Audition changes" },
                     "Preview without editing the song",
                     RAISED,
-                    PINK,
+                    VIOLET.lerp_to_gamma(FG,0.28),
                 ).clicked();
             }
             ui.horizontal(|ui| {
-                actions.apply = control(ui, Icon::Check, "Keep", "Apply as one undo step", MINT, BASE).clicked();
+                actions.apply = keep_control(ui).clicked();
                 if a.outdated {
                     actions.fork = ui.ink_button("Fork").clicked();
                 }

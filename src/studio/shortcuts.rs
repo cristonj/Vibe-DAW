@@ -77,7 +77,7 @@ commands! {
     Save,"Save",S,true,false;
     SaveAs,"Save as",S,true,true;
     Import,"Import audio",I,true,false;
-    Export,"Export WAV",E,true,false;
+    Export,"Export audio",E,true,false;
     Settings,"Settings",Comma,true,false;
 }
 #[derive(Default)]
@@ -194,6 +194,13 @@ impl Studio {
             || self.error.is_some()
             || self.file_job.as_ref().is_some_and(|j| j.reading)
         {
+            return;
+        }
+        if self.library.open || self.mix.open {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.library.open = false;
+                self.mix.open = false;
+            }
             return;
         }
         if self.settings_open && self.keys.recording.is_some() {

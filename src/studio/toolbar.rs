@@ -227,7 +227,7 @@ impl Studio {
                     ui.separator();
                     if export {
                         self.stem_menu(ui);
-                        if action_item(ui, "Export WAV…", &self.key_hint(Hotkey::Export)) {
+                        if action_item(ui, "Export audio…", &self.key_hint(Hotkey::Export)) {
                             self.queue(Action::Wav);
                             ui.close();
                         }
@@ -246,6 +246,10 @@ impl Studio {
                             ui.close();
                         }
                         if export {
+                            if action_item(ui, "Export DAWproject…", "") {
+                                self.export_exchange();
+                                ui.close();
+                            }
                             self.midi_scope(ui);
                         }
                         if ui.ink_button("Teleprompter    L").clicked() {
@@ -265,13 +269,13 @@ impl Studio {
                             (
                                 "Undo",
                                 &*self.key_hint(Hotkey::Undo),
-                                self.history.can_undo(),
+                                self.can_undo(),
                                 Action::Undo,
                             ),
                             (
                                 "Redo",
                                 &*self.key_hint(Hotkey::AltRedo),
-                                self.history.can_redo(),
+                                self.can_redo(),
                                 Action::Redo,
                             ),
                         ] {
@@ -386,8 +390,12 @@ impl Studio {
             ui.set_width(211.);
             ui.spacing_mut().item_spacing.y = 2.;
             self.stem_menu(ui);
-            if action_item(ui, "WAV · 48 kHz stereo", &self.key_hint(Hotkey::Export)) {
+            if action_item(ui, "Audio mix…", &self.key_hint(Hotkey::Export)) {
                 self.queue(Action::Wav);
+                ui.close();
+            }
+            if action_item(ui, "DAWproject…", "") {
+                self.export_exchange();
                 ui.close();
             }
             self.midi_scope(ui);
@@ -420,7 +428,7 @@ impl Studio {
                 rect.center(),
                 &current.to_string(),
                 bold(15.5),
-                PINK,
+                VIOLET.lerp_to_gamma(FG, 0.28),
             );
             ui.interact(rect, ui.id().with("preview meter"), Sense::hover())
                 .on_hover_text("Proposed time signature · Stop the preview to edit");
@@ -735,7 +743,7 @@ impl Studio {
                     return;
                 }
                 ui.add_space((ui.available_width() - PAIR_WIDTH).max(0.));
-                ui.add_enabled_ui(self.history.can_undo(), |ui| {
+                ui.add_enabled_ui(self.can_undo(), |ui| {
                     if icon_key(ui, Icon::Undo, "Undo", false)
                         .on_hover_text(format!("Undo · {}", self.key_hint(Hotkey::Undo)))
                         .clicked()
@@ -743,7 +751,7 @@ impl Studio {
                         self.queue(Action::Undo)
                     }
                 });
-                ui.add_enabled_ui(self.history.can_redo(), |ui| {
+                ui.add_enabled_ui(self.can_redo(), |ui| {
                     if icon_key(ui, Icon::Redo, "Redo", false)
                         .on_hover_text(format!("Redo · {}", self.key_hint(Hotkey::AltRedo)))
                         .clicked()

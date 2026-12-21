@@ -31,6 +31,7 @@ mod automation;
 mod channel;
 #[cfg(test)]
 mod continuity_tests;
+mod delivery;
 #[cfg(test)]
 mod engine_tests;
 mod feedback;
@@ -38,6 +39,7 @@ mod live;
 #[cfg(target_os = "macos")]
 mod mac_timing;
 mod offline;
+pub(crate) use delivery::{Format, Mix as MixOptions};
 mod performance;
 mod rack;
 mod recording;
