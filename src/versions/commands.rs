@@ -1,0 +1,94 @@
+use super::*;
+impl Store {
+    pub(super) fn loaded(&self) -> Result<Event> {
+        let refs = self.refs()?;
+        let rows = self
+            .graph(&refs, None, usize::MAX)?
+            .into_iter()
+            .map(|e| (e.hash, e.checkpoint))
+            .collect();
+        Ok(Event::Loaded(rows, self.status()?))
+    }
+}
+impl Timeline {
+    pub fn refresh(&mut self) {
+        self.flush();
+        self.start();
+        self.run(|s| s.loaded())
+    }
+    pub fn change(&mut self, op: String, name: String, from: String, p: &Project) {
+        self.flush();
+        self.start();
+        let current = p.clone();
+        self.run(move |s| {
+            if !s.0.join("versions.json").try_exists()? {
+                s.record(&current, Author::Musician, "Starting point".into())?;
+            }
+            s.change(&op, &name, &from)?;
+            s.loaded()
+        })
+    }
+    pub fn inspect(&mut self, h: String, current: &Project, parts: bool) {
+        self.flush();
+        let p = current.clone();
+        self.run(move |s| {
+            if parts {
+                let (a, b) = s.pair(&h)?;
+                Ok(Event::Parts(h, diff(&a, &b)))
+            } else {
+                let old = s.restore(&h)?;
+                let d = diff(&old, &p);
+                Ok(Event::Compare(Box::new(old), d))
+            }
+        })
+    }
+    pub fn apply(&mut self, op: &'static str, target: String, current: &Project) {
+        self.flush();
+        self.start();
+        let p = current.clone();
+        let revision = self.revision;
+        let keys: Vec<_> = self.checked.iter().cloned().collect();
+        let tx = self.tx.clone();
+        self.run(move |s| {
+            let old = s.status()?.current;
+            s.record(&p, Author::Musician, format!("Before {op}"))?;
+            let mut next = old.clone();
+            let (song, message) = match op {
+                "switch" => {
+                    next = target.clone();
+                    ensure!(
+                        s.status()?.branches.contains_key(&target),
+                        "Missing version"
+                    );
+                    (s.restore(&s.refs()?[&target])?, format!("Playing {target}"))
+                }
+                "combine" => {
+                    let (song, r) = s.merge(&old, "Main")?;
+                    next = "Main".into();
+                    (song, r.summary())
+                }
+                _ => {
+                    let (a, b) = s.pair(&target)?;
+                    let (song, r) = if op == "revert" {
+                        revert(&a, &b, &p)
+                    } else {
+                        cherry_pick(&a, &b, &keys, &p)
+                    };
+                    let msg = format!("{op} · {}", r.summary());
+                    s.record(&song, Author::Musician, msg.clone())?;
+                    (song, msg)
+                }
+            };
+            let _ = tx.send(s.loaded());
+            Ok(Event::Applied(Box::new(song), revision, old, next, message))
+        })
+    }
+    pub fn move_head(&mut self, name: String) {
+        self.flush();
+        self.status.current = name.clone();
+        self.run(move |s| {
+            s.change("switch", &name, "")?;
+            s.loaded()
+        })
+    }
+}

@@ -21,15 +21,27 @@ impl Studio {
             && !ctx.input(|i| i.pointer.primary_down());
         match self.history.versions.poll(ctx, ready) {
             Ok(Some(p)) => {
-                self.history
-                    .versions
-                    .edit(&self.project, &p, Some("restore"));
-                let focus = self.editor_selection();
+                let applied = self.history.versions.applied.take();
+                if applied.is_none() {
+                    self.history
+                        .versions
+                        .edit(&self.project, &p, Some("restore"));
+                }
+                self.history.versions.compare = None;
+                self.history.versions.listening = false;
+                let mut focus = self.editor_selection();
+                if let Some((old, _)) = &applied
+                    && old != &self.history.versions.status.current
+                {
+                    focus.version = Some(old.clone());
+                }
                 self.history
                     .record(std::mem::replace(&mut self.project, p), focus, false);
                 self.select(0, None);
                 self.changed();
-                self.status = shortcut!("Restored checkpoint · ", "Z", " to undo").into()
+                self.status = applied
+                    .map(|(_, msg)| msg)
+                    .unwrap_or_else(|| shortcut!("Restored checkpoint · ", "Z", " to undo").into())
             }
             Err(e) => self.status = format!("History · {e:#}"),
             Ok(None) => {}
@@ -157,6 +169,7 @@ impl eframe::App for Studio {
             .frame(frame(PANEL, 14, 0))
             .show(ctx, |ui| self.toolbar(ui));
         self.project_strip(ctx);
+        self.compare_strip(ctx);
         if self.show_footer(ctx) {
             TopBottomPanel::bottom("footer")
                 .exact_height(31.)
@@ -210,7 +223,7 @@ impl eframe::App for Studio {
         if !self.recording.open {
             self.plugin_ui(ctx);
         }
-        history::show(ctx, &mut self.history.versions);
+        history::show(ctx, self);
         self.prompter_ui(ctx);
         self.recording_ui(ctx);
         if dock != self.dock || focus.primary.track != self.track || focus.primary.clip != self.clip

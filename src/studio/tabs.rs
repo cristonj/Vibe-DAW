@@ -60,6 +60,7 @@ impl Studio {
             .show(ctx, |ui| {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
+                    history::switcher(ui, self);
                     let width = ui.available_width() - 108.;
                     ui.allocate_ui(vec2(width, 36.), |ui| {
                         ScrollArea::horizontal()

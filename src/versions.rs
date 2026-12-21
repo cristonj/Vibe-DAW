@@ -1,10 +1,19 @@
 //! See docs/versions.md, "Checkpoints" and "Interface". Each tab groups edits
 //! into checkpoints. A single background queue serializes sidecar operations
 //! across tabs, and drain waits for queued work at shutdown.
+mod commands;
+#[cfg(test)]
+#[path = "versions/tests.rs"]
+mod laws;
+mod music;
+mod repo;
 mod store;
 use crate::model::Project;
 use anyhow::{Result, ensure};
 use eframe::egui::Context;
+pub use music::*;
+#[allow(unused_imports)]
+pub use repo::Repo;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -13,6 +22,7 @@ use std::{
 };
 use store::Store;
 pub use store::{Author, Checkpoint};
+pub use store::{Entry, Status};
 
 const EDIT_IDLE: Duration = Duration::from_millis(700);
 const COLLECTION_GRACE: Duration = Duration::from_secs(30 * 86_400);
@@ -45,7 +55,10 @@ pub fn drain() {
 type Row = (String, Checkpoint);
 enum Event {
     Done,
-    Loaded(Vec<Row>),
+    Loaded(Vec<Row>, Status),
+    Compare(Box<Project>, Diff),
+    Parts(String, Diff),
+    Applied(Box<Project>, u64, String, String, String),
     Added(Row),
     Restored(Box<Project>, u64),
 }
@@ -56,6 +69,14 @@ struct Burst {
 }
 /// Per-tab checkpoint state, including pending edits and asynchronous results.
 pub struct Timeline {
+    location: std::sync::Arc<std::sync::Mutex<PathBuf>>,
+    pub status: Status,
+    pub compare: Option<(Box<Project>, Diff)>,
+    pub listening: bool,
+    pub parts: Option<(String, Diff)>,
+    pub checked: std::collections::BTreeSet<String>,
+    pub prompt: Option<(String, String, String)>,
+    pub applied: Option<(String, String)>,
     pub uuid: String,
     pub rows: Vec<Row>,
     pub open: bool,
@@ -77,6 +98,17 @@ impl Default for Timeline {
         id[6] = (id[6] & 15) | 64;
         id[8] = (id[8] & 63) | 128;
         Self {
+            location: Default::default(),
+            status: Status {
+                current: "Main".into(),
+                ..Default::default()
+            },
+            compare: None,
+            listening: false,
+            parts: None,
+            checked: Default::default(),
+            prompt: None,
+            applied: None,
             uuid: format!("{:032x}", u128::from_be_bytes(id)),
             rows: vec![],
             open: false,
@@ -171,7 +203,8 @@ impl Timeline {
         }
     }
     fn load(&self) {
-        self.run(|store| Ok(Event::Loaded(store.timeline()?)));
+        self.relocate_handle();
+        self.run(|store| store.loaded());
         self.run(|store| {
             if store.0.join("versions.json").try_exists()? {
                 store.collect(COLLECTION_GRACE)?
@@ -202,7 +235,7 @@ impl Timeline {
             self.start();
             self.run(move |s| {
                 relocate(&old, &s.0, false)?;
-                Ok(Event::Loaded(s.timeline()?))
+                s.loaded()
             });
         }
         self.write(p.clone(), Author::Musician, "Saved to cloud".into())
@@ -214,11 +247,12 @@ impl Timeline {
             let old = self.writer.replace(new);
             let unsaved = self.path.is_none();
             self.path = Some(path.to_owned());
+            self.relocate_handle();
             self.run(move |store| {
                 if let Some(old) = old {
                     relocate(&old, &store.0, unsaved)?
                 }
-                Ok(Event::Loaded(store.timeline()?))
+                store.loaded()
             });
         }
         self.write(p.clone(), Author::Musician, "Saved project".into());
@@ -234,7 +268,7 @@ impl Timeline {
                 Ok(Event::Added(s.record(
                     &b.after,
                     Author::Musician,
-                    summary(&b.before, &b.after),
+                    since(&b.before, &b.after),
                 )?))
             })
         }
@@ -305,13 +339,39 @@ impl Timeline {
         while let Ok(event) = self.rx.try_recv() {
             match event? {
                 Event::Done => {}
-                Event::Loaded(rows) => self.rows = rows,
-                Event::Added(row) => self.rows.insert(0, row),
+                Event::Loaded(rows, status) => {
+                    self.rows = rows;
+                    self.status = status;
+                }
+                Event::Compare(song, d) => self.compare = Some((song, d)),
+                Event::Parts(h, d) => {
+                    self.checked.clear();
+                    self.parts = Some((h, d));
+                }
+                Event::Applied(song, revision, old, next, msg) => {
+                    ensure!(
+                        revision == self.revision && can_restore,
+                        "Song changed or busy. Open History to review the saved version."
+                    );
+                    if old != next {
+                        self.move_head(next);
+                    }
+                    self.revision += 1;
+                    self.applied = Some((old, msg));
+                    return Ok(Some(*song));
+                }
+                Event::Added(row) => {
+                    self.status
+                        .branches
+                        .insert(self.status.current.clone(), row.0.clone());
+                    self.rows.insert(0, row)
+                }
                 Event::Restored(p, revision) => {
                     ensure!(
                         can_restore && revision == self.revision,
                         "Song changed or is busy. Try restoring again."
                     );
+                    self.revision += 1;
                     return Ok(Some(*p));
                 }
             }
@@ -319,41 +379,10 @@ impl Timeline {
         Ok(None)
     }
 }
-fn summary(before: &Project, after: &Project) -> String {
-    if before.bpm != after.bpm {
-        return format!("Tempo · {} BPM", after.bpm);
-    }
-    if before.cues != after.cues {
-        return format!("Edited cues · {} cues", after.cues.len());
-    }
-    for t in &after.tracks {
-        let Some(old) = before.tracks.iter().find(|old| old.same_identity(t)) else {
-            return format!("Added {}", t.name);
-        };
-        if t == old {
-            continue;
-        }
-        for c in &t.clips {
-            if !old.clips.iter().any(|o| o.id.0 == c.id.0 && o == c) {
-                return format!("Edited {} · {}, {} notes", t.name, c.name, c.notes.len());
-            }
-        }
-        return format!("Edited {}", t.name);
-    }
-    if before.tracks.len() > after.tracks.len() {
-        return "Removed track".into();
-    }
-    format!("Edited {}", after.name)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        files,
-        model::{AutomationPoint, AutomationTarget, Clip, Sound, Track},
-        plugins,
-    };
+    use crate::{files, plugins};
 
     #[test]
     fn first_save_moves_unsaved_history_and_reopens_all_object_types() -> Result<()> {
@@ -402,6 +431,81 @@ mod tests {
         wav.finalize()?;
         files::add_audio(&mut p, &audio, 0.)?;
         files::add_audio(&mut p, &audio, 1.)?;
+        p.tracks[0].clips[0].notes[0].expression.pressure = 0.42;
+        p.tracks[0].frozen = Some(crate::model::Frozen { sample: 1 });
+        p.tracks[0].sampler = Some(Box::new(serde_json::from_value(
+            serde_json::json!({"zones":[{"sample":1,"root":60,"low":0,"high":127}]}),
+        )?));
+        p.tracks[1].clips[0].takes.push(crate::model::Take {
+            name: "Second".into(),
+            sample: 1,
+            offset: 0.01,
+            rating: 3,
+        });
+        p.tracks[1].clips[0].time.pitch = 1.;
+        use crate::model::*;
+        p.tempo.push(TempoChange {
+            beat: 8.,
+            bpm: 112.,
+            ramp: true,
+        });
+        p.keys.push(KeyChange {
+            beat: 8.,
+            key: "G major".into(),
+        });
+        p.grooves.push(Groove {
+            name: "Late".into(),
+            grid: 0.5,
+            steps: vec![(0.1, 0.7)],
+        });
+        let mut cue = Cue::new(0., "Hey", true);
+        cue.singer = "Alto".into();
+        cue.length = 2.;
+        cue.words.push(Word {
+            text: "Hey".into(),
+            start: 0.,
+            duration: 1.,
+            say: "hay".into(),
+            stress: true,
+            pitch: Some(64),
+            joined: false,
+        });
+        p.cues.push(cue);
+        let keys = &mut p.tracks[0];
+        keys.swing = Some(0.2);
+        keys.disabled = true;
+        keys.automation.lane_mut(AutomationTarget::Pan).points[0].curve = Curve::Hold;
+        keys.clips[0].controls.push(ControlPoint {
+            beat: 0.5,
+            value: 0.7,
+            control: Control::Modulation,
+            glide: true,
+        });
+        keys.clips[0].group = Some(HexId::new());
+        keys.clips[0].link = Some(HexId::new());
+        let audio = &mut p.tracks[1].clips[0];
+        audio.time.source_bpm = Some(90.);
+        audio.time.stretch = 1.2;
+        audio.time.formant = Some(1.);
+        audio.time.markers = vec![
+            WarpMarker {
+                source: 0.,
+                beat: 0.,
+            },
+            WarpMarker {
+                source: 0.1,
+                beat: 1.,
+            },
+        ]
+        .into();
+        audio.loop_region = Some(LoopRegion {
+            start: 0.,
+            end: 0.1,
+            crossfade: 0.01,
+        });
+        p.master_fx.width = 0.8;
+        p.tracks[0].fx.width = 0.9;
+        p.tracks[0].folder = "Piano".into();
         let mut history = Timeline::default();
         let mut next = p.clone();
         next.bpm += 1.;
