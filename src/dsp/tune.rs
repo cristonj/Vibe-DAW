@@ -81,12 +81,19 @@ pub fn tune(frames: &[Frame], rate: u32, tuning: &Tuning, cancel: Cancel) -> Opt
         crate::model::StretchMode::Voice,
         cancel,
     )?;
-    for (i, v) in out.iter_mut().enumerate() {
-        if pitches[(i * 100 / rate as usize).min(pitches.len() - 1)]
+    // Breaths and consonants stay untouched. Fade over 8 ms at each boundary,
+    // because the corrected voice rarely meets the original in phase.
+    let step = 1. / (rate as f32 * 0.008).max(1.);
+    let voiced = |i: usize| {
+        pitches[(i * 100 / rate as usize).min(pitches.len() - 1)]
             .midi
-            .is_none()
-        {
-            *v = frames[i]
+            .is_some()
+    };
+    let mut wet = if voiced(0) { 1f32 } else { 0. };
+    for (i, v) in out.iter_mut().enumerate() {
+        wet = (wet + if voiced(i) { step } else { -step }).clamp(0., 1.);
+        for c in 0..2 {
+            v[c] = frames[i][c] + (v[c] - frames[i][c]) * wet;
         }
     }
     Some(out)

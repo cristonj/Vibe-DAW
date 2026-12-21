@@ -190,3 +190,135 @@ fn prepared_map() {
     assert!(warped.reversed);
     assert!((warped.offset - clock.seconds(1.) / 2.).abs() < 1e-6);
 }
+
+#[test]
+fn tempo_resolves_fractions_and_follows_a_drifting_player() {
+    let song = |beat: &dyn Fn(f32) -> f32, seconds: usize| {
+        let mut x = vec![[0f32; 2]; seconds * R as usize];
+        for i in 0.. {
+            // Eighth notes, with the off-beats quieter.
+            let at = (beat(i as f32 / 2.) * R as f32) as usize;
+            if at + 200 >= x.len() {
+                break;
+            }
+            for j in 0..200 {
+                let v = (j as f32 * 0.9).sin() * (-(j as f32) / 40.).exp();
+                x[at + j] = [v * if i % 2 == 0 { 0.8 } else { 0.35 }; 2];
+            }
+        }
+        x
+    };
+    for bpm in [87.3f32, 118.6, 140.45] {
+        let x = song(&|b| 0.2 + b * 60. / bpm, 30);
+        let t = analysis::tempo(&x, R, Some(bpm)).unwrap();
+        assert!((t.bpm - bpm).abs() < 0.08, "{bpm} read as {}", t.bpm);
+        let last = t.beats.last().unwrap();
+        let b = (last - 0.2) * bpm / 60.;
+        assert!((b - b.round()).abs() < 0.04, "drifted by {b}");
+    }
+    // Speeds up from 100 to about 104 BPM.
+    let beat = |b: f32| 0.1 + b * 0.6 - b * b * 0.0002;
+    let t = analysis::tempo(&song(&beat, 28), R, Some(100.)).unwrap();
+    for (i, at) in t.beats.iter().enumerate().skip(6).take(36) {
+        assert!((at - beat(i as f32)).abs() < 0.03, "beat {i}: {at}");
+    }
+}
+
+/// Speed and fidelity on real music. Prints the numbers; run it in release.
+#[test]
+#[ignore = "benchmark"]
+fn benchmark_on_real_music() {
+    use std::time::Instant;
+    let path = std::env::var("VIBE_DSP_SONG").expect("an audio file");
+    let s = crate::files::Sample::decode(std::fs::read(path).unwrap(), usize::MAX).unwrap();
+    let x: Vec<_> = s
+        .frames
+        .iter()
+        .copied()
+        .cycle()
+        .take(s.rate as usize * 60)
+        .collect();
+    let x = &x[..];
+    let rate = s.rate;
+    let never = || false;
+    // Mean band error between matching moments, and how much attacks soften.
+    let score = |y: &[Frame], factor: f64| {
+        let (mut sum, mut n) = (0., 0);
+        for i in 1..58 {
+            let w = rate as usize / 2;
+            let a = analysis::spectrum(&x[i * rate as usize..][..w], rate);
+            let at = (i as f64 * factor * rate as f64) as usize;
+            let len = (w as f64 * factor) as usize;
+            let b = analysis::spectrum(&y[at..(at + len).min(y.len())], rate);
+            for (a, b) in a.iter().zip(b).filter(|(a, _)| **a > -70.) {
+                sum += (a - b).abs();
+                n += 1;
+            }
+        }
+        sum / n as f32
+    };
+    let attack = |y: &[Frame]| {
+        let l = analysis::levels(y, rate);
+        (l.crest_db, l.lufs)
+    };
+    println!("source crest/lufs {:?}", attack(x));
+    for mode in [StretchMode::Music, StretchMode::Drums, StretchMode::Voice] {
+        for (factor, pitch) in [(0.75, 0.), (1.4, 0.), (1., 3.)] {
+            let t = Instant::now();
+            let y = stretch::render(
+                x,
+                rate,
+                &[(0., 0.), (factor * 60., 60.)],
+                factor * 60.,
+                pitch,
+                None,
+                mode,
+                &never,
+            )
+            .unwrap();
+            println!(
+                "{mode:?} x{factor} {pitch:+} · {:.2}s · band error {:.2} dB · {:?} · attacks {}",
+                t.elapsed().as_secs_f32(),
+                if pitch == 0. { score(&y, factor) } else { 0. },
+                attack(&y),
+                analysis::transients(&y, rate, 0.5).len()
+            );
+        }
+    }
+    println!(
+        "source attacks {}",
+        analysis::transients(x, rate, 0.5).len()
+    );
+    let time = |name: &str, f: &dyn Fn() -> String| {
+        let t = Instant::now();
+        let r = f();
+        println!("{name} {:.2}s {r}", t.elapsed().as_secs_f32());
+    };
+    time("tempo", &|| {
+        format!(
+            "{:?}",
+            analysis::tempo(x, rate, None).map(|t| (t.bpm, t.confidence))
+        )
+    });
+    time("key", &|| format!("{:?}", analysis::key(x, rate)));
+    time("denoise", &|| {
+        repair::denoise(x, rate, None, 0.5, &never)
+            .unwrap()
+            .len()
+            .to_string()
+    });
+    time("stems", &|| {
+        let s = separate::stems(x, rate, &never).unwrap();
+        [s.drums, s.bass, s.vocals, s.other]
+            .iter()
+            .map(|s| format!("{:?} ", analysis::levels(s, rate).lufs))
+            .collect()
+    });
+    time("tune", &|| {
+        tune::tune(x, rate, &Default::default(), &never)
+            .unwrap()
+            .len()
+            .to_string()
+    });
+    time("pitch", &|| analysis::pitch(x, rate).len().to_string());
+}

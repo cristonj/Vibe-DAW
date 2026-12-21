@@ -55,3 +55,10 @@ windows-sys = { version = "0.61.2", features = [
 
 [target."cfg(windows)".build-dependencies]
 winresource = { version = "0.1", default-features = false }
+
+# Optimized without LTO, for benchmarks and large test signals.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

@@ -245,24 +245,104 @@ pub fn tempo(frames: &[Frame], rate: u32, hint: Option<f32>) -> Option<Tempo> {
     if let Some(h) = hint.filter(|&h| h > 0. && h.is_finite()) {
         period *= 2f32.powf((60. / h / period).log2().round().clamp(-2., 2.))
     }
-    let mut phase = attacks
-        .iter()
-        .max_by(|a, b| a.strength.total_cmp(&b.strength))?
-        .second
-        % period;
-    if phase > period - 0.01 {
-        phase = 0.
-    }
-    let mut beats = Vec::new();
-    while phase < frames.len() as f32 / rate as f32 {
-        beats.push(phase);
-        phase += period
-    }
+    let seconds = frames.len() as f32 / rate as f32;
+    let (period, phase) = fit(&attacks, period, seconds);
     Some(Tempo {
         bpm: 60. / period,
         confidence: score.clamp(0., 1.),
-        beats,
+        beats: follow(&attacks, period, phase, seconds),
     })
+}
+
+/// How close an attack is to a beat: 1 on it, near 0 beyond about 40 ms.
+fn near(distance: f32) -> f32 {
+    (-(distance / 0.018).powi(2)).exp()
+}
+/// The autocorrelation resolves 5 ms per beat, which drifts within a few bars.
+/// Search around it for the steady grid that meets the most attack energy.
+/// Start with a short excerpt so a long one cannot slip by a whole beat.
+fn fit(attacks: &[Transient], coarse: f32, seconds: f32) -> (f32, f32) {
+    let (mut period, mut phase) = (coarse, 0.);
+    let mut span = (coarse * 8.).min(seconds);
+    let mut reach = 0.025f32;
+    loop {
+        let used: Vec<_> = attacks.iter().filter(|a| a.second <= span).collect();
+        let mut best = (-1., period, phase);
+        let centre = period;
+        for i in -40..=40 {
+            let p = centre * (1. + reach * i as f32 / 40.);
+            for a in used.iter().take(12) {
+                let start = a.second % p;
+                let total = used
+                    .iter()
+                    .map(|b| {
+                        let d = (b.second - start) / p;
+                        b.strength * near((d - d.round()) * p)
+                    })
+                    .sum::<f32>();
+                if total > best.0 {
+                    best = (total, p, start);
+                }
+            }
+        }
+        (_, period, phase) = best;
+        if span >= seconds {
+            break;
+        }
+        // Doubling the excerpt halves the error the next pass must cover.
+        span = (span * 2.).min(seconds);
+        reach = (reach * 0.5).max(0.003);
+    }
+    // Finish with a weighted line through the attacks that landed on beats.
+    let (mut w, mut x, mut y, mut xx, mut xy) = (0f64, 0f64, 0f64, 0f64, 0f64);
+    for a in attacks {
+        let n = ((a.second - phase) / period).round();
+        let v = (a.strength * near(a.second - phase - n * period)) as f64;
+        let (n, t) = (n as f64, a.second as f64);
+        w += v;
+        x += v * n;
+        y += v * t;
+        xx += v * n * n;
+        xy += v * n * t;
+    }
+    let det = w * xx - x * x;
+    if det > 1e-6 {
+        let slope = (w * xy - x * y) / det;
+        if (slope as f32 / period - 1.).abs() < 0.01 {
+            return (slope as f32, ((y - slope * x) / w) as f32);
+        }
+    }
+    (period, phase)
+}
+/// Walk the grid outwards and lean towards attacks, so a player who drifts is
+/// followed while syncopation and stray hits barely move the pulse.
+fn follow(attacks: &[Transient], period: f32, phase: f32, seconds: f32) -> Vec<f32> {
+    let mut beats = Vec::new();
+    let mut local = period;
+    let first = phase.rem_euclid(period);
+    let mut at = if first > period - 0.01 { 0. } else { first };
+    while at < seconds {
+        let i = attacks.partition_point(|a| a.second < at - 0.07);
+        let hit = attacks[i..]
+            .iter()
+            .take_while(|a| a.second < at + 0.07)
+            .max_by(|a, b| {
+                let v = |a: &Transient| a.strength * near((a.second - at) * 0.4);
+                v(a).total_cmp(&v(b))
+            });
+        if let Some(a) = hit {
+            let error = a.second - at;
+            at += error * 0.6;
+            local = (local + error * 0.12).clamp(period * 0.94, period * 1.06);
+        } else {
+            local += (period - local) * 0.2;
+        }
+        if at >= 0. {
+            beats.push(at);
+        }
+        at += local;
+    }
+    beats
 }
 
 /// Estimated key such as "F minor" with 0 to 1 confidence.
