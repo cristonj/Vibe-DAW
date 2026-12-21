@@ -238,7 +238,6 @@ h1 {
 .vision h3 {margin:0;font-size:clamp(28px,3.2vw,42px);line-height:1.12;letter-spacing:-.04em;text-wrap:balance}
 .vision .ink {white-space:nowrap}
 .pitch .vision p {max-width:none;margin:1em 0 0;text-wrap:pretty}
-.pitch .vision p:last-child {font-size:clamp(20px,2vw,25px);line-height:1.4;letter-spacing:-.02em}
 .pitch .plan {margin-top:36px;max-width:70ch;font-size:15px}
 .views {display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(15px,3vw,46px);margin-top:34px}
 .views a {

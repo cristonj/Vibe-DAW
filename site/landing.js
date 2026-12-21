@@ -7,8 +7,8 @@
   if (!text || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const prompts = [
     text.textContent,
-    'Keep the bass in. Let me hear both versions.',
-    'Bring the drums back one beat late.',
+    'Try two different arrangements of the chorus.',
+    'Make the vocal easier to hear.',
     'Fit these lyrics to this track.',
     'Keep the melody. Make the bass heavier.',
     'Let everything fall away for two bars before the chorus.',
