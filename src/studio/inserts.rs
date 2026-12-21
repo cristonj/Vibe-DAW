@@ -4,6 +4,8 @@ use super::*;
 use crate::plugins::{self, Entry, MAX_INSERTS};
 use std::sync::Arc;
 
+#[path = "instrument.rs"]
+mod instrument;
 mod slot_menu;
 type Entries = Vec<Arc<Entry>>;
 enum Loaded {
@@ -13,6 +15,8 @@ enum Loaded {
 
 #[derive(Default)]
 pub(crate) struct Inserts {
+    pub(crate) panel: crate::mixer::Panel,
+
     channel: Option<u64>,
     selection: usize,
     browsing: bool,
@@ -444,6 +448,7 @@ impl Inserts {
 
 impl Studio {
     pub(super) fn plugin_ui(&mut self, ctx: &Context) {
+        self.channel_windows(ctx);
         let rack = &mut self.inserts;
         let Some(id) = rack.channel else { return };
         let Some(index) = self
