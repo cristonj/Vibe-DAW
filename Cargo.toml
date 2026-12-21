@@ -27,6 +27,7 @@ webbrowser = "1"
 vst3-host = { version = "0.12", default-features = false }
 zstd = "0.14.5"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
+rustfft = "6.4.1"
 
 [profile.dev]
 debug = 0
