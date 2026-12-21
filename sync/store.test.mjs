@@ -62,7 +62,7 @@ test('preserves the native project version, meter and channel data on cloud save
   file.project.tracks[0].automation = [{ target: 'pan', points: [{ beat: 1, value: 0.25 }] }]
   const saved = await db.save({ ...fresh, file })
   assert.deepEqual(await db.open(saved.id, saved.revision), file)
-  file.version = 4
+  file.version = 5
   await assert.rejects(db.save({ ...fresh, file }), /native Vibe project/)
 })
 
