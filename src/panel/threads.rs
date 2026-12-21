@@ -343,21 +343,25 @@ impl Producer {
         self.permission == Permission::AutoEdit
             && self.mode == Mode::Edit
             && !self.audio
+            && self.inputs.files.is_empty()
             && !self.skills.clip_only
             && !self.needs_review()
             && self.followups.is_empty()
     }
     pub(super) fn chain_for(&self, r: &Request) -> Option<Chain> {
-        (!r.audio && !r.skills.clip_only && !self.needs_review() && self.followups.is_empty()).then(
-            || Chain {
-                focus: r.focus.clone(),
-                track: r.track,
-                clip: r.clip,
-                note: r.note,
-                beat: r.beat,
-                skills: r.skills,
-            },
-        )
+        (r.attachments.is_empty()
+            && !r.audio
+            && !r.skills.clip_only
+            && !self.needs_review()
+            && self.followups.is_empty())
+        .then(|| Chain {
+            focus: r.focus.clone(),
+            track: r.track,
+            clip: r.clip,
+            note: r.note,
+            beat: r.beat,
+            skills: r.skills,
+        })
     }
     pub(super) fn can_chain(&self) -> bool {
         self.sending && self.chain.is_some()
@@ -424,6 +428,7 @@ impl Producer {
             .note
             .filter(|&i| clip.is_some_and(|c| i < project.tracks[track].clips[c].notes.len()));
         self.request(Request {
+            attachments: vec![],
             focus: scope.focus,
             project: project.clone(),
             track,
@@ -442,6 +447,10 @@ impl Producer {
         self.prompt = next;
     }
     fn poll_one(&mut self, ctx: &Context, visible: bool) -> bool {
+        if !visible && self.inputs.recording() {
+            self.inputs.cancel();
+        }
+        self.inputs.poll(ctx, &mut self.prompt, &mut self.error);
         self.poll_accounts(ctx);
         let was_sending = self.sending;
         let was_busy = self.busy();

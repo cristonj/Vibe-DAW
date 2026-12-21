@@ -159,6 +159,23 @@ pub fn aligned_field(
     let font = bold(14.);
     let id = ui.next_auto_id();
     let editing = ui.memory(|m| m.has_focus(id));
+    // Keep the editor, its caret and the resting ink on the same optical center.
+    // A descender (e.g. G major) changes the ink bounds without changing line height.
+    let mut margin = Margin::symmetric(7, 4);
+    if editing && !value.is_empty() {
+        let g = ui.painter().layout_no_wrap(value.clone(), font.clone(), FG);
+        if g.mesh_bounds.is_positive() {
+            let offset = g.rect.center() - g.mesh_bounds.center();
+            let dy = offset.y.round().clamp(-3., 3.) as i8;
+            margin.top += dy;
+            margin.bottom -= dy;
+            if align == Align::Center && g.size().x <= width {
+                let dx = offset.x.round().clamp(-3., 3.) as i8;
+                margin.left += dx;
+                margin.right -= dx;
+            }
+        }
+    }
     let bg = ui.painter().add(Shape::Noop);
     let response = ui
         .scope(|ui| {
@@ -175,12 +192,7 @@ pub fn aligned_field(
                     .horizontal_align(align)
                     .vertical_align(Align::Center)
                     .font(font.clone())
-                    .margin(Margin {
-                        left: 7,
-                        right: 7,
-                        top: 3,
-                        bottom: 5,
-                    }),
+                    .margin(margin),
             )
         })
         .inner;

@@ -12,6 +12,11 @@ pub(super) struct Range {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "get", rename_all = "snake_case")]
 pub(super) enum Inspect {
+    Attachment {
+        id: usize,
+        #[serde(default)]
+        offset: usize,
+    },
     Diff,
     /// Every track, clip and marker with its current ID.
     Outline,
@@ -190,6 +195,7 @@ impl Inspect {
     }
     pub fn stage(&self) -> &'static str {
         match self {
+            Self::Attachment { .. } => "Read an attachment",
             Self::Diff | Self::Changes { .. } => "Compared changes",
             Self::Outline | Self::Track { .. } => "Read the arrangement",
             Self::Versions { .. } => "Read version history",
@@ -223,6 +229,7 @@ impl Inspect {
                 .context("Missing clip")
         };
         Ok(match self {
+            Self::Attachment { .. } => bail!("No attachment in this context"),
             Self::Diff => changes(&crate::versions::diff(old, p)),
             Self::Outline => outline(p),
             Self::Track { track } => {

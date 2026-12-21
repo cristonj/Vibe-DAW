@@ -164,9 +164,10 @@ impl Widget for InkButton {
             self.layout
                 .push_right(Atom::custom(Id::NULL, vec2(CHEVRON, 4.)));
         }
+        let leading_width = if menu { 25 } else { 22 };
         let mut margin = Margin::from(padding);
         if self.leading.is_some() {
-            margin.left += 22;
+            margin.left += leading_width;
         }
         let layout = self
             .layout
@@ -250,14 +251,37 @@ impl Widget for InkButton {
                 }
             }
             let mut content = face.shrink2(padding);
-            if let Some((glyph, ink)) = self.leading {
-                super::icon(p, content.left_center() + vec2(8., 0.), glyph, ink);
-                content.min.x += 22.;
-            }
             let row = trailing.is_some()
                 || (ui.layout().horizontal_justify()
                     && ui.layout().horizontal_align() == Align::Min);
-            let origin = if row {
+            // Center the visible group on the moving face, excluding the sidewall.
+            // A justified menu still shares one icon and text column across rows.
+            if let Some((glyph, ink)) = self.leading {
+                let group = leading_width as f32
+                    + label.mesh_bounds.width().max(0.)
+                    + if self.dropdown { GAP + CHEVRON } else { 0. };
+                if !row && group < content.width() {
+                    content =
+                        Rect::from_center_size(content.center(), vec2(group, content.height()));
+                }
+                let icon = super::icons::paint(p, content.left_center() + vec2(9., 0.), glyph, ink);
+                if row {
+                    content = content.translate(vec2(0., icon.center().y - content.center().y));
+                }
+                content.min.x += leading_width as f32;
+            }
+            let origin = if row && self.leading.is_some() {
+                // Center the body of the letters on the pixel-snapped icon.
+                // A descender in “image” shouldn't lift the whole menu label.
+                let mut at = content.left_center();
+                if let [line] = label.rows.as_slice()
+                    && let Some(glyph) = line.glyphs.first()
+                {
+                    let descent = label.mesh_bounds.bottom() - (line.pos.y + glyph.pos.y);
+                    at.y += descent.max(0.) * 0.33;
+                }
+                ink_origin(label, at, Align::Min)
+            } else if row {
                 ink_origin(label, content.left_center(), Align::Min)
             } else {
                 let offset = if self.dropdown {
@@ -386,6 +410,73 @@ mod tests {
                 (y - expected).abs() < 0.01,
                 "pressed={pressed} y={y} expected={expected}"
             );
+        }
+    }
+
+    #[test]
+    fn icon_and_label_move_together_on_wide_and_disabled_keys() {
+        use crate::skin::{FG, Icon};
+        for scale in [1., 1.25, 1.5, 2.] {
+            for (enabled, brand) in [(true, false), (true, true), (false, false)] {
+                let ctx = Context::default();
+                crate::skin::theme(&ctx);
+                let mut center = Pos2::ZERO;
+                for down in [false, true] {
+                    let mut input = RawInput::default();
+                    input
+                        .viewports
+                        .get_mut(&ViewportId::ROOT)
+                        .unwrap()
+                        .native_pixels_per_point = Some(scale);
+                    if down {
+                        input.events = vec![
+                            Event::PointerMoved(center),
+                            Event::PointerButton {
+                                pos: center,
+                                button: PointerButton::Primary,
+                                pressed: true,
+                                modifiers: Modifiers::NONE,
+                            },
+                        ];
+                    }
+                    let out = ctx.run(input, |ctx| {
+                        CentralPanel::default().show(ctx, |ui| {
+                            let button = InkButton::new("Clear recents")
+                                .leading(Icon::Plus, FG)
+                                .min_size(vec2(190., 32.));
+                            center = ui
+                                .add_enabled(enabled, if brand { button.branded() } else { button })
+                                .rect
+                                .center();
+                        });
+                    });
+                    let text = out
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            Shape::Text(t) => Some(t.galley.mesh_bounds.translate(t.pos.to_vec2())),
+                            _ => None,
+                        })
+                        .unwrap();
+                    let icon = out
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            Shape::Mesh(m)
+                                if m.texture_id != TextureId::default()
+                                    && m.vertices.len() == 4 =>
+                            {
+                                Some(m.calc_bounds())
+                            }
+                            _ => None,
+                        })
+                        .unwrap();
+                    let target = center.y + if down && enabled { 1.5 } else { 0. };
+                    assert!((text.center().y - target).abs() * scale < 0.1);
+                    assert!((icon.center().y - target).abs() * scale <= 0.51);
+                    assert!((icon.union(text).center().x - center.x).abs() * scale <= 0.6);
+                }
+            }
         }
     }
 

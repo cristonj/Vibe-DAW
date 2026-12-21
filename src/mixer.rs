@@ -58,7 +58,7 @@ fn pan(ui: &mut Ui, id: Id, r: Rect, value: &mut f32, col: Color32, auto: Option
             (r.left_center() - vec2(12., 0.), "L"),
             (r.right_center() + vec2(12., 0.), "R"),
         ] {
-            text(p, pos, Align2::CENTER_CENTER, label, 10., DIM);
+            centered_text(p, pos, label, FontId::proportional(10.), DIM);
         }
     }
     if automated {
@@ -121,7 +121,14 @@ fn fader(
             if tick == 0. { FG } else { BORDER },
         );
         if r.width() > 108. && [0., -12., -36.].contains(&tick) {
-            text(p, pos2(x - 21., a), Align2::RIGHT_CENTER, tick, 9., DIM);
+            anchored_text(
+                p,
+                pos2(x - 21., a),
+                Align::Max,
+                &tick.to_string(),
+                FontId::proportional(9.),
+                DIM,
+            );
         }
     }
     let slot = Rect::from_min_max(pos2(x - 3., r.top() - 3.), pos2(x + 3., r.bottom() + 3.));
@@ -245,8 +252,8 @@ impl Studio {
             color(self.track),
         ));
         let p = ui.painter();
-        p.rect_filled(fx, 7., PANEL.lerp_to_gamma(RAISED, 0.45));
-        icon(p, fx.min + vec2(20., 18.), Icon::Sliders, col);
+        raised(p, fx, 7.into(), PANEL.lerp_to_gamma(RAISED, 0.45), false);
+        icon(p, fx.min + vec2(20., 17.), Icon::Sliders, col);
         let t = &mut self.project.tracks[self.track];
         let key = Rect::from_center_size(fx.right_top() + vec2(-37., 17.), vec2(58., 24.));
         let hit = ui.interact(key, ui.id().with("vst-rack"), Sense::click());
@@ -389,25 +396,27 @@ impl Studio {
                     let p = ui.painter();
                     let selected = i == self.track;
                     let metal = PANEL.lerp_to_gamma(RAISED, 0.47);
-                    p.rect_filled(
+                    let face = raised(
+                        p,
                         r,
-                        6.,
+                        7.into(),
                         if selected {
                             metal.lerp_to_gamma(c, 0.09)
                         } else {
                             metal
                         },
+                        false,
                     );
                     if selected {
                         p.rect_stroke(
-                            r,
-                            6.,
+                            face,
+                            7.,
                             Stroke::new(1.0_f32, metal.lerp_to_gamma(c, 0.54)),
                             StrokeKind::Inside,
                         );
                     }
                     p.rect_filled(
-                        Rect::from_min_size(r.min + vec2(7., 0.), vec2(r.width() - 14., 2.6)),
+                        Rect::from_min_size(face.min + vec2(9., 2.), vec2(face.width() - 18., 2.4)),
                         1.,
                         c,
                     );
@@ -455,7 +464,10 @@ impl Studio {
                     if latch(
                         ui,
                         id.with("effects"),
-                        Rect::from_center_size(pos2(center, top + 63.), vec2(r.width() - 10., 17.)),
+                        Rect::from_center_size(
+                            pos2(center, top + 65.),
+                            vec2((r.width() - 10.).min(84.), 22.),
+                        ),
                         "Effects",
                         idx.map_or(!self.project.master_fx.is_default(), |j| {
                             !self.project.tracks[j].fx.is_default()
@@ -469,12 +481,11 @@ impl Studio {
 
                     let mut automation = None;
                     let (value, peak) = if master {
-                        text(
+                        centered_text(
                             ui.painter(),
                             pos2(center, top + 42.),
-                            Align2::CENTER_CENTER,
                             "STEREO",
-                            10.,
+                            FontId::proportional(10.),
                             DIM,
                         );
                         (&mut self.project.master_db, self.levels_master)
@@ -529,13 +540,14 @@ impl Studio {
                             Color32::LIGHT_RED,
                         );
                     }
-                    let end = bot - if master { 38. } else { 60. };
+                    // The same gain must land on the same row, including Master.
+                    let end = bot - 60.;
                     let automated = automation.is_some();
                     let value = automation.as_mut().unwrap_or(value);
                     if fader(
                         ui,
                         id.with("fader"),
-                        Rect::from_min_max(pos2(r.left(), top + 77.), pos2(r.right(), end)),
+                        Rect::from_min_max(pos2(r.left(), top + 90.), pos2(r.right(), end)),
                         value,
                         peak,
                         c,

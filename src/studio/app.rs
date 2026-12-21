@@ -395,7 +395,7 @@ impl Studio {
             && let Ok(value) = zoom.parse::<f32>()
             && value.is_finite()
         {
-            s.zoom = value.clamp(0.5, 10.);
+            s.zoom = value.clamp(ZOOM_MIN, ZOOM_MAX);
         }
         if s.capture.is_some()
             && matches!(std::env::var("VIBE_VIEW").as_deref(), Ok("words" | "audio"))

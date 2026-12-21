@@ -624,12 +624,32 @@ fn status_clock_and_editable_key_share_their_visible_centers_at_each_scale() {
             })
             .expect("missing key field");
         assert!(key.center().distance(face.center()) * scale < 1.);
-        h.click("F minor");
+        h.studio.project.key = "G major".into();
+        let resting = Harness::ink(&h.tick(vec![]), "G major");
+        assert!(resting.center().distance(face.center()) * scale < 1.);
+        h.click("G major");
+        let focused = Harness::ink(&h.tick(vec![]), "G major");
+        assert!(
+            focused.center().distance(resting.center()) * scale < 1.6,
+            "{resting:?} vs {focused:?} at {scale}"
+        );
         h.tick(vec![Event::Text("7".into())]);
         assert!(h.studio.project.key.contains('7'));
     }
 }
 
+#[test]
+fn zoom_buttons_stay_centered_while_scrubbing_and_reset_on_click() {
+    let mut h = Harness::new(1000., 1.25);
+    let at = Harness::ink(&h.tick(vec![]), "100%").center();
+    h.drag(at, at + vec2(96., 0.));
+    assert!((h.studio.zoom - 2.).abs() < 0.01);
+    h.studio.zoom = 10.;
+    let end = Harness::ink(&h.tick(vec![]), "1000%").center();
+    assert!(at.distance(end) < 1.);
+    h.click_at(end);
+    assert_eq!(h.studio.zoom, 1.);
+}
 #[test]
 fn tempo_still_accepts_click_and_keyboard_entry() {
     let mut h = Harness::new(1000., 1.25);

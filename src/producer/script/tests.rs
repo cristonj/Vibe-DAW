@@ -8,6 +8,7 @@ fn script(
     code: &str,
 ) -> (Value, crate::model::Project) {
     let request = Request {
+        attachments: vec![],
         focus: Default::default(),
         project: project.clone(),
         track: 0,

@@ -42,7 +42,9 @@ This page describes the latest work on `main`. See the [release notes](https://g
 
 **Lyrics that sing.** A word lane with timing, "say it like" pronunciation, tap-along sync, a customizable teleprompter with syllable cues and rest markers, and quick retakes.
 
-**Steer Producer as it works.** With Codex, send a correction mid-turn or queue a follow-up. Expand the status to inspect measurements and edits. Ask for multiple takes to compare them alongside your original.
+**Give Producer context.** Mention a track, sample or effect with `@`, combine skills like `$groove` and `$mix`, or attach a reference recording, screenshot or lyric sheet. Dictate locally and review the text before sending. Ask for a chart to compare levels before and after an edit. [Composer shortcuts and local dictation](docs/guide.md#working-with-producer)
+
+**Steer Producer as it works.** Send a correction mid-turn or queue a follow-up. Codex takes live updates. Gemini resumes on the same draft with a new prompt. Expand the status to inspect measurements and edits. Ask for multiple takes to compare them alongside your original.
 
 **Many songs, many threads.** Keep several songs open in tabs, each with its own Producer threads. Threads keep working in the background, and **Ctrl+P** finds any song, thread or message.
 

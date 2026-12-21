@@ -198,11 +198,15 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
             if a.prefs.studio.producer_listen && a.connection.as_ref().is_some_and(|c| c.audio) {
                 ui.label("Producer may request audio excerpts of the song and draft.");
             }
-            let attachment = if r.audio {
-                " · Mix attached"
-            } else {
-                " · No initial attachment"
-            };
+            let attachment = if r.audio { " · Mix attached" } else { "" };
+            if !r.attachments.is_empty() {
+                let hears = a.connection.as_ref().is_some_and(|c| c.audio);
+                ui.label(title("Files shared for this request", 13.).color(MINT));
+                for f in &r.attachments {
+                    let line = format!("{} · {}", f.description(hears), f.name);
+                    ui.add(Label::new(&line).truncate()).on_hover_text(line);
+                }
+            }
             ui.label(format!(
                 "{} · {}{attachment}",
                 a.provider.title(),
@@ -230,92 +234,137 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
         a.review = None;
     }
 }
-fn quick_insert(ui: &mut Ui, a: &mut Producer, project: &Project, beat: f32, capture: bool) {
-    let add = tool(
-        ui,
-        Icon::Attach,
-        "Attach mix, mention a track or insert a prompt",
-    );
-    Popup::menu(&add).gap(5.).show(|ui| {
-        insert_menu(ui, a, project, beat);
-    });
-
-    if capture {
+fn quick_insert(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
+    let add = tool(ui, Icon::Attach, "Add files, mention something or dictate");
+    Popup::menu(&add).gap(6.).show(|ui| insert_menu(ui, a, s));
+    if s.capture_insert || s.capture_skills {
         Popup::open_id(ui.ctx(), Popup::default_response_id(&add));
     }
 }
-fn insert_menu(ui: &mut Ui, a: &mut Producer, project: &Project, beat: f32) {
-    ui.set_width(248.);
-    if let Some(c) = &a.connection {
-        let attach = if a.audio { "Remove mix" } else { "Attach mix" };
-        if ui
-            .add_enabled(c.audio, InkButton::new(attach))
-            .on_disabled_hover_text("Choose a model with audio support")
-            .clicked()
-        {
-            a.audio = !a.audio;
-            a.audio_beat = beat;
-            ui.close();
-        }
-        label(
+fn insert_menu(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
+    ui.set_width(240.);
+    ui.spacing_mut().item_spacing.y = 2.;
+    let row = |glyph, name: &str| {
+        InkButton::new(name.to_owned())
+            .leading(glyph, DIM)
+            .min_size(vec2(0., 31.))
+    };
+    let ready = !a.inputs.pending();
+    if ui
+        .add_enabled(ready, row(Icon::File, "Attach files…"))
+        .on_hover_text("Images, audio, text or other files · Drop them here too")
+        .clicked()
+    {
+        a.inputs.add(ui.ctx(), compose::Source::Pick);
+    }
+    if ui
+        .add_enabled(ready, row(Icon::Image, "Paste image"))
+        .clicked()
+    {
+        a.inputs.add(ui.ctx(), compose::Source::Clipboard);
+    }
+    if ui
+        .add_enabled(ready, row(Icon::Mic, "Dictate locally"))
+        .on_hover_text("Use the default microphone. Only text is added to your draft.")
+        .clicked()
+    {
+        a.inputs.dictate(ui.ctx());
+    }
+    ui.separator();
+    if ui
+        .add(row(Icon::Mention, "Mention in song…"))
+        .on_hover_text("Search tracks, clips, effects, instruments, samples and lyrics")
+        .clicked()
+    {
+        append(a, "@");
+    }
+    if ui
+        .add(row(Icon::Brain, "Use a skill").right_text("$"))
+        .clicked()
+    {
+        append(a, "$");
+    }
+    let bars = s.range.map(|(start, end)| {
+        format!(
+            "Bars {}–{}",
+            s.project.meter.bar_at(start),
+            s.project.meter.bar_before(end)
+        )
+    });
+    if ui
+        .add(row(
+            Icon::Bookmark,
+            bars.as_deref().unwrap_or("Mention playhead"),
+        ))
+        .clicked()
+    {
+        let token = if let (Some(bars), Some((start, end))) = (bars, s.range) {
+            format!("@{bars} (beats {start}–{end}) ")
+        } else {
+            format!("@Playhead (beat {}) ", s.beat)
+        };
+        append(a, &token);
+    }
+    if ui
+        .add_enabled(
+            a.connection.as_ref().is_some_and(|c| c.audio),
+            row(
+                Icon::AudioFile,
+                if a.audio { "Remove mix" } else { "Attach mix" },
+            )
+            .right_text("12 s"),
+        )
+        .on_hover_text("Up to 12 seconds from the playhead for this message")
+        .on_disabled_hover_text("Choose a model with audio input")
+        .clicked()
+    {
+        a.audio = !a.audio;
+        a.audio_beat = s.beat;
+    }
+    ui.separator();
+    let pin = ui.add(row(Icon::Pin, "Pinned skills & clip lock").right_text("›"));
+    containers::menu::SubMenu::new().show(ui, &pin, |ui| {
+        let clip = s
+            .clip
+            .and_then(|j| s.project.tracks.get(s.track)?.clips.get(j))
+            .filter(|c| c.sample.is_none());
+        let guides = a.active_skills().guides(s.note.is_some(), a.audio);
+        skills_menu(
             ui,
-            if c.audio {
-                "Up to 12 seconds from the playhead, for this request only."
-            } else {
-                "This model accepts text only."
-            },
+            a,
+            clip.map(|c| c.name.as_str()),
+            a.skills.clip_only,
+            &guides,
         );
-        ui.separator();
-    }
-    ui.label(title("Prompt starters", 14.));
-    for (label, mode, text) in [
-        (
-            "Arrange a transition",
-            Mode::Plan,
-            "Plan a transition into the next section. Keep the groove and make the downbeat feel earned.",
-        ),
-        (
-            "Tighten the pocket",
-            Mode::Edit,
-            "Tighten the pocket between the bass and drums. Keep intentional pushes and pulls.",
-        ),
-        (
-            "Check vocal space",
-            Mode::Ask,
-            "Where might the lead get masked? Name the bars and one change I can audition.",
-        ),
-    ] {
-        if ui.ink_button(label).clicked() {
-            if a.permission == Permission::ReadOnly && mode == Mode::Edit {
-                a.mode = Mode::Ask;
-                a.prompt.push_str("How could I tighten the pocket between the bass and drums without losing the feel?");
-            } else {
-                a.mode = mode;
-                a.prompt.push_str(text);
-            }
-            ui.close();
-        }
-    }
-    if !project.tracks.is_empty() {
-        ui.separator();
-        ui.label(title("Mention a track", 14.));
-        ui.spacing_mut().item_spacing.y = 2.;
-        ScrollArea::vertical()
-            .max_height(5. * (ui.spacing().interact_size.y + 2.))
-            .show(ui, |ui| {
-                for (i, t) in project.tracks.iter().enumerate() {
-                    let mention = track_mention(i, &t.name);
-                    if ui.add(InkButton::new(&t.name).truncate()).clicked() {
-                        a.prompt.push_str(&mention);
-                        a.prompt.push(' ');
-                        ui.close();
-                    }
+    });
+    let starters = ui.add(row(Icon::Pen, "Prompt starters").right_text("›"));
+    containers::menu::SubMenu::new().show(ui,&starters,|ui|{
+            ui.set_width(204.);
+            for (label, text) in [
+                ("Arrange a transition","Plan a transition into the next section. Keep the groove and make the downbeat feel earned."),
+                ("Tighten the pocket","Tighten the pocket between the bass and drums. Keep intentional pushes and pulls."),
+                ("Check vocal space","Where might the lead get masked? Name the bars and one change I can audition."),
+                ("Fit lyrics","Fit these lyrics to the track, leaving space to breathe."),
+                ("Compare versions","Compare this mix with the previous version. What changed and where should I listen?"),
+            ] {
+                if ui.ink_button(label).clicked(){
+                    append(a,text);
+                    ui.close();
                 }
-            });
+            }
+        });
+}
+fn append(a: &mut Producer, text: &str) {
+    let space = !a.prompt.is_empty() && !a.prompt.ends_with(char::is_whitespace);
+    if a.prompt.chars().count() + text.chars().count() + usize::from(space) > MAX_PROMPT_CHARS {
+        a.error = Some("Make room in the draft first.".into());
+        return;
     }
-    if a.prompt.chars().count() > MAX_PROMPT_CHARS {
-        a.prompt = a.prompt.chars().take(MAX_PROMPT_CHARS).collect();
+    if space {
+        a.prompt.push(' ')
     }
+    a.prompt.push_str(text);
+    a.inputs.focus_end = true;
 }
 
 pub(super) struct ContextSelection<'s> {
@@ -349,48 +398,8 @@ impl ContextSelection<'_> {
     }
 }
 
-fn actions(ui: &mut Ui, a: &mut Producer, selection: &ContextSelection<'_>, clip: Option<&str>) {
+fn context_row(ui: &mut Ui, selection: &ContextSelection<'_>) {
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.;
-        ui.spacing_mut().button_padding.x = 6.;
-        let mode = ui.add(
-            InkButton::new(title(a.mode.name(), 13.).color(FG))
-                .frame(false)
-                .dropdown(),
-        );
-        Popup::menu(&mode).gap(5.).show(|ui| {
-            ui.set_width(238.);
-            let edit = match a.permission {
-                Permission::ReadOnly => "Requires edit access",
-                Permission::Review => "Propose changes to audition",
-                Permission::AutoEdit => "Apply changes automatically",
-            };
-            for (m, text) in [
-                (Mode::Edit, edit),
-                (Mode::Ask, "Answer without editing"),
-                (Mode::Plan, "Outline changes for review"),
-            ] {
-                if ui
-                    .add_enabled(
-                        m != Mode::Edit || a.permission != Permission::ReadOnly,
-                        InkButton::selectable(a.mode == m, format!("{}  ·  {text}", m.name())),
-                    )
-                    .on_disabled_hover_text("Choose Review or Auto edit in thread permissions.")
-                    .clicked()
-                {
-                    a.mode = m;
-                    ui.close();
-                }
-            }
-        });
-        ui.add_space(9.);
-        skills_ui(
-            ui,
-            a,
-            selection.note.is_some(),
-            clip,
-            selection.capture_skills,
-        );
         if let Some(t) = selection.project.tracks.get(selection.track)
             && ui.available_width() > 90.
         {
@@ -507,14 +516,14 @@ fn permission_menu(ui: &mut Ui, a: &mut Producer, busy: bool) {
         } else {
             label(
                 ui,
-                "More passes require a solo Edit without attachments, a clip lock or a sharing review.",
+                "More passes require a single request without attachments, a clip lock or a sharing review.",
             );
         }
     }
     let hint = if busy {
         "Stop this request before changing permissions."
     } else {
-        "In Edit mode, Auto edit can change this song in the background. Undo each reply separately."
+        "Auto edit can change this song in the background. Undo each reply separately."
     };
     label(ui, hint);
 }
@@ -554,6 +563,8 @@ fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
             (freshness.as_str(), "Time since the last update. Stop cancels the request without sending it again.")
         } else if a.connection.is_none() {
             ("Thread permissions", "Choose what this thread can do before signing in.")
+        } else if !a.inputs.files.is_empty() {
+            ("Review files first", "Confirm the files and provider before sending.")
         } else if a.needs_review() {
             ("Review recipients first", "Check which models receive your song and recent chat before sending.")
         } else if a.audio {
@@ -626,11 +637,7 @@ fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Respons
         p.circle_stroke(r.center(), 16., Stroke::new(1.0_f32, FG));
     }
     if stop {
-        p.rect_filled(
-            Rect::from_center_size(r.center(), Vec2::splat(10.)),
-            2.,
-            BASE,
-        );
+        icon(p, r.center(), Icon::Stop, BASE);
     } else {
         icon(
             p,
@@ -695,7 +702,11 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool, selection: &Cont
             if steer
                 && (ui
                     .add(InkButton::new(title("Steer", 12.).color(MINT)))
-                    .on_hover_text("Producer reads this while it works and adjusts the same reply.")
+                    .on_hover_text(if a.provider == Provider::Google {
+                        "Interrupt Gemini and continue on the same draft. This uses another prompt."
+                    } else {
+                        "Producer reads this while it works and adjusts the same reply."
+                    })
                     .clicked()
                     || (submit && !ui.input(|i|i.modifiers.command)))
             {
@@ -727,16 +738,7 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool, selection: &Cont
     });
 }
 
-const COMMANDS: [&str; 8] = [
-    "/ask",
-    "/plan",
-    "/edit",
-    "/new",
-    "/clear",
-    "/model",
-    "/variations",
-    "/compare",
-];
+const COMMANDS: [&str; 5] = ["/new", "/clear", "/model", "/variations", "/compare"];
 
 fn query(prompt: &str, cursor: usize) -> Option<std::ops::Range<usize>> {
     let end = prompt
@@ -747,13 +749,17 @@ fn query(prompt: &str, cursor: usize) -> Option<std::ops::Range<usize>> {
     if prefix.starts_with('/') && !prefix.contains(char::is_whitespace) {
         return Some(0..end);
     }
-    let start = prefix.rfind('@')?;
+    let start = prefix.rfind(['@', '$'])?;
+    if prefix[start..].starts_with('$') && prefix[start..].contains(char::is_whitespace) {
+        return None;
+    }
     (prefix[..start]
         .chars()
         .next_back()
         .is_none_or(char::is_whitespace)
-        && !prefix[start..].contains(char::is_whitespace))
-    .then_some(start..end)
+        && !prefix[start..].contains(['\n', '(', ')', ',', '!', '?'])
+        && prefix.len() - start <= 96)
+        .then_some(start..end)
 }
 
 fn track_mention(index: usize, name: &str) -> String {
@@ -769,29 +775,120 @@ fn choices(project: &Project, filter: &str) -> Vec<String> {
             .collect();
     }
     let needle = filter[1..].to_lowercase();
+    if filter.starts_with('$') {
+        return TASKS
+            .iter()
+            .chain(STYLES)
+            .map(Guide::token)
+            .filter(|t| t.contains(&needle))
+            .collect();
+    }
+    let words = needle.split_whitespace().collect::<Vec<_>>();
     let mut items = vec![];
-    let mut add = |token: String| {
-        if token.to_lowercase().contains(&needle) {
-            items.push(token)
+    let mut add = |token: String, tags: &str| {
+        let lower = token.to_lowercase();
+        if words
+            .iter()
+            .all(|w| lower.contains(*w) || tags.contains(*w))
+        {
+            let rank = if lower[1..].starts_with(needle.trim()) {
+                0
+            } else if lower.contains(needle.trim()) {
+                1
+            } else {
+                2
+            };
+            items.push((rank, token));
         }
     };
     for (i, t) in project.tracks.iter().enumerate() {
-        add(track_mention(i, &t.name));
+        add(
+            track_mention(i, &t.name),
+            if t.bus { "bus" } else { "track" },
+        );
     }
+    add("@Master (master channel)".into(), "mix");
+    add(
+        format!("@Loop (beats {}–{})", project.loop_start, project.loop_end),
+        "range",
+    );
     for (i, t) in project.tracks.iter().enumerate() {
+        let channel = format!("{} · track ID {i}", t.name);
+        let voice = t
+            .sampler
+            .as_ref()
+            .map_or(t.sound.name(), |s| s.name.as_str());
+        add(format!("@{voice} (instrument · {channel})"), "instrument");
+        for (j, slot) in t.inserts.iter().enumerate() {
+            add(
+                format!("@{} (insert {j} · {channel})", slot.name),
+                "effect plugin vst",
+            );
+        }
         for (j, c) in t.clips.iter().enumerate() {
-            add(format!(
-                "@{} (clip ID {j}, track ID {i}, beat {})",
-                c.name, c.start
-            ));
+            add(
+                format!("@{} (clip ID {j} · {channel} · beat {})", c.name, c.start),
+                "clip",
+            );
+            if let Some(n) = c.sample {
+                add(
+                    format!("@{} (sample project-{n} · {channel})", c.name),
+                    "sample audio",
+                );
+            }
         }
     }
     for (i, c) in project.cues.iter().enumerate() {
-        add(format!("@{} (cue ID {i}, beat {})", c.text, c.start));
+        add(
+            format!(
+                "@{} (cue ID {i} · beat {})",
+                c.text.replace('\n', " "),
+                c.start
+            ),
+            "lyrics marker",
+        );
     }
-    items
+    for (channel, fx) in std::iter::once(("Master".to_owned(), &project.master_fx)).chain(
+        project
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (format!("{} · track ID {i}", t.name), &t.fx)),
+    ) {
+        for (name, on) in [
+            ("EQ", !fx.eq.is_empty()),
+            ("Compressor", fx.compressor.is_some()),
+            ("Gate", fx.gate.is_some()),
+            ("High pass", fx.high_pass.is_some()),
+            ("Echo", fx.echo.is_some()),
+            ("Reverb", fx.reverb.is_some()),
+            ("Limiter", fx.limiter_db.is_some()),
+            ("Stereo width", fx.width != 1.),
+        ] {
+            if on || !words.is_empty() {
+                let status = if on { "" } else { " · off" };
+                add(format!("@{name} (effect · {channel}{status})"), "fx effect");
+            }
+        }
+    }
+    if !words.is_empty() {
+        for s in crate::producer::sample_catalog::RECORDINGS.iter() {
+            if words.iter().all(|w| {
+                "sample library".contains(*w)
+                    || s.tags.contains(*w)
+                    || s.id.contains(*w)
+                    || s.name.to_lowercase().contains(*w)
+            }) {
+                add(
+                    format!("@{} (sample · library ID {})", s.name, s.id),
+                    s.tags,
+                );
+            }
+        }
+    }
+    items.sort_by_key(|item| item.0);
+    items.into_iter().take(100).map(|(_, s)| s).collect()
 }
-
 fn insert_mention(
     prompt: &mut String,
     range: std::ops::Range<usize>,
@@ -810,12 +907,13 @@ struct MenuState {
     query: String,
     index: usize,
     dismissed: bool,
+    choices: std::sync::Arc<Vec<String>>,
 }
 
 #[derive(Default)]
 struct Suggestions {
     state: MenuState,
-    items: Vec<String>,
+    items: std::sync::Arc<Vec<String>>,
     range: std::ops::Range<usize>,
     accept: bool,
     navigate: bool,
@@ -842,20 +940,24 @@ impl Suggestions {
         if state.query != filter {
             state = MenuState {
                 query: filter.into(),
+                choices: std::sync::Arc::new(choices(project, filter)),
                 ..Default::default()
             };
         }
         if state.dismissed {
             return Self::default();
         }
-        let mut items = choices(project, filter);
-        items.retain(|s| {
-            !s.starts_with('/')
-                || s == "/clear"
-                || (!a.busy() && (s != "/edit" || a.permission != Permission::ReadOnly))
-        });
+        let mut items = state.choices.clone();
+        if filter.starts_with('/') {
+            std::sync::Arc::make_mut(&mut items).retain(|s| {
+                !s.starts_with('/')
+                    || s == "/clear"
+                    || (!a.busy() && (s != "/variations" || a.permission != Permission::ReadOnly))
+            });
+        }
         let n = items.len();
         if n == 0 {
+            ui.data_mut(|d| d.insert_temp(key, state));
             return Self::default();
         }
         state.index = state.index.min(n - 1);
@@ -911,13 +1013,33 @@ impl Suggestions {
         Popup::from_response(input)
             .open(true)
             .align(RectAlign::TOP_START)
+            .layout(Layout::top_down_justified(Align::Min))
             .show(|ui| {
                 ui.set_width(input.rect.width().clamp(140., 340.));
                 ScrollArea::vertical().max_height(170.).show(ui, |ui| {
                     for (i, item) in self.items.iter().enumerate() {
+                        let display =
+                            item.split_once(" (")
+                                .map_or(item.clone(), |(name, detail)| {
+                                    let descriptor = detail
+                                        .trim_end_matches(')')
+                                        .split(" · track ID")
+                                        .next()
+                                        .unwrap_or(detail);
+                                    format!("{name}   ·   {descriptor}")
+                                });
                         let hit = ui.add(
-                            InkButton::selectable(i == self.state.index, item.as_str()).truncate(),
+                            InkButton::selectable(i == self.state.index, title(display, 12.5))
+                                .truncate(),
                         );
+                        let hit = if item.starts_with('$')
+                            && let Some(skill) =
+                                TASKS.iter().chain(STYLES).find(|g| g.token() == *item)
+                        {
+                            hit.on_hover_text(skill.when)
+                        } else {
+                            hit.on_hover_text(item)
+                        };
                         if i == self.state.index && self.navigate {
                             hit.scroll_to_me(None);
                         }
@@ -935,9 +1057,6 @@ impl Suggestions {
         let cursor = if item.starts_with('/') {
             a.prompt.replace_range(self.range.clone(), "");
             match item {
-                "/ask" => a.mode = Mode::Ask,
-                "/plan" => a.mode = Mode::Plan,
-                "/edit" => a.mode = Mode::Edit,
                 "/new" => *new_thread = true,
                 "/clear" => a.prompt.clear(),
                 "/model" => *open_model = true,
@@ -968,8 +1087,8 @@ impl Suggestions {
 
 #[test]
 fn slash_commands_match_only_at_the_start() {
-    assert_eq!(query("/pl", 3), Some(0..3));
-    assert_eq!(choices(&Project::default(), "/pl"), ["/plan"]);
+    assert_eq!(query("/co", 3), Some(0..3));
+    assert_eq!(choices(&Project::default(), "/co"), ["/compare"]);
     assert_eq!(query("try /ask", 8), None);
     assert_eq!(query("/ask why", 8), None);
 }
@@ -1023,20 +1142,15 @@ fn composer_actions(
     submit: bool,
 ) -> bool {
     let mut send = false;
-    quick_insert(
-        ui,
-        a,
-        selection.project,
-        selection.beat,
-        selection.capture_insert,
-    );
-    let right = if a.connection.is_some() { 30. } else { 65. };
-    let width = (ui.available_width() - right - 4.).min(288.);
+    quick_insert(ui, a, selection);
+    let right = if a.connection.is_some() { 66. } else { 100. };
+    let width = (ui.available_width() - right - 4.).clamp(40., 288.);
     picker::model_button(ui, a, width, open_model);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if a.busy() {
             return;
         }
+        let pending = a.inputs.pending();
         if a.checking_account() {
             ui.add(Spinner::new().size(14.))
                 .on_hover_text("Checking your saved CLI session");
@@ -1054,9 +1168,10 @@ fn composer_actions(
                 a.connect();
             }
         } else {
-            let allowed =
-                !a.prompt.trim().is_empty() && (!a.active_skills().clip_only || has_target);
-            let hint = if a.needs_review() {
+            let allowed = !pending
+                && !a.prompt.trim().is_empty()
+                && (!a.active_skills().clip_only || has_target);
+            let hint = if a.needs_review() || !a.inputs.files.is_empty() {
                 "Review & send"
             } else if a.audio {
                 "Send with audio"
@@ -1065,6 +1180,16 @@ fn composer_actions(
             };
             let action = round_action(ui, false, allowed, hint);
             send = allowed && (action.clicked() || submit);
+        }
+        if !pending
+            && tool(
+                ui,
+                Icon::Mic,
+                "Dictate locally · Audio stays on this computer",
+            )
+            .clicked()
+        {
+            a.inputs.dictate(ui.ctx());
         }
     });
     send
@@ -1096,6 +1221,31 @@ pub(super) fn composer(
     let mut submit = false;
     let id = ui.make_persistent_id(("prompt", a.chat_id));
     let active = ui.memory(|m| m.has_focus(id));
+    // egui-winit translates the V press to Paste only for text. Its key-up
+    // still reaches us when the clipboard contains an image.
+    if active && !busy && !a.inputs.pending() {
+        let key = id.with("text paste");
+        if ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Paste(_)))) {
+            ui.data_mut(|d| d.insert_temp(key, true));
+        }
+        if ui.input(|i| i.key_released(Key::V)) {
+            let text = ui.data_mut(|d| d.remove_temp::<bool>(key)).unwrap_or(false);
+            if !text && ui.input(|i| i.modifiers.command) {
+                a.inputs.add(ui.ctx(), compose::Source::Clipboard);
+            }
+        }
+    }
+    if std::mem::take(&mut a.inputs.focus_end) {
+        *focus = true;
+        let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(text::CCursorRange::one(text::CCursor::new(
+                a.prompt.chars().count(),
+            ))));
+        state.store(ui.ctx(), id);
+        ui.ctx().request_repaint();
+    }
     if active
         && a.prompt.is_empty()
         && !a.busy()
@@ -1119,7 +1269,13 @@ pub(super) fn composer(
         Color32::from_rgb(63, 68, 91)
     };
     if !busy {
-        actions(ui, a, &selection, target.map(|t| t.name.as_str()));
+        // Old threads stored a sticky mode. Today's requests inherit only permissions.
+        a.mode = if a.permission == Permission::ReadOnly {
+            Mode::Ask
+        } else {
+            Mode::Edit
+        };
+        context_row(ui, &selection);
     }
     let locked = a.active_skills().clip_only;
     if !busy && (locked || a.audio) {
@@ -1166,6 +1322,7 @@ pub(super) fn composer(
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.;
             followup_chips(ui, a);
+            a.inputs.strip(ui);
             ScrollArea::vertical()
                 .id_salt(("draft", a.chat_id))
                 .max_height(57.)
@@ -1186,11 +1343,7 @@ pub(super) fn composer(
                             "Draft a follow-up…"
                         }
                     } else {
-                        match a.mode {
-                            Mode::Edit => "Describe a change, @ track or / command",
-                            Mode::Ask => "Ask about this song or @ a track…",
-                            Mode::Plan => "What should the plan achieve?",
-                        }
+                        "Message Producer · @ mention, $ skill, / command"
                     };
                     let input = ui.add(
                         TextEdit::multiline(&mut a.prompt)
@@ -1222,9 +1375,37 @@ pub(super) fn composer(
             });
         });
     inset(ui.painter(), shell.response.rect.shrink(1.), 11.);
+    let over = ui.input(|i| {
+        i.pointer
+            .hover_pos()
+            .or(i.pointer.latest_pos())
+            .is_some_and(|p| shell.response.rect.contains(p))
+    });
+    if over {
+        let dropped = ui.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+        if !dropped.is_empty() {
+            if busy || a.inputs.pending() {
+                a.error = Some("Finish this request before attaching files.".into());
+            } else {
+                a.inputs.add(
+                    ui.ctx(),
+                    compose::Source::Drop(dropped.into_iter().filter_map(|f| f.path).collect()),
+                );
+            }
+        }
+        if ui.input(|i| !i.raw.hovered_files.is_empty()) {
+            ui.painter().rect_stroke(
+                shell.response.rect,
+                12.,
+                Stroke::new(1.5_f32, MINT),
+                StrokeKind::Inside,
+            );
+        }
+    }
     permissions(ui, a, selection.capture_permission);
     if send {
         a.request(Request {
+            attachments: a.inputs.files.clone(),
             focus: selection.snapshot().focus,
             project: project.clone(),
             track,
@@ -1239,6 +1420,29 @@ pub(super) fn composer(
             conversation: None,
         });
     }
+}
+
+#[test]
+fn multiword_mentions_and_skills_keep_their_targets() {
+    let project = Project::demo();
+    assert_eq!(query("try @round bass", 15), Some(4..15));
+    assert!(
+        choices(&project, "@reverb master")
+            .iter()
+            .any(|m| m.contains("Master"))
+    );
+    assert!(
+        choices(&project, "@sample guitar")
+            .iter()
+            .any(|m| m.contains("library ID"))
+    );
+    let token = &choices(&project, "$sound")[0];
+    assert_eq!(token, "$sound-design");
+    assert!(query("$mix ", 5).is_none());
+    assert_eq!(
+        crate::producer::skills::requested("$groove $sound-design $mix $mix").count(),
+        3
+    );
 }
 
 #[test]

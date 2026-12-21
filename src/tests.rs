@@ -354,6 +354,7 @@ fn context_excludes_samples_and_local_paths() -> Result<()> {
     let mut p = Project::default();
     files::add_audio(&mut p, &file, 0.)?;
     let r = Request {
+        attachments: vec![],
         focus: Default::default(),
         project: p,
         track: 0,

@@ -219,6 +219,15 @@ impl Session {
         self.rpc.stage("Preparing your project");
         let mut prompt = r.prepare(wav.as_deref())?;
         prompt.configure(options, hears);
+        if !r.attachments.is_empty() {
+            prompt.data["attachments"] = Value::Array(
+                r.attachments
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| f.describe(i, hears))
+                    .collect(),
+            );
+        }
         let song = prompt.data["session"].clone();
         let seen = self.seen.replace(Seen {
             conversation: r.conversation.map(|(thread, turns)| (thread, turns + 1)),
@@ -231,7 +240,7 @@ impl Session {
         Ok((prompt, wav))
     }
     /// Runs one message. The client owns the conversation from here: it plans, calls Vibe's
-    /// tools as often as it needs and ends the turn itself. Vibe sends a single prompt.
+    /// tools as often as it needs and can be redirected while the same draft stays open.
     pub fn run(
         &mut self,
         r: &Request,

@@ -90,6 +90,7 @@ impl Song {
         a.set_permission(permission);
         let (job, tx) = Job::fixture();
         a.chain = a.chain_for(&Request {
+            attachments: vec![],
             focus: Default::default(),
             project: self.project.clone(),
             track: 0,
@@ -373,6 +374,7 @@ fn autonomous(passes: u8) -> (Song, std::sync::mpsc::Receiver<(Request, Reply)>)
     a.passes = passes;
     a.prompt = "Develop the chorus.".into();
     a.request(Request {
+        attachments: vec![],
         focus: Default::default(),
         project: s.project.clone(),
         track: 0,

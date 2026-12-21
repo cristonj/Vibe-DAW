@@ -167,7 +167,7 @@ impl Window {
             p.dock = t.dock;
             p.lane = t.lane;
             p.snap = t.snap.clamp(0.001, 16.);
-            p.zoom = t.zoom.clamp(0.1, 10.);
+            p.zoom = t.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
             p.pitch_top = t.pitch_top.clamp(0, 127);
             p.velocity = t.velocity.clamp(0., 1.);
             p.length = t.length.clamp(0.001, MAX_BEATS);

@@ -3,6 +3,19 @@
 use super::*;
 use crate::panel::StudioPrefs;
 
+fn zoom_slider(ui: &mut Ui, zoom: &mut f32) {
+    let (r, hit) = ui.allocate_exact_size(vec2(106., 23.), Sense::click_and_drag());
+    let lane = r.shrink2(vec2(7., 0.));
+    let mut percent = *zoom * 100.;
+    value_menu(&hit, &mut percent, ZOOM_MIN * 100.0..=ZOOM_MAX * 100., 100., None);
+    let span = (ZOOM_MAX / ZOOM_MIN).ln();
+    let z = (percent / (100. * ZOOM_MIN)).ln() / span;
+    let next = travel(&hit, z, lane.left(), lane.width(), false, -ZOOM_MIN.ln() / span);
+    *zoom = (ZOOM_MIN * (next * span).exp()).clamp(ZOOM_MIN, ZOOM_MAX);
+    slider_thumb(ui.painter(), lane, next, ACCENT, hit.hovered() || hit.dragged(), false);
+    hit.on_hover_cursor(CursorIcon::ResizeHorizontal).on_hover_text("Zoom · Shift for fine control");
+}
+
 const GRIDS: [(f32, &str); 6] = [
     (1., "1 beat"),
     (0.5, "1/8"),
@@ -149,9 +162,7 @@ impl Studio {
                             });
                             ui.horizontal(|ui| {
                                 ui.label("Zoom");
-                                let mut z = (self.zoom.ln() / 8f32.ln() + 1.) / 2.;
-                                velocity_slider(ui, &mut z, ACCENT);
-                                self.zoom = 8f32.powf(z * 2. - 1.).clamp(0.25, 8.);
+                                zoom_slider(ui, &mut self.zoom);
                                 ui.label(format!("{:.0}%", self.zoom * 100.));
                                 if ui.ink_button("100%").clicked() {
                                     self.zoom = 1.;

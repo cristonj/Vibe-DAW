@@ -79,7 +79,12 @@ impl StudioPrefs {
         let fix =
             |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
         self.snap = fix(self.snap, 1. / 64., 4., d.snap);
-        self.zoom = fix(self.zoom, 0.25, 8., d.zoom);
+        self.zoom = fix(
+            self.zoom,
+            crate::studio::ZOOM_MIN,
+            crate::studio::ZOOM_MAX,
+            d.zoom,
+        );
         self.velocity = fix(self.velocity, 0.05, 1., d.velocity);
         self.length = fix(self.length, 1. / 64., 16., d.length);
         self

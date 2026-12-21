@@ -151,6 +151,7 @@ fn start(rpc: &mut Rpc, init: &Value, mut params: Value) -> Result<(String, Valu
         .context("Missing Antigravity session ID")?
         .to_owned();
     session["hears"] = json!(init["agentCapabilities"]["promptCapabilities"]["audio"] == true);
+    session["images"] = json!(init["agentCapabilities"]["promptCapabilities"]["image"] == true);
     Ok((id, session))
 }
 pub(super) fn connect(
@@ -204,7 +205,7 @@ pub(super) fn turn(
     saved: impl Fn() -> bool,
 ) -> Result<Output> {
     check_login(saved)?;
-    let hears = s.catalog["hears"] == true;
+    let hears = s.catalog["hears"] == true && expected.is_none_or(|c| c.audio);
     ensure!(
         !r.audio || hears,
         "Antigravity does not advertise audio. Uncheck Mix and try again."
@@ -241,14 +242,48 @@ pub(super) fn turn(
     if let Some(wav) = audio {
         prompt.push(json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)}));
     }
-    let params = json!({"sessionId":s.id,"prompt":prompt});
+    for f in &r.attachments {
+        use crate::producer::attachments::Kind;
+        match f.kind {
+            Kind::Image(mime) => {
+                ensure!(
+                    s.catalog["images"] == true,
+                    "This Antigravity client cannot accept images. Remove the image or switch providers."
+                );
+                prompt
+                    .push(json!({"type":"image","mimeType":mime,"data":STANDARD.encode(&f.bytes)}));
+            }
+            Kind::Audio(_) if hears => prompt.push(
+                json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(&f.bytes)}),
+            ),
+            _ => {}
+        }
+    }
+    let id = s.id.clone();
     s.run(&r, &message, hears, options, move |rpc| {
-        let result = rpc.call("session/prompt", params)?;
-        ensure!(
-            result["stopReason"] == "end_turn",
-            "Antigravity stopped before completing the turn"
-        );
-        Ok(())
+        // ACP allows only one active prompt. Wait for its terminal response before
+        // continuing on the same session, without resending media or restarting tools.
+        let mut batch = lock(&rpc.shared.steering).google_batch(&id, true);
+        loop {
+            if !batch.is_empty() {
+                let text = format!("Apply these musician updates in order to the current request. Keep the existing draft and inspect it before repeating any edits.\n{}", Value::Array(batch));
+                prompt.push(json!({"type":"text","text":text}));
+            }
+            let result = rpc.call("session/prompt", json!({"sessionId":id,"prompt":prompt}))?;
+            let mut steering = lock(&rpc.shared.steering);
+            ensure!(
+                result["stopReason"] == "end_turn" ||
+                    (result["stopReason"] == "cancelled" && steering.cancelling()),
+                "Antigravity stopped before completing the turn"
+            );
+            batch = steering.google_batch(&id, false);
+            if batch.is_empty() {
+                return Ok(());
+            }
+            prompt.clear();
+            rpc.answer.clear();
+            rpc.stream = Default::default();
+        }
     })
 }
 /// From 1.5.26 the client can show a server's tools to the model directly.

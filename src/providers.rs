@@ -302,7 +302,7 @@ impl Job {
     ) -> Self {
         Self::spawn(move |shared| match request {
             Some(request) => {
-                lock(&shared.steering).connecting = provider == Provider::OpenAI;
+                lock(&shared.steering).connecting = true;
                 session::send(provider, shared, request, expected.as_ref(), options)
             }
             None => connect(
@@ -556,6 +556,9 @@ impl Rpc {
                 let params = &v["params"];
                 let result = match method {
                     // Only Vibe's own tools may run, one call at a time.
+                    "session/request_permission" if lock(&self.shared.steering).cancelling() => {
+                        Some(json!({"outcome":{"outcome":"cancelled"}}))
+                    }
                     "session/request_permission" => Some(
                         tools::allow_once(params)
                             .filter(|_| tools::ours(params))

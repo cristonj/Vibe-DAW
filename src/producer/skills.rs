@@ -16,6 +16,28 @@ pub struct Guide {
     pub advice: &'static str,
 }
 
+impl Guide {
+    pub fn token(&self) -> String {
+        format!(
+            "${}",
+            self.title
+                .to_lowercase()
+                .replace(" & ", "-")
+                .replace(' ', "-")
+        )
+    }
+}
+
+pub fn requested(prompt: &str) -> impl Iterator<Item = Guide> + '_ {
+    TASKS.iter().chain(STYLES).copied().filter(move |g| {
+        let token = g.token();
+        prompt.split_whitespace().any(|word| {
+            word.trim_end_matches(['.', ',', '!', '?', ':', ';'])
+                .eq_ignore_ascii_case(&token)
+        })
+    })
+}
+
 const fn guide(title: &'static str, when: &'static str, advice: &'static str) -> Guide {
     Guide {
         title,

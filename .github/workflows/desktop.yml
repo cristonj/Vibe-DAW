@@ -15,6 +15,7 @@ on:
       - 'scripts/notices.py'
       - 'scripts/package.py'
       - 'scripts/Vibe.wxs'
+      - 'scripts/installer/**'
       - 'scripts/test_package.py'
       - 'LICENSE'
   workflow_dispatch:

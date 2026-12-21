@@ -4,6 +4,7 @@ use crate::model::*;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
+pub(crate) mod attachments;
 mod context;
 mod inspect;
 mod measure;
@@ -639,6 +640,7 @@ pub struct MessageFocus {
 
 #[derive(Clone)]
 pub struct Request {
+    pub attachments: Vec<attachments::File>,
     pub focus: EditorFocus,
     pub project: Project,
     pub track: usize,

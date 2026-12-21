@@ -13,6 +13,8 @@ use eframe::egui::*;
 use std::time::Duration;
 
 mod activity;
+mod chart;
+mod compose;
 mod controls;
 mod conversations;
 mod ideas;
@@ -64,6 +66,7 @@ pub struct Producer {
     fixture: Option<thread_tests::Requests>,
     sending: bool,
     prompt: String,
+    inputs: compose::Inputs,
     ideas: Option<ideas::Ideas>,
     skills: Skills,
     history: Vec<Turn>,
@@ -329,6 +332,7 @@ impl Producer {
         self.reset_thread();
     }
     fn reset_thread(&mut self) {
+        self.inputs = Default::default();
         self.chat_id = threads::next_id();
         self.history_thread = None;
         self.ideas = None;
@@ -443,6 +447,9 @@ impl Producer {
         request.conversation = self
             .conversation()
             .filter(|(_, turns)| *turns == 0 || !request.history.is_empty());
+        if !request.attachments.is_empty() {
+            self.inputs.sent = std::mem::take(&mut self.inputs.files);
+        }
         self.lead(request);
         self.shared = false;
         self.sent = std::mem::take(&mut self.prompt);
@@ -471,7 +478,7 @@ impl Producer {
             );
         }
         self.error = None;
-        if self.needs_review() {
+        if self.needs_review() || !request.attachments.is_empty() {
             self.review = Some(request)
         } else {
             self.submit(request)
@@ -551,8 +558,7 @@ impl Producer {
     fn fail(&mut self, msg: String) {
         if self.sending {
             self.sent = self.recovery_prompt();
-        }
-        if self.sending {
+            self.inputs.files = std::mem::take(&mut self.inputs.sent);
             if self.prompt.is_empty() {
                 self.prompt = std::mem::take(&mut self.sent)
             } else {
@@ -591,6 +597,19 @@ impl Producer {
                 }
             }
             Ok(Ok(Output::Reply(mut reply))) => {
+                if !self.inputs.sent.is_empty() {
+                    self.sent.push_str("\n\n📎 ");
+                    self.sent.push_str(
+                        &self
+                            .inputs
+                            .sent
+                            .iter()
+                            .map(|f| f.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    );
+                    self.inputs.sent.clear();
+                }
                 let mut boundaries = vec![];
                 for (text, status) in job.steering_updates() {
                     if status == "Steered" {
@@ -800,26 +819,6 @@ fn skills_menu(ui: &mut Ui, a: &mut Producer, clip: Option<&str>, locked: bool, 
     }
 }
 
-fn skills_ui(ui: &mut Ui, a: &mut Producer, note: bool, clip: Option<&str>, capture: bool) {
-    let guides = a.active_skills().guides(note, a.audio);
-    let locked = a.active_skills().clip_only;
-    let chosen = a.skills.focus.is_some() || a.skills.style.is_some();
-    let skills = ui
-        .add(
-            InkButton::new(title("Skills", 13.).color(if chosen || locked { ACCENT } else { DIM }))
-                .frame(false),
-        )
-        .on_hover_text("Focus, style and clip restrictions");
-    Popup::menu(&skills)
-        .gap(5.)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            skills_menu(ui, a, clip, locked, &guides);
-        });
-    if capture {
-        Popup::open_id(ui.ctx(), Popup::default_response_id(&skills));
-    }
-}
 fn queued_prompts(ui: &mut Ui, a: &mut Producer, focus: &mut bool) {
     if !a.followups.is_empty() && !a.can_chain() {
         ui.label(title("Paused follow-ups", 13.));
@@ -974,11 +973,12 @@ fn composer_height(a: &Producer) -> f32 {
             RUNNING
         }
     } else {
-        IDLE + if a.audio || a.active_skills().clip_only {
-            ATTACHMENTS
-        } else {
-            0.
-        }
+        IDLE + a.inputs.height()
+            + if a.audio || a.active_skills().clip_only {
+                ATTACHMENTS
+            } else {
+                0.
+            }
     }
 }
 
@@ -1029,7 +1029,7 @@ impl Studio {
         // Lay out the pencil first. Even a tiny overrun here feeds into the
         // resizable side panel's saved width on every repaint.
         ui.allocate_ui_with_layout(vec2(w, 30.), Layout::right_to_left(Align::Center), |ui| {
-            let chats = tool(ui, Icon::Pen, "Rename, pin or manage threads");
+            let chats = tool(ui, Icon::More, "Rename, pin or manage threads");
             show_history = tool(ui, Icon::History, shortcut!("Project history · ", "H")).clicked();
             toggle_column = tool(
                 ui,
@@ -1044,13 +1044,30 @@ impl Studio {
             } else {
                 self.project.name.as_str()
             };
-            let gutter = ui.spacing().item_spacing.x;
-            let details = ui.add_sized(
-                [ui.available_width() - gutter, 30.],
-                InkButton::new(RichText::new(name).size(12.5).color(DIM))
-                    .frame_when_inactive(false)
-                    .truncate(),
+            let (row, details) =
+                ui.allocate_exact_size(vec2(ui.available_width().max(1.), 30.), Sense::click());
+            let face = quiet_face(ui.painter(), row, &details, false);
+            let text = RichText::new(name).size(13.).color(FG);
+            let label = WidgetText::from(text).into_galley(
+                ui,
+                Some(TextWrapMode::Truncate),
+                (row.width() - 27.).max(1.),
+                TextStyle::Body,
             );
+            icon(
+                ui.painter(),
+                face.left_center() + vec2(9., 0.),
+                Icon::Producer,
+                DIM,
+            );
+            ui.painter().galley(
+                ink_origin(&label, face.left_center() + vec2(25., 0.), Align::Min),
+                label,
+                FG,
+            );
+            let details = details
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(name);
             browse |= details
                 .on_hover_text(shortcut!("Browse all threads · ", "P"))
                 .clicked();
@@ -1243,6 +1260,7 @@ mod tests {
         a.change_provider(Provider::Google);
         a.mode = Mode::Plan;
         a.request(Request {
+            attachments: vec![],
             focus: Default::default(),
             project: Project::default(),
             track: 0,
@@ -1457,7 +1475,23 @@ mod tests {
                 assert!(send.y < 640., "Send is off screen");
             }
             if menu == "Skills" {
-                let pos = find(&before, menu);
+                // The paperclip is the nearest icon before the model picker.
+                let model = find(&before, "Gemini Test");
+                let pos = before
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        Shape::Mesh(mesh)
+                            if mesh.vertices.len() == 4
+                                && mesh.texture_id != TextureId::default() =>
+                        {
+                            Some(mesh.calc_bounds().center())
+                        }
+                        _ => None,
+                    })
+                    .filter(|p| p.x < model.x && (p.y - model.y).abs() < 4.)
+                    .max_by(|a, b| a.x.total_cmp(&b.x))
+                    .expect("paperclip");
                 for pressed in [true, false] {
                     let _ = tick(
                         vec![
@@ -1477,6 +1511,12 @@ mod tests {
             }
             for _ in 0..3 {
                 let _ = tick(vec![], false);
+            }
+            if menu == "Skills" {
+                let pin = find(&tick(vec![], false), "Pinned skills & clip lock");
+                for _ in 0..4 {
+                    let _ = tick(vec![Event::PointerMoved(pin)], false);
+                }
             }
             let popup = tick(vec![], false);
             let item = find(&popup, expected);

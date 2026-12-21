@@ -194,7 +194,7 @@ pub(super) fn turn(
         .as_ref()
         .map(Connected::checked_effort)
         .transpose()?;
-    let hears = audio_model(&rows, model);
+    let hears = audio_model(&rows, model) && expected.is_none_or(|c| c.audio);
     ensure!(
         hears || !r.audio,
         "Codex model has no audio input. Uncheck Mix and try again."
@@ -205,6 +205,30 @@ pub(super) fn turn(
         let path = s.rpc.dir.path().join("mix.wav");
         fs::write(&path, wav)?;
         input.push(json!({"type":"localAudio","path":path}));
+    }
+    let mut media = vec![];
+    for f in &r.attachments {
+        use crate::producer::attachments::Kind;
+        let (kind, suffix) = match f.kind {
+            Kind::Image(mime) => {
+                ensure!(
+                    rows.iter().any(|row| row["model"] == model
+                        && row["inputModalities"]
+                            .as_array()
+                            .is_some_and(|m| m.iter().any(|x| x == "image"))),
+                    "Choose a Codex model with image support or remove the image."
+                );
+                ("localImage", mime.trim_start_matches("image/"))
+            }
+            Kind::Audio(_) if hears => ("localAudio", "wav"),
+            _ => continue,
+        };
+        let file = tempfile::Builder::new()
+            .suffix(&format!(".{suffix}"))
+            .tempfile_in(s.rpc.dir.path())?;
+        fs::write(file.path(), &f.bytes)?;
+        input.push(json!({"type":kind,"path":file.path()}));
+        media.push(file);
     }
     let mut params = json!({"threadId":s.id,"input":input,"model":model});
     if let Some(effort) = effort.flatten() {

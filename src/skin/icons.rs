@@ -12,7 +12,6 @@ use glyphs::{GRID, Glyph, SHEETS};
 const SIZE: f32 = 18.;
 
 #[derive(Clone, Copy)]
-#[allow(dead_code)] // Composer icons arrive here before the controls that use them.
 pub enum Icon {
     Undo,
     Redo,
@@ -172,13 +171,19 @@ fn place(at: Pos2, px: usize, density: f32) -> Rect {
 }
 
 pub fn icon(p: &Painter, at: Pos2, i: Icon, c: Color32) {
+    paint(p, at, i, c);
+}
+
+pub(super) fn paint(p: &Painter, at: Pos2, i: Icon, c: Color32) -> Rect {
     let density = p.pixels_per_point();
     let sheet = sheet(p.ctx(), density);
     let cell = vec2(1. / GRID[0] as f32, 1. / GRID[1] as f32);
     let n = i.glyph() as usize;
     let corner = vec2((n % GRID[0]) as f32, (n / GRID[0]) as f32) * cell;
     let uv = Rect::from_min_size(corner.to_pos2(), cell);
-    p.image(sheet.texture.id(), place(at, sheet.px, density), uv, c);
+    let rect = place(at, sheet.px, density);
+    p.image(sheet.texture.id(), rect, uv, c);
+    rect
 }
 
 #[cfg(test)]

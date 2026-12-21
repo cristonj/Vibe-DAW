@@ -381,7 +381,7 @@ fn control_face(
     if let Some(g) = label {
         // Center the icon and visible label together, including the gap.
         let left = face.center() - vec2((g.mesh_bounds.width() + 22.) * 0.5, 0.);
-        icon(p, left + vec2(8., 0.), i, color);
+        icon(p, left + vec2(9., 0.), i, color);
         let origin = ink_origin(&g, left + vec2(22., 0.), Align::Min);
         p.galley(origin, g, color);
     } else {

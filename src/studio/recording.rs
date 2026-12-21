@@ -1,6 +1,8 @@
 //! Recording is modal so an incoming take keeps its exact project, tempo and
 //! insertion point. Microphone access starts only on Check levels or Record.
+mod dictate;
 mod input;
+pub(crate) use dictate::dictate;
 #[path = "recording/midi.rs"]
 mod midi_input;
 mod passes;

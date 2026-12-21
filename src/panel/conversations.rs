@@ -335,37 +335,7 @@ pub(super) fn user_message(ui: &mut Ui, message: &str) {
 }
 
 fn branch_button(ui: &mut Ui) -> Response {
-    let (r, hit) = ui.allocate_exact_size(vec2(30., 30.), Sense::click());
-    let p = ui.painter();
-    let mid = quiet_face(p, r, &hit, false).center();
-    let stroke = Stroke::new(1.4_f32, if hit.hovered() { FG } else { DIM });
-    let root = mid + vec2(-3.8, 4.7);
-    let left = mid + vec2(-3.8, -4.7);
-    let right = mid + vec2(3.8, -4.7);
-    p.line_segment([left + vec2(0., 2.), root - vec2(0., 2.)], stroke);
-    p.add(epaint::CubicBezierShape::from_points_stroke(
-        [
-            root - vec2(0., 2.),
-            mid + vec2(-3.8, -2.),
-            mid + vec2(3.8, 2.),
-            right + vec2(0., 2.),
-        ],
-        false,
-        Color32::TRANSPARENT,
-        stroke,
-    ));
-    for at in [root, left, right] {
-        p.circle_stroke(at, 1.85, stroke);
-    }
-    hit.widget_info(|| {
-        WidgetInfo::labeled(
-            WidgetType::Button,
-            ui.is_enabled(),
-            "Branch from this reply",
-        )
-    });
-    hit.on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Branch from this reply")
+    tool(ui, Icon::Branch, "Branch from this reply")
 }
 
 fn byline(mode: Mode, origin: &str) -> String {
@@ -402,7 +372,7 @@ pub(super) fn assistant_message(
     ui.add_space(8.);
     let caption = byline(mode, origin);
     if !message.is_empty() {
-        let response = ui.add(markdown::reply(message));
+        let response = chart::reply(ui, message);
         let detail = worked_secs.map_or(caption.clone(), |s| {
             format!("{caption}  ·  {}", worked_for(s))
         });

@@ -38,7 +38,7 @@ fn scripted_client() {
         };
         match msg["method"].as_str().unwrap_or_default() {
             "initialize" => reply(
-                json!({"authMethods":[{"id":"oauth-personal"}],"agentCapabilities":{"promptCapabilities":{"audio":true}}}),
+                json!({"authMethods":[{"id":"oauth-personal"}],"agentCapabilities":{"promptCapabilities":{"audio":true,"image":true}}}),
             ),
             "initialized" => {}
             "account/login/start" => {
@@ -68,7 +68,7 @@ fn scripted_client() {
                 json!({"data":[{"model":"plain","inputModalities":["text"]}],"nextCursor":null}),
             ),
             "model/list" => reply(json!({"data":[{
-                "model":"mock","isDefault":true,"inputModalities":["text","audio"],
+                "model":"mock","isDefault":true,"inputModalities":["text","audio","image"],
                 "supportedReasoningEfforts":[
                     {"reasoningEffort":"low","description":""},
                     {"reasoningEffort":"high","description":""}
@@ -175,6 +175,16 @@ fn scripted_client() {
                     serde_json::from_str(inputs[0]["text"].as_str().unwrap()).unwrap();
                 assert_eq!(data["musician_request"], "Listen");
                 assert_eq!(!data["excerpt"].is_null(), case != "text");
+                if case == "codex" {
+                    assert_eq!(data["attachments"][0]["text"], "verse");
+                    assert_eq!(inputs[2]["type"], "localImage");
+                    assert!(
+                        fs::read(inputs[2]["path"].as_str().unwrap())
+                            .unwrap()
+                            .starts_with(b"\x89PNG")
+                    );
+                    assert_eq!(inputs[3]["type"], "localAudio");
+                }
                 if case == "text" {
                     assert_eq!(inputs.len(), 1)
                 } else {
@@ -234,6 +244,40 @@ fn scripted_client() {
                 reply(json!({"configOptions":google_options(&model, &effort)}))
             }
             "stall" => thread::sleep(Duration::from_secs(60)),
+            "session/prompt" if case == "google-steer" => {
+                assert_eq!(params["sessionId"], "demo");
+                if prompt_id.is_null() {
+                    prompt_id = id.clone();
+                    let mut vibe = tools::tests::Peer::from_config(&tools);
+                    let r = vibe.tool("edit", json!({"edits":[{"op":"tempo","bpm":104}]}));
+                    assert_eq!(r["isError"], false);
+                    notice(
+                        "session/update",
+                        json!({"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Unfinished"}}}),
+                    );
+                } else {
+                    let inputs = params["prompt"].as_array().unwrap();
+                    assert_eq!(inputs.len(), 1);
+                    let text = inputs[0]["text"].as_str().unwrap();
+                    let data: Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
+                    assert_eq!(data[0]["musician_request"], "Brighter");
+                    assert_eq!(data[0]["selection"]["range_beats"]["start"], 8.);
+                    assert_eq!(data[1]["musician_request"], "Only the chorus");
+                    notice(
+                        "session/update",
+                        json!({"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Adjusted"}}}),
+                    );
+                    reply(json!({"stopReason":"end_turn"}));
+                }
+            }
+            "session/cancel" if case == "google-steer" => {
+                assert!(id.is_null());
+                assert_eq!(params["sessionId"], "demo");
+                println!(
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"cancelled"}})
+                );
+            }
             "session/prompt" => {
                 prompt_id = id.clone();
                 if case == "google-select" {
@@ -241,6 +285,11 @@ fn scripted_client() {
                 }
                 let text = params["prompt"][0]["text"].as_str().unwrap();
                 assert!(text.contains(r#""title":"Listening""#) && text.contains("peak_dbfs"));
+                if case == "google" {
+                    assert!(text.contains("verse.txt"));
+                    assert_eq!(params["prompt"][2]["mimeType"], "image/png");
+                    assert_eq!(params["prompt"][3]["mimeType"], "audio/wav");
+                }
                 let audio = &params["prompt"][1];
                 assert_eq!(audio["type"], "audio");
                 assert_eq!(audio["mimeType"], "audio/wav");
@@ -368,6 +417,7 @@ fn desktop_cli_requires_execute_permission_and_quotes_unix_paths() -> Result<()>
 }
 fn request(audio: bool) -> Request {
     Request {
+        attachments: vec![],
         focus: Default::default(),
         project: Project::demo(),
         track: 0,
@@ -426,7 +476,21 @@ fn run(case: &str) -> Result<Output> {
         _ if case.starts_with("google") => Some(choice("gemini-test", None)),
         _ => None,
     };
-    let r = request(case != "text");
+    let mut r = request(case != "text");
+    if matches!(case, "codex" | "google") {
+        use crate::producer::attachments::File;
+        r.attachments = vec![
+            File::new("verse.txt".into(), b"verse".to_vec())?,
+            File::new(
+                "reference.png".into(),
+                include_bytes!("../skin/wordmark.png").to_vec(),
+            )?,
+            File::new(
+                "guitar.wav".into(),
+                include_bytes!("../producer/sample_catalog/guitar-e3.wav").to_vec(),
+            )?,
+        ];
+    }
     let output = turn(&mut session, r, expected.as_ref(), Options::default())?;
     let rpc = &session.rpc;
     // Both harnesses show the message inside the reply, never its JSON or the reasoning.
@@ -650,6 +714,30 @@ fn stopping_a_request_ends_its_tools() -> Result<()> {
     let error = worker.join().unwrap().err().unwrap();
     assert!(error.to_string().contains("Cancelled"), "{error}");
     assert!(stopped.elapsed() < Duration::from_secs(5));
+    Ok(())
+}
+#[test]
+fn google_steering_keeps_one_draft_and_replaces_partial_output() -> Result<()> {
+    let mut session = session("google-steer")?;
+    let shared = session.rpc.shared.clone();
+    let worker = thread::spawn(move || with_tools(&mut session));
+    let end = Instant::now() + Duration::from_secs(10);
+    while lock(&shared.draft).is_none() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5))
+    }
+    let mut focus = crate::producer::MessageFocus::default();
+    focus.focus.range = Some((8., 36.));
+    {
+        let mut steering = lock(&shared.steering);
+        assert!(steering.add("Brighter", focus.clone()));
+        assert!(steering.add("Only the chorus", focus));
+    }
+    let Output::Reply(p) = worker.join().unwrap()? else {
+        panic!()
+    };
+    assert_eq!(p.project.bpm, 104.);
+    assert_eq!(p.message, "Adjusted");
+    assert!(lock(&shared.steering).close().is_empty());
     Ok(())
 }
 #[test]

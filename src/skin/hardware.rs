@@ -439,8 +439,17 @@ pub fn latch(ui: &mut Ui, id: Id, r: Rect, key: &str, on: bool, color: Color32) 
     }
     let active = on ^ hit.clicked();
     let p = ui.painter();
-    let hint = if key == "M" { "Mute" } else { "Solo" };
-    let pressed = hit.is_pointer_button_down_on();
+    let hint = match key {
+        "M" => "Mute",
+        "S" => "Solo",
+        _ => "Channel effects",
+    };
+    let base = if active {
+        RAISED.lerp_to_gamma(color, 0.18)
+    } else {
+        RAISED
+    };
+    let face = key_face(p, r, &hit, base, active);
     let ink = if active {
         color
     } else if hit.hovered() || hit.has_focus() {
@@ -448,23 +457,7 @@ pub fn latch(ui: &mut Ui, id: Id, r: Rect, key: &str, on: bool, color: Color32) 
     } else {
         DIM
     };
-    if hit.hovered() || pressed {
-        p.rect_filled(r.shrink(1.), 3., if pressed { BASE } else { RAISED });
-    }
-    if active || hit.has_focus() {
-        let mark = Rect::from_center_size(r.center_bottom() - vec2(0., 2.), vec2(12., 1.5));
-        p.rect_filled(mark, 0.75, ink);
-    }
-    centered_text(
-        p,
-        r.center() + vec2(0., if pressed { 1. } else { 0. }),
-        key,
-        bold(12.),
-        ink,
-    );
-    if hit.clicked() {
-        crate::studio::toggle_sound(&hit.ctx, active);
-    }
+    centered_text(p, face.center(), key, bold(12.), ink);
     hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), active, hint));
     hit.on_hover_text(hint)
 }
@@ -571,7 +564,10 @@ pub fn rotary(p: &Painter, c: Pos2, r: f32, norm: f32, col: Color32, drag: bool)
         );
     }
     let a = r - 3.1;
+    // A visible lower rim under the dial keeps its pointer on the same axis as the ticks.
+    p.circle_filled(c + vec2(0., 3.), a + 1.4, Color32::from_black_alpha(100));
     p.circle_filled(c + vec2(0., 2.), a + 0.7, BLACK);
+    p.circle_stroke(c + vec2(0., 1.8), a, Stroke::new(1.1_f32, EDGE));
     disc(p, c, a, Color32::from_rgb(146, 154, 178), BLACK);
     // Fine knurling on the rim, with an unbroken bevel around the face.
     for i in 0..36 {
@@ -602,38 +598,26 @@ pub fn rotary(p: &Painter, c: Pos2, r: f32, norm: f32, col: Color32, drag: bool)
 }
 
 pub fn fader_cap(p: &Painter, center: Pos2, active: bool, col: Color32) {
-    let r = Rect::from_center_size(center, vec2(29., 20.));
-    p.rect_filled(
-        r.translate(vec2(1., 3.)).expand(1.),
-        1.,
-        Color32::from_black_alpha(160),
-    );
-    p.rect_filled(r.expand(1.), 1., BLACK);
-    let light = if active {
-        Color32::WHITE
+    // The illuminated index, not the lower rim, marks the current dB value.
+    let r = Rect::from_center_size(center, vec2(29., 19.));
+    let alloy = if active {
+        ALLOY.lerp_to_gamma(FG, 0.28)
     } else {
-        Color32::from_rgb(217, 224, 238)
+        ALLOY
     };
-    surface(
-        p,
-        r,
-        &[light, ALLOY, EDGE, Color32::from_rgb(111, 119, 143), light],
-    );
-    for y in [-7., -5., 5., 7.] {
-        let a = pos2(r.left() + 2., r.center().y + y);
-        line(p, a, a + vec2(25., 0.), BLACK.gamma_multiply(0.5));
-        line(
-            p,
-            a + vec2(0., 1.),
-            a + vec2(25., 1.),
-            FG.gamma_multiply(0.38),
+    cap_mesh(p, r, 3.5, alloy, 2.);
+    for offset in [-6., -4., 4., 6.] {
+        let mid = center + vec2(0., offset);
+        let groove = Rect::from_center_size(mid, vec2(20., 0.85));
+        p.rect_filled(
+            groove.translate(vec2(0., 0.85)),
+            0.4,
+            Color32::from_white_alpha(95),
         );
+        p.rect_filled(groove, 0.4, Color32::from_black_alpha(120));
     }
-    p.rect_filled(Rect::from_center_size(center, vec2(29., 5.)), 0., BLACK);
-    led(p, Rect::from_center_size(center, vec2(27., 2.)), col);
-    if active {
-        rim(p, r.expand(1.), col);
-    }
+    p.rect_filled(Rect::from_center_size(center, vec2(28., 4.)), 1., BLACK);
+    led(p, Rect::from_center_size(center, vec2(26., 1.8)), col);
 }
 
 /// Relative dragging from the cap keeps the grab offset. Clicking the slot
@@ -742,9 +726,17 @@ pub fn slider_thumb(p: &Painter, r: Rect, t: f32, col: Color32, active: bool, bi
         );
     }
     let cap = Rect::from_center_size(pos2(x, y), vec2(12., 14.));
-    p.rect_filled(cap.expand(1.).translate(vec2(0., 1.)), 1., BLACK);
-    surface(p, cap, &[FG, ALLOY, EDGE]);
-    rim(p, cap, if active { col } else { ALLOY });
+    cap_mesh(
+        p,
+        cap,
+        3.,
+        if active {
+            ALLOY.lerp_to_gamma(FG, 0.3)
+        } else {
+            ALLOY
+        },
+        1.5,
+    );
     p.rect_filled(
         Rect::from_center_size(cap.center(), vec2(3., 12.)),
         0.,

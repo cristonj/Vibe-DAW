@@ -5,6 +5,7 @@ use crate::audio;
 
 fn request(text: &str) -> Request {
     Request {
+        attachments: vec![],
         focus: Default::default(),
         project: Project::demo(),
         track: 0,

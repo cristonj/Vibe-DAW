@@ -19,7 +19,7 @@ pub static INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
     ]
     .join("\n")
 });
-const EDIT: &str = "EDIT. Make the requested changes.";
+const EDIT: &str = "AUTO. Infer the musician’s intent. Answer questions and give plans without edits. For a request to change the song, use the editing tools. If unclear, ask before editing.";
 const ASK: &str = "ASK. Read only. The song cannot change, so the edit tool and edits in scripts refuse. Give concrete musical advice with track names, bars and one listening test where useful. For factual questions answer directly.";
 const LOCKED: &str = "CLIP LOCK. Only patch or notes operations on the selected MIDI clip are permitted. Do not change anything else.";
 // Reserve room for the brief, IDs and chat. Never truncate a clip halfway through
@@ -272,9 +272,13 @@ impl Request {
         if target.is_some() {
             mode.push(LOCKED)
         }
-        let guidance: Vec<_> = self
-            .skills
-            .guides(note.is_some(), self.audio)
+        let mut guides = self.skills.guides(note.is_some(), self.audio);
+        for guide in skills::requested(&self.prompt) {
+            if !guides.iter().any(|g| g.title == guide.title) {
+                guides.push(guide)
+            }
+        }
+        let guidance: Vec<_> = guides
             .iter()
             .map(|g| json!({"title":g.title,"advice":g.advice}))
             .collect();

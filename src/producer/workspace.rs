@@ -376,6 +376,14 @@ impl Workspace<'_> {
         )
     }
     fn read(&self, query: &Inspect) -> Result<Value> {
+        if let Inspect::Attachment { id, offset } = query {
+            return self
+                .request
+                .attachments
+                .get(*id)
+                .context("No such file in this request")?
+                .chunk(*offset);
+        }
         query.run(
             &self.draft.project,
             &self.request.project,
@@ -550,7 +558,13 @@ impl Workspace<'_> {
                 v = json!({"audio":status,"measurements":v});
             }
             let v = page(v, index);
-            log.finish(step, v.clone(), v.get("error").is_some());
+            // Raw file contents must not be copied into the saved work log.
+            let log_value = if matches!(q, Inspect::Attachment { .. }) {
+                Value::Null
+            } else {
+                v.clone()
+            };
+            log.finish(step, log_value, v.get("error").is_some());
             size += v.to_string().len();
             if size > 59500 && !results.is_empty() {
                 truncated = true;
