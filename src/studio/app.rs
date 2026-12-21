@@ -27,6 +27,8 @@ pub enum Action {
     Import,
     Wav,
     Midi,
+    MidiTrack,
+    MidiClip,
     Undo,
     Revert(u64),
     Redo,
@@ -223,12 +225,17 @@ impl Studio {
                     s.project.tracks[1].solo = true;
                 }
                 Ok("record") => s.recording.example(),
+                Ok("midi-input") => {
+                    s.select(0, Some(0));
+                    s.open_midi();
+                }
+
                 Ok("plugins") => s.inserts.open(&s.project.tracks[0]),
                 Ok("automation") => {
                     s.automation_example();
                     s.baseline = Some(s.project.clone());
                 }
-                Ok("roll") => {
+                Ok("roll" | "expression") => {
                     let keys = &mut s.project.tracks[0].clips[0];
                     keys.notes.clear();
                     // A two-bar broken Fm9, with a softer answer in the second bar.
@@ -252,6 +259,30 @@ impl Studio {
                     }
                     s.select(0, Some(0));
                     s.pitch_top = 65;
+                    if std::env::var("VIBE_VIEW").as_deref() == Ok("expression") {
+                        cc.egui_ctx
+                            .data_mut(|d| d.insert_temp(Id::new("demo modulation"), true));
+                        s.note = Some(3);
+                        s.notes_selected.insert(3);
+                        let c = &mut s.project.tracks[0].clips[0];
+                        c.notes[3].expression.bend_to = -2.;
+                        c.notes[3].expression.articulation = Articulation::Accent;
+                        c.controls = vec![
+                            ControlPoint {
+                                control: crate::model::Control::Modulation,
+                                beat: 0.,
+                                value: 0.2,
+                                glide: true,
+                            },
+                            ControlPoint {
+                                control: crate::model::Control::Modulation,
+                                beat: 2.,
+                                value: 0.85,
+                                glide: false,
+                            },
+                        ]
+                        .into();
+                    }
                     s.dock = Dock::Editor
                 }
                 Ok("drums") => {

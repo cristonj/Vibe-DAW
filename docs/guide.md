@@ -92,7 +92,21 @@ Select a clip to open its editor. Click a grid cell to write a note and drag it 
 
 **Select several notes** with **Ctrl+click** to toggle, **Shift+click** to extend or a drag on empty space to draw a selection box. **Ctrl+A** selects the whole clip. Drag, resize or delete the selection together. **Up/Down** moves it a semitone, **Shift+Up/Down** an octave, and **Left/Right** one snap step. The same selection works for clips in the arrangement.
 
-**Tools** in the piano roll header, and in the right-click menu, apply to the selection or the whole clip: quantize with a strength, humanize timing and velocity, strum, arpeggiate, chop, glue, flip in time or pitch, and snap to the song's key. Notes outside the key are highlighted, and other tracks' notes show faintly as ghost notes so parts can answer each other.
+**Tools** edits the selected notes. Clear the selection to edit the whole clip. Select several MIDI clips in the arrangement to transform them together. The other selected patterns appear faintly at the same local start. **Ghost notes** shows overlapping parts from other melodic tracks when editing one clip.
+
+- Drag a tool slider to preview the result. Release to commit one undo step. Buttons apply the displayed settings. Quantize can move releases and delay offbeats with swing. Humanize uses a repeatable seed.
+- **Groove** captures timing and dynamics from the active MIDI clip or detected attacks from an audio clip. Choose a grid, name the pattern and extract it. Reusing a name replaces that groove. Choose a saved groove and adjust strength, or remove it from the song.
+- Scale, ramp or compress velocity. Set fixed lengths, scale durations or choose legato or staccato. Transpose by semitones, octaves or scale degrees. Key shading and snap follow the key at each position. Strum, arpeggiate, chop, glue, reverse and invert are also available.
+
+**Show lane** opens velocity, pitch bend, modulation, expression, sustain, pressure or a numbered CC. Drag the divider to resize it. Draw freely, draw a line, paint grid steps, move a point or erase a range. Erasing velocity sets it to zero. A point holds its value unless Glide connects it to the next point. Right-click a point to type a value or change its glide. Bend uses semitones. The other lanes use 0 to 1.
+
+Select notes to adjust the incoming and outgoing bend, pressure, timbre, pan and articulation. In compact layouts open **Note** or right-click a note and choose **Expression**. Drag either round bend handle vertically on a wide selected note.
+
+### Record MIDI
+
+Select an instrument track and move the playhead to the start of the take. Right-click Record and choose **Record MIDI**, or open **File / Arrangement / Record MIDI**. Choose a MIDI input or play the computer keys from A through P as shown. A starts on middle C. The selected instrument monitors notes while the dialog is open.
+
+Choose a count-in of up to eight beats and optional timing snap to the piano grid. **Overdub** adds notes and controls to existing clips. **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record MIDI**, then Space or **Stop and keep**. **Discard** leaves the song unchanged. If the device disconnects, refresh the input list and reconnect it. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
 
 ![Piano roll with a broken F minor chord and a short answering phrase](../site/piano.webp)
 
@@ -143,7 +157,7 @@ Press **L** outside a text field or choose **Prompter** in the lyrics dock. **Di
 
 - **WAV** renders the entire arrangement with mute, solo, effects and effect tails at 48 kHz, 16-bit stereo.
 - **Stems** renders each track to its own WAV in a folder you choose, with or without master processing, an adjustable tail and optional normalization.
-- **MIDI** includes all notes as written, including muted tracks, plus the time-signature map. It omits audio, effects, automation and swing.
+- **MIDI** exports written notes, tempo and meter changes, lyrics, CC and MPE expression. Choose **MIDI selection** under Export for just the selected track or clip, retaining song positions. In compact windows use **File / Arrangement / MIDI selection**. Audio and effects stay in Vibe.
 
 ### Right-click everything
 
@@ -193,10 +207,10 @@ As you write drums, notes, lyrics or arrange clips, Vibe can suggest what comes 
 | Automation | Six lanes per track, up to 4,096 points per lane |
 | Audio | Mono or stereo, up to ten minutes of total decoded audio at 48 kHz |
 | Project file | Up to 256 MiB |
-| MIDI | PPQ format 0 or 1 with sustain. Tempo maps, pitch bends and automation are omitted |
+| MIDI | PPQ format 0 or 1 with tempo changes, lyrics, pitch bends and controllers |
 | Voices | Up to 128 at once on each channel |
 
-An empty project adopts the first MIDI tempo and bar-aligned time signatures. An existing arrangement keeps its own tempo and meter. Vibe flags unsupported mid-bar signature changes during meter import.
+An empty project adopts the MIDI tempo map and bar-aligned time signatures. In an existing song choose whether to adopt the file tempo map or keep the current one. The existing meter stays in place. Vibe flags unsupported mid-bar signature changes during meter import.
 
 The logo responds to the pointer and follows the beat during playback. It stays still when Windows animation effects are off at launch.
 

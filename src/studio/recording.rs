@@ -1,6 +1,8 @@
 //! Recording is modal so an incoming take keeps its exact project, tempo and
 //! insertion point. Microphone access starts only on Check levels or Record.
 mod input;
+#[path = "recording/midi.rs"]
+mod midi_input;
 mod passes;
 #[cfg(test)]
 mod tests;
@@ -11,6 +13,7 @@ use input::{Capture, Input, Room, Route, Take};
 type Scan = Receiver<Result<(Room, Vec<Input>)>>;
 #[derive(Default)]
 pub(super) struct Recorder {
+    midi: midi_input::InputState,
     plan: passes::Plan,
     punch_limit: Option<usize>,
     pub(super) open: bool,
@@ -330,12 +333,18 @@ impl Studio {
             .interact(key, ui.id().with("record-input"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
         hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Record audio"));
+        hit.context_menu(|ui| {
+            if ui.ink_button("Record MIDI").clicked() {
+                self.open_midi();
+                ui.close();
+            }
+        });
         let armed = self.recording.live.is_some();
         let p = ui.painter();
         let face = key_face(p, key, &hit, if armed { PINK } else { RAISED }, armed);
         p.circle_filled(face.center(), 7., if armed { BASE } else { PINK });
         if hit
-            .on_hover_text("Record from a microphone or line input")
+            .on_hover_text("Record audio or right-click for MIDI")
             .clicked()
         {
             self.open_recording();
@@ -569,6 +578,9 @@ impl Studio {
     }
     pub(super) fn recording_ui(&mut self, ctx: &Context) {
         if !self.recording.open {
+            return;
+        }
+        if self.midi_ui(ctx) {
             return;
         }
         self.recording.poll_scan(ctx);

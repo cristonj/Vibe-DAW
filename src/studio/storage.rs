@@ -111,13 +111,46 @@ impl Studio {
         );
         let path = path.to_owned();
         let beat = self.beat;
+        let use_map = if !self.project.tracks.is_empty()
+            && path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("mid") || s.eq_ignore_ascii_case("midi"))
+        {
+            match rfd::MessageDialog::new()
+                .set_title("Import MIDI")
+                .set_description(
+                    "Use the MIDI file\u{2019}s tempo map? Choose No to keep the song tempo.",
+                )
+                .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
+                    "File tempo".into(),
+                    "Keep song tempo".into(),
+                    "Cancel".into(),
+                ))
+                .show()
+            {
+                rfd::MessageDialogResult::Custom(s) if s == "File tempo" => true,
+                rfd::MessageDialogResult::Custom(s) if s == "Keep song tempo" => false,
+                rfd::MessageDialogResult::Yes => true,
+                rfd::MessageDialogResult::No => false,
+                _ => return Ok(()),
+            }
+        } else {
+            false
+        };
         self.file_job("Importing…", true, move |mut next| {
             let index = next.tracks.len();
             let midi = path
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("mid") || s.eq_ignore_ascii_case("midi"));
             if midi {
-                midi::import(&mut next, &files::read_limited(&path, 8 * 1024 * 1024)?)?
+                let bytes = files::read_limited(&path, 8 * 1024 * 1024)?;
+                if use_map {
+                    let mut source = Project::default();
+                    midi::import(&mut source, &bytes)?;
+                    next.bpm = source.bpm;
+                    next.tempo = source.tempo;
+                }
+                midi::import(&mut next, &bytes)?
             } else {
                 files::add_audio(&mut next, &path, beat)?
             }
@@ -192,11 +225,7 @@ impl Studio {
                 self.dock = Dock::Editor;
                 self.changed();
                 self.status = if midi {
-                    if index == 0 {
-                        "Imported MIDI · one tempo, time signatures preserved"
-                    } else {
-                        "Imported MIDI · kept this project’s tempo and time signatures"
-                    }
+                    "Imported MIDI"
                 } else {
                     "Added audio at the playhead"
                 }

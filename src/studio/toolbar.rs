@@ -168,6 +168,9 @@ impl Studio {
         };
         let hit = action_key(ui, "File", width, Adornment::Menu, FG);
         self.capture_menu(&hit, "file");
+        if export {
+            self.capture_menu(&hit, "midi-selection");
+        }
         Popup::menu(&hit).gap(6.).show(|ui| {
             ui.set_width(248.);
             let height = (ui.ctx().screen_rect().bottom() - hit.rect.bottom() - 32.).max(140.);
@@ -219,13 +222,23 @@ impl Studio {
                             self.queue(Action::Wav);
                             ui.close();
                         }
+
                         if action_item(ui, "Export MIDI…", "") {
                             self.queue(Action::Midi);
                             ui.close();
                         }
                         ui.separator();
                     }
-                    ui.ink_menu_button("Arrangement", |ui| {
+                    let hit = self.midi_menu_row(ui, "Arrangement", export);
+                    eframe::egui::containers::menu::SubMenu::new().show(ui, &hit, |ui| {
+                        ui.set_width(238.);
+                        if action_item(ui, "Record MIDI…", "") {
+                            self.open_midi();
+                            ui.close();
+                        }
+                        if export {
+                            self.midi_scope(ui);
+                        }
                         if ui.ink_button("Teleprompter    L").clicked() {
                             self.prompt.open = true;
                             ui.close();
@@ -318,9 +331,44 @@ impl Studio {
             }
         });
     }
+    fn midi_menu_row(&self, ui: &mut Ui, title: &str, show_in_capture: bool) -> Response {
+        use eframe::egui::containers::menu::{MenuState, SubMenu};
+        let hit = ui.add(InkButton::new(title).right_text("\u{23f5}"));
+        if show_in_capture
+            && self.capture.is_some()
+            && std::env::var("VIBE_MENU").as_deref() == Ok("midi-selection")
+        {
+            MenuState::from_ui(ui, |state, _| {
+                state.open_item = Some(SubMenu::id_from_widget_id(hit.id))
+            });
+        }
+        hit
+    }
+    fn midi_scope(&mut self, ui: &mut Ui) {
+        if self
+            .project
+            .tracks
+            .get(self.track)
+            .is_some_and(|t| t.sound != Sound::Audio && !t.bus)
+        {
+            let hit = self.midi_menu_row(ui, "MIDI selection", true);
+            eframe::egui::containers::menu::SubMenu::new().show(ui, &hit, |ui| {
+                ui.set_width(180.);
+                if action_item(ui, "Selected track", "") {
+                    self.queue(Action::MidiTrack);
+                    ui.close();
+                }
+                if self.clip.is_some() && action_item(ui, "Selected clip", "") {
+                    self.queue(Action::MidiClip);
+                    ui.close();
+                }
+            });
+        }
+    }
     fn export_menu(&mut self, ui: &mut Ui) {
         let hit = action_key(ui, "Export", EXPORT_WIDTH, Adornment::Menu, FG);
         self.capture_menu(&hit, "export");
+        self.capture_menu(&hit, "midi-selection");
         Popup::menu(&hit).gap(6.).show(|ui| {
             ui.set_width(211.);
             ui.spacing_mut().item_spacing.y = 2.;
@@ -329,6 +377,7 @@ impl Studio {
                 self.queue(Action::Wav);
                 ui.close();
             }
+            self.midi_scope(ui);
             if action_item(ui, "MIDI · All notes", "") {
                 self.queue(Action::Midi);
                 ui.close();
