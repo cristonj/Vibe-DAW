@@ -21,6 +21,7 @@ pub enum Icon {
     Pause,
     Loop,
     Start,
+    Next,
     Import,
     Panel,
     Tracks,
@@ -40,6 +41,7 @@ pub enum Icon {
     Send,
     Check,
     History,
+    Threads,
     Folder,
     Trash,
     Brain,
@@ -55,7 +57,7 @@ impl Icon {
             Self::Play => Glyph::Play,
             Self::Pause => Glyph::Pause,
             Self::Loop => Glyph::Repeat,
-            Self::Start => Glyph::SkipBack,
+            Self::Start | Self::Next => Glyph::SkipBack,
             Self::Import => Glyph::Download,
             Self::Panel => Glyph::PanelRight,
             Self::Tracks => Glyph::PanelLeft,
@@ -73,6 +75,7 @@ impl Icon {
             Self::Send => Glyph::ArrowUp,
             Self::Check => Glyph::Check,
             Self::History => Glyph::History,
+            Self::Threads => Glyph::Layers,
             Self::Folder => Glyph::FolderOpen,
             Self::Trash => Glyph::Trash,
             Self::Brain => Glyph::Brain,
@@ -141,12 +144,11 @@ pub fn icon(p: &Painter, at: Pos2, i: Icon, c: Color32) {
     let cell = vec2(1. / GRID[0] as f32, 1. / GRID[1] as f32);
     let n = glyph as usize;
     let corner = vec2((n % GRID[0]) as f32, (n / GRID[0]) as f32) * cell;
-    p.image(
-        sheet.texture.id(),
-        place(at, sheet.px, density),
-        Rect::from_min_size(corner.to_pos2(), cell),
-        c,
-    );
+    let mut uv = Rect::from_min_size(corner.to_pos2(), cell);
+    if matches!(i, Icon::Next) {
+        std::mem::swap(&mut uv.min.x, &mut uv.max.x);
+    }
+    p.image(sheet.texture.id(), place(at, sheet.px, density), uv, c);
 }
 
 #[cfg(test)]

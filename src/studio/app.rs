@@ -226,7 +226,7 @@ impl Studio {
                 Ok("song") => s.showcase(),
                 Ok("producer") => s.producer.example(),
                 Ok("auto") => s.producer.example_auto(),
-                Ok("samples") => s.library.open = true,
+                Ok("samples") => s.library.example(),
                 Ok("mix") => s.mix.open = true,
                 Ok("draft" | "draft-hidden") => {
                     s.producer.example_draft(&s.project);

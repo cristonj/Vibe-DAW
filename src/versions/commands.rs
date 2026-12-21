@@ -65,6 +65,19 @@ impl Timeline {
         let tx = self.tx.clone();
         self.run(move |s| {
             let old = s.status()?.current;
+            // A revert is a proposal until the UI confirms its revision is still current.
+            // A failed or stale request must never move a version pointer.
+            if matches!(op, "revert" | "revert_selected") {
+                let parts = (op == "revert_selected").then_some(keys.as_slice());
+                let (song, report) = s.revert_checkpoint(&target, parts, &p)?;
+                ensure!(song != p, "These edits are already undone");
+                return Ok(Event::Reverted(
+                    Box::new(song),
+                    revision,
+                    old,
+                    format!("Reverted · {}", report.summary()),
+                ));
+            }
             s.record(&p, Author::Musician, format!("Before {op}"))?;
             let mut next = old.clone();
             let (song, message) = match op {
@@ -83,11 +96,7 @@ impl Timeline {
                 }
                 _ => {
                     let (a, b) = s.pair(&target)?;
-                    let (song, r) = if op == "revert" {
-                        revert(&a, &b, &p)
-                    } else {
-                        cherry_pick(&a, &b, &keys, &p)
-                    };
+                    let (song, r) = cherry_pick(&a, &b, &keys, &p);
                     let msg = format!("{op} · {}", r.summary());
                     s.record(&song, Author::Musician, msg.clone())?;
                     (song, msg)

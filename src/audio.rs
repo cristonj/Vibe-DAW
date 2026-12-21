@@ -343,7 +343,53 @@ struct Block {
     levels: [f32; MAX_TRACKS],
     finished: bool,
 }
+// Pair each rendered block's start beat with its predicted device presentation
+// time. The UI reads the last audible block, even across a queued loop boundary.
+#[derive(Default)]
+struct Presentation {
+    slots: [AtomicU64; 32],
+    head: AtomicU32,
+}
+impl Presentation {
+    fn publish(&self, beat: f32, time: Duration) {
+        let n = self.head.load(Relaxed);
+        let stamp = ((beat.to_bits() as u64) << 32) | time.as_micros() as u32 as u64;
+        self.slots[n as usize % self.slots.len()].store(stamp, Release);
+        self.head.store(n.wrapping_add(1), Release);
+    }
+    fn audible(&self, now: Duration) -> Option<(f32, f64)> {
+        let head = self.head.load(Acquire);
+        for i in 1..=head.min(self.slots.len() as u32) {
+            let pair = self.slots[(head - i) as usize % self.slots.len()].load(Acquire);
+            let us = (now.as_micros() as u32).wrapping_sub(pair as u32) as i32;
+            if us >= 0 {
+                return Some((
+                    f32::from_bits((pair >> 32) as u32),
+                    f64::from(us.min(40000)) / 1e6,
+                ));
+            }
+        }
+        None
+    }
+}
+#[test]
+fn presentation_follows_audible_block_across_loop_and_timer_wrap() {
+    let timeline = Presentation::default();
+    let first = Duration::from_micros(u32::MAX as u64 - 500);
+    timeline.publish(15.99, first);
+    timeline.publish(0., first + Duration::from_micros(5333));
+    assert_eq!(timeline.audible(first - Duration::from_micros(1)), None);
+    assert_eq!(
+        timeline.audible(first + Duration::from_micros(5332)),
+        Some((15.99, 0.005332))
+    );
+    assert_eq!(
+        timeline.audible(first + Duration::from_micros(5334)),
+        Some((0., 0.000001))
+    );
+}
 struct Meter {
+    presentation: Presentation,
     feedback: feedback::Trigger,
     clock: Instant,
     started_ns: AtomicU64,
@@ -367,6 +413,7 @@ struct Meter {
 impl Default for Meter {
     fn default() -> Self {
         Self {
+            presentation: Default::default(),
             feedback: feedback::Trigger::new(48_000),
             clock: Instant::now(),
             started_ns: 0.into(),
@@ -475,6 +522,7 @@ impl Player {
         let m = &self.meter;
         let generation = m.generation.fetch_add(1, Relaxed) + 1;
         let epoch = m.epoch.fetch_add(1, Relaxed).wrapping_add(1);
+        m.presentation.head.store(0, Release);
         m.missing.store(0, Relaxed);
         m.beat.store(beat.to_bits(), Relaxed);
         m.peak.store(0, Relaxed);
@@ -500,6 +548,7 @@ impl Player {
     ) {
         let epoch = if jump {
             let epoch = self.meter.epoch.fetch_add(1, Relaxed).wrapping_add(1);
+            self.meter.presentation.head.store(0, Release);
             self.meter.beat.store(beat.to_bits(), Relaxed);
             epoch
         } else {
@@ -514,6 +563,21 @@ impl Player {
             generation: self.meter.generation.load(Relaxed),
             playing: true,
         });
+    }
+    pub(crate) fn audible_position(&self) -> Option<(f32, f64)> {
+        let m = &self.meter;
+        let now = m.clock.elapsed();
+        m.presentation.audible(now).or_else(|| {
+            // While the device primes, hold the first beat rather than showing
+            // the newest block already queued for a future presentation time.
+            let head = m.presentation.head.load(Acquire);
+            (head > 0).then(|| {
+                let oldest = head.saturating_sub(m.presentation.slots.len() as u32);
+                let pair = m.presentation.slots[oldest as usize % m.presentation.slots.len()]
+                    .load(Acquire);
+                (f32::from_bits((pair >> 32) as u32), 0.)
+            })
+        })
     }
     pub fn missed_frames(&self) -> u32 {
         self.meter.missing.load(Relaxed)
@@ -539,7 +603,7 @@ fn stream<T: SizedSample + FromSample<f32> + 'static>(
 ) -> Result<cpal::Stream> {
     let channels = cfg.channels as usize;
     let fail = meter.clone();
-    let mut fill = timed_device_writer(channels, rx, meter);
+    let mut fill = timed_device_writer(channels, cfg.sample_rate.0, rx, meter);
     Ok(device.build_output_stream(
         cfg,
         move |buf: &mut [T], info| fill(buf, Some(info)),
@@ -553,11 +617,12 @@ fn device_writer<T: SizedSample + FromSample<f32>>(
     rx: rtrb::Consumer<Block>,
     meter: Arc<Meter>,
 ) -> impl FnMut(&mut [T]) {
-    let mut fill = timed_device_writer(channels, rx, meter);
+    let mut fill = timed_device_writer(channels, 48000, rx, meter);
     move |buf| fill(buf, None)
 }
 fn timed_device_writer<T: SizedSample + FromSample<f32>>(
     channels: usize,
+    rate: u32,
     mut rx: rtrb::Consumer<Block>,
     meter: Arc<Meter>,
 ) -> impl FnMut(&mut [T], Option<&cpal::OutputCallbackInfo>) {
@@ -574,6 +639,11 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
         }
         // Consume a whole contiguous span at a time. No locks, heap allocation,
         // file access or waiting on the device callback, including underflow.
+        let latency = info
+            .map(cpal::OutputCallbackInfo::timestamp)
+            .and_then(|t| t.playback.duration_since(&t.callback))
+            .unwrap_or_default();
+        let start = meter.clock.elapsed() + latency.min(Duration::from_secs(1));
         let mut remaining = buf;
         while !remaining.is_empty() {
             while current
@@ -631,14 +701,16 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
                     }
                 }
                 // Publish exactly once per start, after the priming checks pass.
-                let latency = info
-                    .map(cpal::OutputCallbackInfo::timestamp)
-                    .and_then(|t| t.playback.duration_since(&t.callback))
-                    .unwrap_or_default();
-                let start = meter.clock.elapsed() + latency.min(Duration::from_secs(1));
                 meter.started_ns.store(start.as_nanos() as u64, Relaxed);
                 meter.started_generation.store(generation, Release);
                 playing = Some(generation);
+            }
+            if index == 0 && b.epoch == meter.epoch.load(Relaxed) {
+                let offset = requested as usize - remaining.len().div_ceil(channels);
+                meter.presentation.publish(
+                    b.beat,
+                    start + Duration::from_secs_f64(offset as f64 / rate as f64),
+                );
             }
             let count = (BLOCK - index).min(remaining.len().div_ceil(channels));
             let (out, tail) = remaining.split_at_mut((count * channels).min(remaining.len()));

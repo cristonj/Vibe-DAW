@@ -10,6 +10,19 @@ pub(crate) fn glass_menu(ui: &Ui) -> Frame {
         .stroke(Stroke::new(1_f32, Color32::from_white_alpha(38)))
 }
 
+pub(super) fn glass_highlight(hit: &Response, selected: bool) -> Option<Color32> {
+    let alpha = if hit.is_pointer_button_down_on() {
+        42
+    } else if hit.hovered() || hit.has_focus() {
+        26
+    } else if selected {
+        17
+    } else {
+        return None;
+    };
+    Some(Color32::from_white_alpha(alpha))
+}
+
 /// Position the visible glyphs at a vertical midline and a horizontal anchor.
 pub fn ink_origin(g: &Galley, at: Pos2, align: Align) -> Pos2 {
     let bounds = if g.mesh_bounds.is_positive() {
@@ -29,6 +42,7 @@ pub struct InkButton {
     min_size: Vec2,
     fill: Option<Color32>,
     branded: bool,
+    leading: Option<(super::Icon, Color32)>,
     stroke: Option<Stroke>,
     radius: Option<CornerRadius>,
     frame: Option<bool>,
@@ -49,6 +63,7 @@ impl InkButton {
             min_size: Vec2::ZERO,
             fill: None,
             branded: false,
+            leading: None,
             stroke: None,
             radius: None,
             frame: None,
@@ -64,6 +79,10 @@ impl InkButton {
         }
         .frame(true)
         .frame_when_inactive(selected)
+    }
+    pub fn leading(mut self, icon: super::Icon, color: Color32) -> Self {
+        self.leading = Some((icon, color));
+        self
     }
     pub fn branded(mut self) -> Self {
         self.branded = true;
@@ -125,6 +144,12 @@ impl Widget for InkButton {
         } else {
             Vec2::ZERO
         };
+        let menu = containers::menu::is_in_menu(ui);
+        if menu
+            || (ui.layout().horizontal_justify() && ui.layout().horizontal_align() == Align::Min)
+        {
+            padding.x = padding.x.max(9.);
+        }
         if self.small {
             padding.y = 0.;
         } else {
@@ -137,9 +162,13 @@ impl Widget for InkButton {
             self.layout
                 .push_right(Atom::custom(Id::NULL, vec2(CHEVRON, 4.)));
         }
+        let mut margin = Margin::from(padding);
+        if self.leading.is_some() {
+            margin.left += 22;
+        }
         let layout = self
             .layout
-            .frame(Frame::new().inner_margin(padding))
+            .frame(Frame::new().inner_margin(margin))
             .min_size(self.min_size)
             .allocate(ui);
         let hit = &layout.response;
@@ -154,19 +183,30 @@ impl Widget for InkButton {
             None => WidgetInfo::labeled(WidgetType::Button, hit.enabled(), label.text()),
         });
         if ui.is_rect_visible(hit.rect) {
-            let p = ui.painter();
+            let mut painter = ui.painter().clone();
+            if menu {
+                painter.multiply_opacity(0.96);
+            }
+            let p = &painter;
             let v = ui
                 .style()
                 .interact_selectable(hit, self.selected.unwrap_or(false));
+            let mut face = hit.rect;
             if framed
                 && (self.frame_when_inactive
                     || hit.hovered()
                     || hit.has_focus()
                     || hit.is_pointer_button_down_on())
             {
-                if self.branded {
+                if menu && self.fill.is_none() {
+                    if let Some(fill) = glass_highlight(hit, self.selected.unwrap_or(false)) {
+                        p.rect_filled(hit.rect, 6., fill);
+                    }
+                } else if self.branded {
+                    face = hit.rect;
                     super::brand_face(
                         p,
+                        hit.id,
                         hit.rect,
                         5.,
                         false,
@@ -186,6 +226,27 @@ impl Widget for InkButton {
                             StrokeKind::Inside,
                         );
                     }
+                } else if self.frame_when_inactive
+                    && self.stroke.is_none()
+                    && self.fill.unwrap_or(v.weak_bg_fill).is_opaque()
+                    && hit.rect.height() >= 20.
+                    && self.fill != Some(Color32::TRANSPARENT)
+                {
+                    face = super::raised(
+                        p,
+                        hit.rect,
+                        self.radius.unwrap_or(v.corner_radius),
+                        self.fill.unwrap_or(v.weak_bg_fill),
+                        hit.is_pointer_button_down_on(),
+                    );
+                    if hit.has_focus() {
+                        p.rect_stroke(
+                            hit.rect,
+                            v.corner_radius,
+                            Stroke::new(1_f32, super::ACCENT),
+                            StrokeKind::Inside,
+                        );
+                    }
                 } else {
                     p.rect(
                         hit.rect.expand(v.expansion),
@@ -196,7 +257,11 @@ impl Widget for InkButton {
                     );
                 }
             }
-            let content = hit.rect.shrink2(padding);
+            let mut content = face.shrink2(padding);
+            if let Some((glyph, ink)) = self.leading {
+                super::icon(p, content.left_center() + vec2(8., 0.), glyph, ink);
+                content.min.x += 22.;
+            }
             let row = trailing.is_some()
                 || (ui.layout().horizontal_justify()
                     && ui.layout().horizontal_align() == Align::Min);
@@ -283,6 +348,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn label_travels_with_the_keycap() {
+        let ctx = Context::default();
+        crate::skin::theme(&ctx);
+        let mut point = Pos2::ZERO;
+        for pressed in [false, true] {
+            let events = if pressed {
+                vec![
+                    Event::PointerMoved(point),
+                    Event::PointerButton {
+                        pos: point,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]
+            } else {
+                vec![]
+            };
+            let output = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        point = ui.ink_button("Samples").rect.center();
+                    });
+                },
+            );
+            let y = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) => Some(t.pos.y + t.galley.mesh_bounds.center().y),
+                    _ => None,
+                })
+                .unwrap();
+            let expected = point.y + if pressed { 1.5 } else { 0. };
+            assert!(
+                (y - expected).abs() < 0.01,
+                "pressed={pressed} y={y} expected={expected}"
+            );
+        }
+    }
+
+    #[test]
     fn centers_visible_labels_and_preserves_menu_columns() {
         let ctx = Context::default();
         for scale in [1., 1.25, 2.] {
@@ -301,8 +412,9 @@ mod tests {
                         anchors.push((Align2::CENTER_CENTER, hit.rect.center()));
                     }
                     ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+                        ui.spacing_mut().button_padding.x = 2.;
                         let hit = ui.add(InkButton::selectable(false, "Model").right_text("Audio"));
-                        let content = hit.rect.shrink2(ui.spacing().button_padding);
+                        let content = hit.rect.shrink2(vec2(9., 0.));
                         anchors.push((Align2::LEFT_CENTER, content.left_center()));
                         anchors.push((Align2::RIGHT_CENTER, content.right_center()));
                     });

@@ -226,6 +226,35 @@ impl Studio {
         };
         &history.versions.status.current
     }
+    /// The active document lives in Studio. Move its gap in the parked list
+    /// without exchanging sessions or interrupting the audio device.
+    pub(super) fn move_tab(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.project_count() || to >= self.project_count() {
+            return;
+        }
+        let w = &mut self.workspace;
+        if from == w.active {
+            w.active = to;
+            return;
+        }
+        let tab = w.parked.remove(w.offset(from));
+        w.active -= usize::from(from < w.active);
+        w.active += usize::from(to <= w.active);
+        w.parked.insert(w.offset(to), tab);
+    }
+
+    pub(super) fn recent_titles(&self) -> std::collections::HashMap<PathBuf, String> {
+        let mut titles = self.projects.recent.titles.clone();
+        for tab in &self.workspace.parked {
+            if let Some(path) = &tab.path {
+                titles.insert(path.clone(), tab.project.name.clone());
+            }
+        }
+        if let Some(path) = &self.path {
+            titles.insert(path.clone(), self.project.name.clone());
+        }
+        titles
+    }
     pub(crate) fn project_at(&self, index: usize) -> (&Project, &Producer, bool) {
         if index == self.workspace.active {
             (&self.project, &self.producer, self.dirty)

@@ -35,7 +35,8 @@ fn arrangement_header_fits_between_the_window_and_producer() {
             for item in &out.shapes {
                 let rect = match &item.shape {
                     Shape::Text(t) => t.galley.mesh_bounds.translate(t.pos.to_vec2()),
-                    Shape::Mesh(m) => m.calc_bounds(),
+                    // Only textured meshes are icons. Solid meshes are the keycaps behind them.
+                    Shape::Mesh(m) if m.texture_id != TextureId::default() => m.calc_bounds(),
                     _ => continue,
                 };
                 if rect.is_positive() && rect.center().y < 30. {

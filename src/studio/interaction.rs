@@ -136,6 +136,29 @@ impl Harness {
 // Project tabs and workspace dividers
 
 #[test]
+fn dragging_tabs_preserves_the_active_song() {
+    let mut h = Harness::new(1200., 1.);
+    h.studio.workspace_action(Action::New);
+    h.studio.workspace_action(Action::New);
+    let id = h.studio.workspace.id;
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let first = Harness::ink(&out, "Afterglow").center();
+    let last = Harness::ink(&out, "Untitled 2").right_center();
+    h.drag(first, last + vec2(30., 0.));
+    assert_eq!(h.studio.project_at(2).0.name, "Afterglow");
+    assert_eq!(h.studio.workspace.id, id);
+    assert_eq!(h.studio.project_index(), 1);
+    let out = h.tick(vec![]);
+    h.drag(
+        Harness::ink(&out, "Untitled 2").center(),
+        first - vec2(26., 0.),
+    );
+    assert_eq!(h.studio.project_index(), 0);
+    assert_eq!(h.studio.workspace.id, id);
+}
+
+#[test]
 fn a_single_project_tab_accepts_rename_without_a_save_dialog() {
     let mut h = Harness::new(1320., 1.25);
     assert_eq!(h.studio.project_count(), 1);
@@ -637,7 +660,7 @@ fn rebind_shortcut_rejects_conflicts_and_dispatches_the_new_key() {
 fn undo_empty_lyric_with_or_without_text_focus() {
     for blur in [false, true] {
         let mut h = Harness::lyrics();
-        h.click("+  Lyric");
+        h.click("Lyric");
         h.tick(vec![]);
         if blur {
             h.ctx.memory_mut(|m| m.stop_text_input());
@@ -671,7 +694,7 @@ fn lyrics_accept_multiline_input_and_empty_delete_is_safe() {
     h.key(Key::Delete);
     assert_eq!(h.studio.project.tracks[0].clips.len(), clips);
     h.studio.beat = 8.5;
-    h.click("+  Lyric");
+    h.click("Lyric");
     h.tick(vec![]);
     h.tick(vec![Event::Text("When the lights".into())]);
     h.key(Key::Enter);
@@ -680,7 +703,7 @@ fn lyrics_accept_multiline_input_and_empty_delete_is_safe() {
     assert!(lyric.lyric);
     assert_eq!(lyric.text, "When the lights\ncome up");
     assert_eq!(lyric.start, 8.5);
-    h.click("+  Note");
+    h.click("Note");
     h.tick(vec![]);
     h.tick(vec![Event::Text("Bring in keys".into())]);
     assert_eq!(h.studio.project.cues[1].text, "Bring in keys");
@@ -1095,7 +1118,7 @@ fn autocomplete_escape_and_disabled_drums() {
 #[test]
 fn autocomplete_lyric_tab() {
     let mut h = Harness::lyrics();
-    h.click("+  Lyric");
+    h.click("Lyric");
     h.tick(vec![]);
     h.tick(vec![Event::Text(
         "Follow the light\nInto the night\nFol".into(),
@@ -1162,6 +1185,49 @@ fn history_shortcut_preview_restore_and_undo() {
 }
 
 #[test]
+fn history_reverts_one_track_and_preserves_later_edits() {
+    let mut h = Harness::new(1320., 1.);
+    let original = h.studio.project.clone();
+    let mut both = original.clone();
+    both.tracks[0].volume_db = -12.;
+    both.tracks[1].pan = 0.43;
+    let mut later = both.clone();
+    later.tracks[1].volume_db = -19.;
+    let timeline = &mut h.studio.history.versions;
+    timeline.edit(&original, &both, None);
+    timeline.flush();
+    timeline.edit(&both, &later, None);
+    timeline.flush();
+    h.studio.project = later.clone();
+    crate::versions::drain();
+    h.tick(vec![]);
+    let timeline = &mut h.studio.history.versions;
+    let hash = timeline.rows[1].0.clone();
+    timeline.inspect(hash.clone(), &later, true);
+    crate::versions::drain();
+    h.tick(vec![]);
+    let timeline = &mut h.studio.history.versions;
+    let change = timeline
+        .parts
+        .as_ref()
+        .unwrap()
+        .1
+        .0
+        .iter()
+        .find(|c| c.track == Some(original.tracks[0].id.0))
+        .unwrap();
+    timeline.checked.insert(change.key.clone());
+    h.click("Revert selected");
+    crate::versions::drain();
+    h.tick(vec![]);
+    let mut expected = later.clone();
+    expected.tracks[0].volume_db = original.tracks[0].volume_db;
+    assert_eq!(h.studio.project, expected);
+    h.studio.perform(Action::Undo).unwrap();
+    assert_eq!(h.studio.project, later);
+}
+
+#[test]
 fn lyric_lane_drag_tap_and_stage() {
     let mut h = Harness::lyrics();
     h.studio.show_producer = false;
@@ -1185,7 +1251,8 @@ fn lyric_lane_drag_tap_and_stage() {
     h.key(Key::L);
     assert!(h.studio.prompt.open);
     h.tick(vec![]);
-    h.click("Back to studio");
+    let width = ((h.size.x - 1000.) / 12. + 36.).clamp(36., 46.);
+    h.click_at(pos2(h.size.x - 3. * width - 9. - 16. - 15., 26.));
     assert!(!h.studio.prompt.open);
     h.key(Key::L);
     h.key(Key::Escape);

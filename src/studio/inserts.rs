@@ -164,11 +164,12 @@ impl Inserts {
         };
         let filter = self.search.to_lowercase();
         if list.len() + self.paths.len() > 5 {
-            ui.add(
+            ui.add(input_box(
                 TextEdit::singleline(&mut self.search)
-                    .hint_text("Find a plug-in")
+                    .hint_text(RichText::new("Find a plug-in").color(DIM))
                     .desired_width(available),
-            );
+                true,
+            ));
         }
         ScrollArea::vertical()
             .id_salt("plugins")
@@ -363,11 +364,12 @@ impl Inserts {
                 self.search.clear();
                 self.note = None;
             }
-            ui.add(
+            ui.add(input_box(
                 TextEdit::singleline(&mut self.search)
                     .desired_width(242.)
-                    .hint_text("Find a parameter"),
-            );
+                    .hint_text(RichText::new("Find a parameter").color(DIM)),
+                true,
+            ));
             if tab(ui, "Reset controls", false).clicked() {
                 t.inserts[self.selection].settings.clear();
             }

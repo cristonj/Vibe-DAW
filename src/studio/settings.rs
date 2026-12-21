@@ -304,17 +304,15 @@ impl Studio {
                                     if ui.ink_button("Restore defaults").clicked() {
                                         reset_all = true;
                                     }
-                                    if let Some(home) = std::env::home_dir()
-                                        && ui
-                                            .ink_button("Settings folder")
-                                            .on_hover_text("~/.vibe")
-                                            .clicked()
+                                    if ui
+                                        .ink_button("Settings folder")
+                                        .on_hover_text("~/.vibe")
+                                        .clicked()
                                     {
-                                        let _ =
-                                            webbrowser::open(&home.join(".vibe").to_string_lossy());
+                                        open_settings_item(ctx, false);
                                     }
                                     if ui.ink_button("Licenses").clicked() {
-                                        open_licenses();
+                                        open_settings_item(ctx, true);
                                     }
                                 });
                             });

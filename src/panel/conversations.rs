@@ -457,12 +457,13 @@ impl Producer {
         ui.set_width(260.);
         ui.label(title("Thread name", 14.));
         let hint = self.caption().chars().take(40).collect::<String>();
-        ui.add(
+        ui.add(input_box(
             TextEdit::singleline(&mut self.chat_name)
                 .hint_text(hint)
                 .desired_width(f32::INFINITY)
                 .char_limit(100),
-        );
+            false,
+        ));
         ui.horizontal(|ui| {
             if ui
                 .ink_button(if self.starred { "Unpin" } else { "Pin thread" })

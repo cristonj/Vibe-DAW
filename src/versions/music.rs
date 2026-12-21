@@ -524,6 +524,46 @@ pub fn land(base: &Project, proposal: &Project, current: &Project) -> (Project, 
 pub fn revert(before: &Project, after: &Project, current: &Project) -> (Project, Report) {
     combine(after, current, before)
 }
+pub(super) fn checked_revert(
+    before: &Project,
+    after: &Project,
+    current: &Project,
+    parts: Option<&[String]>,
+) -> anyhow::Result<(Project, Report)> {
+    // Build the selected checkpoint in forward order so moved notes use
+    // exactly the identities shown in the parent-to-checkpoint diff.
+    let selected;
+    let base = if let Some(keys) = parts {
+        anyhow::ensure!(!keys.is_empty(), "Select at least one change to revert");
+        let changes = diff(before, after);
+        let valid: BTreeSet<_> = changes.0.iter().map(|c| &c.key).collect();
+        for key in keys {
+            anyhow::ensure!(valid.contains(key), "Unknown checkpoint change {key}");
+        }
+        let (project, report) = cherry_pick(before, after, keys, before);
+        anyhow::ensure!(
+            report.conflicts.is_empty(),
+            "Cannot isolate selected changes"
+        );
+        let isolated = diff(before, &project);
+        let actual: BTreeSet<_> = isolated.0.iter().map(|c| &c.key).collect();
+        anyhow::ensure!(
+            actual == keys.iter().collect(),
+            "Cannot safely isolate selected changes"
+        );
+        selected = project;
+        &selected
+    } else {
+        after
+    };
+    let (song, report) = revert(before, base, current);
+    anyhow::ensure!(
+        report.conflicts.is_empty(),
+        "Revert conflict: {}",
+        report.conflicts.join(", ")
+    );
+    Ok((song, report))
+}
 pub fn cherry_pick(
     base: &Project,
     theirs: &Project,

@@ -58,6 +58,7 @@ pub(super) fn motion_allowed() -> bool {
 
 pub struct Wordmark {
     atlas: TextureHandle,
+    halo: TextureHandle,
     atlas_size: Vec2,
     motion: bool,
     born: Option<f64>,
@@ -97,6 +98,30 @@ impl Wordmark {
         let png = image::load_from_memory(include_bytes!("wordmark.png"))
             .expect("embedded wordmark")
             .into_rgba8();
+        // The final atlas row is the 4x raster. Blur its coverage once with
+        // transparent padding, keeping the original sharp letter texture intact.
+        let mut mask = image::GrayImage::new(368, 204);
+        for y in 0..108 {
+            for x in 0..272 {
+                mask.put_pixel(
+                    x + 48,
+                    y + 48,
+                    image::Luma([png.get_pixel(x, png.height() - 108 + y)[3]]),
+                );
+            }
+        }
+        let blur = image::imageops::fast_blur(&mask, 15.);
+        let halo = ctx.load_texture(
+            "Vibe halo",
+            ColorImage::new(
+                [368, 204],
+                blur.as_raw()
+                    .iter()
+                    .map(|&a| Color32::from_white_alpha(a))
+                    .collect(),
+            ),
+            TextureOptions::LINEAR,
+        );
         let motion = !capturing && motion_allowed();
         let mut image = ColorImage::from_rgba_unmultiplied(
             [png.width() as usize, png.height() as usize],
@@ -110,6 +135,7 @@ impl Wordmark {
             }
         }
         Self {
+            halo,
             atlas_size: vec2(png.width() as f32, png.height() as f32),
             atlas: ctx.load_texture("Vibe", image, TextureOptions::LINEAR),
             motion,
@@ -150,10 +176,14 @@ impl Wordmark {
         let r = Rect::from_min_size(top.to_pos2(), (r.size() * density).round() / density);
         let uv = |x: f32, y: f32| pos2(x / 269., y / 107.);
         let drift = if self.motion {
-            super::brand_phase(ui.ctx())
+            super::brand_phase(ui.ctx(), Id::new("wordmark"))
         } else {
             0.
         };
+        super::tinted_mask(p, &self.halo, r.expand(12. * magnification), |x| {
+            let t = ((x - r.left()) / r.width()).clamp(0., 1.);
+            super::brand((t - drift).abs()).gamma_multiply(0.48)
+        });
         let paint = |dest: Rect, src: Rect, alpha: f32| {
             let tex = Rect::from_min_max(
                 ((vec2(0., y) + src.min.to_vec2() * size) / self.atlas_size).to_pos2(),

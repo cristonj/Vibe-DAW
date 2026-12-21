@@ -104,12 +104,25 @@ impl Studio {
             .collapsible(false)
             .default_width(430.)
             .show(ui.ctx(), |ui| {
+                ui.multiply_opacity(0.96);
+                let visuals = ui.visuals_mut();
+                visuals.extreme_bg_color = Color32::from_black_alpha(100);
+                visuals.widgets.noninteractive.bg_stroke =
+                    Stroke::new(1_f32, Color32::from_white_alpha(32));
+                visuals.widgets.inactive.weak_bg_fill = Color32::from_white_alpha(19);
+                visuals.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(35);
+                visuals.widgets.active.weak_bg_fill = Color32::from_white_alpha(47);
+                visuals.widgets.inactive.bg_stroke =
+                    Stroke::new(1_f32, Color32::from_white_alpha(24));
+                visuals.selection.stroke.color =
+                    Color32::from_rgba_unmultiplied(185, 158, 255, 154);
                 ui.label("One line per cue. Put section names in brackets.");
                 ui.add(
                     TextEdit::multiline(&mut v.paste)
+                        .margin(Margin::symmetric(11, 8))
                         .desired_rows(7)
                         .desired_width(f32::INFINITY)
-                        .hint_text("[Verse]\nFirst line\nSecond line"),
+                        .hint_text(RichText::new("[Verse]\nFirst line\nSecond line").color(DIM)),
                 );
                 ui.horizontal(|ui| {
                     if v.bars == 0 {

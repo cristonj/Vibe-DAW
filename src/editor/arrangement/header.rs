@@ -37,7 +37,7 @@ impl Studio {
             let show_samples = fits(button_width("Samples") + gap);
             let show_heading = fits(text_width("Arrangement", 16.) + gap + 7.);
             let show_range = fits(button_width(&bars) - 30.);
-            let show_add = fits(button_width("+  Add track") - 30.);
+            let show_add = fits(text_width("Add track", 13.) + 42. - 30.);
             let show_import = fits(text_width("Import", 13.) + 42. - 30.);
             let hidden = self.panes.tracks_hidden;
             let hint = if hidden {
@@ -55,11 +55,14 @@ impl Studio {
                 ui.add_space(7.);
             }
             ui.add_enabled_ui(self.project.tracks.len() < MAX_TRACKS, |ui| {
-                let add = if show_add {
-                    ui.ink_button("+  Add track")
-                } else {
-                    control(ui, Icon::Plus, "", "Add track", RAISED, FG)
-                };
+                let add = control(
+                    ui,
+                    Icon::Plus,
+                    if show_add { "Add track" } else { "" },
+                    "Add track",
+                    RAISED,
+                    FG,
+                );
                 Popup::menu(&add).show(|ui| {
                     for sound in Sound::SYNTHS {
                         if ui.ink_button(sound.name()).clicked() {

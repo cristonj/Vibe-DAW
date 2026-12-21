@@ -66,7 +66,7 @@ pub(super) fn draw_clip(
     let height = if r.height() < 47. { 15. } else { 18. };
     let head = Rect::from_min_size(r.min, vec2(r.width(), height));
     if draft && !muted {
-        brand_face(p, head, 4., true, 0.13);
+        brand_face(p, Id::new(("draft clip", c.id.0)), head, 4., true, 0.13);
     } else {
         p.rect_filled(
             head,

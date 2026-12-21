@@ -180,7 +180,7 @@ impl Recorder {
         if checking {
             p.circle_filled(left + vec2(6., 0.), 5.5, MINT);
         } else {
-            brand_dot(p, left + vec2(6., 0.), 5.5);
+            brand_dot(p, Id::new("input lamp"), left + vec2(6., 0.), 5.5);
         }
         let g = p.layout_no_wrap(title.into(), bold(18.), FG);
         p.galley(ink_origin(&g, left + vec2(21., 0.), Align::Min), g, FG);
@@ -264,7 +264,7 @@ impl Recorder {
                 let (area, _) = ui.allocate_exact_size(vec2(width, 44.), Sense::hover());
                 let p = ui.painter();
                 p.rect_filled(area, 6., BASE);
-                let drift = brand_phase(ui.ctx());
+                let drift = brand_phase(ui.ctx(), Id::new("input meter"));
                 for (i, &v) in self.levels.iter().rev().enumerate() {
                     let x = area.right() - 4. - i as f32 * (width - 8.) / 127.;
                     let dy = (v.min(1.).sqrt() * 18.).max(0.8);
@@ -415,10 +415,10 @@ impl Studio {
         let p = ui.painter();
         let face = key_face(p, key, &hit, if armed { VIOLET } else { RAISED }, armed);
         if armed {
-            brand_face(p, face, 6., false, 0.12);
+            brand_face(p, hit.id, face, 6., false, 0.12);
             p.circle_filled(face.center(), 7., BASE);
         } else {
-            brand_dot(p, face.center(), 7.);
+            brand_dot(p, hit.id, face.center(), 7.);
         }
         if hit
             .on_hover_text("Record audio or right-click for MIDI")

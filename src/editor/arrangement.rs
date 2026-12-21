@@ -578,6 +578,7 @@ impl Studio {
                             header.rect_filled(head, 0., PANEL);
                             brand_face(
                                 &header,
+                                Id::new(("draft track", i)),
                                 Rect::from_min_size(head.min + vec2(1., 4.), vec2(5., row - 8.)),
                                 2.,
                                 false,

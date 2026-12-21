@@ -327,3 +327,65 @@ previous release.
   snapshot. Use Combine, not git, to merge songs.
 - Real-time collaborative editing. Versions make it possible later, but it is a
   separate problem.
+
+## Open history log (version 1)
+
+Export a UTF-8 JSON file to inspect a song's history in a different application.
+The export flushes pending edits, takes a consistent view of live references
+under the history lock, and replaces the destination atomically. Save it outside
+the sidecar. It contains no playable project, patches, audio, chat, credentials,
+track names, or free-form checkpoint summaries. Review branch and tag names
+before sharing. They are copied verbatim. Timestamps and IDs can also correlate
+activity across exports.
+
+The required top-level fields are
+
+| Field | Meaning |
+| --- | --- |
+| `format` | Literal string `vibe-version-log` |
+| `version` | Integer `1`, independent of the sidecar format |
+| `current` | Current branch name, initially `Main` even before the first checkpoint |
+| `branches`, `tags` | Separate objects mapping names to checkpoint ID strings |
+| `checkpoints` | Array containing each node reachable from either map once, excluding deleted-only history |
+
+Index nodes by `id` before resolving links. Array order has no meaning.
+Each node contains a 64-character lowercase hexadecimal `id`, an ordered
+`parents` array of checkpoint IDs (empty for a root), RFC 3339 `time`,
+`author` (`musician` or `producer`), `song_keys` and `tracks`. Treat IDs as
+opaque strings. They identify original objects and cannot be recomputed from
+this reduced log. Use the parent links for ancestry, even when clocks disagree.
+
+Changes compare a node to its **first parent**, including at a merge. Additional
+parents record merged history. A root compares against an empty song.
+`song_keys` lists changed top-level project fields, including `tracks` when
+track membership or order changes. Each changed track appears once in
+`tracks` with a stable song-local 16-character lowercase hexadecimal `id`,
+an `op` of `added`, `removed`, or `modified`, and a `keys` array. Only
+modified tracks list changed fields. For example, editing a note changes
+`clips`, while adjusting pan yields `["pan"]`. These are storage field names,
+so nested edits are grouped and a representation change can appear even when
+playback sounds identical. The exporter reads project and track metadata
+for one comparison at a time and holds the checkpoint graph in memory.
+It does not verify audio or nested clip integrity.
+
+Readers should reject unsupported formats or versions, tolerate extra fields
+and unfamiliar change keys, and reject duplicate IDs, dangling links and cycles.
+Render names as plain text. This Python example prints the current branch's
+first-parent history from a trusted export.
+
+```python
+import json
+
+with open("history.json", encoding="utf-8") as stream:
+    log = json.load(stream)
+if (log["format"], log["version"]) != ("vibe-version-log", 1):
+    raise ValueError("Unsupported history log")
+nodes = {row["id"]: row for row in log["checkpoints"]}
+tip = log["branches"].get(log["current"])
+while tip:
+    row = nodes.pop(tip)
+    print(row["time"], row["author"], row["song_keys"])
+    for track in row["tracks"]:
+        print(" ", track["id"], track["op"], *track["keys"])
+    tip = next(iter(row["parents"]), None)
+```

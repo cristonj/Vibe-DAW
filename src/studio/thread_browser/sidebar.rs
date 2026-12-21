@@ -72,7 +72,10 @@ impl Studio {
             .width_range(216.0..=(ctx.screen_rect().width() * 0.32).clamp(216., 420.))
             .resizable(true)
             .frame(frame(PANEL, 9, 12))
-            .show(ctx, |ui| s.show(self, ui));
+            .show(ctx, |ui| {
+                console_panel(ui, vec2(9., 12.), PANEL);
+                s.show(self, ui)
+            });
         self.workspace.sidebar = s;
     }
 }
@@ -222,11 +225,12 @@ impl Sidebar {
                     let mut apply = |op| edit = Some((index, id, op));
                     if let Some((_, name)) = self.rename.as_mut().filter(|r| r.0 == id) {
                         let cancel = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-                        let response = ui.add(
+                        let response = ui.add(input_box(
                             TextEdit::singleline(name)
                                 .id_salt(("rename", id))
                                 .char_limit(100),
-                        );
+                            false,
+                        ));
                         if !response.has_focus() && !response.lost_focus() && !cancel {
                             response.request_focus();
                         }

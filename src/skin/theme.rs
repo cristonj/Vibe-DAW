@@ -52,12 +52,14 @@ pub(crate) fn theme(ctx: &Context) {
     v.panel_fill = PANEL;
     // Native egui menus, submenus and context popovers all use window_fill.
     v.window_fill = Color32::from_rgba_unmultiplied(25, 25, 40, 233);
-    v.window_stroke = Stroke::new(1.0_f32, BORDER);
+    v.window_stroke = Stroke::new(1.0_f32, Color32::from_white_alpha(38));
+    // Let the translucent window continue under the native title bar.
+    v.window_highlight_topmost = false;
     v.menu_corner_radius = CornerRadius::same(11);
     v.extreme_bg_color = BASE;
     v.faint_bg_color = BASE;
     v.override_text_color = Some(FG);
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_white_alpha(34));
     v.widgets.noninteractive.fg_stroke.color = FG;
     v.widgets.inactive.weak_bg_fill = RAISED;
     v.widgets.inactive.bg_fill = RAISED;

@@ -30,12 +30,8 @@ pub(super) fn search(ui: &mut Ui, value: &mut String, focus: bool, hint: &str) -
     let id = ui.id().with("thread search");
     let submit = ui.memory(|m| m.has_focus(id)) && ui.input(|i| i.key_pressed(Key::Enter));
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::hover());
-    ui.painter().rect_filled(r, 6., BASE);
-    let c = r.left_center() + vec2(14., -1.);
-    let stroke = Stroke::new(1.5_f32, DIM);
-    ui.painter().circle_stroke(c, 4.7, stroke);
-    ui.painter()
-        .line_segment([c + vec2(3.5, 3.5), c + vec2(7.5, 7.5)], stroke);
+    ui.painter().rect_filled(r, 7., FIELD_FILL);
+    search_icon(ui.painter(), r);
     let field = Rect::from_min_max(r.min + vec2(30., 0.), r.max - vec2(30., 0.));
     let response = ui.put(
         field,
@@ -69,8 +65,7 @@ pub(super) fn search(ui: &mut Ui, value: &mut String, focus: bool, hint: &str) -
     if focus || clear || (submit && response.lost_focus()) {
         response.request_focus();
     }
-    ui.painter()
-        .rect_stroke(r, 6., Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
+    field_surface(ui.painter(), r, &response);
     (submit, clear || response.changed())
 }
 

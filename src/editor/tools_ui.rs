@@ -325,7 +325,7 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
     });
     submenu(ui, "Groove", |ui| {
         menu::snap_spacing(ui, &mut s.grid, None, false);
-        ui.text_edit_singleline(&mut s.name);
+        ui.add(input_box(TextEdit::singleline(&mut s.name), false));
         run!(
             ui,
             "Extract from this clip",

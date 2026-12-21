@@ -109,7 +109,7 @@ fn entry(e: &crate::versions::Entry) -> Value {
         Author::Musician => "musician".to_string(),
         Author::Producer { title, .. } => format!("Producer · {title}"),
     };
-    json!({"id":e.hash.get(..12),"title":c.summary,"by":by,"time":c.time,"merge":c.parents.len() > 1})
+    json!({"id":e.hash.get(..12),"title":c.summary,"by":by,"time":c.time,"parents":c.parents,"merge":c.parents.len() > 1})
 }
 impl Inspect {
     /// Reading a dense clip or lane in full allows rewriting it.

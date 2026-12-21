@@ -41,7 +41,6 @@ impl Default for Options {
 pub(crate) struct Prompt {
     pub(crate) open: bool,
     tap: Option<Taps>,
-    sample: Option<(f32, f64)>,
 }
 #[derive(Default)]
 struct Taps {
@@ -263,11 +262,6 @@ impl Studio {
         if !self.prompt.open {
             return;
         }
-        let now = ctx.input(|i| i.time);
-        let (last, when) = *self.prompt.sample.get_or_insert((self.beat, now));
-        if last != self.beat || !self.playing {
-            self.prompt.sample = Some((self.beat, now));
-        }
         let project = if self.auditioning {
             self.producer.preview().unwrap_or(&self.project)
         } else {
@@ -278,13 +272,14 @@ impl Studio {
         let mut prefs = self.producer.studio_prefs();
         let old = prefs.prompt;
         let opts = &mut prefs.prompt;
-        let elapsed = if self.playing && last == self.beat {
-            (now - when).min(0.04)
-        } else {
-            0.
-        };
+        let (anchor, elapsed) = self
+            .player
+            .as_ref()
+            .filter(|_| self.playing)
+            .and_then(audio::Player::audible_position)
+            .unwrap_or((self.beat, 0.));
         let beat =
-            clock.beat(clock.seconds(self.beat as f64) + elapsed + opts.lead as f64 / 1000.) as f32;
+            clock.beat(clock.seconds(anchor as f64) + elapsed + opts.lead as f64 / 1000.) as f32;
         let mut record = false;
         let mut action = 0;
         let mut range = None;
@@ -308,51 +303,59 @@ impl Studio {
                             ui.heading("Teleprompter");
                             ui.label(p.meter.position(self.beat));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.ink_button("Back to studio").clicked() {
+                                if tool(ui, Icon::Tracks, "Back to studio · Esc").clicked() {
                                     self.prompt.open = false;
                                 }
-                                ui.ink_menu_button("Display", |ui| {
-                                    ui.add(
-                                        Slider::new(&mut opts.size, 26.0..=84.).text("Text size"),
-                                    );
-                                    ui.horizontal(|ui| {
-                                        ui.label("Weight");
-                                        for (i, name) in
-                                            ["Regular", "Semibold", "Bold"].iter().enumerate()
-                                        {
-                                            if tab(ui, name, opts.weight == i as u8).clicked() {
-                                                opts.weight = i as u8;
+                                let display = tool(ui, Icon::Sliders, "Display settings");
+                                Popup::menu(&display)
+                                    .frame(glass_menu(ui))
+                                    .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                                    .show(|ui| {
+                                        ui.add(
+                                            Slider::new(&mut opts.size, 26.0..=84.)
+                                                .text("Text size"),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.label("Weight");
+                                            for (i, name) in
+                                                ["Regular", "Semibold", "Bold"].iter().enumerate()
+                                            {
+                                                if tab(ui, name, opts.weight == i as u8).clicked() {
+                                                    opts.weight = i as u8;
+                                                }
                                             }
-                                        }
-                                    });
-                                    ui.add(Slider::new(&mut opts.lines, 1..=4).text("Lines"));
-                                    ui.add(
-                                        Slider::new(&mut opts.lead, -1000..=1000).text("Lead (ms)"),
-                                    );
-                                    ui.add(
-                                        Slider::new(&mut opts.spacing, 0.85..=1.08)
-                                            .text("Line spacing"),
-                                    );
-                                    ui.separator();
-                                    ui.horizontal(|ui| {
-                                        for (idx, name) in
-                                            ["Vibe", "Ocean", "White"].iter().enumerate()
-                                        {
-                                            if tab(ui, name, opts.palette == idx as u8).clicked() {
-                                                opts.palette = idx as u8;
+                                        });
+                                        ui.add(Slider::new(&mut opts.lines, 1..=4).text("Lines"));
+                                        ui.add(
+                                            Slider::new(&mut opts.lead, -1000..=1000)
+                                                .text("Lead (ms)"),
+                                        );
+                                        ui.add(
+                                            Slider::new(&mut opts.spacing, 0.85..=1.08)
+                                                .text("Line spacing"),
+                                        );
+                                        ui.separator();
+                                        ui.horizontal(|ui| {
+                                            for (idx, name) in
+                                                ["Vibe", "Ocean", "White"].iter().enumerate()
+                                            {
+                                                if tab(ui, name, opts.palette == idx as u8)
+                                                    .clicked()
+                                                {
+                                                    opts.palette = idx as u8;
+                                                }
                                             }
+                                        });
+                                        ui.checkbox(&mut opts.say, "Pronunciation");
+                                        ui.checkbox(&mut opts.timing, "Syllable timing");
+                                        ui.checkbox(&mut opts.count_rests, "Rest markers");
+                                        ui.checkbox(&mut opts.glow, "Lyric glow");
+                                        ui.checkbox(&mut opts.lift, "Motion");
+                                        if ui.ink_button("Reset display").clicked() {
+                                            *opts = Options::default();
                                         }
+                                        ui.checkbox(&mut opts.mirror, "Mirror glass");
                                     });
-                                    ui.checkbox(&mut opts.say, "Pronunciation");
-                                    ui.checkbox(&mut opts.timing, "Syllable timing");
-                                    ui.checkbox(&mut opts.count_rests, "Rest countdown");
-                                    ui.checkbox(&mut opts.glow, "Stage lighting");
-                                    ui.checkbox(&mut opts.lift, "Motion");
-                                    if ui.ink_button("Reset display").clicked() {
-                                        *opts = Options::default();
-                                    }
-                                    ui.checkbox(&mut opts.mirror, "Mirror glass");
-                                });
                                 drag.max.x = ui.available_rect_before_wrap().right();
                             });
                         },
@@ -363,40 +366,67 @@ impl Studio {
                 let (r, _) = ui.allocate_exact_size(vec2(size.x, size.y - 120.), Sense::hover());
                 range = stage(ui, r.shrink2(vec2(24., 0.)), p, beat, *opts);
                 ui.horizontal(|ui| {
-                    let width = 5. * 94. + 4. * ui.spacing().item_spacing.x;
-                    ui.add_space(((ui.available_width() - width) * 0.5).max(0.));
-                    for (i, name) in [
-                        "Previous",
-                        if self.playing { "Stop" } else { "Play" },
-                        "Next",
-                        if range.is_some_and(|(_, s, e)| {
-                            p.repeat && p.loop_start == s && p.loop_end == e
-                        }) {
-                            "Loop off"
+                    let looping = range
+                        .is_some_and(|(_, s, e)| p.repeat && p.loop_start == s && p.loop_end == e);
+                    ui.spacing_mut().item_spacing.x = 5.;
+                    ui.add_space(((ui.available_width() - 230.) * 0.5).max(0.));
+                    let controls = [
+                        (Some(Icon::Start), "Previous line"),
+                        if self.playing {
+                            (Some(Icon::Stop), "Stop · Space")
                         } else {
-                            "Loop line"
+                            (Some(Icon::Play), "Play · Space")
                         },
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        if ui
-                            .add_enabled(
-                                i == 1 || range.is_some() && (i != 3 || !self.auditioning),
-                                InkButton::new(*name).min_size(vec2(94., 34.)),
-                            )
-                            .clicked()
-                        {
-                            action = i + 1;
+                        (Some(Icon::Next), "Next line"),
+                        (
+                            Some(Icon::Loop),
+                            if looping {
+                                "Turn off loop"
+                            } else {
+                                "Loop this line"
+                            },
+                        ),
+                        (None, "Record audio"),
+                    ];
+                    for (i, (glyph, hint)) in controls.into_iter().enumerate() {
+                        let enabled =
+                            matches!(i, 1 | 4) || range.is_some() && (i != 3 || !self.auditioning);
+                        let hit = ui.add_enabled(
+                            enabled,
+                            InkButton::new("").min_size(vec2(42., 36.)).fill(if i == 1 {
+                                MINT
+                            } else if i == 3 && looping {
+                                FG
+                            } else {
+                                RAISED
+                            }),
+                        );
+                        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, hint));
+                        let at = hit.rect.center();
+                        if let Some(glyph) = glyph {
+                            icon(
+                                ui.painter(),
+                                at,
+                                glyph,
+                                if !enabled {
+                                    BORDER
+                                } else if i == 1 || i == 3 && looping {
+                                    BASE
+                                } else {
+                                    FG
+                                },
+                            );
+                        } else {
+                            brand_dot(ui.painter(), hit.id, at, 7.);
+                        }
+                        if hit.on_hover_text(hint).clicked() {
+                            if i == 4 {
+                                record = true;
+                            } else {
+                                action = i + 1;
+                            }
                         }
                     }
-                    record = ui
-                        .add(
-                            InkButton::new(RichText::new("Record").strong().color(BASE))
-                                .branded()
-                                .min_size(vec2(94., 34.)),
-                        )
-                        .clicked();
                 });
             });
         if close_window && !self.recording.open && self.pending.is_none() {
@@ -462,20 +492,89 @@ impl Options {
         col.lerp_to_gamma(FG, 0.16)
     }
 }
-fn lighting(p: &Painter, center: Pos2, extent: Vec2, color: Color32) {
-    let mut mesh = Mesh::default();
-    mesh.colored_vertex(center, color.gamma_multiply(0.095));
-    for j in 0..=48 {
-        mesh.colored_vertex(
-            center + Vec2::angled(j as f32 * std::f32::consts::TAU / 48.) * extent,
-            Color32::TRANSPARENT,
-        );
-        if j > 0 {
-            mesh.add_triangle(0, j, j + 1);
-        }
+// Build a soft alpha mask from the actual glyph coverage once per word.
+// Color is applied at draw time so motion never invalidates the cached blur.
+fn glow(p: &Painter, mesh: &Mesh, slot: Id, key: Id, color: impl Fn(f32) -> Color32) {
+    let scale = p.pixels_per_point();
+    let bounds = mesh.calc_bounds();
+    if !bounds.is_positive() {
+        return;
     }
-    p.add(mesh);
+    let sigma = (bounds.height() * scale * 0.12).clamp(2., 18.);
+    let rect = bounds.expand((sigma * 3.).ceil() / scale);
+    let size = (rect.size() * scale).ceil();
+    if size.x > 8192. || size.y > 1024. {
+        return;
+    }
+    let ctx = p.ctx();
+    // Reuse each word position across lines instead of retaining every lyric texture.
+    let cached = ctx
+        .data(|d| d.get_temp::<(Id, TextureHandle)>(slot))
+        .and_then(|(id, tex)| (id == key).then_some(tex));
+    let texture = cached.unwrap_or_else(|| {
+        let mut mask = image::GrayImage::new(size.x as u32, size.y as u32);
+        let atlas = ctx.fonts(|f| f.texture_atlas());
+        {
+            let guard = atlas.lock();
+            let src = guard.image();
+            let dims = vec2(src.width() as f32, src.height() as f32);
+            for quad in mesh.vertices.as_chunks::<4>().0 {
+                let uv = Rect::from_points(&quad.map(|v| v.uv));
+                let bb = Rect::from_points(&quad.map(|v| v.pos));
+                let origin = ((bb.min - rect.min) * scale).round();
+                let tex = (uv.min.to_vec2() * dims).round();
+                let extent = (uv.size() * dims).round();
+                let reverse = quad[0].pos.x > quad[1].pos.x;
+                for y in 0..extent.y as usize {
+                    for x in 0..extent.x as usize {
+                        let sx = tex.x as usize + x;
+                        let sy = tex.y as usize + y;
+                        if sx >= src.width() || sy >= src.height() {
+                            continue;
+                        }
+                        let dx = if reverse {
+                            extent.x as usize - 1 - x
+                        } else {
+                            x
+                        };
+                        if let Some(px) = mask.get_pixel_mut_checked(
+                            origin.x as u32 + dx as u32,
+                            origin.y as u32 + y as u32,
+                        ) {
+                            px[0] = px[0].max(src[(sx, sy)].a());
+                        }
+                    }
+                }
+            }
+        }
+        let blurred = image::imageops::fast_blur(&mask, sigma);
+        let pixels = blurred
+            .as_raw()
+            .iter()
+            .map(|&a| Color32::from_white_alpha(a))
+            .collect();
+        let tex = ctx.load_texture(
+            "lyric halo",
+            ColorImage::new([size.x as usize, size.y as usize], pixels),
+            TextureOptions::LINEAR,
+        );
+        ctx.data_mut(|d| d.insert_temp(slot, (key, tex.clone())));
+        tex
+    });
+    tinted_mask(p, &texture, rect, |x| color(x).gamma_multiply(0.56));
 }
+
+fn release(c: &Cue, p: &Project) -> f32 {
+    c.words
+        .iter()
+        .map(|w| c.start + w.start + w.duration)
+        .reduce(f32::max)
+        .unwrap_or_else(|| {
+            c.end()
+                .unwrap_or(c.start + p.meter.signature_at(c.start).length())
+        })
+}
+
 /// A rest begins after a timed release, including a breath inside a line.
 /// Untimed lyrics only imply a pause after a full empty bar.
 fn rest(c: &Cue, beat: f32, next: Option<f32>, bar: f32) -> Option<f32> {
@@ -532,7 +631,22 @@ pub(super) fn stage(
             p.meter.signature_at(lines[i].start).length(),
         )
     };
-    let gap = lines.get(n).is_some_and(|l| pause == Some(l.start));
+    let clock = p.clock();
+    let now = clock.seconds(beat as f64);
+    let mut advance = None;
+    if n > 0
+        && let Some(next) = lines.get(n)
+    {
+        let prev = lines[n - 1];
+        let release = release(prev, p);
+        let start = clock.seconds(release as f64);
+        let space = clock.seconds(next.start as f64) - start;
+        if next.start - release >= 0.5 {
+            advance = Some(start + (space * 0.4).min(0.65));
+        }
+    }
+    let gap = lines.get(n).is_some_and(|l| pause == Some(l.start))
+        && advance.is_none_or(|time| now >= time);
     if gap {
         i = n;
     }
@@ -549,55 +663,14 @@ pub(super) fn stage(
         .map_or("", |s| s.text.trim_matches(['[', ']']));
     let small = r.height() < 260.;
     let row = r.height() * 0.20 * o.spacing.clamp(0.85, 1.08);
-    let focus = r.center() - vec2(0., row * 0.22);
-    let drift = if o.lift { brand_phase(ui.ctx()) } else { 0. };
+    let focus = r.center() - vec2(0., row * 0.10);
+    let drift = if o.lift {
+        brand_phase(ui.ctx(), Id::new("lyric stage"))
+    } else {
+        0.
+    };
     let color_at = |t: f32| o.color((t.clamp(0., 1.) - drift).abs());
-    if o.glow && !small {
-        for j in 0..3 {
-            lighting(
-                &paint,
-                focus + vec2((j as f32 - 1.) * r.width() * 0.19, 0.),
-                vec2(r.width() * 0.36, row * 1.36),
-                color_at(j as f32 / 2.),
-            );
-        }
-    }
-    let unit = p.meter.signature_at(c.start).unit();
-    if let Some(at) = pause.filter(|_| o.count_rests) {
-        let left = (at - beat) / unit;
-        let count = left.ceil().max(1.) as usize;
-        let at = if small {
-            r.center_top() + vec2(0., 10.)
-        } else {
-            focus - vec2(0., row * 0.58)
-        };
-        let caption = format!(
-            "REST    ·    {count} {}",
-            if count == 1 { "BEAT" } else { "BEATS" }
-        );
-        centered_text(
-            &paint,
-            at,
-            &caption,
-            bold(if small { 12. } else { 16. }),
-            color_at(0.85),
-        );
-        if !small {
-            for j in 0..4 {
-                let dot = at + vec2((j as f32 - 1.5) * 20., 22.);
-                let active = count <= 4 - j;
-                paint.circle_filled(
-                    dot,
-                    4.,
-                    if active {
-                        color_at(j as f32 / 3.)
-                    } else {
-                        BORDER
-                    },
-                );
-            }
-        }
-    } else if !small {
+    if !small {
         let caption = [section, &c.singer]
             .into_iter()
             .filter(|s| !s.is_empty())
@@ -612,12 +685,11 @@ pub(super) fn stage(
         );
     }
     let motion = o.lift && ui.style().animation_time > 0.;
-    let shift = if gap
-        || i == 0
-        || small
-        || !motion
-        || lines[i - 1].end().is_some_and(|e| c.start - e >= 0.5)
-    {
+    let shift = if gap && motion && !small {
+        advance.map_or(0., |time| {
+            (1. - ((now - time) / 0.24) as f32).clamp(0., 1.).powi(3)
+        })
+    } else if i == 0 || small || !motion || c.start - release(lines[i - 1], p) >= 0.5 {
         0.
     } else {
         (1. - (beat - c.start) / 0.32).clamp(0., 1.).powi(3)
@@ -632,7 +704,48 @@ pub(super) fn stage(
         let Some(l) = lines.get((i as i32 + k) as usize) else {
             continue;
         };
-        let y = r.center().y + row * (k as f32 + shift - 0.22);
+        let y = focus.y + row * (k as f32 + shift);
+        // The same separator travels with the lyrics before and after a pause.
+        if o.count_rests {
+            let idx = (i as i32 + k) as usize;
+            let from = if idx == 0 {
+                0.
+            } else {
+                release(lines[idx - 1], p)
+            };
+            let internal = idx == i
+                && pause.is_some_and(|at| at > l.start && (at != end || o.lines == 1 || small));
+            let target = if internal { pause.unwrap() } else { l.start };
+            let active = pause == Some(target);
+            if (internal || target - from >= 0.5) && (!small || (active && k == 0)) {
+                let mid = if small {
+                    r.top() + 9.
+                } else {
+                    y - row * if k == 1 { 0.40 } else { 0.52 }
+                };
+                let meter = p.meter.signature_at(beat.max(0.));
+                let unit = meter.unit();
+                let steps = if internal {
+                    4
+                } else {
+                    ((target - from) / unit).ceil().clamp(1., 8.) as usize
+                };
+                let left = (target - beat) / unit;
+                let current = steps - 1 - (left.ceil().max(1.) as usize - 1) % steps;
+                for j in 0..steps {
+                    let x = focus.x + (j as f32 - (steps - 1) as f32 / 2.) * 23.;
+                    let col =
+                        if active {
+                            color_at((j as f32 + 0.5) / steps as f32)
+                                .gamma_multiply(if j == current { 1. } else { 0.45 })
+                        } else {
+                            DIM.gamma_multiply(0.34)
+                        };
+                    let h = if active && j == current { 4. } else { 2.5 };
+                    paint.rect_filled(Rect::from_center_size(pos2(x, mid), vec2(16., h)), 2., col);
+                }
+            }
+        }
         let big = k == 0;
         let size = o.size.clamp(26., 84.).min(row * 0.51) * if big { 1. } else { 0.60 };
         let base = if big {
@@ -698,7 +811,7 @@ pub(super) fn stage(
         let line_width = total(&glyphs).max(1.);
         let left = r.center().x - line_width * 0.5;
         let mut x = left;
-        for (w, (g, say, width, space)) in words.iter().zip(glyphs) {
+        for (word_index, (w, (g, say, width, space))) in words.iter().zip(glyphs).enumerate() {
             x += space;
             let elapsed = beat - l.start - w.start;
             let active =
@@ -719,6 +832,7 @@ pub(super) fn stage(
                     p.galley_with_override_text_color(pos, g, color);
                     return;
                 }
+                let g_width = g.size().x;
                 let shape = Shape::galley_with_override_text_color(pos, g, color);
                 let clip = p.clip_rect();
                 let mut mirrored = clip;
@@ -745,21 +859,32 @@ pub(super) fn stage(
                                 v.pos.x = r.center().x * 2. - v.pos.x;
                             }
                         }
-                        // Reuse the colored glyphs so the halo follows each letter,
-                        // including mirrored text and custom palettes.
-                        if gradient && o.glow && !small && (active || l.words.is_empty()) {
-                            let mut halo = mesh.clone();
-                            for v in &mut halo.vertices {
-                                v.color = v.color.gamma_multiply(0.038);
-                            }
-                            for i in 0..16 {
-                                let a = i as f32 * std::f32::consts::TAU / 16.;
-                                let mut layer = halo.clone();
-                                layer.translate(
-                                    Vec2::angled(a) * size * if i % 2 == 0 { 0.04 } else { 0.095 },
-                                );
-                                paint.add(Shape::mesh(layer));
-                            }
+                        if gradient && o.glow && !small {
+                            let key = Id::new((
+                                "lyric glow",
+                                &w.text,
+                                g_width.to_bits(),
+                                size.to_bits(),
+                                o.mirror,
+                                o.weight,
+                                paint.pixels_per_point().to_bits(),
+                            ));
+                            glow(
+                                &paint,
+                                &mesh,
+                                ui.id().with(("lyric mask", word_index)),
+                                key,
+                                |x| {
+                                    let x = if o.mirror { r.center().x * 2. - x } else { x };
+                                    color_at((x - left) / line_width).gamma_multiply(
+                                        if active || l.words.is_empty() {
+                                            1.
+                                        } else {
+                                            0.42
+                                        },
+                                    )
+                                },
+                            );
                         }
                         paint
                             .with_clip_rect(if o.mirror { mirrored } else { clip })

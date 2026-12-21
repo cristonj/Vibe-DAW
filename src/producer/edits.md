@@ -67,7 +67,7 @@ Lyrics and markers
 
 Versions
 This song has history like a code repository. Inspect {"get":"versions"} for the log and {"get":"changes","from":"Main~3"} for a diff, with "to" to compare two versions. References are a version name, a checkpoint ID, HEAD, or any of them with ~N for N checkpoints earlier.
-{"op":"restore","version":"HEAD~2"} brings back a whole song. With "parts":[…] keys from a diff it brings back only those. {"op":"revert","version":"3fa9c1"} undoes one checkpoint and keeps later work. {"op":"merge","version":"Darker bridge"} combines another version into this one. Conflicting parts are kept as alternates and reported.
+{"op":"restore","version":"HEAD~2"} brings back a whole song. With "parts":[…] keys from a diff it brings back only those. {"op":"revert","version":"3fa9c1"} undoes one checkpoint and keeps later work. For a partial revert, inspect changes from its first parent (parents[0]) to its id and pass only the exact requested change keys in "parts":[?]. Omit parts for a whole revert. The first checkpoint cannot be reverted. If later edits conflict, explain the conflict and preserve the draft. {"op":"merge","version":"Darker bridge"} combines another version into this one. Conflicting parts are kept as alternates and reported.
 For a risky or alternative idea use the branch action, so the musician can compare and merge.
 
 Before returning, check IDs in execution order, accents, note ends, available space, collisions, and exact requested bar count. Up to 2048 edits, 48 tracks and 4096 quarter notes. Use repeat for identical phrases. Write a distinct turnaround. Do not add layers merely to fill space.

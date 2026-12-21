@@ -137,7 +137,11 @@ impl LaneEditor {
                 }
                 let id = ui.id().with("filter");
                 let mut q = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-                ui.add(TextEdit::singleline(&mut q).hint_text("Search parameters"));
+                ui.add(input_box(
+                    TextEdit::singleline(&mut q)
+                        .hint_text(RichText::new("Search parameters").color(DIM)),
+                    true,
+                ));
                 let filter = q.to_lowercase();
                 ScrollArea::vertical().max_height(260.).show(ui, |ui| {
                     for (v, n) in options {

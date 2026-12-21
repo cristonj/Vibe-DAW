@@ -2,6 +2,7 @@
 //! into checkpoints. A single background queue serializes sidecar operations
 //! across tabs, and drain waits for queued work at shutdown.
 mod commands;
+mod exchange;
 #[cfg(test)]
 #[path = "versions/tests.rs"]
 mod laws;
@@ -58,6 +59,7 @@ enum Event {
     Loaded(Vec<Row>, Status),
     Compare(Box<Project>, Diff),
     Parts(String, Diff),
+    Reverted(Box<Project>, u64, String, String),
     Applied(Box<Project>, u64, String, String, String),
     Added(Row),
     Restored(Box<Project>, u64),
@@ -81,6 +83,7 @@ pub struct Timeline {
     pub rows: Vec<Row>,
     pub open: bool,
     pub selected: Option<String>,
+    pub query: String,
     pub proposal: Option<(Author, String)>,
     path: Option<PathBuf>,
     writer: Option<PathBuf>,
@@ -113,6 +116,7 @@ impl Default for Timeline {
             rows: vec![],
             open: false,
             selected: None,
+            query: String::new(),
             proposal: None,
             path: None,
             writer: None,
@@ -347,6 +351,16 @@ impl Timeline {
                 Event::Parts(h, d) => {
                     self.checked.clear();
                     self.parts = Some((h, d));
+                }
+                Event::Reverted(song, revision, branch, msg) => {
+                    ensure!(
+                        revision == self.revision && branch == self.status.current && can_restore,
+                        "The song changed or is busy. Review the edits again."
+                    );
+                    self.revision += 1;
+                    self.write((*song).clone(), Author::Musician, msg.clone());
+                    self.applied = Some((branch, msg));
+                    return Ok(Some(*song));
                 }
                 Event::Applied(song, revision, old, next, msg) => {
                     ensure!(

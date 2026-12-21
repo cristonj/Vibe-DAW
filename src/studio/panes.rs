@@ -43,6 +43,7 @@ impl Studio {
                 .resizable(true)
         };
         panel.show_inside(ui, |ui| {
+            console_panel(ui, vec2(12., 8.), PANEL);
             let rect = ui.max_rect();
             ui.set_height(rect.height());
             if !self.panes.collapsed {

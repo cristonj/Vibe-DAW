@@ -8,6 +8,7 @@ const STACKED_STRIP: f32 = 312.;
 const ACTION_HEIGHT: f32 = 32.;
 const GAP: f32 = 4.;
 const PAIR_WIDTH: f32 = 2. * ACTION_HEIGHT + GAP;
+const HISTORY_WIDTH: f32 = PAIR_WIDTH + GAP + ACTION_HEIGHT;
 const SAVE_WIDTH: f32 = 68.;
 const EXPORT_WIDTH: f32 = 72.;
 const ACTIONS_WIDTH: f32 = SAVE_WIDTH + GAP + EXPORT_WIDTH + 2. * GAP + PAIR_WIDTH;
@@ -98,7 +99,8 @@ fn action_item(ui: &mut Ui, title: &str, shortcut: &str) -> bool {
     };
     let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let face = quiet_face(ui.painter(), r, &hit, false);
-    let p = ui.painter();
+    let mut p = ui.painter().clone();
+    p.multiply_opacity(0.96);
     for (label, size, color, align, x) in [
         (title, 14., FG, Align::Min, face.left() + 10.),
         (shortcut, 12.5, DIM, Align::Max, face.right() - 10.),
@@ -241,18 +243,18 @@ impl Studio {
                     let hit = self.midi_menu_row(ui, "Arrangement", export);
                     eframe::egui::containers::menu::SubMenu::new().show(ui, &hit, |ui| {
                         ui.set_width(238.);
-                        if action_item(ui, "Record MIDI…", "") {
+                        if crate::editor::context::item(ui, "Record MIDI…", "", None) {
                             self.open_midi();
                             ui.close();
                         }
                         if export {
-                            if action_item(ui, "Export DAWproject…", "") {
+                            if crate::editor::context::item(ui, "Export DAWproject…", "", None) {
                                 self.export_exchange();
                                 ui.close();
                             }
                             self.midi_scope(ui);
                         }
-                        if ui.ink_button("Teleprompter    L").clicked() {
+                        if crate::editor::context::item(ui, "Teleprompter", "L", None) {
                             self.prompt.open = true;
                             ui.close();
                         }
@@ -694,10 +696,10 @@ impl Studio {
         // A compact window moves secondary commands to File. Its common
         // actions and all the transport controls stay available in one row.
         let room = outer.width();
-        let history_menu = room < 868.;
+        let history_menu = room < 904.;
         let export_menu = room < 810.;
         let icon_save = room < 968.;
-        let history_width = if history_menu { 0. } else { PAIR_WIDTH };
+        let history_width = if history_menu { 0. } else { HISTORY_WIDTH };
         let actions = ACTIONS_WIDTH
             - if icon_save {
                 SAVE_WIDTH - ACTION_HEIGHT
@@ -742,7 +744,7 @@ impl Studio {
                 if history_menu {
                     return;
                 }
-                ui.add_space((ui.available_width() - PAIR_WIDTH).max(0.));
+                ui.add_space((ui.available_width() - HISTORY_WIDTH).max(0.));
                 ui.add_enabled_ui(self.can_undo(), |ui| {
                     if icon_key(ui, Icon::Undo, "Undo", false)
                         .on_hover_text(format!("Undo · {}", self.key_hint(Hotkey::Undo)))
@@ -759,6 +761,13 @@ impl Studio {
                         self.queue(Action::Redo)
                     }
                 });
+                if icon_key(ui, Icon::History, "History", self.history.versions.open)
+                    .on_hover_text(format!("Change log · {}", self.key_hint(Hotkey::History)))
+                    .clicked()
+                {
+                    self.history.versions.open ^= true;
+                    self.history.versions.flush();
+                }
             },
         );
         self.transport(ui, strip);

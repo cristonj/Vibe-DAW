@@ -294,6 +294,28 @@ fn versions_can_be_restored_reverted_and_merged() -> Result<()> {
     );
     let q = apply(&draft, json!([{"op":"revert","version":"HEAD"}]))?;
     assert_eq!((q.tracks[0].volume_db, q.tracks[2].pan), (-6., 0.5));
+    let key = crate::versions::diff(&p, &louder).0[0].key.clone();
+    let mut both = louder.clone();
+    both.tracks[1].cutoff = 900.;
+    repo.branch("Both", "HEAD~1")?;
+    repo.commit("Both", &both, Author::Musician, "Keys and lead")?;
+    both.tracks[2].pan = 0.5;
+    let selected = json!([{"op":"revert","version":"Both","parts":[key]}]);
+    let mut expected = both.clone();
+    expected.tracks[0].volume_db = -6.;
+    assert!(same(&apply(&both, selected.clone())?, &expected));
+    both.tracks[0].volume_db = -3.;
+    assert!(apply(&both, selected).is_err());
+    assert!(apply(&draft, json!([{"op":"revert","version":"HEAD~1"}])).is_err());
+    for parts in [json!([]), json!(["missing"])] {
+        assert!(
+            apply(
+                &draft,
+                json!([{"op":"revert","version":"HEAD","parts":parts}])
+            )
+            .is_err()
+        );
+    }
     let q = apply(&draft, json!([{"op":"restore","version":"HEAD~1"}]))?;
     assert!(same(&q, &p));
     let raw = r#"{"message":"","edits":[{"op":"merge","version":"Darker"}]}"#;

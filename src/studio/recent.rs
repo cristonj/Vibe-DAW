@@ -12,6 +12,9 @@ const LIMIT: usize = 12;
 #[derive(Default)]
 pub(super) struct Recent {
     paths: Vec<PathBuf>,
+    pub(super) titles: std::collections::HashMap<PathBuf, String>,
+    lookup: Option<mpsc::Receiver<(PathBuf, String)>>,
+    pub(super) refreshed: bool,
     send: Option<mpsc::Sender<Vec<PathBuf>>>,
     worker: Option<thread::JoinHandle<()>>,
 }
@@ -32,7 +35,50 @@ fn save(file: &Path, paths: &[PathBuf]) -> anyhow::Result<()> {
     files::atomic(file, |writer| Ok(serde_json::to_writer(writer, paths)?))
 }
 
+// Native saves put project.name first. Decode only that JSON string, even
+// when the remainder contains hundreds of megabytes of embedded recordings.
+fn saved_title(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut header = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(4096)
+        .read_to_end(&mut header)
+        .ok()?;
+    let marker = br#""project":{"name":"#;
+    let start = header.windows(marker.len()).position(|w| w == marker)? + marker.len();
+    serde_json::Deserializer::from_slice(&header[start..])
+        .into_iter::<String>()
+        .next()?
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+}
+
 impl Recent {
+    pub(super) fn refresh_titles(&mut self, ctx: &eframe::egui::Context) {
+        if !self.refreshed && !self.paths.is_empty() {
+            self.refreshed = true;
+            let paths = self.paths.clone();
+            let wake = ctx.clone();
+            let (tx, rx) = mpsc::channel();
+            self.lookup = Some(rx);
+            thread::spawn(move || {
+                for path in paths {
+                    if let Some(name) = saved_title(&path) {
+                        if tx.send((path, name)).is_err() {
+                            break;
+                        }
+                        wake.request_repaint();
+                    }
+                }
+            });
+        }
+        if let Some(rx) = &self.lookup {
+            self.titles.extend(rx.try_iter());
+        }
+        self.titles.retain(|path, _| self.paths.contains(path));
+    }
+
     pub(super) fn load() -> Self {
         if cfg!(test) {
             return Self::default();
@@ -81,6 +127,7 @@ impl Recent {
             return;
         }
         self.paths.retain(|p| p != path);
+        self.refreshed = false;
         self.paths.insert(0, path.to_owned());
         self.paths.truncate(LIMIT);
         self.persist();
@@ -112,6 +159,19 @@ impl Drop for Recent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_song_name_independently_of_filename() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("Untitled - 5aa8f326.vibe");
+        let song = crate::model::Project {
+            name: r#"Leave "the" Dent"#.into(),
+            ..Default::default()
+        };
+        files::save(&song, &file)?;
+        assert_eq!(saved_title(&file), Some(song.name));
+        Ok(())
+    }
 
     #[test]
     fn remembers_latest_order_and_forgets_only_shortcuts() -> anyhow::Result<()> {

@@ -17,6 +17,12 @@ pub(super) fn studio_window(
         .frame(
             Frame::window(&ctx.style())
                 .fill(PANEL)
+                .shadow(Shadow {
+                    offset: [0, 12],
+                    blur: 32,
+                    spread: 4,
+                    color: Color32::from_black_alpha(172),
+                })
                 .inner_margin(Margin {
                     left: 14,
                     right: 14,
@@ -31,6 +37,11 @@ pub(super) fn studio_window(
         .show(ctx, |ui| {
             ui.set_width(width);
             let (header, _) = ui.allocate_exact_size(vec2(width, 48.), Sense::hover());
+            surface(
+                ui.painter(),
+                header.expand2(vec2(5., 0.)).shrink2(vec2(0., 1.)),
+                &[PANEL.lerp_to_gamma(RAISED, 0.86), PANEL],
+            );
             let close =
                 Rect::from_center_size(header.right_center() - vec2(15., 0.), vec2(30., 30.));
             let hit = ui.interact(close, ui.id().with("dismiss"), Sense::click());

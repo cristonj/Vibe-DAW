@@ -648,6 +648,7 @@ pub(in crate::producer) enum Op {
     },
     Revert {
         version: String,
+        parts: Option<Vec<String>>,
     },
 }
 

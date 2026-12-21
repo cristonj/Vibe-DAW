@@ -10,6 +10,11 @@ impl Studio {
         #[cfg(windows)]
         self.pin.poll(ctx, &mut self.status);
         self.poll_files(ctx);
+        if let Some(err) =
+            ctx.data_mut(|d| d.remove_temp::<String>(Id::new("settings launch error")))
+        {
+            self.error = Some(format!("Could not open the settings item. {err}"));
+        }
         self.poll_projects(ctx);
         self.history.versions.bind(ctx, self.path.as_deref());
         self.thread_tick(ctx);
@@ -189,7 +194,10 @@ impl eframe::App for Studio {
         TopBottomPanel::top("header")
             .exact_height(60.)
             .frame(frame(PANEL, 14, 0))
-            .show(ctx, |ui| self.toolbar(ui));
+            .show(ctx, |ui| {
+                console_panel(ui, vec2(14., 0.), PANEL);
+                self.toolbar(ui)
+            });
         self.project_strip(ctx);
         self.compare_strip(ctx);
         if self.show_footer(ctx) {
@@ -212,6 +220,7 @@ impl eframe::App for Studio {
                 .resizable(true)
                 .frame(frame(PANEL, 15, 12))
                 .show(ctx, |ui| {
+                    console_panel(ui, vec2(15., 12.), PANEL);
                     // Only the divider owns this width. A wide message or menu must
                     // never feed its measurements back into the persisted panel size.
                     ui.set_width(ui.available_width());
@@ -228,6 +237,7 @@ impl eframe::App for Studio {
                 CentralPanel::default()
                     .frame(frame(BASE, 10, 9))
                     .show_inside(ui, |ui| {
+                        console_panel(ui, vec2(10., 9.), BASE);
                         ui.push_id(("arrangement", self.workspace.id), |ui| {
                             self.arrangement(ui)
                         });

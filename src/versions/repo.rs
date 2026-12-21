@@ -108,12 +108,14 @@ impl Repo {
             Ok(combine(&base, &p, &s.restore(&theirs)?))
         })
     }
-    pub fn revert(&self, reference: &str, onto: &Project) -> Result<(Project, Report)> {
+    pub fn revert_parts(
+        &self,
+        reference: &str,
+        parts: Option<Vec<String>>,
+        onto: &Project,
+    ) -> Result<(Project, Report)> {
         let (r, p) = (reference.to_owned(), onto.clone());
-        self.call(move |s| {
-            let (a, b) = s.pair(&r)?;
-            Ok(revert(&a, &b, &p))
-        })
+        self.call(move |s| s.revert_checkpoint(&r, parts.as_deref(), &p))
     }
     pub fn cherry_pick(
         &self,
@@ -133,6 +135,25 @@ impl Repo {
     }
 }
 impl Store {
+    pub(super) fn revert_checkpoint(
+        &self,
+        reference: &str,
+        parts: Option<&[String]>,
+        current: &Project,
+    ) -> Result<(Project, Report)> {
+        let hash = self.resolve(&self.refs()?, reference)?;
+        let node = self.node(&hash)?;
+        let parent = node
+            .parents
+            .first()
+            .context("Cannot revert the first checkpoint")?;
+        checked_revert(
+            &self.restore(parent)?,
+            &self.restore(&hash)?,
+            current,
+            parts,
+        )
+    }
     pub(super) fn pair(&self, r: &str) -> Result<(Project, Project)> {
         let h = self.resolve(&self.refs()?, r)?;
         let node = self.node(&h)?;

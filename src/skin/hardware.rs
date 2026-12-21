@@ -30,6 +30,165 @@ pub fn surface(p: &Painter, r: Rect, stops: &[Color32]) {
     }
     p.add(m);
 }
+pub fn tinted_mask(
+    p: &Painter,
+    texture: &TextureHandle,
+    rect: Rect,
+    color: impl Fn(f32) -> Color32,
+) {
+    let mut layer = Mesh::with_texture(texture.id());
+    for i in 0..=16 {
+        let u = i as f32 / 16.;
+        for v in [0., 1.] {
+            let uv = pos2(u, v);
+            let pos = rect.lerp_inside(uv.to_vec2());
+            layer.vertices.push(epaint::Vertex {
+                pos,
+                uv,
+                color: color(pos.x),
+            });
+        }
+        if i > 0 {
+            let n = i * 2;
+            layer.add_triangle(n - 2, n - 1, n);
+            layer.add_triangle(n, n - 1, n + 1);
+        }
+    }
+    p.add(layer);
+}
+
+/// A shallow raised lip above a dark well. Never changes layout or hit testing.
+pub fn console_panel(ui: &Ui, padding: Vec2, base: Color32) {
+    let rect = ui.max_rect().expand2(padding);
+    let p = ui.painter();
+    if !rect.is_finite() || rect.height() < 4. {
+        return;
+    }
+    let h = rect.height();
+    let lit = base.lerp_to_gamma(EDGE, 0.38);
+    let foot = base.lerp_to_gamma(BLACK, 0.48);
+    let mut m = Mesh::default();
+    for (i, (y, color)) in [
+        (0., lit),
+        (0.045, base.lerp_to_gamma(EDGE, 0.20)),
+        (0.42, base),
+        (0.97, foot),
+        (1., foot.lerp_to_gamma(BLACK, 0.4)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (j, (x, shade)) in [(0., 0.38), (0.018, 0.), (0.94, 0.), (1., 0.28)]
+            .into_iter()
+            .enumerate()
+        {
+            let pos = pos2(rect.left() + x * rect.width(), rect.top() + y * h);
+            m.colored_vertex(pos, color.lerp_to_gamma(BLACK, shade));
+            let n = (4 * i + j) as u32;
+            if i > 0 && j > 0 {
+                m.add_triangle(n - 5, n - 4, n);
+                m.add_triangle(n - 5, n, n - 1);
+            }
+        }
+    }
+    p.add(m);
+    surface(p, rect.with_max_y(rect.top() + 2.), &[EDGE, lit]);
+    surface(p, rect.with_min_y(rect.bottom() - 2.), &[foot, BLACK]);
+}
+
+pub fn inset(p: &Painter, r: Rect, radius: f32) {
+    let upper = p.with_clip_rect(p.clip_rect().intersect(r.with_max_y(r.center().y)));
+    for (i, a) in [130, 68, 27].into_iter().enumerate() {
+        let d = i as f32;
+        upper.rect_stroke(
+            r.shrink(d),
+            (radius - d).max(0.),
+            Stroke::new(1_f32, Color32::from_black_alpha(a)),
+            StrokeKind::Inside,
+        );
+    }
+    p.with_clip_rect(p.clip_rect().intersect(r.with_min_y(r.center().y)))
+        .rect_stroke(
+            r,
+            radius,
+            Stroke::new(1_f32, Color32::from_white_alpha(30)),
+            StrokeKind::Inside,
+        );
+}
+
+/// Orthographic projection of a rounded keycap. The bevel follows the corner
+/// normals, with a stationary socket and a shorter exposed wall under pressure.
+pub fn raised(p: &Painter, r: Rect, radius: CornerRadius, fill: Color32, down: bool) -> Rect {
+    if !p.clip_rect().intersects(r) || r.width() < 6. || r.height() < 8. || fill.a() == 0 {
+        return r;
+    }
+    let travel = if down { 1.5 } else { 0. };
+    let face = r.shrink2(vec2(0., 1.)).translate(vec2(0., travel));
+    cap_mesh(p, face, radius.nw as f32, fill, 2.0 - travel);
+    face
+}
+
+fn cap_mesh(p: &Painter, face: Rect, radius: f32, fill: Color32, depth: f32) {
+    let radius = radius.max(3.).min(face.width().min(face.height()) * 0.5);
+    let base = face.translate(vec2(0., depth));
+    let shadow = Shadow {
+        offset: [0, 2],
+        blur: 5,
+        spread: 0,
+        color: Color32::from_black_alpha(84),
+    };
+    p.add(shadow.as_shape(base, CornerRadius::same(radius as u8)));
+    p.rect_filled(base.expand(0.4), radius + 0.65, BLACK);
+    p.rect_filled(base, radius, fill.lerp_to_gamma(BLACK, 0.45));
+    let mut m = Mesh::default();
+    m.vertices.reserve(101);
+    m.indices.reserve(504);
+    let inner = face.shrink(radius);
+    let px = 1. / p.pixels_per_point();
+    let center = fill.lerp_to_gamma(FG, 0.026);
+    m.colored_vertex(face.center(), center);
+    for (corner, origin) in [
+        inner.right_bottom(),
+        inner.left_bottom(),
+        inner.left_top(),
+        inner.right_top(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for step in 0..=5 {
+            let angle = (corner * 5 + step) as f32 * std::f32::consts::FRAC_PI_2 / 5.;
+            let normal = Vec2::angled(angle);
+            let light = normal.dot(vec2(-0.32, -0.94));
+            let tint = if light > 0. { FG } else { BLACK };
+            let edge = fill.lerp_to_gamma(tint, light.abs() * if light > 0. { 0.22 } else { 0.34 });
+            let top = if corner >= 2 {
+                fill.lerp_to_gamma(FG, 0.077)
+            } else {
+                fill.lerp_to_gamma(BLACK, 0.09)
+            };
+            for (offset, color) in [
+                (-2., top),
+                (-0.8, top.lerp_to_gamma(edge, 0.52)),
+                (0., edge),
+                (px, Color32::TRANSPARENT),
+            ] {
+                m.colored_vertex(origin + normal * (radius + offset), color);
+            }
+        }
+    }
+    for i in 0..24 {
+        let a = 1 + i * 4;
+        let b = 1 + (i + 1) % 24 * 4;
+        m.add_triangle(0, a, b);
+        for j in 0..3 {
+            m.add_triangle(a + j, a + j + 1, b + j);
+            m.add_triangle(b + j, a + j + 1, b + j + 1);
+        }
+    }
+    p.add(m);
+}
+
 fn rim(p: &Painter, r: Rect, c: Color32) {
     p.rect_stroke(r, 0., Stroke::new(1.0_f32, c), StrokeKind::Inside);
 }
@@ -71,31 +230,7 @@ pub fn key_face(p: &Painter, r: Rect, hit: &Response, base: Color32, latched: bo
         } else {
             1.8
         };
-        p.rect_filled(r.translate(vec2(0., 0.8)), radius + 0.6, BLACK);
-        p.rect_filled(
-            face.translate(vec2(0., depth)),
-            radius,
-            color.lerp_to_gamma(BLACK, 0.5),
-        );
-        p.rect_filled(face, radius, color);
-        // A narrow top reflection and the visible sidewall give the key travel.
-        p.rect_stroke(
-            face,
-            radius,
-            Stroke::new(
-                0.8_f32,
-                color.lerp_to_gamma(FG, if pressed { 0.06 } else { 0.15 }),
-            ),
-            StrokeKind::Inside,
-        );
-        if !pressed {
-            line(
-                p,
-                face.left_top() + vec2(radius, 0.5),
-                face.right_top() + vec2(-radius, 0.5),
-                color.lerp_to_gamma(FG, 0.24),
-            );
-        }
+        cap_mesh(p, face, radius, color, depth * 1.1);
         if hit.has_focus() {
             p.rect_stroke(
                 r.expand(1.),

@@ -268,6 +268,9 @@ impl Studio {
             }
             ui.ctx().request_repaint()
         }
+        if self.capture_target("paste-lyrics") {
+            view.pasting = true;
+        }
         self.lyric_files(ui, &mut view);
         ui.data_mut(|d| *d.get_temp_mut_or_default::<Workspace>(id) = view);
     }
@@ -284,13 +287,14 @@ fn cue_list(
     let cues = &view.cues;
     let top = Rect::from_min_size(r.min, vec2(r.width(), HEAD));
     let mut head = pane(ui, "cue add", top, Layout::left_to_right(Align::Center));
-    for (name, lyric) in [("+  Note", false), ("+  Lyric", true)] {
+    for (name, lyric) in [("Note", false), ("Lyric", true)] {
         let col = accent(lyric);
         let add = InkButton::new(RichText::new(name).font(bold(13.)).color(if lyric {
             BASE
         } else {
             col
         }))
+        .leading(Icon::Plus, if lyric { BASE } else { col })
         .fill(PANEL.lerp_to_gamma(col, 0.14))
         .corner_radius(5.)
         .min_size(vec2(0., 28.));
@@ -472,7 +476,7 @@ fn cue_kind(ui: &mut Ui, lyric: bool) -> Option<bool> {
         });
         let p = ui.painter();
         if on && value {
-            brand_face(p, half, 5., false, 0.14);
+            brand_face(p, hit.id, half, 5., false, 0.14);
         } else if on {
             p.rect_filled(half, 5., PANEL.lerp_to_gamma(col, 0.2));
         }

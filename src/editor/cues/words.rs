@@ -120,12 +120,13 @@ impl Studio {
                     .speed(0.05)
                     .range(0.0..=MAX_BEATS),
             );
-            ui.add(
+            ui.add(input_box(
                 TextEdit::singleline(&mut c.singer)
-                    .hint_text("Singer")
+                    .hint_text(RichText::new("Singer").color(DIM))
                     .desired_width(90.)
                     .char_limit(64),
-            );
+                false,
+            ));
         });
         if c.words.is_empty() {
             ui.weak("Time words to edit pronunciation, stress and melody.");
@@ -195,7 +196,7 @@ impl Studio {
                 }
                 let active = i == v.unit;
                 if active {
-                    brand_face(ui.painter(), block, 4., false, 0.14);
+                    brand_face(ui.painter(), hit.id, block, 4., false, 0.14);
                 } else {
                     ui.painter().rect_filled(block, 4., RAISED);
                 }
@@ -258,12 +259,13 @@ impl Studio {
         let w = &mut c.words[i];
         ui.horizontal_wrapped(|ui| {
             ui.label("Say it like");
-            ui.add(
+            ui.add(input_box(
                 TextEdit::singleline(&mut w.say)
                     .desired_width(92.)
-                    .hint_text("FY-uh")
+                    .hint_text(RichText::new("FY-uh").color(DIM))
                     .char_limit(64),
-            );
+                false,
+            ));
             ui.checkbox(&mut w.stress, "Stress");
             ui.ink_menu_button(
                 w.pitch.map(pitch_name).unwrap_or_else(|| "Melody".into()),

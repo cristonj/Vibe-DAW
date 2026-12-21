@@ -33,6 +33,8 @@ impl Studio {
                                     ui.spacing_mut().item_spacing.x = 2.;
                                     let max = (width / n as f32 - 2.).clamp(128., 218.);
                                     let mut action = None;
+                                    let mut tabs=Vec::with_capacity(n);
+                                    let mut moving=None;
                                     for i in 0..n {
                                         let (project, a, dirty) = self.project_at(i);
                                         let name = if project.name.trim().is_empty() {
@@ -78,9 +80,13 @@ impl Studio {
                                             if current && editing {
                                                 Sense::hover()
                                             } else {
-                                                Sense::click()
+                                                Sense::click_and_drag()
                                             },
                                         );
+                                        tabs.push(rect);
+                                        if n>1 && (pick.dragged() || pick.drag_stopped()) {
+                                            moving=Some((i,pick.drag_stopped()));
+                                        }
                                         let begin = current && (pick.double_clicked() || rename);
                                         if !current && pick.clicked() {
                                             action = Some(Action::SwitchProject(i));
@@ -140,7 +146,7 @@ impl Studio {
                                         self.tab_menu(&pick, i);
                                         pick.on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text(format!(
-                                                "{name} · {} threads{} · Double-click to rename",
+                                                "{name} · {} threads{} · Drag to reorder · Double-click to rename",
                                                 a.all().count(),
                                                 if dirty { " · Unsaved" } else { "" }
                                             ));
@@ -206,7 +212,29 @@ impl Studio {
                                             }
                                         }
                                     }
-                                    if let Some(a) = action {
+                                    if let Some((from,drop))=moving
+                                        && let Some(pos)=ui.input(|i|i.pointer.interact_pos()){
+                                        let clip=ui.clip_rect();
+                                        let slot=tabs.partition_point(|r|r.center().x<pos.x);
+                                        let to=slot-usize::from(slot>from);
+                                        if drop {
+                                            if clip.expand2(vec2(12.,24.)).contains(pos){
+                                                self.move_tab(from,to);
+                                                ctx.request_repaint();
+                                            }
+                                        }else{
+                                            ctx.set_cursor_icon(CursorIcon::Grabbing);
+                                            let x=tabs.get(slot).map_or(tabs[n-1].right(),Rect::left);
+                                            let r=tabs[from];
+                                            ui.painter().rect_filled(r,5.,VIOLET.gamma_multiply(0.2));
+                                            ui.painter().vline(x.clamp(clip.left()+1.,clip.right()-1.),r.y_range(),Stroke::new(2_f32,MINT));
+                                            let speed=(clip.left()+26.-pos.x).max(0.)-(pos.x-clip.right()+26.).max(0.);
+                                            if speed!=0. {
+                                                ui.scroll_with_delta(vec2(speed.clamp(-14.,14.),0.));
+                                                ctx.request_repaint();
+                                            }
+                                        }
+                                    }else if let Some(a) = action {
                                         self.queue(a);
                                     }
                                 });
@@ -218,7 +246,7 @@ impl Studio {
                     if tool(ui, Icon::Folder, shortcut!("Open projects · ", "Shift+O")).clicked() {
                         self.projects.open = true;
                     }
-                    if tool(ui, Icon::History, shortcut!("All project threads · ", "P")).clicked()
+                    if tool(ui, Icon::Threads, shortcut!("All project threads · ", "P")).clicked()
                     {
                         self.open_threads();
                     }

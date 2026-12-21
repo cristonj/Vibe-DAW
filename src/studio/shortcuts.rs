@@ -99,11 +99,12 @@ impl Studio {
     }
     pub(super) fn edit_keys(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.add(
+            ui.add(input_box(
                 TextEdit::singleline(&mut self.keys.search)
                     .desired_width(ui.available_width() - 106.)
-                    .hint_text("Find an action or shortcut"),
-            );
+                    .hint_text(RichText::new("Find an action or shortcut").color(DIM)),
+                true,
+            ));
             if ui.ink_button("Reset keys").clicked() {
                 self.producer.reset_keys();
                 self.keys = KeyEditor {

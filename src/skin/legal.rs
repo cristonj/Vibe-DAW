@@ -36,17 +36,38 @@ fn licenses() -> String {
     )
 }
 
-/// Write the licenses next to Vibe's other files and open them in a text viewer.
-pub fn open_licenses() {
-    let Some(home) = std::env::home_dir() else {
-        return;
-    };
-    let file = home.join(".vibe").join("licenses.txt");
-    if std::fs::create_dir_all(home.join(".vibe")).is_ok()
-        && std::fs::write(&file, licenses()).is_ok()
-    {
-        let _ = webbrowser::open(&file.to_string_lossy());
+/// Local files are opened by the desktop, never through the HTTP handler.
+pub fn open_settings_item(ctx: &Context, show_licenses: bool) {
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        if let Err(err) = launch_item(show_licenses) {
+            ctx.data_mut(|d| d.insert_temp(Id::new("settings launch error"), err.to_string()));
+            ctx.request_repaint();
+        }
+    });
+}
+
+fn launch_item(show_licenses: bool) -> std::io::Result<()> {
+    let home =
+        std::env::home_dir().ok_or_else(|| std::io::Error::other("Home folder unavailable"))?;
+    let mut path = home.join(".vibe");
+    std::fs::create_dir_all(&path)?;
+    if show_licenses {
+        path.push("licenses.txt");
+        std::fs::write(&path, licenses())?;
     }
+    #[cfg(windows)]
+    let program = if show_licenses {
+        "notepad.exe"
+    } else {
+        "explorer.exe"
+    };
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let program = "xdg-open";
+    std::process::Command::new(program).arg(path).spawn()?;
+    Ok(())
 }
 
 #[test]

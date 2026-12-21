@@ -1073,8 +1073,8 @@ impl Op {
                 *p = song;
                 combined(&format!("Merged {version}"), &report)
             }
-            Op::Revert { version } => {
-                let (song, report) = tools.repo()?.revert(&version, p)?;
+            Op::Revert { version, parts } => {
+                let (song, report) = tools.repo()?.revert_parts(&version, parts, p)?;
                 *p = song;
                 combined(&format!("Undid {version}"), &report)
             }

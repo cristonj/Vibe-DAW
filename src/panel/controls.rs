@@ -545,6 +545,7 @@ fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Respons
     if !stop && available {
         brand_face(
             p,
+            hit.id,
             Rect::from_center_size(r.center(), Vec2::splat(29.)),
             14.5,
             false,
@@ -1084,7 +1085,13 @@ pub(super) fn composer(
             }
         });
     }
-    frame(fill, 9, 8)
+    let shell = frame(fill, 9, 8)
+        .shadow(epaint::Shadow {
+            offset: [0, 3],
+            blur: 8,
+            spread: 0,
+            color: Color32::from_black_alpha(82),
+        })
         .corner_radius(12.)
         .stroke(Stroke::new(1.0_f32, border))
         .show(ui, |ui| {
@@ -1146,6 +1153,7 @@ pub(super) fn composer(
                 }
             });
         });
+    inset(ui.painter(), shell.response.rect.shrink(1.), 11.);
     permissions(ui, a, selection.capture_permission);
     if send {
         a.request(Request {

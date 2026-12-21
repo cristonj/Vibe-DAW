@@ -32,7 +32,10 @@ impl Studio {
                 ui.menu_button("Channel", |ui| {
                     ui.checkbox(&mut t.disabled, "Disabled");
                     ui.label("Folder");
-                    ui.add(TextEdit::singleline(&mut t.folder).char_limit(64));
+                    ui.add(input_box(
+                        TextEdit::singleline(&mut t.folder).char_limit(64),
+                        false,
+                    ));
                     let mut local = t.swing.is_some();
                     if ui.checkbox(&mut local, "Override swing").changed() {
                         t.swing = local.then_some(self.project.swing);
@@ -174,7 +177,9 @@ impl Studio {
             }
             let t = &mut self.project.tracks[i];
             ui.label("Rename track");
-            if ui.text_edit_singleline(&mut t.name).lost_focus()
+            if ui
+                .add(input_box(TextEdit::singleline(&mut t.name), false))
+                .lost_focus()
                 && ui.input(|i| i.key_pressed(Key::Enter))
             {
                 ui.close();

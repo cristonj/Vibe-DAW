@@ -108,9 +108,14 @@ pub fn anchored_text(
     }
 }
 
-/// One shared phase per frame. The landing page slides one gradient width
-/// over twelve seconds and then eases back, without moving the lettering.
-pub fn brand_phase(ctx: &Context) -> f32 {
+/// Stable during drag, scroll and resize. One random seed per app launch.
+pub fn brand_phase(ctx: &Context, id: Id) -> f32 {
+    use std::{
+        hash::{BuildHasher, RandomState},
+        sync::LazyLock,
+    };
+    static SEED: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+    let start = (SEED.hash_one(id) as f64 / u64::MAX as f64) * std::f64::consts::TAU;
     if ctx.style().animation_time == 0. {
         return 0.;
     }
@@ -123,7 +128,7 @@ pub fn brand_phase(ctx: &Context) -> f32 {
     if visible {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
-    0.5 - 0.5 * (time * std::f64::consts::PI / 12.).cos() as f32
+    0.5 - 0.5 * (start + time * std::f64::consts::PI / 12.).cos() as f32
 }
 
 pub fn brand(t: f32) -> Color32 {
@@ -136,11 +141,21 @@ pub fn brand(t: f32) -> Color32 {
 }
 
 /// Vertical slices keep the gradient continuous through rounded corners.
-pub fn brand_face(p: &Painter, rect: Rect, radius: f32, cap: bool, light: f32) {
+pub fn brand_face(p: &Painter, id: Id, rect: Rect, radius: f32, cap: bool, light: f32) {
     if !rect.is_positive() || !p.clip_rect().intersects(rect) {
         return;
     }
-    let drift = brand_phase(p.ctx());
+    let drift = brand_phase(p.ctx(), id);
+    let pixel = 1. / p.pixels_per_point();
+    let rect = if cap { rect } else { rect.shrink(0.5 * pixel) };
+    if !rect.is_positive() {
+        return;
+    }
+    let radius = if cap {
+        radius
+    } else {
+        (radius + 2.).min(rect.height() * 0.32)
+    };
     let radius = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
     let mut mesh = Mesh::default();
     for i in 0..=17 {
@@ -159,49 +174,90 @@ pub fn brand_face(p: &Painter, rect: Rect, radius: f32, cap: bool, light: f32) {
         };
         let color =
             brand(((x - rect.left()) / rect.width() - drift).abs()).lerp_to_gamma(FG, light);
-        mesh.colored_vertex(pos2(x, rect.top() + inset), color);
-        mesh.colored_vertex(pos2(x, rect.bottom() - if cap { 0. } else { inset }), color);
+        let top = rect.top() + inset;
+        let bottom = rect.bottom() - if cap { 0. } else { inset };
+        let bevel = if cap {
+            0.
+        } else {
+            ((bottom - top) * 0.25).min(1.8)
+        };
+        for (y, ink) in [
+            (top, color.lerp_to_gamma(Color32::WHITE, 0.24)),
+            (lerp(top..=bottom, 0.45), color),
+            (bottom - bevel, color.lerp_to_gamma(BASE, 0.09)),
+            (bottom, color.lerp_to_gamma(BASE, 0.38)),
+        ] {
+            mesh.colored_vertex(pos2(x, y), ink);
+        }
         if i > 0 {
-            let n = i * 2;
-            mesh.add_triangle(n - 2, n - 1, n);
-            mesh.add_triangle(n, n - 1, n + 1);
+            for n in i * 4..i * 4 + 3 {
+                mesh.add_triangle(n - 4, n - 3, n);
+                mesh.add_triangle(n, n - 3, n + 1);
+            }
         }
     }
     if !cap {
-        // Feather the perimeter continuously, retaining the local gradient color.
-        let mut halo = Mesh::default();
+        // One physical pixel of edge coverage, followed by a wider falloff.
+        // Include both side walls so the rim follows the bevel at the corners.
+        let inner = rect.shrink(radius);
+        let mut rim = Mesh::default();
         for idx in (0..18)
-            .map(|i| i * 2)
-            .chain((0..18).rev().map(|i| i * 2 + 1))
-            .chain([0])
+            .map(|i| i * 4)
+            .chain([69, 70])
+            .chain((0..18).rev().map(|i| i * 4 + 3))
+            .chain([2, 1, 0])
         {
             let v = mesh.vertices[idx];
-            let inner = rect.shrink(radius);
             let normal = (v.pos - inner.clamp(v.pos)).normalized();
-            let n = halo.vertices.len() as u32;
-            halo.colored_vertex(v.pos, v.color.gamma_multiply(0.22));
-            halo.colored_vertex(v.pos + normal * 4., v.color.gamma_multiply(0.07));
-            halo.colored_vertex(v.pos + normal * 11., Color32::TRANSPARENT);
+            let n = rim.vertices.len() as u32;
+            let shine = (-normal.y).max(0.);
+            let edge = v.color.lerp_to_gamma(Color32::WHITE, shine * 0.42);
+            rim.colored_vertex(v.pos, edge);
+            rim.colored_vertex(v.pos + normal * pixel, v.color.gamma_multiply(0.16));
+            rim.colored_vertex(v.pos + normal * 4., v.color.gamma_multiply(0.045));
+            rim.colored_vertex(v.pos + normal * 10., Color32::TRANSPARENT);
             if n > 0 {
-                for k in [n, n + 1] {
-                    halo.add_triangle(k - 3, k - 2, k);
-                    halo.add_triangle(k, k - 2, k + 1);
+                for k in n..n + 3 {
+                    rim.add_triangle(k - 4, k - 3, k);
+                    rim.add_triangle(k, k - 3, k + 1);
                 }
             }
         }
-        p.add(halo);
+        p.add(rim);
     }
     p.add(mesh);
 }
 
-pub fn brand_dot(p: &Painter, at: Pos2, r: f32) {
-    brand_face(
-        p,
-        Rect::from_center_size(at, Vec2::splat(2. * r)),
-        r,
-        false,
-        0.12,
-    );
+pub fn brand_dot(p: &Painter, id: Id, at: Pos2, r: f32) {
+    let drift = brand_phase(p.ctx(), id);
+    let half = 0.5 / p.pixels_per_point();
+    let mut mesh = Mesh::default();
+    let rings = [
+        (0., 1.),
+        (r * 0.5, 1.),
+        (r - half, 1.),
+        (r + half, 0.19),
+        (r + 4., 0.065),
+        (r + 11., 0.),
+    ];
+    let stride = rings.len() as u32;
+    for i in 0..=48 {
+        let dir = Vec2::angled(std::f32::consts::TAU * i as f32 / 48.);
+        for (j, (radius, alpha)) in rings.into_iter().enumerate() {
+            let t = 0.5 + 0.5 * dir.x * radius.min(r) / r;
+            let y = dir.y * radius.min(r) / r;
+            let color = brand((t - drift).abs())
+                .lerp_to_gamma(FG, 0.09 + 0.28 * (-y).max(0.))
+                .lerp_to_gamma(BASE, 0.22 * y.max(0.));
+            mesh.colored_vertex(at + dir * radius, color.gamma_multiply(alpha));
+            if i > 0 && j > 0 {
+                let n = i * stride + j as u32;
+                mesh.add_triangle(n - stride - 1, n - stride, n);
+                mesh.add_triangle(n - stride - 1, n, n - 1);
+            }
+        }
+    }
+    p.add(mesh);
 }
 
 pub fn keep_control(ui: &mut Ui) -> Response {
@@ -248,7 +304,14 @@ fn control_face(
         quiet_face(p, r, &hit, false)
     };
     if branded && ui.is_enabled() {
-        brand_face(p, face, 6., false, if hit.hovered() { 0.24 } else { 0.12 });
+        brand_face(
+            p,
+            hit.id,
+            face,
+            6.,
+            false,
+            if hit.hovered() { 0.24 } else { 0.12 },
+        );
     }
     if let Some(g) = label {
         // Center the icon and visible label together, including the gap.
@@ -271,6 +334,12 @@ fn control_face(
 }
 
 pub fn quiet_face(p: &Painter, r: Rect, hit: &Response, selected: bool) -> Rect {
+    if p.layer_id().order == Order::Foreground {
+        if let Some(fill) = action::glass_highlight(hit, selected) {
+            p.rect_filled(r, 6., fill);
+        }
+        return r;
+    }
     if hit.is_pointer_button_down_on() || hit.hovered() || selected || hit.has_focus() {
         let fill = if hit.is_pointer_button_down_on() {
             BASE

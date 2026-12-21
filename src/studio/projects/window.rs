@@ -2,9 +2,14 @@ use super::*;
 
 impl Studio {
     pub(in crate::studio) fn project_window(&mut self, ctx: &Context) {
+        if !self.projects.open {
+            self.projects.recent.refreshed = false;
+        }
         if !self.projects.open || self.pending.is_some() || self.error.is_some() {
             return;
         }
+        self.projects.recent.refresh_titles(ctx);
+        let titles = self.recent_titles();
         let mut open = true;
         let mut action = None;
         let mut selected = None;
@@ -84,7 +89,7 @@ impl Studio {
                     ui.add_space(10.);
                     label(ui, "Projects appear here as you open or edit them.");
                 } else {
-                    let (pick, forget) = recent_list(ui, state);
+                    let (pick, forget) = recent_list(ui, state, &titles);
                     selected = pick;
                     if let Some(path) = forget {
                         state.recent.forget(&path);
@@ -271,11 +276,12 @@ impl Studio {
                 return;
             }
             if state.items.len() > 6 {
-                ui.add(
+                ui.add(input_box(
                     TextEdit::singleline(&mut state.query)
-                        .hint_text("Find a project…")
+                        .hint_text(RichText::new("Find a project…").color(DIM))
                         .desired_width(f32::INFINITY),
-                );
+                    true,
+                ));
             }
             let query = state.query.to_lowercase();
             let now = now_ms();
@@ -340,7 +346,11 @@ impl Studio {
 }
 
 /// File names and paths only. Never open a song or touch a network drive while drawing.
-fn recent_list(ui: &mut Ui, state: &mut Projects) -> (Option<PathBuf>, Option<PathBuf>) {
+fn recent_list(
+    ui: &mut Ui,
+    state: &mut Projects,
+    titles: &std::collections::HashMap<PathBuf, String>,
+) -> (Option<PathBuf>, Option<PathBuf>) {
     use super::super::thread_browser::{clipped, search};
     let cursor = ui.id().with("recent selection");
     let mut index = ui.data(|d| d.get_temp::<usize>(cursor)).unwrap_or_default();
@@ -351,7 +361,13 @@ fn recent_list(ui: &mut Ui, state: &mut Projects) -> (Option<PathBuf>, Option<Pa
         .recent
         .paths()
         .iter()
-        .filter(|p| query.is_empty() || p.to_string_lossy().to_lowercase().contains(&query))
+        .filter(|p| {
+            query.is_empty()
+                || titles
+                    .get(*p)
+                    .is_some_and(|s| s.to_lowercase().contains(&query))
+                || p.to_string_lossy().to_lowercase().contains(&query)
+        })
         .collect();
     let mut pick = None;
     let mut forget = None;
@@ -402,6 +418,11 @@ fn recent_list(ui: &mut Ui, state: &mut Projects) -> (Option<PathBuf>, Option<Pa
                     }
                     _ => (stem.as_ref(), folder.into_owned()),
                 };
+                let name = titles
+                    .get(path)
+                    .map(String::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(name);
                 hit.widget_info(|| {
                     WidgetInfo::selected(WidgetType::SelectableLabel, true, i == index, name)
                 });

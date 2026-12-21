@@ -64,7 +64,7 @@ The top toolbar doubles as the title bar. Drag empty space beside the transport 
 
 Open or drop a DAWproject, REAPER RPP, Ableton Live ALS or LMMS MMP/MMPZ arrangement to work on a copy. Review notes, timing and sounds before saving. Vibe reads supported clips and initial tempo. Instruments use substitutes. Plug-ins, automation, warping, complex repeats and tempo changes do not transfer reliably. Keep relative audio below the project folder or embed it in DAWproject. Missing media gets a cue. Use stems for an exact rendered performance.
 
-**Samples** next to Import opens the searchable library. In a compact window use **Add track → Sample library**. Pause playback to preview. **Add** places the sound on a new audio track at the playhead.
+**Samples** next to Import opens the searchable library. In a compact window use **Add track → Sample library**. Pause the arrangement to preview. Click or drag the waveform to seek. Press Space outside search to play or pause the selected sample. **Add** places the sound on a new audio track at the playhead.
 
 On Windows 11, if the pointer catches where two displays don’t line up, try **Settings → System → Display → Multiple displays → [Ease cursor movement between displays](https://blogs.windows.com/windows-insider/2022/02/16/announcing-windows-11-insider-preview-build-22557/)**. This setting applies to all apps.
 
@@ -171,7 +171,7 @@ Choose **Time words** to spread a line to the next lyric. Drag blocks or their e
 
 **Tap along** starts playback up to one bar early. Hold **Space** or the word button while you sing each word. **Backspace** undoes a tap and **Esc** finishes. Nudge shifts future taps in milliseconds.
 
-Press **L** outside a text field or choose **Prompter** in the lyrics dock. Drag the top bar to move Vibe or choose **Back to studio**. **Display** controls size, weight, line spacing, visible lines, palette, lighting, motion, pronunciation, syllable timing, rest countdowns, mirror glass and lead time. Split and time syllables for precise entrances. A dot follows the current hold, and the next entry counts down during gaps of at least half a quarter note. Pronunciation shows the words you entered in **Say it like**. Use the transport to rehearse a line. Press **Esc** to leave the display.
+Press **L** outside a text field or choose **Prompter** in the lyrics dock. Drag the top bar to move Vibe or use the panel icon or press **Esc** to return to the studio. The sliders icon opens **Display**, which controls size, weight, line spacing, visible lines, palette, lighting, motion, pronunciation, syllable timing, rest markers, mirror glass and lead time. Split and time syllables for precise entrances. A dot follows the current hold, and dashes mark pauses between lines and light up on the beat during rests. Pronunciation shows the words you entered in **Say it like**. Use the transport to rehearse a line. Press **Esc** to leave the display.
 
 ![Notes and lyrics pane with a timed verse](../site/lyrics.webp)
 
@@ -378,7 +378,7 @@ Vibe is an independent project. OpenAI, Google and Steinberg do not make, sponso
 
 ## Projects and sync
 
-Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. **Remove from recents** removes a shortcut and leaves the file alone.
+Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. Search by song title, filename or folder. Drag project tabs to reorder them without switching songs. **Remove from recents** removes a shortcut and leaves the file alone.
 
 ![A demo account with desktop songs and original web projects](../site/projects.webp)
 
@@ -395,11 +395,11 @@ Vibe does not merge simultaneous edits. The cloud limit is about 900 KB of proje
 
 ## History
 
-Open **File → History** or press **Ctrl+H** (**Cmd+H** on macOS) to browse checkpoints. Select a row to read the full summary. Double-click to restore, or right-click for **Restore** and **Copy summary**. Restore keeps later work in the timeline and takes one undo step. **Revert to here** in a Producer work log restores the song as it sounded just after that turn.
+Choose the clock beside **Undo** and **Redo**, open **File → History**, or press **Ctrl+H** (**Cmd+H** on macOS) to browse checkpoints. Select a row to read the full summary. Double-click to restore, or right-click for **Restore** and **Copy summary**. Restore keeps later work in the timeline and takes one undo step. **Revert to here** in a Producer work log restores the song as it sounded just after that turn.
 
 Type `/variations` in Edit mode for independent alternatives, or `/compare` to ask what changed. Producer stages alternatives privately until the turn is accepted. Each starts from the original mix. Each song owns its versions. Threads share the current arrangement. In **History**, choose **Compare with thread start** to hear the song before that thread’s first applied edit. Use the **Version** menu to create, switch or combine versions. Alternate version names appear on the song tab. Select **New version from here** to start from an earlier checkpoint. **Name this** gives a checkpoint a permanent label. Switch away from a draft before deleting it. **Recently deleted** can recover it for 30 days.
 
-**Compare with current** outlines changed parts in the arrangement and piano roll. Use the strip to jump to a track. Switch between **A · Current** and **B · Checkpoint** to listen at the same beat, then choose **Done**. **Take parts of this** selects individual changes. **Revert only this change** applies the inverse of that checkpoint and keeps unrelated later edits.
+**Compare with current** outlines changed parts in the arrangement and piano roll. Use the strip to jump to a track. Switch between **A · Current** and **B · Checkpoint** to listen at the same beat, then choose **Done**. Search by author or summary, select a checkpoint and choose **Review edits**. Check the changes you want to undo, then choose **Revert selected**. For example, undo a bass level change and keep the drums you edited afterward. **Take selected changes** applies those edits to your current mix. Producer can inspect and revert those same edits. If a newer edit conflicts, Vibe leaves the song alone. **Export log** writes the [JSON history index](versions.md) for other tools. **Revert checkpoint** applies the inverse of that checkpoint and keeps unrelated later edits.
 
 When both versions edit the same note differently, look for a muted **Alternate** below the original. Click its badge to audition it and right-click to keep the original, the alternate or both.
 

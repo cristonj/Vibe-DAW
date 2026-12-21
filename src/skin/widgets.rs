@@ -15,7 +15,17 @@ pub fn tab(ui: &mut Ui, label: &str, active: bool) -> Response {
     let width = text.size().x + 2. * ui.spacing().button_padding.x;
     let (r, hit) = ui.allocate_exact_size(vec2(width, 27.), Sense::click());
     let p = ui.painter();
-    let face = quiet_face(p, r, &hit, active);
+    let face = if active {
+        raised(
+            p,
+            r,
+            CornerRadius::same(5),
+            RAISED.lerp_to_gamma(FG, 0.055),
+            hit.is_pointer_button_down_on(),
+        )
+    } else {
+        quiet_face(p, r, &hit, false)
+    };
     // A common cap line keeps the other letters level when a tab has descenders.
     let cap = p.layout_no_wrap("H".into(), bold(13.), ink);
     let mut origin = ink_origin(&text, face.center(), Align::Center);
@@ -59,6 +69,52 @@ pub fn label(ui: &mut Ui, s: &str) {
         ui.label(text);
     }
 }
+/// Keep the real editor response and keyboard navigation, including inside popups.
+pub fn input_box(edit: TextEdit<'_>, search: bool) -> impl Widget + '_ {
+    move |ui: &mut Ui| {
+        let p = ui.painter().clone();
+        let bg = p.add(Shape::Noop);
+        let margin = Margin {
+            left: if search { 32 } else { 9 },
+            right: 9,
+            top: if search { 6 } else { 3 },
+            bottom: if search { 9 } else { 6 },
+        };
+        let hit = ui.add(
+            edit.frame(false)
+                .margin(margin)
+                .vertical_align(Align::Center),
+        );
+        field_surface(&p, hit.rect, &hit);
+        if search {
+            search_icon(&p, hit.rect);
+        }
+        p.set(bg, Shape::rect_filled(hit.rect, 7., FIELD_FILL));
+        hit
+    }
+}
+
+pub const FIELD_FILL: Color32 = Color32::from_rgb(22, 25, 39);
+
+pub fn field_surface(p: &Painter, r: Rect, hit: &Response) {
+    inset(p, r, 7.);
+    let edge = if hit.has_focus() {
+        Color32::from_rgb(146, 134, 201)
+    } else if hit.hovered() {
+        Color32::from_rgb(88, 96, 126)
+    } else {
+        BORDER
+    };
+    p.rect_stroke(r, 7., Stroke::new(1_f32, edge), StrokeKind::Inside);
+}
+
+pub fn search_icon(p: &Painter, r: Rect) {
+    let c = r.left_center() + vec2(15., -1.);
+    let stroke = Stroke::new(1.5_f32, DIM);
+    p.circle_stroke(c, 4.7, stroke);
+    p.line_segment([c + vec2(3.5, 3.5), c + vec2(7.5, 7.5)], stroke);
+}
+
 pub fn field(ui: &mut Ui, value: &mut String, width: f32, limit: usize) -> Response {
     aligned_field(ui, value, width, limit, Align::Min)
 }
@@ -73,6 +129,7 @@ pub fn aligned_field(
     let font = bold(14.);
     let id = ui.next_auto_id();
     let editing = ui.memory(|m| m.has_focus(id));
+    let bg = ui.painter().add(Shape::Noop);
     let response = ui
         .scope(|ui| {
             if !editing {
@@ -80,6 +137,7 @@ pub fn aligned_field(
             }
             ui.add(
                 TextEdit::singleline(value)
+                    .frame(false)
                     .id(id)
                     .desired_width(width)
                     .char_limit(limit)
@@ -96,10 +154,12 @@ pub fn aligned_field(
             )
         })
         .inner;
+    ui.painter()
+        .set(bg, Shape::rect_filled(response.rect, 7., FIELD_FILL));
     if !editing {
         let p = ui.painter();
         let face = response.rect;
-        p.rect_filled(face, 5., BASE);
+
         if !value.is_empty() {
             let mut job = text::LayoutJob::simple_singleline(value.clone(), font, FG);
             job.wrap = text::TextWrapping::truncate_at_width((face.width() - 14.).max(1.));
@@ -112,18 +172,6 @@ pub fn aligned_field(
             p.galley(ink_origin(&g, at, align), g, FG);
         }
     }
-    ui.painter().rect_stroke(
-        response.rect,
-        5.,
-        Stroke::new(
-            1.0_f32,
-            if response.hovered() || response.has_focus() {
-                ACCENT
-            } else {
-                BORDER
-            },
-        ),
-        StrokeKind::Inside,
-    );
+    field_surface(ui.painter(), response.rect, &response);
     response
 }
