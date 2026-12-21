@@ -9,7 +9,9 @@ on:
       - 'src/**'
       - 'site/icon-192.png'
       - 'site/mark.svg'
+      - 'legal/**'
       - 'scripts/desktop.py'
+      - 'scripts/notices.py'
       - 'scripts/package.py'
       - 'scripts/Vibe.wxs'
       - 'scripts/test_package.py'
@@ -40,6 +42,7 @@ jobs:
       # One thread names the test if the process crashes.
       - run: cargo +stable test --release --locked -- --test-threads=1
       - run: cargo +stable test --release --locked live_edit_stress -- --ignored --nocapture
+      - run: python -B scripts/notices.py --check
       - run: python -B scripts/test_package.py
       - run: python -B scripts/package.py
       - uses: actions/upload-artifact@v6

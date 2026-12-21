@@ -11,10 +11,10 @@ This compares the desktop editing paths in Vibe with the [FL piano roll menu](ht
 | Playlist | Split, glue, group, link, crossfade, bounce and move clips between tracks. Select bars for ripple edits. Edit cues, tempo ramps, key changes and track folders. | Split uses the playhead. Consolidate works on one track at a time. |
 | Audio editor | Warp and trim recordings, match tempo, tune, repair, normalize, align, quantize attacks or separate four estimated stems. | Separation is approximate. Vocal tuning works best on one voice. |
 | Mixer | Bus outputs, two post-fader sends, sidechain ducking, channel and master effects, spectrum, integrated LUFS and true peak, freezing and bounce. | Two sends per strip. The spectrum and loudness readings use offline renders. |
-| Automation | Searchable parameter lanes including VST3 and EQ bands, five segment shapes, bypass, copy and paste, range moves and thinning. | No controller learn or live gesture recording. |
-| Instruments | Pitch-mapped sample and velocity zones, slice and loop editing, ADSR, key audition, grid and transient slicing, VST3 keyswitches. | Root detection works best on single notes. Slicing supports up to 92 slices. |
+| Automation | Searchable parameter lanes including VST 3 and EQ bands, five segment shapes, bypass, copy and paste, range moves and thinning. | No controller learn or live gesture recording. |
+| Instruments | Pitch-mapped sample and velocity zones, slice and loop editing, ADSR, key audition, grid and transient slicing, VST 3 keyswitches. | Root detection works best on single notes. Slicing supports up to 92 slices. |
 | Recording | MIDI input and computer piano with monitoring, count-in, overdub, replace and input quantize. Audio input selection, level check and single-pass recording from the playhead with optional backing. Each kept audio take becomes a track. | Takes stay on their clip with ratings and comping. Loop recording works one pass at a time. |
-| Browser | Project picker, sample import and VST3 scan and selection. | No unified docked sample and preset tree with synchronized preview. |
+| Browser | Project picker, sample import and VST 3 scan and selection. | No unified docked sample and preset tree with synchronized preview. |
 | Delivery | WAV mix, aligned stems with tail and level options, and MIDI export for the song, track or clip with tempo, lyrics, CC and MPE. | No compressed audio export. |
 | Controllers and history | Per-tab undo and redo, and song versions you can branch, compare and merge. | No MIDI controller learn. |
 

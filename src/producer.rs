@@ -9,7 +9,8 @@ mod inspect;
 mod ops;
 use ops::{Ids, separate};
 mod workspace;
-pub use workspace::Options;
+pub(crate) use workspace::tools;
+pub use workspace::{Answer, Options};
 pub mod actions;
 use actions::Action;
 mod sample_catalog;
@@ -33,8 +34,6 @@ struct Reply {
     notes: Option<String>,
     #[serde(default)]
     edits: Vec<serde_json::Value>,
-    #[serde(default)]
-    inspect: Vec<serde_json::Value>,
     #[serde(default)]
     actions: Vec<Action>,
 }
@@ -248,7 +247,6 @@ impl Proposal {
                 message: raw.chars().take(8192).collect(),
                 notes: None,
                 edits: vec![],
-                inspect: vec![],
                 actions: vec![],
             },
             Err(e) => bail!("Producer returned an invalid proposal ({e}). No edits applied."),

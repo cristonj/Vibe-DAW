@@ -62,7 +62,7 @@ impl Inserts {
                 self.choices.clear();
                 if paths.is_empty() {
                     self.note =
-                        Some("No VST3 bundles found. Choose a file or a custom folder.".into());
+                        Some("No VST 3 bundles found. Choose a file or a custom folder.".into());
                 }
                 self.paths = paths;
             }
@@ -117,7 +117,7 @@ impl Inserts {
         let available = ui.available_width();
         label(
             ui,
-            "Only load VST3 plug-ins you trust. They run inside Vibe.",
+            "Only load VST 3 plug-ins you trust. They run inside Vibe.",
         );
         let mut file = None;
         let mut folder = None;
@@ -127,7 +127,7 @@ impl Inserts {
                     self.work(|| Ok(Loaded::Paths(plugins::scan(None)?)));
                 }
                 if ui.add(InkButton::new("Choose file…")).clicked() {
-                    file = FileDialog::new().add_filter("VST3", &["vst3"]).pick_file();
+                    file = FileDialog::new().add_filter("VST 3", &["vst3"]).pick_file();
                 }
                 if ui.add(InkButton::new("Choose folder…")).clicked() {
                     folder = FileDialog::new().pick_folder();
@@ -241,6 +241,8 @@ impl Inserts {
                     }
                 }
             });
+        ui.add_space(4.);
+        vst_notice(ui);
         if let Some(path) = file {
             self.work(move || Ok(Loaded::Classes(plugins::inspect(&path)?)));
         }
@@ -463,7 +465,7 @@ impl Studio {
         let t = &mut self.project.tracks[index];
         rack.poll(ctx);
         let mut open = true;
-        let heading = format!("{}  /  VST3", t.name.chars().take(22).collect::<String>());
+        let heading = format!("{}  /  VST 3", t.name.chars().take(22).collect::<String>());
         studio_window(ctx, &heading, &mut open, 522., |ui| {
             if t.inserts.is_empty() || rack.browsing {
                 rack.browser(ui, t);

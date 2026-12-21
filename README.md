@@ -24,7 +24,7 @@ Producer picks the tempo, pulls real recordings from its [sample library](docs/s
 
 ## Highlights
 
-**A real studio, locally, for free.** A Rust audio engine with MIDI and audio tracks, a piano roll and drum grid, automation, VST3 instruments and effects, bus routing with sends and sidechain ducking, mixed meters, recording, and WAV, stem and MIDI export. No account needed.
+**A real studio, locally, for free.** A Rust audio engine with MIDI and audio tracks, a piano roll and drum grid, automation, VST® 3 instruments and effects, bus routing with sends and sidechain ducking, mixed meters, recording, and WAV, stem and MIDI export. No account needed.
 
 **Producer, your second pair of ears.** Ask, plan or let it edit. It reads the whole arrangement, can listen to an excerpt you share, consults specialists when a question calls for it, and proposes changes you audition before keeping. It runs on your existing ChatGPT or Google AI plan through the official Codex or Antigravity client.
 
@@ -64,11 +64,11 @@ Take apart a finished song: compare the [two-track sketch](examples/last-light/s
 | [Autocomplete](docs/autocomplete.md) | How music autocomplete works |
 | [Versions](docs/versions.md) | Version control for songs: checkpoints, versions and musical merging |
 | [Samples](docs/samples.md) | The CC0 sample library and its sources |
-| [FL Studio parity](docs/fl-parity.md) | What Vibe has, and what is next |
+| [Editing workflow audit](docs/fl-parity.md) | What Vibe has, and what is next |
 
 ## Privacy
 
-Vibe works offline. Producer is optional; when you use it, Vibe sends the prompt, the song's structure and recent conversation to your provider through its official client, never your audio unless you attach an excerpt. Threads stay on your computer. Cloud sync is opt-in. Details are in the [privacy section of the guide](docs/guide.md#privacy-and-provider-terms).
+Vibe works offline. Producer is optional; when you use it, Vibe sends the prompt, the song's structure and recent conversation to your provider through its official client. Models that accept audio can also listen to short excerpts of the mix; turn that off in Settings. Threads stay on your computer. Cloud sync is opt-in. Details are in the [privacy section of the guide](docs/guide.md#privacy-and-provider-terms).
 
 ## Contributing
 
@@ -80,4 +80,8 @@ cargo run --release --locked
 
 ## License
 
-Vibe is [MIT licensed](LICENSE). The bundled [Inter typefaces](https://github.com/rsms/inter) use the [SIL Open Font License](src/skin/inter/LICENSE.txt). Built with [egui](https://github.com/emilk/egui). Icons from [Shared Icons](https://github.com/cristonj/shared-icons).
+Vibe is [MIT licensed](LICENSE). The bundled [Inter typefaces](https://github.com/rsms/inter) use the [SIL Open Font License](src/skin/inter/LICENSE.txt). Built with [egui](https://github.com/emilk/egui). Icons from [Shared Icons](https://github.com/cristonj/shared-icons). Every other dependency and its license is listed in [third-party.txt](legal/third-party.txt).
+
+<img src="site/vst-compatible.svg" alt="VST Compatible" width="96" />
+
+VST is a registered trademark of Steinberg Media Technologies GmbH. Vibe is an independent project. OpenAI, Google and Steinberg do not make, sponsor or endorse it.

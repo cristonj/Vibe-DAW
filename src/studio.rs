@@ -21,6 +21,7 @@ mod recording;
 mod selection;
 mod settings;
 mod shortcuts;
+mod showcase;
 mod storage;
 mod tabs;
 #[cfg(windows)]

@@ -434,9 +434,9 @@ impl Renderer {
         for (_, ch) in &self.tracks {
             if let Some(e) = ch.rack.as_ref().and_then(|r| r.failure.as_deref()) {
                 bail!(
-                    "{} · Check or bypass the insert in Mixer → VST3",
+                    "{} · Check or bypass the insert in Mixer → VST 3",
                     if e.is_empty() {
-                        "VST3 processing failed"
+                        "VST 3 processing failed"
                     } else {
                         e
                     }
@@ -472,7 +472,7 @@ mod tests {
     #[test]
     // VIBE_TEST_GATE is a zero-latency stereo VST3 instrument fixture.
     // It emits 0.5 while a MIDI note is held and zero otherwise.
-    #[ignore = "requires a VST3 gate instrument fixture"]
+    #[ignore = "requires a VST 3 gate instrument fixture"]
     fn gate_fixture() -> Result<()> {
         let path = std::path::PathBuf::from(
             std::env::var_os("VIBE_TEST_GATE").context("Set VIBE_TEST_GATE")?,

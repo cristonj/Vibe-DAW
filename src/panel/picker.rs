@@ -39,6 +39,8 @@ pub(super) fn effort_name(id: &str) -> String {
     }
 }
 
+pub(super) const CHATGPT_USAGE: &str = "https://chatgpt.com/codex/settings/usage";
+
 pub(super) fn model_button(ui: &mut Ui, a: &mut Producer, width: f32, capture: bool) {
     let connection = a.connection.as_ref();
     let name = match connection {
@@ -120,7 +122,20 @@ fn picker(ui: &mut Ui, a: &mut Producer) {
         }
     });
     ui.separator();
-    label(ui, a.provider.title());
+    ui.horizontal(|ui| {
+        label(
+            ui,
+            match a.provider {
+                Provider::OpenAI => "Using your ChatGPT plan",
+                Provider::Google => "Using your Google plan",
+            },
+        );
+        if a.provider == Provider::OpenAI {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.hyperlink_to(RichText::new("Manage usage").size(12.), CHATGPT_USAGE);
+            });
+        }
+    });
     let Some(c) = &mut a.connection else {
         ui.label(if a.checking_account() {
             "Checking your saved CLI session…"

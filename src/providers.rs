@@ -24,6 +24,7 @@ use tempfile::TempDir;
 mod google;
 use crate::producer::Options;
 mod progress;
+pub mod tools;
 pub mod work;
 pub use progress::Activity;
 
@@ -529,12 +530,24 @@ impl Rpc {
             };
             let method = v["method"].as_str().unwrap_or_default();
             if !method.is_empty() && !v["id"].is_null() {
-                let denied = if method == "session/request_permission" {
-                    json!({"jsonrpc":"2.0","id":v["id"],"result":{"outcome":{"outcome":"cancelled"}}})
-                } else {
-                    json!({"jsonrpc":"2.0","id":v["id"],"error":{"code":-32601,"message":"Unavailable in Vibe"}})
+                let params = &v["params"];
+                let result = match method {
+                    // Only Vibe's own tools may run, one call at a time.
+                    "session/request_permission" => Some(
+                        tools::allow_once(params)
+                            .filter(|_| tools::ours(params))
+                            .unwrap_or_else(|| json!({"outcome":{"outcome":"cancelled"}})),
+                    ),
+                    "mcpServer/elicitation/request" => {
+                        let ours = params["serverName"] == tools::NAME;
+                        Some(json!({"action":if ours { "accept" } else { "decline" }}))
+                    }
+                    _ => None,
                 };
-                self.send(denied)?;
+                self.send(match result {
+                    Some(result) => json!({"jsonrpc":"2.0","id":v["id"],"result":result}),
+                    None => json!({"jsonrpc":"2.0","id":v["id"],"error":{"code":-32601,"message":"Unavailable in Vibe"}}),
+                })?;
                 continue;
             }
             let params = &v["params"];
@@ -546,12 +559,20 @@ impl Rpc {
                 self.answer
                     .push_str(update["content"]["text"].as_str().unwrap_or_default());
             }
+            // Text before a tool call is commentary. The reply is what follows the last one.
+            if method == "session/update" && update["sessionUpdate"] == "tool_call" {
+                self.shared
+                    .log
+                    .text(std::mem::take(&mut self.answer).trim());
+            }
             let item = &params["item"];
-            if method == "item/completed"
-                && item["type"] == "agentMessage"
-                && item["phase"] != "commentary"
-            {
-                self.answer = item["text"].as_str().unwrap_or_default().into()
+            if method == "item/completed" && item["type"] == "agentMessage" {
+                let text = item["text"].as_str().unwrap_or_default();
+                if item["phase"] == "commentary" {
+                    self.shared.log.text(text)
+                } else {
+                    self.answer = text.into()
+                }
             }
             ensure!(
                 self.answer.len() <= 524288,
@@ -607,39 +628,72 @@ impl Rpc {
         self.stage("Preparing your project");
         Ok((r.prepare(audio.as_deref())?, audio))
     }
+    /// Runs one request. The client owns the conversation from here: it plans, calls Vibe's
+    /// tools as often as it needs and ends the turn itself. Vibe sends a single prompt.
     fn agent(
         &mut self,
         r: &Request,
         prompt: &Prompt,
-        audio: bool,
-        mut send: impl FnMut(&mut Rpc, Option<(String, Option<Vec<u8>>)>) -> Result<()>,
+        hears: bool,
+        tools: Offer,
+        send: impl FnOnce(&mut Rpc) -> Result<()>,
     ) -> Result<Output> {
         let shared = self.shared.clone();
         let mut options = std::mem::take(&mut self.options);
         options.log = shared.log.clone();
-        let p = prompt.run(
-            r,
-            &options,
-            audio,
-            &|| shared.cancel.load(SeqCst),
-            &|s| lock(&shared.progress).stage(s),
-            |next| {
-                self.answer.clear();
-                lock(&self.shared.progress).begin_round();
-                self.stream = Default::default();
-                let attached = next.as_ref().is_some_and(|(_, wav)| wav.is_some());
-                send(self, next)?;
-                if attached {
-                    self.stage("Sent draft audio");
-                    self.shared.log.start("Sent draft audio", Value::Null);
-                    self.shared.log.finish(json!("Audio delivered"), false)
+        let Offer {
+            server,
+            work,
+            finish,
+        } = tools;
+        let proposal = thread::scope(|scope| {
+            let worker = scope.spawn(move || {
+                let cancel = || shared.cancel.load(SeqCst);
+                let stage = |s| lock(&shared.progress).stage(s);
+                let mut draft = prompt.workspace(r, options, hears, &cancel, &stage);
+                for item in work {
+                    match item {
+                        tools::Work::Call { tool, args, reply } => {
+                            let _ = reply.send(draft.call(&tool, &args));
+                        }
+                        tools::Work::Finish(text) => return Some(draft.finish(&text)),
+                    }
                 }
-                self.check()?;
-                Ok(std::mem::take(&mut self.answer))
-            },
-        )?;
+                None
+            });
+            self.answer.clear();
+            let sent = send(self).and_then(|_| self.check());
+            // Closing the server first means no call can land after the reply.
+            drop(server);
+            if sent.is_ok() {
+                let _ = finish.send(tools::Work::Finish(std::mem::take(&mut self.answer)));
+            }
+            drop(finish);
+            let done = worker.join();
+            sent?;
+            done.ok()
+                .flatten()
+                .context("Producer's draft was interrupted")?
+        })?;
         self.check()?;
-        Ok(Output::Reply(p))
+        Ok(Output::Reply(proposal))
+    }
+}
+/// The tools of one request, open before the client starts its session.
+struct Offer {
+    server: tools::Server,
+    work: Receiver<tools::Work>,
+    finish: mpsc::Sender<tools::Work>,
+}
+impl Offer {
+    fn new(r: &Request, options: &Options) -> Result<Self> {
+        let (finish, work) = mpsc::channel();
+        let list = crate::producer::tools(r.ask, options.specialist);
+        Ok(Self {
+            server: tools::Server::open(list, finish.clone())?,
+            work,
+            finish,
+        })
     }
 }
 fn is_prompt(message: &Value) -> bool {

@@ -61,8 +61,13 @@ fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: 
                 ui,
                 "Signed in through Antigravity. The CLI keeps your email private.",
             );
+            google_terms(ui);
         } else {
-            label(ui, "Uses the ChatGPT sign-in shared with your Codex CLI.");
+            label(
+                ui,
+                "Using your ChatGPT plan through the official Codex CLI and its shared sign-in.",
+            );
+            ui.hyperlink_to("Manage usage", picker::CHATGPT_USAGE);
         }
         if ui
             .ink_button("Reconnect")
@@ -126,8 +131,11 @@ fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: 
     } else {
         label(
             ui,
-            "Vibe uses the official CLI and your existing subscription. Your provider handles sign-in and usage limits.",
+            "Vibe uses the official CLI and your existing plan. Your provider handles sign-in and usage limits. Vibe is independent of OpenAI and Google.",
         );
+        if a.provider == Provider::Google {
+            google_terms(ui);
+        }
         if ui.ink_button("Sign in with this provider").clicked() {
             a.connect();
             ui.close();
@@ -169,6 +177,15 @@ fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: 
             ui.label("In the Antigravity CLI, type /logout to clear the shared login.");
         }
     }
+}
+
+/// What Antigravity's own terms ask people to know before they share work with it.
+fn google_terms(ui: &mut Ui) {
+    label(
+        ui,
+        "For adults 18 and over. On personal plans Google may review and use what you send, unless you turn that off in Antigravity’s settings.",
+    );
+    ui.hyperlink_to("Antigravity terms", "https://antigravity.google/terms");
 }
 
 pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {

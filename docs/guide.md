@@ -126,7 +126,7 @@ Right-click a strip name for **Channel** to disable it, label its folder or over
 
 ### Build a sampler
 
-Right-click a MIDI strip name and choose **Instrument**. Pick a built-in voice or load recordings with **Add files** or **Project samples**. To use a clip, select it in the arrangement and right-click the destination MIDI strip without changing the selection. Choose **Selected clip**. For a VST3 instrument, expand **VST3 keyswitches** to map articulations to MIDI pitches. Bypass the plug-in to hear the sampler.
+Right-click a MIDI strip name and choose **Instrument**. Pick a built-in voice or load recordings with **Add files** or **Project samples**. To use a clip, select it in the arrangement and right-click the destination MIDI strip without changing the selection. Choose **Selected clip**. For a VST 3 instrument, expand **VST 3 keyswitches** to map articulations to MIDI pitches. Bypass the plug-in to hear the sampler.
 
 Vibe estimates each root from the first two seconds of audio and falls back to middle C for unpitched material. **Map by root** splits the keyboard between roots and assigns velocity layers to repeated roots. Choose a zone, drag its white key limits and amber root, then click a key to audition while stopped. Adjust velocity, gain, pan, tuning and the envelope. Drag the top waveform handles to trim the slice. Enable **Loop** for the lower loop boundaries and drag the white handle near the loop end to set crossfade.
 
@@ -134,22 +134,26 @@ On an audio strip choose **Slice clip to sampler**, select a recording and choos
 
 ### Give a track some movement
 
-Select a track and open **Automation**. Draw a volume swell into the chorus, sweep the low-pass filter or send the last word of a verse into an echo. Use **More** or the current parameter name to search basic controls, sends, channel effects, existing EQ bands and available VST3 parameters. Enable the corresponding effect or connect a send to hear its lane.
+Select a track and open **Automation**. Draw a volume swell into the chorus, sweep the low-pass filter or send the last word of a verse into an echo. Use **More** or the current parameter name to search basic controls, sends, channel effects, existing EQ bands and available VST 3 parameters. Enable the corresponding effect or connect a send to hear its lane.
 
 Click to add a point. Drag it to change the value or timing, holding **Shift** for free timing. Right-click a point to delete it or set the curve to the next point to linear, hold, ease in, ease out or smooth. **Lane tools** copies or pastes a whole envelope, moves points from the first beat up to but excluding the end beat, and thins straight segments within the selected value tolerance. Pasting into another parameter scales the envelope to its range. Turn the dial to edit the selected point or write at the playhead. The first and last values hold outside the drawn section. **Bypass** lets you compare the curve with the static mix. Clicking an automated mixer control opens its lane.
 
 ![A low-pass filter sweep with editable cutoff points](../site/automation.webp)
 
-### Play an instrument or add effects with VST3
+### Play an instrument or add effects with VST 3
 
-Select a track and open **Mixer → + VST3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. **Load** inspects a bundle. **Add** places the chosen instrument or effect on the track.
+<img src="../site/vst-compatible.svg" alt="VST Compatible" width="96" />
+
+Vibe hosts VST® 3 instruments and effects. VST is a registered trademark of Steinberg Media Technologies GmbH.
+
+Select a track and open **Mixer → + VST 3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. **Load** inspects a bundle. **Add** places the chosen instrument or effect on the track.
 
 - A MIDI track can start with one instrument in place of its built-in sound. MIDI and audio tracks can both host effects. The rack holds up to eight inserts in total and feeds the built-in mixer.
 - Pick a slot to search its controls, drag a slider, or double-click to restore its starting value. Use the switch to bypass it. **Earlier** changes the order of the effects.
 - Load only trusted plug-ins. They run inside Vibe and a faulty plug-in can interrupt the app. Wait for the saved check before trying a new plug-in. This release provides a stereo host and a generic parameter editor. Vendor windows and proprietary preset state are outside its current scope.
 - Vibe remembers your module locations locally in `~/.vibe/vst3.json`. A project carries the class IDs, rack order, bypass settings and normalized parameter edits. On a different computer, install and locate the same plug-ins or bypass missing ones. An unavailable insert silences its track during playback and blocks an affected WAV render.
 
-Projects using VST3, automation or a non-default meter need Vibe 0.2.0 or newer. Existing projects open directly. Ordinary 4/4 projects without plug-ins or automation remain compatible with 0.1.x.
+Projects using VST 3, automation or a non-default meter need Vibe 0.2.0 or newer. Existing projects open directly. Ordinary 4/4 projects without plug-ins or automation remain compatible with 0.1.x.
 
 ### Notes & lyrics
 
@@ -277,7 +281,7 @@ Vibe keeps its local Antigravity sessions in `~/.gemini/vibe-desktop`. To clear 
 
 ## Working with Producer
 
-Producer can inspect your song, try changes privately and compare the draft with the original before answering. It can check notes, lyrics, audio, timing, levels, frequency balance, automation and approved plug-in parameters. It can ask for another measurement up to 40 times. A bad batch leaves previous batches intact while Producer retries. You can stop the job at any point before acceptance.
+Producer can inspect your song, try changes privately and compare the draft with the original before answering. It can check notes, lyrics, audio, timing, levels, frequency balance, automation and approved plug-in parameters. A bad batch leaves previous batches intact while Producer retries. You can stop the job at any point before acceptance.
 
 Open a step in the conversation to see the request and result, copy details or jump to a target. **Show work details** sets the default expansion. Each thread keeps its own short plan. A new thread starts fresh.
 
@@ -335,9 +339,16 @@ If you or another thread change the song while a request is running, Vibe stops 
 
 **Sample downloads.** One electric guitar recording ships with Vibe. Other catalog sounds download in the background from pinned files on GitHub when a proposal needs them, including during Review. Vibe checks their SHA-256 digests and caches them in `~/.vibe/samples/`. The request to GitHub identifies the recording. It carries no song, chat, or provider credentials. Producer can choose a catalog ID or audio already in the project. It cannot run a shell, open arbitrary URLs or browse local folders.
 
-Vibe has no API key field, hosted inference proxy, credential scraping or web automation. A send starts one session that may make several model requests. Each confirmed specialist, extra pass and scheduled follow-up makes a separate request. The provider handles its own login, credentials, plan limits, credit charges and data policies. A plan may have additional workspace restrictions. Check your plan before use. Never share an account or credentials.
+**Your plan, through the provider's own app.** Producer runs on the unmodified [Codex CLI](https://developers.openai.com/codex/cli/) or [Antigravity CLI](https://antigravity.google/docs/cli/) that you install and sign in to yourself. Vibe is a window onto that agent, in the way an editor extension is.
 
-**What a request sends.** Vibe sends the prompt, the project structure (including names, notes, lyrics and mix settings), the selection and up to three recent exchanges. Project context can include the time-signature map, automation points and plug-in display names, instrument flags and bypass states. An inspection can share parameter names, IDs and normalized values. Vibe excludes module paths and plug-in UIDs. The score includes up to 12,000 notes, prioritizing complete clips around the selection and playhead. Denser clips can be summarized by count, and rewrites of omitted notes are rejected. Sessions over 600,000 bytes of structured context are declined. Imported audio bytes are excluded from project context. Mix attachments and requested listening excerpts can contain imported audio. Only enable it for material you have permission to share.
+- The provider's client signs in, stores credentials, picks its own steps and calls the model. Vibe never reads, copies or stores a token, and never contacts a model service itself.
+- Each message you send becomes one prompt to that client. Vibe offers it a small set of song tools over the [Model Context Protocol](https://modelcontextprotocol.io): inspect, edit, act and note. The client decides when to use them.
+- Vibe has no API key field, hosted relay, account pool, account rotation or way around a usage limit. If your plan runs out, Producer waits until your provider lets you continue.
+- Nothing is sent without your action. A specialist, an extra pass you allowed or a follow-up you scheduled is a separate prompt on your plan, and Stop ends all of them.
+
+Your provider decides your limits, charges and data policy. A work or school plan may have extra rules. Use only your own account.
+
+**What a request sends.** Vibe sends the prompt, the project structure (including names, notes, lyrics and mix settings), the selection and up to three recent exchanges. Project context can include the time-signature map, automation points and plug-in display names, instrument flags and bypass states. An inspection can share parameter names, IDs and normalized values. Vibe excludes module paths and plug-in UIDs. The score includes up to 12,000 notes, prioritizing complete clips around the selection and playhead. Denser clips can be summarized by count, and rewrites of omitted notes are rejected. Sessions over 600,000 bytes of structured context are declined. Imported audio files are never sent as files. **Let Producer listen to the song** is on by default and lets a model that accepts audio hear mono excerpts of the mix, up to 90 seconds at a time, which can contain your recordings. Turn it off in Settings and leave **Attach mix** off to send only text and measurements. Share only material you have permission to share.
 
 **What is kept.** Producer remembers your selected provider, model, reasoning level, mode, skill preferences, control sound settings and disconnect choices in `~/.vibe/producer.json`. It never puts credentials, email, audio, chat or drafts in that file. Vibe checks both enabled clients on launch. Switching threads leaves those checks running. A silent check can contact the client without sending your music. Connecting explicitly may open the provider's sign-in flow.
 
@@ -345,9 +356,13 @@ Vibe has no API key field, hosted inference proxy, credential scraping or web au
 
 Reopening a song restores read-only permissions and resets Auto edit to Review. Vibe asks before sharing restored history. An interrupted request can be recovered as a draft. Unapplied previews and permission to send again are never restored. Disconnecting keeps your local history. Official clients and providers may retain logs or conversations. Stopping a request cannot recall information already sent.
 
-**How clients run.** Vibe uses a temporary work directory, requests read-only Codex sessions and Antigravity sandboxing, and declines tool permission requests. The clients are local programs with their own permissions, so install them only from a trusted source.
+**How clients run.** Vibe starts the client in a temporary work directory with a read-only Codex session or the Antigravity sandbox. It approves only its own song tools and declines every other permission request. Tools you set up for coding in Codex are left out of song sessions. The song tools listen on this computer only, need a random key made for that one request and close when it ends. The clients are local programs with their own permissions, so install them only from a trusted source.
 
-**Terms.** Vibe uses [Codex App Server](https://developers.openai.com/codex/app-server/) and [ChatGPT authentication](https://developers.openai.com/codex/auth/) under [OpenAI's terms](https://openai.com/policies/terms-of-use/). The Google integration wraps the official agent over ACP as described in [Antigravity's terms](https://antigravity.google/terms/). Vibe is independent of OpenAI and Google.
+**OpenAI.** Vibe is a local, open-source app that signs in through the [Codex App Server](https://learn.chatgpt.com/docs/app-server). OpenAI says such apps can continue using it and that it is not for commercial or hosted services, so Vibe is neither. Use falls under [OpenAI's terms](https://openai.com/policies/terms-of-use/). See [your usage](https://chatgpt.com/codex/settings/usage).
+
+**Google.** [Antigravity's terms](https://antigravity.google/terms) allow a third-party interface over its Agent Client Protocol and tools added through MCP. You must be 18 or over. On personal plans Google may review and use your interactions unless you turn that off in Antigravity's settings.
+
+Vibe is an independent project. OpenAI, Google and Steinberg do not make, sponsor or endorse it. Terms change, and each provider makes its own decisions about its accounts, so read them before you connect one you depend on.
 
 ## Projects and sync
 

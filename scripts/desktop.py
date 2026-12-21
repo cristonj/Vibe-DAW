@@ -34,6 +34,7 @@ def licenses(directory):
     directory.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "LICENSE", directory / "LICENSE.txt")
     shutil.copyfile(BRAND / "inter" / "LICENSE.txt", directory / "Inter-OFL.txt")
+    shutil.copyfile(ROOT / "legal" / "third-party.txt", directory / "Third-party.txt")
 
 
 def launch(binary, name):

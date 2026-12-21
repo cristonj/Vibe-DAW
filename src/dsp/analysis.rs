@@ -86,9 +86,8 @@ pub fn levels(frames: &[Frame], rate: u32) -> Levels {
         })
     });
     let mut max = 0f32;
-    let mut tp = 0f32;
     let (mut l, mut rr, mut cross, mut dc) = (0f64, 0f64, 0f64, 0f64);
-    for (i, &f) in frames.iter().enumerate() {
+    for &f in frames {
         let [a, b] = f.map(f64::from);
         l += a * a;
         rr += b * b;
@@ -96,15 +95,31 @@ pub fn levels(frames: &[Frame], rate: u32) -> Levels {
         dc += a + b;
         max = max.max(peak(f));
         info.clipped += f.iter().filter(|v| v.abs() >= 1.).count();
-        for filter in &taps {
-            let mut v = [0.; 2];
-            for (j, w) in filter.iter().enumerate() {
-                if let Some(s) = frames.get((i + j).wrapping_sub(11)) {
+    }
+    // A point between samples can only exceed the loudest one if its neighborhood
+    // is loud enough, so quiet blocks never need the interpolation.
+    let gain = taps
+        .iter()
+        .map(|t| t.iter().map(|w| w.abs()).sum::<f32>())
+        .fold(1., f32::max);
+    let mut padded = vec![[0f32; 2]; 11];
+    padded.extend_from_slice(frames);
+    padded.extend([[0.; 2]; 12]);
+    let mut tp = max;
+    for start in (0..frames.len()).step_by(64) {
+        let block = &padded[start..(start + 64 + 23).min(padded.len())];
+        if block.iter().copied().map(peak).fold(0., f32::max) * gain <= tp {
+            continue;
+        }
+        for near in block.windows(24) {
+            for filter in &taps {
+                let mut v = [0f32; 2];
+                for (s, w) in near.iter().zip(filter) {
                     v[0] += s[0] * w;
                     v[1] += s[1] * w
                 }
+                tp = tp.max(peak(v))
             }
-            tp = tp.max(peak(v))
         }
     }
     let len = 2. * frames.len() as f64;
@@ -112,7 +127,7 @@ pub fn levels(frames: &[Frame], rate: u32) -> Levels {
     if max > 0. {
         let rms = db(((l + rr) / len).sqrt() as f32);
         info.peak_dbfs = Some(db(max));
-        info.true_peak_dbfs = Some(db(tp.max(max)));
+        info.true_peak_dbfs = Some(db(tp));
         info.rms_dbfs = Some(rms);
         info.crest_db = Some(db(max) - rms);
         if l * rr > 0. {

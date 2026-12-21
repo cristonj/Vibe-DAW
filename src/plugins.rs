@@ -74,17 +74,17 @@ pub fn validate(track: &Track) -> Result<()> {
     for (index, slot) in track.inserts.iter().enumerate() {
         ensure!(
             valid_id(&slot.uid) && slot.name.len() <= 256,
-            "Invalid VST3 class"
+            "Invalid VST 3 class"
         );
         ensure!(
             !slot.instrument || (index == 0 && track.sound != Sound::Audio),
-            "A VST3 instrument goes first on a MIDI track"
+            "A VST 3 instrument goes first on a MIDI track"
         );
         ensure!(
             slot.settings.len() <= MAX_PARAMS
                 && slot.settings.iter().all(|p| (0.0..=1.).contains(&p.1))
                 && slot.settings.windows(2).all(|p| p[0].0 < p[1].0),
-            "Invalid VST3 parameter settings"
+            "Invalid VST 3 parameter settings"
         );
     }
     Ok(())
@@ -198,10 +198,10 @@ fn host(rate: u32) -> Result<Vst3Host> {
         .build()?)
 }
 pub fn open(slot: &Slot, rate: u32) -> Result<Plugin> {
-    let entry = lookup(&slot.uid).context("Choose this plug-in in Mixer → VST3 first")?;
+    let entry = lookup(&slot.uid).context("Choose this plug-in in Mixer → VST 3 first")?;
     ensure!(
         entry.instrument == slot.instrument,
-        "VST3 instrument or effect type changed"
+        "VST 3 instrument or effect type changed"
     );
     let mut plug = host(rate)?.load_plugin_class(&entry.path, &slot.uid)?;
     for &(id, v) in &slot.settings {
@@ -261,7 +261,7 @@ pub fn inspect(path: &Path) -> Result<Vec<Arc<Entry>>> {
     }
     ensure!(
         !found.is_empty(),
-        "No audio plug-ins found in this VST3 bundle"
+        "No audio plug-ins found in this VST 3 bundle"
     );
     Ok(found)
 }

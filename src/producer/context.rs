@@ -6,7 +6,7 @@ use std::io::Cursor;
 
 const BASE: &str = include_str!("instructions.md");
 const EDIT: &str = include_str!("edits.md");
-const ASK: &str = "ASK MODE. Read only. Always return an empty edits array. Give concrete musical advice with track names, bars and one listening test where useful. For factual questions answer directly.";
+const ASK: &str = "ASK MODE. Read only. The song cannot change, so there is no edit tool. Give concrete musical advice with track names, bars and one listening test where useful. For factual questions answer directly.";
 const LOCKED: &str = "CLIP LOCK. Only patch or notes operations on the selected MIDI clip are permitted. Do not change anything else.";
 // Reserve room for the brief, IDs and chat. Never truncate a clip halfway through
 // its note list: partial reads could make an all-notes replacement destructive.
@@ -51,7 +51,7 @@ impl Prompt {
         &self,
         raw: &str,
         request: &Request,
-        cancel: &dyn Fn() -> bool,
+        cancel: &(dyn Fn() -> bool + Sync),
         progress: &dyn Fn(&'static str),
     ) -> Result<Proposal> {
         Proposal::parse_scoped(

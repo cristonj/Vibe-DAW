@@ -254,8 +254,13 @@ impl Studio {
                         {
                             let _ = webbrowser::open(&home.join(".vibe").to_string_lossy());
                         }
+                        if ui.ink_button("Licenses").clicked() {
+                            open_licenses();
+                        }
                     });
                 });
+                ui.add_space(4.);
+                vst_notice(ui);
             });
         });
         if restart {

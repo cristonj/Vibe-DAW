@@ -112,7 +112,10 @@ impl Studio {
                     .find(|s| !s.bypass && s.failed())
                     .map(|s| (track, s))
             }) {
-                format!("{} muted · Check {} in Mixer → VST3", track.name, slot.name)
+                format!(
+                    "{} muted · Check {} in Mixer → VST 3",
+                    track.name, slot.name
+                )
             } else if self.status_until.is_some() {
                 self.status.clone()
             } else if let Some(t) = self.project.tracks.get(self.track) {

@@ -4,11 +4,13 @@ mod action;
 mod value_menu;
 pub(crate) use value_menu::*;
 mod hardware;
+mod legal;
 mod theme;
 mod widgets;
 pub use action::*;
 use eframe::egui::*;
 pub use hardware::*;
+pub use legal::*;
 pub use theme::*;
 pub use widgets::*;
 

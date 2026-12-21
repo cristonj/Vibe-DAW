@@ -3,6 +3,8 @@ use crate::dsp::analysis::{self, Levels};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 const RATE: u32 = crate::audio::EXPORT_RATE;
+/// Long enough to judge a passage and short enough to keep edits flowing.
+const CHECK_SECONDS: f64 = 30.;
 #[derive(Debug, Deserialize, Default)]
 pub(super) struct Range {
     tracks: Option<Vec<usize>>,
@@ -126,16 +128,29 @@ impl Cache {
         self.0.insert(key, v.clone());
         Ok(v)
     }
+    /// Keeps what was measured of the original song.
+    pub fn changed(&mut self) {
+        self.0.retain(|key, _| key.0)
+    }
+    /// Compares the changed passage before and after, rendering both at once.
     pub fn check(
         &mut self,
         p: &Project,
         old: &Project,
-        start: f32,
-        cancel: &dyn Fn() -> bool,
+        (start, end): (f32, f32),
+        cancel: &(dyn Fn() -> bool + Sync),
     ) -> Result<(String, bool)> {
-        let end = within(p, start, p.beats().max(old.beats()));
-        let (a, _) = self.measure(old, true, start, end, None, cancel)?;
-        let (b, _) = self.measure(p, false, start, end, None, cancel)?;
+        let clock = p.clock();
+        let longest = clock.beat(clock.seconds(start.into()) + CHECK_SECONDS) as f32;
+        let end = end.min(longest).min(p.beats().max(old.beats()));
+        let mut original = Self(std::mem::take(&mut self.0));
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| original.measure(old, true, start, end, None, cancel));
+            let b = self.measure(p, false, start, end, None, cancel);
+            (a.join().expect("Measuring the original failed"), b)
+        });
+        self.0.extend(original.0);
+        let ((a, _), (b, _)) = (a?, b?);
         let prior = slips(old);
         let issues = slips(p)
             .into_iter()

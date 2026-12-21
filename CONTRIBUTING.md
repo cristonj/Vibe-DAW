@@ -32,6 +32,8 @@ The tests in `src/provider_smoke.rs` are ignored by default because they use a r
 - **The musician decides.** Producer proposes; nothing changes the song without review unless the musician chose Auto edit.
 - **Local first.** Everything except Producer requests and opt-in sync works offline.
 - **Never block the audio thread or the UI.** Disk, network and providers run on background threads.
+- **The provider's client stays in charge.** Producer uses the official, unmodified Codex and Antigravity clients on the user's own plan. Send one prompt per user action and give the agent tools through MCP. Never read tokens, call a provider's private endpoints, run your own loop around raw model output, rotate accounts, retry past a limit or start requests in the background.
+- **Credit what ships.** After changing a dependency run `python scripts/notices.py`. Write “VST 3”, keep Steinberg's notice and logo with it, and never imply that a provider endorses Vibe.
 - **Files stay readable.** Add new project fields with `#[serde(default)]` so older files keep loading.
 - **Color belongs to the music.** The interface accent is neutral; tracks, meters and states carry color.
 

@@ -95,9 +95,6 @@ impl Status {
             self.milestones.push_back((stage, self.started.elapsed()));
         }
     }
-    pub fn begin_round(&mut self) {
-        self.preview = None;
-    }
     pub fn sent(&mut self) {
         // The provider can reply before the writer thread gets scheduled again.
         if self.stage == "Sending request" {
@@ -185,6 +182,10 @@ impl Stream {
             "item/completed" if item["type"] == "collabAgentToolCall" => {
                 Some(Event::Stage("Subagent call finished"))
             }
+            // Vibe names each of its tools as it runs them.
+            "item/started" | "item/completed" if item["type"] == "mcpToolCall" => {
+                Some(Event::Reply)
+            }
             "item/started" => match text(&item["type"]) {
                 "reasoning" => Some(Event::Thinking),
                 "plan" => Some(Event::Stage("Planning")),
@@ -197,7 +198,7 @@ impl Stream {
                 }
                 "agent_thought_chunk" => Some(Event::Thinking),
                 "plan" => Some(Event::Stage("Planning")),
-                "tool_call" => Some(Event::Stage("Working")),
+                "tool_call" | "tool_call_update" => Some(Event::Reply),
                 _ => None,
             },
             _ => None,

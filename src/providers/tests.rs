@@ -14,7 +14,7 @@ fn scripted_client() {
     println!();
     let mut authenticated = false;
     let mut logins = 0;
-    let mut round = 0;
+    let mut tools = Value::Null;
     let mut prompt_id = Value::Null;
     let mut model = if matches!(case.as_str(), "google-model-change" | "google-select") {
         "gemini-different"
@@ -83,56 +83,36 @@ fn scripted_client() {
                 );
                 assert_eq!(params["sandbox"], "read-only");
                 assert_eq!(params["ephemeral"], true);
+                assert_eq!(params["config"]["mcp_servers.files.enabled"], false);
+                tools = params["config"]["mcp_servers.vibe"].clone();
+                assert_eq!(tools["default_tools_approval_mode"], "approve");
                 reply(
                     json!({"thread":{"id":"demo"},"modelProvider":"openai","sandbox":{"type":"readOnly"},"model":if case=="no-audio"{"other"}else{"mock"}}),
                 )
             }
-            "turn/start" | "session/prompt" if case.contains("rounds") => {
-                let google = case.starts_with("google");
-                let input = if google {
+            "config/read" => reply(json!({"config":{"mcp_servers":{"files":{"command":"files"}}}})),
+            "turn/start" | "session/prompt" if case.contains("tools") => {
+                let mut vibe = tools::tests::Peer::from_config(&tools);
+                let answer = use_tools(&case, &mut vibe);
+                if case.starts_with("google") {
                     assert_eq!(params["sessionId"], "demo");
-                    &params["prompt"]
-                } else {
-                    assert_eq!(params["threadId"], "demo");
-                    &params["input"]
-                };
-                let text = input[0]["text"].as_str().unwrap();
-                if round == 1 && case.contains("repair") {
-                    assert!(text.contains("edit[1]") && text.contains("Nothing from this batch"))
-                }
-                if round == 1 && case.contains("listen") {
-                    assert_eq!(
-                        input[1]["type"],
-                        if google { "audio" } else { "localAudio" }
-                    )
-                }
-                if round == 1 && case.contains("stall") {
-                    thread::sleep(Duration::from_secs(60))
-                }
-                let answer = if round == 0 && case.contains("repair") {
-                    json!({"message":"Try","edits":[{"op":"tempo","bpm":100},{"op":"mix","track":99,"pan":0}]}).to_string()
-                } else if round == 0 && case.contains("malformed") {
-                    "{broken".into()
-                } else if case.contains("limit") {
-                    json!({"message":"Read","inspect":[{"get":"lyrics"}]}).to_string()
-                } else if round == 0 {
-                    json!({"message":"Read","notes":"Check verse","edits":[{"op":"cue","text":"Intro","start":0.5,"lyric":false}],"inspect":[if case.contains("listen"){json!({"get":"listen","from":0,"to":0.1,"stems":false})}else{json!({"get":"lyrics"})}]}).to_string()
-                } else {
-                    json!({"message":"Done","actions":[{"action":"seek","beat":1}]}).to_string()
-                };
-                round += 1;
-                if google {
-                    notice(
-                        "session/update",
-                        json!({"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":answer}}}),
-                    );
+                    for update in [
+                        json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reading the verse"}}),
+                        json!({"sessionUpdate":"tool_call","title":"Run mcp_vibe_edit"}),
+                        json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":answer}}),
+                    ] {
+                        notice("session/update", json!({"update":update}));
+                    }
                     reply(json!({"stopReason":"end_turn"}))
                 } else {
+                    assert_eq!(params["threadId"], "demo");
                     reply(json!({"turn":{"id":"turn"}}));
-                    notice(
-                        "item/completed",
-                        json!({"item":{"type":"agentMessage","text":answer}}),
-                    );
+                    for item in [
+                        json!({"type":"agentMessage","phase":"commentary","text":"Reading the verse"}),
+                        json!({"type":"agentMessage","text":answer}),
+                    ] {
+                        notice("item/completed", json!({"item":item}));
+                    }
                     notice(
                         "turn/completed",
                         json!({"turn":{"id":"turn","status":"completed"}}),
@@ -182,7 +162,12 @@ fn scripted_client() {
             ),
             "session/new" => {
                 assert_eq!(authenticated, case.starts_with("google-connect"));
-                assert_eq!(params["mcpServers"], json!([]));
+                tools = params["mcpServers"][0].clone();
+                // Checking a sign-in starts no servers.
+                assert_eq!(
+                    tools.is_null(),
+                    case.contains("connect") || case.contains("resume")
+                );
                 let mut session = json!({"sessionId":"demo","models":{"currentModelId":model}});
                 if matches!(
                     case.as_str(),
@@ -522,7 +507,43 @@ fn google_resume_requires_a_recorded_personal_login() -> Result<()> {
 
 #[path = "tests/progress.rs"]
 mod progress_tests;
-fn rounds(case: &str, rpc: &mut Rpc) -> Result<Output> {
+/// Plays the client's side of a request: read, edit, correct a mistake, listen, finish.
+fn use_tools(case: &str, vibe: &mut tools::tests::Peer) -> String {
+    let text = |v: &Value| v["content"][0]["text"].as_str().unwrap().to_string();
+    let r = vibe.tool("inspect", json!({"queries":[{"get":"lyrics"}]}));
+    assert_eq!(r["isError"], false, "{r}");
+    if case.contains("stall") {
+        thread::sleep(Duration::from_secs(60))
+    }
+    if case.contains("malformed") {
+        return "{broken".into();
+    }
+    if case.contains("json") {
+        return json!({"message":"Done","notes":"Check verse","edits":[{"op":"cue","text":"Intro","start":0.5,"lyric":false}],"actions":[{"action":"seek","beat":1}]}).to_string();
+    }
+    let r = vibe.tool(
+        "edit",
+        json!({"edits":[{"op":"tempo","bpm":100},{"op":"mix","track":99,"pan":0}]}),
+    );
+    assert_eq!(r["isError"], true);
+    assert!(text(&r).contains("edit[1]") && text(&r).contains("Nothing from this batch"));
+    let edits = json!([{"op":"cue","text":"Intro","start":0.5,"lyric":false}]);
+    // A client may also send the array as a string.
+    let r = vibe.tool("edit", json!({"edits":edits.to_string()}));
+    assert_eq!(r["isError"], false, "{r}");
+    if case.contains("listen") {
+        let r = vibe.tool(
+            "inspect",
+            json!({"queries":[{"get":"listen","from":0,"to":0.1,"stems":false}]}),
+        );
+        assert_eq!(r["content"][1]["type"], "audio");
+    }
+    assert_eq!(vibe.tool("shell", json!({}))["isError"], true);
+    vibe.tool("note", json!({"text":"Check verse"}));
+    vibe.tool("act", json!({"actions":[{"action":"seek","beat":1}]}));
+    "Done".into()
+}
+fn with_tools(case: &str, rpc: &mut Rpc) -> Result<Output> {
     rpc.options.listen = true;
     if case.starts_with("google") {
         google::exchange(rpc, request(false), None, true, || true)
@@ -531,55 +552,37 @@ fn rounds(case: &str, rpc: &mut Rpc) -> Result<Output> {
     }
 }
 #[test]
-fn inspect_repair_listen_and_actions() -> Result<()> {
-    for case in [
-        "rounds",
-        "google-rounds",
-        "rounds-repair",
-        "rounds-malformed",
-        "rounds-listen",
-        "google-rounds-listen",
-    ] {
+fn both_clients_edit_and_listen_through_vibes_tools() -> Result<()> {
+    for case in ["tools-listen", "google-tools-listen", "tools-json"] {
         let mut rpc = fixture(case)?;
-        let Output::Reply(p) = rounds(case, &mut rpc)? else {
+        let Output::Reply(p) = with_tools(case, &mut rpc)? else {
             panic!()
         };
         assert_eq!(p.project.bpm, Project::demo().bpm);
-        assert_eq!(p.message, "Done");
+        assert_eq!(p.message, "Done", "{case}");
         assert_eq!(p.actions.len(), 1);
-        if !case.contains("repair") && !case.contains("malformed") {
-            assert_eq!(p.notes.as_deref(), Some("Check verse"));
-            assert_eq!(p.changes.len(), 1);
-        }
+        assert_eq!(p.notes.as_deref(), Some("Check verse"));
+        assert_eq!(p.changes.len(), 1);
+        let log = rpc.shared.log.snapshot(false);
+        assert!(log.iter().any(|r| r.label == "Reading the verse"), "{case}");
     }
+    let mut rpc = fixture("tools-malformed")?;
+    let error = with_tools("tools-malformed", &mut rpc).err().unwrap();
+    assert!(error.to_string().contains("invalid proposal"), "{error}");
     Ok(())
 }
 #[test]
-fn max_rounds_requires_final() -> Result<()> {
-    let mut rpc = fixture("rounds-limit")?;
-    let error = rounds("rounds-limit", &mut rpc).err().unwrap();
-    assert!(error.to_string().contains("Inspection limit"), "{error}");
-    Ok(())
-}
-#[test]
-fn cancel_followup() -> Result<()> {
-    let mut rpc = fixture("rounds-stall")?;
+fn stopping_a_request_ends_its_tools() -> Result<()> {
+    let mut rpc = fixture("tools-stall")?;
     let shared = rpc.shared.clone();
-    let worker = thread::spawn(move || rounds("rounds-stall", &mut rpc));
+    let worker = thread::spawn(move || with_tools("tools-stall", &mut rpc));
     let end = Instant::now() + Duration::from_secs(10);
     while shared.log.snapshot(false).is_empty() && Instant::now() < end {
         thread::sleep(Duration::from_millis(10))
     }
     assert!(!shared.log.snapshot(false).is_empty());
     shared.cancel.store(true, SeqCst);
-    assert!(
-        worker
-            .join()
-            .unwrap()
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("Cancelled")
-    );
+    let error = worker.join().unwrap().err().unwrap();
+    assert!(error.to_string().contains("Cancelled"), "{error}");
     Ok(())
 }

@@ -156,6 +156,76 @@ impl Producer {
         self.chat_name = "Widen the chorus".into();
         self.prompt = "Try it. Keep the verse intimate.".into();
     }
+    /// A finished request on a real song, with the steps it took.
+    pub(crate) fn example_lyrics(&mut self) {
+        use serde_json::json;
+        self.example();
+        self.history.clear();
+        self.producer_notes.clear();
+        self.commands.clear();
+        self.prompt.clear();
+        self.permission = Permission::AutoEdit;
+        self.chat_name = "Fit the verse".into();
+        let rows = [
+            (
+                "Read the arrangement",
+                json!({"get":"outline"}),
+                json!({"tracks":12,"key":"F minor"}),
+            ),
+            (
+                "Listened to bars 1–8",
+                json!({"get":"listen","from":0,"to":32}),
+                json!({"seconds":20}),
+            ),
+            (
+                "Leave the last light on · Timed 5 words",
+                json!({"op":"lyric_time","cue":1}),
+                json!(null),
+            ),
+            (
+                "I’m two streets from the door · Timed 6 words",
+                json!({"op":"lyric_time","cue":2}),
+                json!(null),
+            ),
+            (
+                "Every window knows this song · Timed 5 words",
+                json!({"op":"lyric_time","cue":3}),
+                json!(null),
+            ),
+            (
+                "We don’t sleep anymore · Timed 4 words",
+                json!({"op":"lyric_time","cue":4}),
+                json!(null),
+            ),
+            (
+                "Set Sunbeam to −3 dB while you sing",
+                json!({"op":"mix","track":0}),
+                json!(null),
+            ),
+            ("Checked the draft", json!(null), json!("No clipping")),
+        ]
+        .map(|(label, args, result)| crate::providers::work::Row {
+            label: label.into(),
+            args,
+            result,
+            ms: 640,
+            ..Default::default()
+        });
+        self.history.push(Turn {
+            work: conversations::Work {
+                rows: rows.into(),
+                ..Default::default()
+            },
+            mode: Mode::Edit,
+            google: true,
+            worked_secs: Some(41),
+            origin: "gemini-4-neon · high".into(),
+            question: "Fit these lyrics to this track. Leave room before each line for a breath.".into(),
+            answer: "Each line enters on the downbeat and lands before the guitar answers, with a beat and a half to breathe. I leaned on the first syllable of “window” so it doesn’t rush, and tucked the pluck 3 dB under your voice.\n\nOpen the teleprompter and sing it over the loop.".into(),
+            shared: false,
+        });
+        self.prompt = "Now write a hook that answers it".into();
+    }
     pub(crate) fn example_auto(&mut self) {
         self.example();
         self.history.clear();

@@ -344,12 +344,12 @@ fn vst3_browser_and_rack_keep_the_title_clear_and_edits_undoable() {
     plugins::authorize(gain.clone()).unwrap();
     for scale in [1., 1.25, 1.5, 2.] {
         let mut h = Harness::new(1000., scale);
-        h.click("+ VST3");
+        h.click("+ VST 3");
         for _ in 0..3 {
             h.tick(vec![]);
         }
         let out = h.tick(vec![]);
-        let title = Harness::ink(&out, "Velvet keys  /  VST3");
+        let title = Harness::ink(&out, "Velvet keys  /  VST 3");
         let scan = Harness::ink(&out, "Scan installed");
         assert!(scan.top() > title.bottom() + 20.);
         for caption in ["Choose file…", "Choose folder…"] {
@@ -362,7 +362,7 @@ fn vst3_browser_and_rack_keep_the_title_clear_and_edits_undoable() {
         }
         let out = h.tick(vec![]);
         let rack = Harness::ink(&out, "1   Stereo trim");
-        let title = Harness::ink(&out, "Velvet keys  /  VST3");
+        let title = Harness::ink(&out, "Velvet keys  /  VST 3");
         assert!(title.bottom() + 10. < rack.top());
         let value = Harness::ink(&out, "Input gain");
         assert!(value.top() > rack.bottom());

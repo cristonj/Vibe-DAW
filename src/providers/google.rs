@@ -142,14 +142,25 @@ pub(super) fn exchange(
         )
     );
     rpc.stage("Opening session");
-    let mut session = rpc.call("session/new", json!({"cwd":rpc.dir.path(),"mcpServers":[]}))?;
+    let offer = r
+        .as_ref()
+        .map(|r| Offer::new(r, &rpc.options))
+        .transpose()?;
+    let mut open = json!({"cwd":rpc.dir.path(),"mcpServers":[]});
+    if let Some(offer) = &offer {
+        open["mcpServers"] = offer.server.acp()?;
+        if names_eager_servers(&init) {
+            open["_meta"] = json!({"antigravity":{"eagerMcpServers":[tools::NAME]}});
+        }
+    }
+    let mut session = rpc.call("session/new", open)?;
     let id = session["sessionId"]
         .as_str()
         .context("Missing Antigravity session ID")?
         .to_owned();
     let supports = init["agentCapabilities"]["promptCapabilities"]["audio"] == true;
     let current = current_model(&session).to_owned();
-    let Some(r) = r else {
+    let (Some(r), Some(offer)) = (r, offer) else {
         rpc.stage("Checking available models");
         // Without a model option the client cannot switch, so offer only what is active.
         let mut models = option(&session, "model")
@@ -203,15 +214,7 @@ pub(super) fn exchange(
     if let Some(wav) = audio {
         prompt.push(json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)}));
     }
-    rpc.agent(&r, &prepared, supports, move |rpc, next| {
-        if let Some((text, wav)) = next {
-            prompt = vec![json!({"type":"text","text":text})];
-            if let Some(bytes) = wav {
-                prompt.push(
-                    json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(bytes)}),
-                );
-            }
-        }
+    rpc.agent(&r, &prepared, supports, offer, move |rpc| {
         let result = rpc.call("session/prompt", json!({"sessionId":id,"prompt":prompt}))?;
         ensure!(
             result["stopReason"] == "end_turn",
@@ -219,4 +222,12 @@ pub(super) fn exchange(
         );
         Ok(())
     })
+}
+/// From 1.5.26 the client can show a server's tools to the model directly.
+fn names_eager_servers(init: &Value) -> bool {
+    let version = init["agentInfo"]["version"].as_str().unwrap_or_default();
+    let digits = version.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let mut parts = digits.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
+    let mut next = || parts.next().unwrap_or(0);
+    (next(), next(), next()) >= (1, 5, 26)
 }

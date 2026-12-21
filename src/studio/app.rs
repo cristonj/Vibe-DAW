@@ -108,7 +108,10 @@ impl Studio {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme(&cc.egui_ctx);
         let capture = std::env::var_os("VIBE_SCREENSHOT").map(PathBuf::from);
-        let demo = Project::demo();
+        let demo = capture
+            .as_ref()
+            .and_then(|_| showcase::song())
+            .unwrap_or_else(Project::demo);
         let mut s = Self {
             workspace: workspace::Workspace::new(capture.is_some()),
             project: demo.clone(),
@@ -212,6 +215,7 @@ impl Studio {
                     s.dock = Dock::Editor;
                     s.baseline = Some(s.project.clone());
                 }
+                Ok("song") => s.showcase(),
                 Ok("producer") => s.producer.example(),
                 Ok("auto") => s.producer.example_auto(),
                 Ok("busy") => s.producer.example_busy(),

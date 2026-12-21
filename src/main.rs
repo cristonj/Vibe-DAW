@@ -43,6 +43,14 @@ use eframe::egui;
 pub(crate) const MIN_WINDOW_SIZE: [f32; 2] = [800., 620.];
 
 fn main() -> eframe::Result {
+    // Producer's official client starts this mode to reach the tools of the open song.
+    if std::env::args().nth(1).as_deref() == Some(providers::tools::FLAG) {
+        if let Err(e) = providers::tools::relay() {
+            eprintln!("{e:#}");
+            std::process::exit(1)
+        }
+        return Ok(());
+    }
     // Test captures never read or update the musician's window and panel layout.
     let scratch = std::env::var_os("VIBE_SCREENSHOT")
         .map(|_| tempfile::tempdir().expect("isolated screenshot layout"));

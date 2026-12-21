@@ -96,9 +96,18 @@ fn live_chatgpt_reply() {
 #[test]
 #[ignore = "sends the built-in demo through the signed-in ChatGPT plan"]
 fn live_chatgpt_edit() {
+    edits(Provider::OpenAI)
+}
+#[test]
+#[ignore = "sends the built-in demo through the signed-in Google plan"]
+fn live_gemini_edit() {
+    edits(Provider::Google)
+}
+/// Set VIBE_SMOKE_EXE to a built Vibe, which the client starts for its tools.
+fn edits(provider: Provider) {
     use crate::model::Sound;
     use std::sync::mpsc::RecvTimeoutError;
-    let c = selected(Provider::OpenAI);
+    let c = selected(provider);
     let audio = std::env::var("VIBE_SMOKE_AUDIO").is_ok_and(|v| v == "1");
     assert!(!audio || c.audio, "Selected model has no audio");
     let project = Project::demo();
@@ -115,7 +124,7 @@ fn live_chatgpt_edit() {
         prompt: "Add two new tracks for bar 1 only. Give the pluck and lead one short note each that fits the opening chord. Leave everything else alone.".into(),
     };
     let started = Instant::now();
-    let job = Job::start(Provider::OpenAI, Some(request), Some(c));
+    let job = Job::start(provider, Some(request), Some(c));
     let mut last = None;
     let reply = loop {
         match job.result.recv_timeout(Duration::from_millis(100)) {
@@ -142,7 +151,7 @@ fn live_chatgpt_edit() {
     assert!(
         milestones
             .iter()
-            .any(|(label, _)| label.starts_with("Drafting"))
+            .any(|(label, _)| *label == "Editing the draft")
     );
     reply.project.validate().unwrap();
     assert!(!reply.message.trim().is_empty());
@@ -159,7 +168,7 @@ fn live_chatgpt_edit() {
         assert!(part.clips[0].end() <= 4.);
     }
     println!(
-        "OpenAI proposed playable pluck and lead clips in {:.2}s, audio={audio}. {} changes for review.",
+        "{provider:?} proposed playable pluck and lead clips in {:.2}s, audio={audio}. {} changes for review.",
         started.elapsed().as_secs_f32(),
         reply.changes.len()
     );

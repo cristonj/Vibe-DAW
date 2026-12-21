@@ -179,11 +179,14 @@ pub(super) fn codex(
     let supports = audio_model(&rows, model);
     prompt.configure(&rpc.options, supports)?;
     rpc.stage("Opening session");
+    let offer = Offer::new(&r, &rpc.options)?;
+    let mut config = offer.server.codex(&coding_servers(rpc)?)?;
+    config["web_search"] = json!(if rpc.options.web { "live" } else { "disabled" });
     let thread = rpc.call(
         "thread/start",
         json!({
             "model":model,"modelProvider":"openai","sandbox":"read-only","approvalPolicy":"never",
-            "config":{"web_search":if rpc.options.web{"live"}else{"disabled"}},"ephemeral":true,"cwd":rpc.dir.path(),"developerInstructions":prompt.instructions
+            "config":config,"ephemeral":true,"cwd":rpc.dir.path(),"developerInstructions":prompt.instructions
         }),
     )?;
     ensure!(
@@ -215,19 +218,8 @@ pub(super) fn codex(
     if let Some(effort) = effort {
         params["effort"] = effort.into();
     }
-    let mut round = 0;
-    rpc.agent(&r, &prompt, supports, move |rpc, next| {
-        if let Some((text, wav)) = next {
-            round += 1;
-            let mut input = vec![json!({"type":"text","text":text,"text_elements":[]})];
-            if let Some(bytes) = wav {
-                let path = rpc.dir.path().join(format!("draft-{round}.wav"));
-                fs::write(&path, bytes)?;
-                input.push(json!({"type":"localAudio","path":path}));
-            }
-            params["input"] = json!(input);
-        }
-        let turn = rpc.call("turn/start", params.clone())?;
+    rpc.agent(&r, &prompt, supports, offer, move |rpc| {
+        let turn = rpc.call("turn/start", params)?;
         loop {
             let m = rpc.receive()?;
             if m["method"] == "turn/completed" && m["params"]["turn"]["id"] == turn["turn"]["id"] {
@@ -239,4 +231,22 @@ pub(super) fn codex(
             }
         }
     })
+}
+/// Names of the MCP servers in the musician's own Codex setup.
+fn coding_servers(rpc: &mut Rpc) -> Result<Vec<String>> {
+    // An older client without this method simply has nothing switched off.
+    let found = rpc.call("config/read", json!({"includeLayers":false}));
+    rpc.check()?;
+    Ok(found
+        .ok()
+        .and_then(|v| {
+            Some(
+                v["config"]["mcp_servers"]
+                    .as_object()?
+                    .keys()
+                    .cloned()
+                    .collect(),
+            )
+        })
+        .unwrap_or_default())
 }

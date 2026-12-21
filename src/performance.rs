@@ -125,3 +125,22 @@ fn studio_performance() {
     song.validate().unwrap();
     ui(&song, Dock::Editor, "100,000 notes, one clip");
 }
+
+/// Producer's check runs after every batch of edits, so it sets the pace of a session.
+#[test]
+#[ignore = "performance test, run separately in release mode"]
+fn measuring_a_passage_after_an_edit() {
+    let song = std::path::Path::new("examples/last-light/last-light.vibe");
+    let (p, _) = crate::files::load(song).unwrap();
+    let t = std::time::Instant::now();
+    let frames = crate::audio::render_range(&p, 64., 112., None, true, &|| false).unwrap();
+    let rendered = t.elapsed();
+    let levels = crate::dsp::analysis::levels(&frames, crate::audio::EXPORT_RATE);
+    let measured = t.elapsed() - rendered;
+    println!(
+        "{:.1}s of {} tracks: rendered in {rendered:.2?}, measured in {measured:.2?}",
+        levels.seconds,
+        p.tracks.len(),
+    );
+    assert!(measured < rendered);
+}

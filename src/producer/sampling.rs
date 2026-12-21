@@ -14,14 +14,14 @@ use std::{collections::HashMap, sync::Arc};
 
 pub(super) struct Sampler<'a> {
     cache: HashMap<&'static str, Arc<Sample>>,
-    pub cancel: &'a dyn Fn() -> bool,
+    pub cancel: &'a (dyn Fn() -> bool + Sync),
     /// Song history, when the song has one.
     pub repo: Option<crate::versions::Repo>,
     progress: &'a dyn Fn(&'static str),
     rendered: usize,
 }
 impl<'a> Sampler<'a> {
-    pub fn new(cancel: &'a dyn Fn() -> bool, progress: &'a dyn Fn(&'static str)) -> Self {
+    pub fn new(cancel: &'a (dyn Fn() -> bool + Sync), progress: &'a dyn Fn(&'static str)) -> Self {
         Self {
             cache: HashMap::new(),
             cancel,

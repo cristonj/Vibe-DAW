@@ -54,7 +54,7 @@ fn dry(
     clips: &[&Clip],
     from: f32,
     to: f32,
-    cancel: &dyn Fn() -> bool,
+    cancel: &(dyn Fn() -> bool + Sync),
 ) -> Result<Vec<[f32; 2]>> {
     let mut song = p.clone();
     let mut t = Track::new("", Sound::Audio);
@@ -1057,7 +1057,7 @@ fn clean(
     amount: f32,
     noise: Option<(f32, f32)>,
     hz: Option<f32>,
-    cancel: &dyn Fn() -> bool,
+    cancel: &(dyn Fn() -> bool + Sync),
 ) -> Result<Vec<[f32; 2]>> {
     let (x, rate) = (&s.frames[..], s.rate);
     let frames = match kind {
@@ -1074,7 +1074,12 @@ fn clean(
 }
 
 /// Follows a guide performance with warp markers on the take.
-fn align(p: &mut Project, id: ClipId, guide: ClipId, cancel: &dyn Fn() -> bool) -> Result<()> {
+fn align(
+    p: &mut Project,
+    id: ClipId,
+    guide: ClipId,
+    cancel: &(dyn Fn() -> bool + Sync),
+) -> Result<()> {
     let c = p.tracks[id.0].clips[id.1].clone();
     let g = &p.tracks[guide.0].clips[guide.1];
     ensure!(

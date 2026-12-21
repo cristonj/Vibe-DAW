@@ -214,7 +214,7 @@ fn values(ui: &mut Ui, fields: &mut [(&str, &mut f32, f32, f32)]) {
 }
 fn switches(ui: &mut Ui, t: &mut Track) {
     use Articulation::*;
-    CollapsingHeader::new("VST3 keyswitches")
+    CollapsingHeader::new("VST 3 keyswitches")
         .default_open(true)
         .show(ui, |ui| {
             for a in [
@@ -391,7 +391,7 @@ impl Studio {
             if t.inserts.iter().any(|s| s.instrument) {
                 switches(ui, t);
                 if let Some(slot) = t.inserts.iter_mut().find(|s| s.instrument) {
-                    ui.checkbox(&mut slot.bypass, "Bypass VST3 to hear built-in sound");
+                    ui.checkbox(&mut slot.bypass, "Bypass VST 3 to hear built-in sound");
                 }
             }
             let Some(inst) = &mut t.sampler else {

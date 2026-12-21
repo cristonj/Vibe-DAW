@@ -254,11 +254,11 @@ impl Studio {
         let on = !t.inserts.is_empty();
         let face = key_face(p, key, &hit, RAISED, on);
         let caption = if failure {
-            "VST3 !".into()
+            "VST 3 !".into()
         } else if on {
-            format!("VST3 · {}", t.inserts.len())
+            format!("VST 3 · {}", t.inserts.len())
         } else {
-            "+ VST3".into()
+            "+ VST 3".into()
         };
         centered_text(
             p,
@@ -273,10 +273,10 @@ impl Studio {
                 FG
             },
         );
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "VST3 plug-ins"));
+        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "VST 3 plug-ins"));
         if hit
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Manage VST3 instruments and effects")
+            .on_hover_text("Manage VST 3 instruments and effects")
             .clicked()
         {
             self.inserts.open(t);
