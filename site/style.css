@@ -321,8 +321,14 @@ h1 {
 .card.tall {grid-column:span 4}
 .card.tall > img {width:auto;max-width:calc(100% - clamp(24px,2.6vw,36px));height:330px;object-fit:cover;object-position:top left}
 .card.wide > img {width:calc(100% - clamp(24px,2.6vw,36px));aspect-ratio:1250/560;object-fit:cover;object-position:top right}
-.card.complete {grid-column:span 5}
-.card.history {grid-column:span 7}
+.card.history > img {
+  width:calc(100% - 2 * clamp(24px,2.6vw,36px));
+  margin:auto auto clamp(24px,2.6vw,36px);
+  aspect-ratio:2;
+  object-fit:cover;
+  object-position:50% 35%;
+  border-radius:10px;
+}
 .card.half > img {object-fit:cover;object-position:top left;aspect-ratio:16/9}
 kbd {
   display:inline-block;
@@ -455,14 +461,14 @@ footer {
 .site-links a {display:inline-flex;align-items:center;min-height:44px}
 
 @media(max-width:1020px) {
-  .card,.card.wide,.card.tall,.card.complete,.card.history {grid-column:span 6}
+  .card,.card.wide,.card.tall {grid-column:span 6}
   .card.wide > img {aspect-ratio:1250/700}
   .specs {grid-template-columns:repeat(2,1fr)}
   .wallets {grid-template-columns:1fr}
 }
 @media(max-width:760px) {
   .bento {grid-template-columns:1fr}
-  .card,.card.wide,.card.tall,.card.complete,.card.history {grid-column:auto;min-height:0}
+  .card,.card.wide,.card.tall {grid-column:auto;min-height:0}
   .card.tall > img {height:300px}
   .private {grid-template-columns:1fr;text-align:center}
   .private p {margin-inline:auto}
