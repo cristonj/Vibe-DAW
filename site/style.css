@@ -234,6 +234,11 @@ h1 {
   .pitch h2 + p {margin:0;text-wrap:pretty}
   .pitch .studio,.pitch .plan,.pitch .prompt {grid-column:1 / -1;text-align:center}
 }
+.vision {grid-column:1 / -1;max-width:60ch;margin:clamp(48px,7vw,92px) auto 0;text-align:left}
+.vision h3 {margin:0;font-size:clamp(28px,3.2vw,42px);line-height:1.12;letter-spacing:-.04em;text-wrap:balance}
+.vision .ink {white-space:nowrap}
+.pitch .vision p {max-width:none;margin:1em 0 0;text-wrap:pretty}
+.pitch .vision p:last-child {font-size:clamp(20px,2vw,25px);line-height:1.4;letter-spacing:-.02em}
 .pitch .plan {margin-top:36px;max-width:70ch;font-size:15px}
 .views {display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(15px,3vw,46px);margin-top:34px}
 .views a {
@@ -285,7 +290,10 @@ h1 {
   font-size:clamp(15px,1.4vw,17px);
   color:#fff;
 }
-.prompt-text {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prompt-text {text-align:left;line-height:1.35}
+@media(max-width:600px) {
+  .prompt {min-height:84px;padding-block:9px}
+}
 .caret {flex:none;width:2px;height:1.25em;margin-right:auto;background:#ff6fae;animation:blink 1.1s steps(1) infinite}
 .send {flex:none;display:grid;place-items:center;width:40px;height:40px;border-radius:11px;background:var(--glaze);color:#0b0611}
 @keyframes blink {50% {opacity:0}}

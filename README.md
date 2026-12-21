@@ -14,19 +14,29 @@ Record, arrange and mix on Windows, macOS and Linux. Work offline on your own or
 
 </div>
 
-This page shows the latest work on `main`. Check the [release notes](https://github.com/cristonj/Vibe-DAW/releases/latest) for what?s in the current download.
+## Why I built Vibe
 
-## Try a different chorus
+Somewhere in the middle of building Vibe with AI, I caught myself going back and forth over the weight of a plus sign. I knew exactly how I wanted it to look. I’d try a change, see it in context, change my mind and try again. I had my hands in every little decision because I cared about every little decision.
 
-> Give the chorus a heavier bass line and half-time drums. Keep the vocal where it is.
+And I kept thinking, **what if I could work on a song like this?**
 
-Select the chorus and send the request to Producer. It sees your selection in the context of the whole song. Loop those bars while you tweak the groove, then compare the new version with the original.
+Say you record a rough vocal on your first take. Your voice cracks on the last word of the chorus. You were about to record it again, but there’s something in that half second you couldn’t do twice if you tried.
 
-> Keep the drums. Bring back the old bass line.
+> Keep that take. Drop the drums right before my voice cracks.
 
-Open **History** with **Ctrl+H** to review the edits, hear both versions and revert just the bass change. You can also ask Producer to do it.
+Producer edits the drum clips in your arrangement. You hit play. For a second it’s just your voice in the room. Now you’ve got three more ideas.
 
-[![History showing the Brighter hook branch, a harmony edit and the controls to compare or revert a checkpoint](site/history.webp)](docs/versions.md)
+> What if the bass stayed in? Try that on another version. Bring the drums back one beat late.
+
+You switch between the two. The first one hits harder, but you love how the drums come back in the second. Keep that entrance. Grab the kick in the piano roll and slide it a little closer. Spend twenty minutes on it if you want. It’s your song.
+
+That’s the part of making music I want more of. The moment you hear one tiny thing and suddenly know where the whole song could go. If you’re new to production, you can follow that instinct before you know the name of the technique. If you’ve spent years behind a mixing desk, you can try the wild arrangement you’d usually talk yourself out of because it would take an hour to set up.
+
+Vibe gives Producer access to the same editable song you see. You can [inspect its changes](docs/versions.md), take over at any point, or turn it off and keep working offline. Your recording, your timing, your taste and even the imperfections you fought to keep are what make the song yours.
+
+**You should be able to make the music you hear in your head, even when you don’t yet know how to make it with your hands.**
+
+This page describes the latest work on `main`. See the [release notes](https://github.com/cristonj/Vibe-DAW/releases/latest) for what’s in the current download.
 
 ## Highlights
 
