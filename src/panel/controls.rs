@@ -8,27 +8,19 @@ pub(super) fn account_header(
     capture_setup: bool,
     other_busy: bool,
 ) {
-    let (r, setup) = ui.allocate_exact_size(vec2(113., 30.), Sense::click());
-    let p = ui.painter();
-    let area = quiet_face(
-        p,
-        r,
-        &setup,
-        Popup::is_id_open(ui.ctx(), Popup::default_response_id(&setup)),
+    let (r, setup) = ui.allocate_exact_size(vec2(92., 30.), Sense::hover());
+    anchored_text(
+        ui.painter(),
+        r.left_center(),
+        Align::Min,
+        "Producer",
+        bold(16.),
+        FG,
     );
-    centered_text(p, area.center() - vec2(7., 0.), "Producer", bold(16.), FG);
-    let c = area.right_center() - vec2(9., 0.);
-    p.add(Shape::line(
-        vec![c + vec2(-3.5, -1.5), c + vec2(0., 2.), c + vec2(3.5, -1.5)],
-        Stroke::new(1.4_f32, DIM),
-    ));
-    setup.widget_info(|| {
-        WidgetInfo::labeled(WidgetType::Button, true, "Producer account and sign-in")
-    });
-    let setup = setup
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Account and sign-in");
-    Popup::menu(&setup)
+    // Settings is the sole entry point. The heading is only a placement anchor.
+    Popup::from_response(&setup)
+        .open_memory(None)
+        .layout(Layout::top_down_justified(Align::Min))
         .gap(5.)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
@@ -241,7 +233,7 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
 fn quick_insert(ui: &mut Ui, a: &mut Producer, project: &Project, beat: f32, capture: bool) {
     let add = tool(
         ui,
-        Icon::Plus,
+        Icon::Attach,
         "Attach mix, mention a track or insert a prompt",
     );
     Popup::menu(&add).gap(5.).show(|ui| {
@@ -327,6 +319,9 @@ fn insert_menu(ui: &mut Ui, a: &mut Producer, project: &Project, beat: f32) {
 }
 
 pub(super) struct ContextSelection<'s> {
+    pub clips: &'s std::collections::BTreeSet<(usize, usize)>,
+    pub notes: &'s std::collections::BTreeSet<usize>,
+    pub range: Option<(f32, f32)>,
     pub project: &'s Project,
     pub track: usize,
     pub clip: Option<usize>,
@@ -336,6 +331,22 @@ pub(super) struct ContextSelection<'s> {
     pub capture_model: bool,
     pub capture_insert: bool,
     pub capture_permission: bool,
+}
+
+impl ContextSelection<'_> {
+    fn snapshot(&self) -> crate::producer::MessageFocus {
+        crate::producer::MessageFocus {
+            focus: crate::producer::EditorFocus {
+                clips: self.clips.clone(),
+                notes: self.notes.clone(),
+                range: self.range,
+            },
+            track: self.track,
+            clip: self.clip,
+            note: self.note,
+            beat: self.beat,
+        }
+    }
 }
 
 fn actions(ui: &mut Ui, a: &mut Producer, selection: &ContextSelection<'_>, clip: Option<&str>) {
@@ -383,16 +394,73 @@ fn actions(ui: &mut Ui, a: &mut Producer, selection: &ContextSelection<'_>, clip
         if let Some(t) = selection.project.tracks.get(selection.track)
             && ui.available_width() > 90.
         {
+            let meter = &selection.project.meter;
+            let bars = selection
+                .range
+                .map(|(a, b)| format!("Bars {}–{}", meter.bar_at(a), meter.bar_before(b)));
+            let count = selection.clips.len()
+                + usize::from(
+                    selection
+                        .clip
+                        .is_some_and(|j| !selection.clips.contains(&(selection.track, j))),
+                );
+            let accent = tint(t.tint, color(selection.track));
+            let ink = track_ink(accent);
+            let mut parts = Vec::new();
+            if let Some(bars) = &bars {
+                parts.push(bars.clone());
+            }
+            if count > 1 {
+                parts.push(format!("{count} clips"));
+            } else if let Some((i, j)) = selection
+                .clip
+                .map(|j| (selection.track, j))
+                .or_else(|| selection.clips.first().copied())
+                && let Some(track) = selection.project.tracks.get(i)
+                && let Some(c) = track.clips.get(j)
+            {
+                parts.push(format!("{} · {}", track.name, c.name));
+            }
+            if selection.notes.len() > 1 {
+                parts.push(format!("{} notes", selection.notes.len()));
+            }
+            if parts.is_empty() {
+                parts.push(t.name.clone());
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add(
-                    Label::new(
-                        RichText::new(&t.name)
-                            .size(12.)
-                            .color(tint(t.tint, color(selection.track))),
-                    )
-                    .truncate(),
+                    Label::new(RichText::new(parts.join(" · ")).size(12.).color(ink)).truncate(),
                 )
-                .on_hover_text("Selected track");
+                .on_hover_ui(|ui| {
+                    if let Some(bars) = bars {
+                        ui.strong(bars);
+                    }
+                    ui.label(format!("Focused track · {}", t.name));
+                    let mut clips = selection.clips.clone();
+                    if let Some(j) = selection.clip {
+                        clips.insert((selection.track, j));
+                    }
+                    let tracks = clips
+                        .iter()
+                        .map(|&(i, _)| i)
+                        .collect::<std::collections::BTreeSet<_>>();
+                    if clips.len() > 1 {
+                        ui.label(format!("{} clips · {} tracks", clips.len(), tracks.len()));
+                    }
+                    for (i, j) in clips {
+                        if let Some(track) = selection.project.tracks.get(i)
+                            && let Some(c) = track.clips.get(j)
+                        {
+                            ui.label(format!(
+                                "{} · {} · {}",
+                                track.name,
+                                c.name,
+                                meter.position(c.start)
+                            ));
+                        }
+                    }
+                    ui.weak("Selection gives Producer context. It does not lock edits.");
+                });
             });
         }
     });
@@ -579,7 +647,7 @@ fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Respons
     })
 }
 
-fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
+fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool, selection: &ContextSelection<'_>) {
     let elapsed = a.started.map_or(0, |t| t.elapsed().as_secs());
     let drafting = a.sending && !a.prompt.trim().is_empty();
     let chain = drafting && a.can_chain();
@@ -631,7 +699,7 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
                     .clicked()
                     || (submit && !ui.input(|i|i.modifiers.command)))
             {
-                a.steer();
+                a.steer(selection.snapshot());
                 return;
             }
             if chain {
@@ -641,7 +709,7 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
                     .on_hover_text("Ctrl/Cmd+Enter · Send after this reply using the latest song and recent chat. Uses your provider plan.")
                     .on_disabled_hover_text("Eight automatic follow-ups queued");
                 if room && (next.clicked() || submit && ui.input(|i|i.modifiers.command)) {
-                    a.enqueue_followup();
+                    a.enqueue_followup(selection.snapshot());
                 }
                 if steer {
                     return;
@@ -927,7 +995,7 @@ fn followup_chips(ui: &mut Ui, a: &mut Producer) {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let mut remove = None;
-                    for (i, s) in a.followups.iter().enumerate() {
+                    for (i, (s, _)) in a.followups.iter().enumerate() {
                         let preview = s.split_whitespace().collect::<Vec<_>>().join(" ");
                         let short: String = preview.chars().take(PREVIEW_CHARS).collect();
                         if ui
@@ -1146,7 +1214,7 @@ pub(super) fn composer(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 3.;
                 if busy {
-                    running_actions(ui, a, submit);
+                    running_actions(ui, a, submit, &selection);
                 } else {
                     send =
                         composer_actions(ui, a, &selection, open_model, target.is_some(), submit);
@@ -1157,6 +1225,7 @@ pub(super) fn composer(
     permissions(ui, a, selection.capture_permission);
     if send {
         a.request(Request {
+            focus: selection.snapshot().focus,
             project: project.clone(),
             track,
             clip,

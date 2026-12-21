@@ -139,7 +139,7 @@ fn tempo(ui: &mut Ui, r: Rect, bpm: &mut f32) {
     );
     if !editing {
         let p = ui.painter();
-        quiet_face(p, r, &hit, false);
+        let r = quiet_face(p, r, &hit, false);
         let s = format!("{bpm:.2}");
         let s = s.strip_suffix('0').unwrap_or(&s);
         let stacked = r.height() < 25.;
@@ -593,7 +593,10 @@ impl Studio {
             StrokeKind::Inside,
         );
         let c = r.left_center();
-        let repeat = self.project.repeat;
+        let repeat = self.project.repeat
+            && self
+                .selected_range
+                .is_none_or(|range| range == (self.project.loop_start, self.project.loop_end));
         let stop = format!("Stop · {}", self.key_hint(Hotkey::Stop));
         let play = format!("Play or pause · {}", self.key_hint(Hotkey::Play));
         let keys = [
@@ -641,7 +644,13 @@ impl Studio {
                     Icon::Start => self.seek(0.),
                     Icon::Stop => self.stop(),
                     Icon::Play | Icon::Pause => self.play(),
-                    Icon::Loop => self.project.repeat = !repeat,
+                    Icon::Loop => {
+                        if let Some((a, b)) = self.selected_range {
+                            self.arrange_edit(|p| crate::edit::set_loop(p, a, b, !repeat));
+                        } else {
+                            self.project.repeat = !repeat;
+                        }
+                    }
                     _ => unreachable!(),
                 }
             }
@@ -689,6 +698,16 @@ impl Studio {
         );
     }
 
+    pub(super) fn wordmark_music(&self) -> Option<(f32, f32)> {
+        self.playing.then(|| {
+            let meter = self.transport_meter();
+            (
+                self.beat - meter.bar_start(meter.bar_at(self.beat)),
+                self.peak,
+            )
+        })
+    }
+
     pub(super) fn toolbar(&mut self, ui: &mut Ui) {
         let caption = caption::Caption::new(ui, self.integrated_header);
         let outer = caption.content;
@@ -730,11 +749,7 @@ impl Studio {
                 .layout(Layout::left_to_right(Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                let music = self.playing.then(|| {
-                    let meter = self.transport_meter();
-                    let offset = self.beat - meter.bar_start(meter.bar_at(self.beat));
-                    (offset, self.peak)
-                });
+                let music = self.wordmark_music();
                 self.wordmark.draw(ui, music);
                 if left.width() >= 292. {
                     ui.add_space(GAP);
@@ -777,7 +792,7 @@ impl Studio {
                 .layout(Layout::right_to_left(Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                let toggle = icon_key(ui, Icon::Panel, "Toggle Producer", self.show_producer)
+                let toggle = icon_key(ui, Icon::Producer, "Toggle Producer", self.show_producer)
                     .on_hover_text("Toggle Producer · Right-click to move");
                 if toggle.clicked() {
                     self.show_producer = !self.show_producer;

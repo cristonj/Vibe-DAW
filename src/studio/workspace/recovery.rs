@@ -14,6 +14,8 @@ struct Window {
     version: u8,
     active: usize,
     tabs: Vec<Tab>,
+    #[serde(default)]
+    layouts: std::collections::VecDeque<(ProjectKey, Floating)>,
     panes: panes::Panes,
     producer: bool,
     browser: bool,
@@ -40,6 +42,8 @@ struct Tab {
     clip: Option<usize>,
     note: Option<usize>,
     cue: usize,
+    #[serde(default)]
+    floating: Option<Floating>,
     dock: Dock,
     lane: crate::automation::LaneEditor,
     snap: f32,
@@ -82,6 +86,7 @@ impl Window {
                     clip: s.clip,
                     note: s.note,
                     cue: s.selected_cue,
+                    floating: Some(s.floating),
                     dock: s.dock,
                     lane: s.lane.clone(),
                     snap: s.snap,
@@ -106,6 +111,7 @@ impl Window {
             version: 1,
             active: w.active,
             tabs,
+            layouts: w.layouts.clone(),
             panes: s.panes,
             producer: s.show_producer,
             browser: w.browser,
@@ -131,6 +137,9 @@ impl Window {
             let mut p = Session::new(t.id, t.song, t.path, s.producer.fresh());
             if p.path.is_none() {
                 p.history.versions.reopen(t.history_id)
+            }
+            if let Some(layout) = t.floating {
+                p.floating = layout;
             }
             p.dirty = t.dirty;
             if p.dirty {
@@ -170,6 +179,7 @@ impl Window {
         s.workspace.active = self.active;
         s.workspace.next_id = next;
         s.workspace.parked = tabs;
+        s.workspace.layouts = self.layouts;
         s.workspace.browser = self.browser;
         s.workspace.filter = self.filter.min(2);
         s.workspace.search = self.search;
@@ -689,6 +699,24 @@ mod tests {
         Disk::open(tmp.path().join("workspace"), tmp.path().join("music"))
     }
     #[test]
+    fn opening_a_closed_song_restores_its_panels_after_restart() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("keys.vibe");
+        let mut app = studio();
+        app.workspace_action(Action::New);
+        app.bind_threads(ProjectKey::local(&path), false);
+        app.floating.master.open = true;
+        app.floating.master.pinned = true;
+        app.close_project();
+        disk(&tmp)?.write(Window::snapshot(&app))?;
+        let mut next = studio();
+        disk(&tmp)?.read()?.unwrap().restore(&mut next)?;
+        assert!(!next.floating.master.open);
+        next.open_project(Project::default(), Some(path));
+        assert!(next.floating.master.open && next.floating.master.pinned);
+        Ok(())
+    }
+    #[test]
     fn recovery_round_trip_keeps_tab_order_focus_layout_and_empty_songs() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let mut app = studio();
@@ -698,6 +726,11 @@ mod tests {
         app.beat = 9.5;
         app.zoom = 2.;
         app.dock = Dock::Cues;
+        app.floating.lyrics.open = true;
+        app.floating.lyrics.pinned = true;
+        app.floating.lyrics.collapsed = true;
+        app.floating.lyrics.position = Some([123., 34.]);
+        app.floating.lyrics.size = Some([345., 240.]);
         app.workspace_action(Action::New);
         app.switch_project(1);
         app.show_producer = false;
@@ -717,10 +750,15 @@ mod tests {
         assert_eq!(reopened.project.bpm, 122.);
         assert_eq!(reopened.beat, 9.5);
         assert_eq!(reopened.zoom, 2.);
+        let lyrics = reopened.floating.lyrics;
+        assert!(lyrics.open && lyrics.pinned && lyrics.collapsed);
+        assert_eq!(lyrics.position, Some([123., 34.]));
+        assert_eq!(lyrics.size, Some([345., 240.]));
         assert!(reopened.dock == Dock::Cues && !reopened.show_producer);
         assert!(reopened.panes.collapsed && reopened.panes.track_width == Some(216.));
         assert_eq!(reopened.path, Some(path));
         reopened.switch_project(2);
+        assert!(!reopened.floating.lyrics.open);
         assert!(reopened.project.tracks.is_empty());
         Ok(())
     }

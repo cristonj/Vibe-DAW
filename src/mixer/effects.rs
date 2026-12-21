@@ -18,19 +18,7 @@ fn section<T: Clone + Send + Sync + 'static>(
     }
 }
 fn parameters(ui: &mut Ui, fields: &mut [(&str, &mut f32, f32, f32)]) {
-    ui.horizontal_wrapped(|ui| {
-        for (name, v, min, max) in fields {
-            ui.vertical(|ui| {
-                ui.label(*name);
-                ui.add(
-                    DragValue::new(*v)
-                        .range(*min..=*max)
-                        .speed(((*max - *min) / 500.).min(10.))
-                        .max_decimals(3),
-                );
-            });
-        }
-    });
+    parameter_grid(ui, |span| (span / 500.).min(10.), fields);
 }
 pub(super) fn preset(name: &str) -> ChannelFx {
     let mut f = ChannelFx::default();
@@ -86,19 +74,41 @@ pub(super) fn preset(name: &str) -> ChannelFx {
 }
 impl Studio {
     pub(super) fn effects_window(&mut self, ctx: &Context) {
+        if let Some(request) = self.inserts.panel.effects.take() {
+            if let Some(channel) = request {
+                if let Some(track) = self
+                    .project
+                    .tracks
+                    .iter_mut()
+                    .find(|t| t.channel_id() == channel)
+                {
+                    self.floating.effects.bind(track);
+                    self.floating.effects.open = true;
+                }
+            } else {
+                self.floating.master.open = true;
+            }
+        }
+        if self.floating.master.open {
+            self.draw_effects(ctx, None);
+        }
+        if self.floating.effects.open {
+            if let Some(i) = self.floating.effects.track(&self.project) {
+                self.draw_effects(ctx, Some(i));
+            } else {
+                self.floating.effects.open = false;
+            }
+        }
+    }
+
+    fn draw_effects(&mut self, ctx: &Context, index: Option<usize>) {
         let bar = self.project.meter.signature_at(self.cursor_beat()).length();
         let panel = &mut self.inserts.panel;
-        let Some(id) = panel.effects else { return };
-        let index = id.and_then(|id| {
-            self.project
-                .tracks
-                .iter()
-                .position(|t| t.channel_id() == id)
-        });
-        if id.is_some() && index.is_none() {
-            panel.effects = None;
-            return;
-        }
+        let state = if index.is_none() {
+            &mut self.floating.master
+        } else {
+            &mut self.floating.effects
+        };
         let (fx, name, mut wet) = if let Some(i) = index {
             let t = &mut self.project.tracks[i];
             (
@@ -109,19 +119,14 @@ impl Studio {
         } else {
             (&mut self.project.master_fx, "MASTER", None)
         };
-        let mut open = true;
         let mut analyze = false;
         let mut measure = false;
-        let title = format!(
-            "Effects   /   {}",
-            name.chars().take(30).collect::<String>()
-        );
-        let window = Window::new(title)
-            .id(Id::new(("channel effects", id)))
-            .open(&mut open)
-            .default_width(554.)
-            .default_height(458.)
-            .vscroll(true);
+        let title = if index.is_none() {
+            "Master effects".to_string()
+        } else {
+            format!("Effects · {name}")
+        };
+        let id = Id::new(("channel effects", index.is_none()));
         let content = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing = vec2(10., 6.);
             ui.horizontal(|ui| {
@@ -153,9 +158,16 @@ impl Studio {
             if index.is_none() {
                 ui.horizontal_wrapped(|ui| {
                     measure = ui.add(InkButton::new("Measure loudness")).clicked();
-                    ui.label("Target");
-                    ui.selectable_value(&mut panel.target, false, "-14");
-                    ui.selectable_value(&mut panel.target, true, "-9");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.;
+                        ui.label("Target");
+                        for (value, name) in [(false, "−14"), (true, "−9")] {
+                            if choice_key(ui, name, panel.target == value).clicked() {
+                                panel.target = value;
+                            }
+                        }
+                        label(ui, "LUFS");
+                    });
                     if let Some((l, integrated)) = &panel.levels {
                         ui.colored_label(MINT, l);
                         if let Some(v) = integrated {
@@ -182,10 +194,26 @@ impl Studio {
                 fx.eq = eq.unwrap_or_default();
                 section(ui, "High pass", &mut fx.high_pass, 80.);
                 if let Some(h) = &mut fx.high_pass {
-                    ui.add(DragValue::new(h).range(20.0..=20000.).suffix(" Hz"));
+                    ui.scope(|ui| {
+                        ui.spacing_mut().interact_size = vec2(116., 34.);
+                        let key = ui.add(number_key(
+                            DragValue::new(h).range(20.0..=20000.).suffix(" Hz"),
+                        ));
+                        if !key.has_focus() {
+                            step_arrows(ui, &key, h, 20., 20000.);
+                        }
+                    });
                 }
             });
-            graph::eq(ui, fx, panel.spectrum);
+            graph::eq(
+                ui,
+                fx,
+                if index.is_none() {
+                    panel.master_spectrum
+                } else {
+                    panel.spectrum
+                },
+            );
             ui.colored_label(DIM,"Double-click to add a band     Drag to shape     Scroll for Q     Right-click for type");
             ui.separator();
             section(ui, "Compressor", &mut fx.compressor, Compressor::default());
@@ -196,7 +224,7 @@ impl Studio {
                         parameters(
                             ui,
                             &mut [
-                                ("Threshold", &mut c.threshold_db, -80., 0.),
+                                ("Threshold dB", &mut c.threshold_db, -80., 0.),
                                 ("Ratio", &mut c.ratio, 1., 50.),
                                 ("Attack ms", &mut c.attack_ms, 0.05, 500.),
                                 ("Release ms", &mut c.release_ms, 1., 5000.),
@@ -214,7 +242,7 @@ impl Studio {
                 parameters(
                     ui,
                     &mut [
-                        ("Threshold", &mut g.threshold_db, -80., 0.),
+                        ("Threshold dB", &mut g.threshold_db, -80., 0.),
                         ("Attack ms", &mut g.attack_ms, 0.05, 500.),
                         ("Hold ms", &mut g.hold_ms, 0., 2000.),
                         ("Release ms", &mut g.release_ms, 1., 5000.),
@@ -287,10 +315,16 @@ impl Studio {
                 ui.add(Slider::new(v, -24.0..=0.).text("Ceiling dB"));
             }
         };
-        window.show(ctx, content);
-        if !open {
-            panel.effects = None;
-        } else if analyze || measure {
+        floating_window(
+            ctx,
+            id,
+            &title,
+            state,
+            vec2(554., 458.),
+            index.is_none(),
+            content,
+        );
+        if state.open && (analyze || measure) {
             self.analyze(index, measure);
         }
     }

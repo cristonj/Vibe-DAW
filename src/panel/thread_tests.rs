@@ -90,6 +90,7 @@ impl Song {
         a.set_permission(permission);
         let (job, tx) = Job::fixture();
         a.chain = a.chain_for(&Request {
+            focus: Default::default(),
             project: self.project.clone(),
             track: 0,
             clip: None,
@@ -131,7 +132,7 @@ impl Song {
         let a = &mut self.producer;
         assert!(a.can_chain());
         a.prompt = prompt.into();
-        a.enqueue_followup();
+        a.enqueue_followup(Default::default());
         assert!(a.prompt.is_empty());
     }
 }
@@ -278,7 +279,8 @@ fn stopping_a_background_thread_keeps_both_queues_and_the_other_job() {
     assert!(!s.tick(true, true));
     let a = &mut s.producer;
     assert!(!a.busy() && a.chain.is_none() && a.history.is_empty());
-    assert_eq!(a.followups, ["Later automatically"]);
+    assert_eq!(a.followups.len(), 1);
+    assert_eq!(a.followups[0].0, "Later automatically");
     assert_eq!(a.prompt, "Still typing");
     a.restore_stopped();
     assert_eq!(a.prompt, "Original");
@@ -345,7 +347,8 @@ fn reopening_saved_threads_restores_drafts_without_restarting_or_granting_auto_e
     let a = &mut reopened.producer;
     assert_eq!(a.permission, Permission::AutoEdit);
     assert!(a.chain.is_none() && !a.has_work() && !a.busy());
-    assert_eq!(a.followups, ["Shorten the outro"]);
+    assert_eq!(a.followups.len(), 1);
+    assert_eq!(a.followups[0].0, "Shorten the outro");
     assert_eq!(a.prompt, "Try a counterline");
     a.restore_stopped();
     assert_eq!(a.prompt, "Add a new bridge");
@@ -370,6 +373,7 @@ fn autonomous(passes: u8) -> (Song, std::sync::mpsc::Receiver<(Request, Reply)>)
     a.passes = passes;
     a.prompt = "Develop the chorus.".into();
     a.request(Request {
+        focus: Default::default(),
         project: s.project.clone(),
         track: 0,
         clip: None,
@@ -449,6 +453,7 @@ fn read_only_followups_run_in_order_and_keep_the_unsent_draft() {
     });
     let mut tx = song.start(Permission::ReadOnly, "First");
     song.follow_up("Second");
+    song.producer.followups[0].1.focus.range = Some((4., 12.));
     song.follow_up("Third");
     song.producer.prompt = "Later".into();
     for expected in ["Second", "Third"] {
@@ -468,6 +473,10 @@ fn read_only_followups_run_in_order_and_keep_the_unsent_draft() {
         let (request, next) = rx.try_recv().unwrap();
         assert!(request.ask);
         assert_eq!(request.prompt, expected);
+        assert_eq!(
+            request.focus.range,
+            (expected == "Second").then_some((4., 12.))
+        );
         assert_eq!(song.producer.prompt, "Later");
         tx = next;
     }

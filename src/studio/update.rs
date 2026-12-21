@@ -183,10 +183,12 @@ impl eframe::App for Studio {
                 self.closing = true
             }
         }
+        let auto_panels = self.producer.studio_prefs().auto_panels;
         let dock = self.dock;
         let before = self.project.clone();
         let focus = self.editor_selection();
         // No hashing draft text on playback-only frames.
+        ctx.data_mut(|d| d.insert_temp(Id::new("floating session"), self.workspace.id));
         let thread_stamp = (self.show_producer && ctx.input(|i| !i.events.is_empty()))
             .then(|| self.producer.stamp());
         self.ghost_keys(ctx);
@@ -195,7 +197,11 @@ impl eframe::App for Studio {
             .exact_height(60.)
             .frame(frame(PANEL, 14, 0))
             .show(ctx, |ui| {
-                console_panel(ui, vec2(14., 0.), PANEL);
+                surface(
+                    ui.painter(),
+                    ui.max_rect().expand2(vec2(14., 0.)),
+                    &[PANEL, PANEL.lerp_to_gamma(BASE, 0.45)],
+                );
                 self.toolbar(ui)
             });
         self.project_strip(ctx);
@@ -254,6 +260,7 @@ impl eframe::App for Studio {
         }
         if !self.recording.open {
             self.plugin_ui(ctx);
+            self.lyric_files(ctx);
         }
         history::show(ctx, self);
         self.prompter_ui(ctx);
@@ -364,6 +371,7 @@ impl eframe::App for Studio {
         self.mix_window(ctx);
         self.store_prefs();
         self.dialogs(ctx);
+        self.sync_panel_defaults(auto_panels);
         self.play_control_sound(ctx);
         self.capture(ctx);
         if self.workspace.switched {

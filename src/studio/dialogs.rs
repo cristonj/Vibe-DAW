@@ -2,6 +2,181 @@
 
 use super::*;
 
+/// A collapsed panel keeps the same top-left corner and leaves the expanded
+/// resize state alone. Pinning locks the geometry without covering modal dialogs.
+pub(crate) fn floating_window(
+    ctx: &Context,
+    id: Id,
+    title: &str,
+    state: &mut PanelState,
+    default_size: Vec2,
+    allow_auto: bool,
+    content: impl FnOnce(&mut Ui),
+) {
+    if !state.open {
+        return;
+    }
+    let collapsed = state.collapsed;
+    let pinned = state.pinned;
+    let screen = ctx.screen_rect();
+    let limit = (screen.size() - vec2(30., 28.)).max(vec2(220., 90.));
+    let size = state
+        .size
+        .map(Vec2::from)
+        .filter(|v| v.is_finite())
+        .unwrap_or(default_size)
+        .min(limit);
+    let font = bold(14.);
+    let controls = if allow_auto { 96. } else { 64. };
+    let compact =
+        (ctx.fonts(|f| f.layout_no_wrap(title.into(), font.clone(), FG).size().x) + controls + 47.)
+            .clamp(208., 360.)
+            .min(limit.x);
+    let session = ctx
+        .data(|d| d.get_temp::<u64>(Id::new("floating session")))
+        .unwrap_or_default();
+    let mut window = Window::new(title)
+        .id(id.with((session, collapsed)))
+        .title_bar(false)
+        .collapsible(false)
+        .movable(!pinned)
+        .resizable(!collapsed && !pinned)
+        .frame(
+            Frame::window(&ctx.style())
+                .inner_margin(Margin {
+                    top: 4,
+                    bottom: if collapsed { 4 } else { 10 },
+                    left: 9,
+                    right: 9,
+                })
+                .corner_radius(12.)
+                .fill(Color32::from_rgba_unmultiplied(20, 22, 35, 222)),
+        )
+        .max_size(limit);
+    if let Some(pos) = state.position.map(Pos2::from).filter(|p| p.is_finite()) {
+        window = window.current_pos(pos);
+    }
+    window = if collapsed {
+        window.fixed_size(vec2(compact, 32.))
+    } else {
+        window
+            .default_size(size)
+            .min_size(vec2(default_size.x.min(limit.x), 100.))
+    };
+    let result = window.show(ctx, |ui| {
+        let width = if collapsed {
+            compact
+        } else {
+            ui.available_width()
+        };
+        let (bar, _) = ui.allocate_exact_size(vec2(width, 32.), Sense::hover());
+        // Sense::click lets the enclosing window own drag gestures.
+        let title_hit = ui
+            .interact(
+                bar.with_max_x(bar.right() - controls),
+                id.with("title"),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if title_hit.clicked() {
+            state.collapsed = !collapsed;
+        }
+        let button = |x: f32, glyph: Icon, hint: &str, active: bool| {
+            let rect = Rect::from_center_size(pos2(x, bar.center().y), Vec2::splat(28.));
+            let hit = ui.interact(rect, id.with(hint), Sense::click());
+            let face = quiet_face(ui.painter(), rect, &hit, active);
+            icon(
+                ui.painter(),
+                face.center(),
+                glyph,
+                if active {
+                    MINT
+                } else if hit.hovered() {
+                    FG
+                } else {
+                    DIM
+                },
+            );
+            hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, hint));
+            hit.on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(hint)
+        };
+        let toggle = if collapsed {
+            "Expand panel"
+        } else {
+            "Collapse panel"
+        };
+        title_hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, toggle));
+        icon(
+            ui.painter(),
+            bar.left_center() + vec2(14., 0.),
+            if collapsed {
+                Icon::Collapse
+            } else {
+                Icon::Expand
+            },
+            if title_hit.hovered() { FG } else { DIM },
+        );
+        if button(bar.right() - 14., Icon::Close, "Close panel", false).clicked() {
+            state.open = false;
+        }
+        if button(
+            bar.right() - 46.,
+            Icon::Pin,
+            if pinned {
+                "Unpin and move"
+            } else {
+                "Pin in place"
+            },
+            pinned,
+        )
+        .clicked()
+        {
+            state.pinned = !pinned;
+        }
+        if allow_auto {
+            let more = button(bar.right() - 78., Icon::More, "Panel options", state.auto);
+            Popup::menu(&more).frame(glass_menu(ui)).show(|ui| {
+                if ui
+                    .checkbox(&mut state.auto, "Open pinned on new projects")
+                    .changed()
+                    && state.auto
+                {
+                    state.pinned = true;
+                }
+            });
+        }
+        let mut job = text::LayoutJob::simple_singleline(title.into(), font, FG);
+        job.wrap = text::TextWrapping::truncate_at_width((bar.width() - controls - 39.).max(10.));
+        let g = ui.painter().layout_job(job);
+        ui.painter().galley(
+            ink_origin(&g, bar.left_center() + vec2(33., 0.), Align::Min),
+            g,
+            FG,
+        );
+        if !collapsed {
+            ui.separator();
+            let v = ui.visuals_mut();
+            v.extreme_bg_color = FIELD_FILL;
+            v.widgets.inactive.weak_bg_fill = Color32::from_white_alpha(23);
+            v.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(38);
+            v.widgets.active.weak_bg_fill = Color32::from_white_alpha(50);
+            v.widgets.noninteractive.bg_stroke.color = Color32::from_white_alpha(32);
+            v.override_text_color = Some(FG.gamma_multiply(0.96));
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, content);
+            state.size = Some(ui.min_size().into());
+        }
+    });
+    if let Some(shown) = result {
+        state.position = Some(shown.response.rect.min.into());
+    }
+    if collapsed != state.collapsed || pinned != state.pinned || !state.open {
+        ctx.request_repaint();
+    }
+}
+
 /// Fixed studio dialogs use a real title row. The visible type and close glyph
 /// share one midline, independent of the font's leading or the body layout.
 pub(super) fn studio_window(
@@ -16,7 +191,7 @@ pub(super) fn studio_window(
         .open(open)
         .frame(
             Frame::window(&ctx.style())
-                .fill(PANEL)
+                .fill(Color32::from_rgba_unmultiplied(16, 18, 29, 235))
                 .shadow(Shadow {
                     offset: [0, 12],
                     blur: 32,
@@ -36,11 +211,35 @@ pub(super) fn studio_window(
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
         .show(ctx, |ui| {
             ui.set_width(width);
+            let v = ui.visuals_mut();
+            v.extreme_bg_color = Color32::from_black_alpha(95);
+            v.widgets.inactive.weak_bg_fill = Color32::from_white_alpha(21);
+            v.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(34);
+            v.widgets.active.weak_bg_fill = Color32::from_white_alpha(46);
+            v.widgets.inactive.bg_stroke = Stroke::new(1_f32, Color32::from_white_alpha(24));
+            v.widgets.hovered.bg_stroke = Stroke::new(1_f32, Color32::from_white_alpha(48));
+            v.override_text_color = Some(FG.gamma_multiply(0.96));
             let (header, _) = ui.allocate_exact_size(vec2(width, 48.), Sense::hover());
+            // Follow the inside of the window border, including its rounded corners.
+            let band = header.expand2(vec2(14., 0.));
+            let mut chrome = ui.painter().clone();
+            chrome.set_clip_rect(band.expand(0.5).intersect(ctx.screen_rect()));
+            let light = Color32::from_white_alpha(5);
+            let radius = ui.visuals().window_corner_radius.nw.saturating_sub(1);
+            let seam = band.top() + f32::from(radius) + 1.;
+            chrome.rect_filled(
+                band.with_max_y(seam),
+                CornerRadius {
+                    nw: radius,
+                    ne: radius,
+                    ..CornerRadius::ZERO
+                },
+                light,
+            );
             surface(
-                ui.painter(),
-                header.expand2(vec2(5., 0.)).shrink2(vec2(0., 1.)),
-                &[PANEL.lerp_to_gamma(RAISED, 0.86), PANEL],
+                &chrome,
+                band.with_min_y(seam),
+                &[light, Color32::TRANSPARENT],
             );
             let close =
                 Rect::from_center_size(header.right_center() - vec2(15., 0.), vec2(30., 30.));
@@ -55,10 +254,10 @@ pub(super) fn studio_window(
                 if hit.hovered() { FG } else { DIM },
             );
             line(
-                p,
-                header.left_bottom() - vec2(14., 0.),
-                header.right_bottom() + vec2(14., 0.),
-                BORDER,
+                &chrome,
+                band.left_bottom(),
+                band.right_bottom(),
+                Color32::from_white_alpha(34),
             );
             hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Close"));
             dismiss = hit

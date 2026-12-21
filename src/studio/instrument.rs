@@ -200,17 +200,7 @@ fn wave(ui: &mut Ui, s: &Sample, z: &mut Zone) {
     });
 }
 fn values(ui: &mut Ui, fields: &mut [(&str, &mut f32, f32, f32)]) {
-    ui.horizontal_wrapped(|ui| {
-        for (label, v, a, b) in fields {
-            ui.label(*label);
-            ui.add(
-                DragValue::new(*v)
-                    .speed(((*b - *a) / 1000.).min(0.05))
-                    .range(*a..=*b)
-                    .max_decimals(3),
-            );
-        }
-    });
+    parameter_grid(ui, |span| (span / 1000.).min(0.05), fields);
 }
 fn switches(ui: &mut Ui, t: &mut Track) {
     use Articulation::*;
@@ -249,17 +239,24 @@ impl Studio {
     pub(crate) fn instrument_window(&mut self, ctx: &Context) {
         let bar = self.project.meter.signature_at(self.cursor_beat()).length();
         let panel = &mut self.inserts.panel;
-        let Some(id) = panel.instrument else { return };
-        let Some(i) = self
-            .project
-            .tracks
-            .iter()
-            .position(|t| t.channel_id() == id)
-        else {
-            panel.instrument = None;
+        let state = &mut self.floating.instrument;
+        if let Some(id) = panel.instrument.take()
+            && let Some(t) = self
+                .project
+                .tracks
+                .iter_mut()
+                .find(|t| t.channel_id() == id)
+        {
+            state.bind(t);
+            state.collapsed = false;
+        }
+        if !state.open {
+            return;
+        }
+        let Some(i) = state.track(&self.project) else {
+            state.open = false;
             return;
         };
-        let mut open = true;
         let mut op = None;
         let mut audition = None;
         let selected = self.clip.map(|j| (self.track, j));
@@ -278,16 +275,13 @@ impl Studio {
                 .is_some_and(|c| c.sample.is_some())
         });
         let t = &mut self.project.tracks[i];
-        Window::new(format!(
+        let title = format!(
             "Instrument   /   {}",
             t.name.chars().take(32).collect::<String>()
-        ))
-        .id(Id::new(("instrument", id)))
-        .open(&mut open)
-        .default_width(590.)
-        .default_height(if t.sound == Sound::Audio { 165. } else { 460. })
-        .vscroll(true)
-        .show(ctx, |ui| {
+        );
+        let height = if t.sound == Sound::Audio { 165. } else { 460. };
+        let window_id = Id::new(("instrument", t.channel_id()));
+        let content = |ui: &mut Ui| {
             if t.sound == Sound::Audio {
                 ui.heading("Slice clip to sampler");
                 if clips.is_empty() {
@@ -342,7 +336,7 @@ impl Studio {
                     |ui| {
                         for sound in Sound::SYNTHS {
                             if ui
-                                .selectable_label(
+                                .ink_selectable(
                                     t.sampler.is_none() && t.sound == sound,
                                     sound.name(),
                                 )
@@ -353,10 +347,7 @@ impl Studio {
                                 ui.close();
                             }
                         }
-                        if ui
-                            .selectable_label(t.sampler.is_some(), "Sampler")
-                            .clicked()
-                        {
+                        if ui.ink_selectable(t.sampler.is_some(), "Sampler").clicked() {
                             t.sampler.get_or_insert_with(Default::default);
                             ui.close();
                         }
@@ -451,16 +442,16 @@ impl Studio {
                 ui.add(DragValue::new(&mut z.root).range(0..=127));
                 ui.label("High");
                 ui.add(DragValue::new(&mut z.high).range(z.low..=127));
-                let high = z.velocity_high;
-                let low = z.velocity_low;
-                values(
-                    ui,
-                    &mut [
-                        ("Velocity", &mut z.velocity_low, 0., high),
-                        ("to", &mut z.velocity_high, low, 1.),
-                    ],
-                );
             });
+            let high = z.velocity_high;
+            let low = z.velocity_low;
+            values(
+                ui,
+                &mut [
+                    ("Velocity min", &mut z.velocity_low, 0., high),
+                    ("Velocity max", &mut z.velocity_high, low, 1.),
+                ],
+            );
             wave(ui, &self.project.samples[z.sample], z);
             values(
                 ui,
@@ -470,10 +461,16 @@ impl Studio {
                     ("Tune st", &mut z.tune, -48., 48.),
                 ],
             );
-        });
-        if !open {
-            panel.instrument = None;
-        }
+        };
+        crate::studio::floating_window(
+            ctx,
+            window_id,
+            &title,
+            state,
+            vec2(590., height),
+            false,
+            content,
+        );
         if let Some(op) = op {
             self.instrument_job(move |p| {
                 match op {

@@ -207,19 +207,10 @@ impl Studio {
             ) {
                 t.inserts.clear();
             }
-            ui.horizontal(|ui| {
-                ui.label("Color");
-                for j in 0..6 {
-                    let c = color(j);
-                    if ui
-                        .add(InkButton::new(" ").fill(c).min_size(Vec2::splat(16.)))
-                        .clicked()
-                    {
-                        t.strip_color = Some([c.r(), c.g(), c.b()]);
-                        ui.close();
-                    }
-                }
-            });
+            let initial = tint(t.strip_color.or(t.tint), color(i));
+            if let Some(value) = crate::editor::context::colors::picker(ui, initial) {
+                t.strip_color = value;
+            }
         });
     }
 }

@@ -30,9 +30,21 @@ pub(super) fn search(ui: &mut Ui, value: &mut String, focus: bool, hint: &str) -
     let id = ui.id().with("thread search");
     let submit = ui.memory(|m| m.has_focus(id)) && ui.input(|i| i.key_pressed(Key::Enter));
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::hover());
-    ui.painter().rect_filled(r, 7., FIELD_FILL);
+    ui.painter().rect_filled(r, 7., field_fill(ui));
     search_icon(ui.painter(), r);
     let field = Rect::from_min_max(r.min + vec2(30., 0.), r.max - vec2(30., 0.));
+    let font = FontId::proportional(13.);
+    let hint = if ui
+        .painter()
+        .layout_no_wrap(hint.into(), font.clone(), DIM)
+        .size()
+        .x
+        > field.width() - 4.
+    {
+        "Search threads"
+    } else {
+        hint
+    };
     let response = ui.put(
         field,
         TextEdit::singleline(value)
@@ -45,7 +57,7 @@ pub(super) fn search(ui: &mut Ui, value: &mut String, focus: bool, hint: &str) -
                 ..Margin::ZERO
             })
             .frame(false)
-            .font(FontId::proportional(13.))
+            .font(font)
             .text_color(FG)
             .char_limit(120)
             .hint_text(RichText::new(hint).color(DIM)),
@@ -76,10 +88,10 @@ fn icon_button(ui: &Ui, center: Pos2, id: Id, glyph: Icon, ink: Color32, hint: &
         hit.scroll_to_me(None);
     }
     if ui.is_rect_visible(r) {
-        quiet_face(ui.painter(), r, &hit, false);
+        let face = quiet_face(ui.painter(), r, &hit, false);
         icon(
             ui.painter(),
-            center,
+            face.center(),
             glyph,
             if hit.hovered() { FG } else { ink },
         );
@@ -162,12 +174,12 @@ fn thread_row(ui: &mut Ui, index: usize, thread: &Producer, selected: bool) -> O
     let clicked = hit.clicked();
     if ui.is_rect_visible(r) {
         let p = ui.painter();
-        quiet_face(p, r, &hit, selected);
+        let face = quiet_face(p, r, &hit, selected);
         let left = r.left() + 30.;
         let right = open.right() - 9.;
-        let y = r.center().y;
+        let y = face.center().y;
         if thread.favorite() {
-            icon(p, pos2(r.left() + 13., y), Icon::Stars, AMBER);
+            icon(p, pos2(r.left() + 13., y), Icon::Bookmark, AMBER);
         } else if selected {
             p.circle_filled(pos2(r.left() + 13., y), 3., ACCENT);
         }

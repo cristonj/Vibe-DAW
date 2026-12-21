@@ -59,6 +59,8 @@ impl Memory {
 pub(super) struct Workspace {
     recovery: recovery::Recovery,
     parked: Vec<Session>,
+    // Closed tabs keep only their layout. Never retain a song, chat or audio here.
+    layouts: std::collections::VecDeque<(ProjectKey, Floating)>,
     // Creation is a workspace action. Keep document histories with their tabs.
     created: std::collections::HashMap<u64, u64>,
     restore: Vec<(u64, usize, Session)>,
@@ -79,6 +81,7 @@ impl Workspace {
         Self {
             recovery: recovery::Recovery::default(),
             parked: vec![],
+            layouts: Default::default(),
             created: Default::default(),
             restore: vec![],
             active: 0,
@@ -115,6 +118,8 @@ struct Session {
     note: Option<usize>,
     notes_selected: std::collections::BTreeSet<usize>,
     clips_selected: std::collections::BTreeSet<(usize, usize)>,
+    floating: Floating,
+    selected_range: Option<(f32, f32)>,
     selected_cue: usize,
     dock: Dock,
     lane: crate::automation::LaneEditor,
@@ -143,6 +148,7 @@ impl Session {
             path,
             dirty: false,
             history: History::default(),
+            floating: Floating::new(&producer),
             producer,
             beat: 0.,
             status: String::new(),
@@ -151,6 +157,7 @@ impl Session {
             note: None,
             notes_selected: Default::default(),
             clips_selected: Default::default(),
+            selected_range: None,
             selected_cue: 0,
             dock: Dock::Editor,
             lane: Default::default(),
@@ -184,6 +191,8 @@ impl Session {
             note,
             notes_selected,
             clips_selected,
+            floating,
+            selected_range,
             selected_cue,
             dock,
             lane,
@@ -196,6 +205,7 @@ impl Session {
             roll_focus,
             drum_lanes
         );
+        studio.floating.refresh(&studio.producer);
         studio.levels.fill(0.);
         studio.levels_master = 0.;
         studio.peak = 0.;
@@ -299,6 +309,13 @@ impl Studio {
         let w = &mut self.workspace;
         if w.memory.key.as_ref() == Some(&key) {
             return;
+        }
+        if let Some(index) = w.layouts.iter().position(|(k, _)| k == &key)
+            && let Some((_, layout)) = w.layouts.remove(index)
+            && load
+        {
+            self.floating = layout;
+            self.floating.refresh(&self.producer);
         }
         w.memory.flush(&w.store, &self.producer);
         w.memory = Memory {
@@ -413,6 +430,12 @@ impl Studio {
         true
     }
     pub(super) fn close_project(&mut self) {
+        if let Some(key) = self.workspace.memory.key.clone() {
+            let layouts = &mut self.workspace.layouts;
+            layouts.retain(|(k, _)| k != &key);
+            layouts.push_front((key, self.floating));
+            layouts.truncate(128);
+        }
         self.clear_tab_redo();
         self.workspace.created.remove(&self.workspace.id);
         self.workspace
@@ -684,6 +707,22 @@ mod tests {
         assert_eq!((s.workspace.id, s.project_index()), (new, 2));
         s.producer.example_busy();
         assert!(!s.can_undo());
+    }
+    #[test]
+    fn panel_defaults_apply_only_to_new_tabs_and_track_panels_follow_reorders() {
+        let mut s = studio(&Context::default());
+        let before = s.floating.auto_flags();
+        s.floating.master.auto = true;
+        s.sync_panel_defaults(before);
+        s.floating.effects.bind(&mut s.project.tracks[0]);
+        s.project.tracks.swap(0, 1);
+        assert_eq!(s.floating.effects.track(&s.project), Some(1));
+        s.workspace_action(Action::New);
+        assert!(s.floating.master.open && s.floating.master.pinned);
+        assert!(!s.floating.effects.open);
+        s.switch_project(0);
+        assert!(s.floating.master.auto && !s.floating.master.open);
+        assert_eq!(s.floating.effects.track(&s.project), Some(1));
     }
     #[test]
     fn tabs_keep_order_editor_and_dirty_state_through_every_switch() {

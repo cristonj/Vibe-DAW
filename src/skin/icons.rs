@@ -23,17 +23,21 @@ pub enum Icon {
     Start,
     Next,
     Import,
-    Panel,
+    Producer,
+    ThreadColumn,
     Tracks,
     Collapse,
     Expand,
     Settings,
     Close,
     Plus,
-    Minus,
+    More,
+    Pin,
+    ZoomIn,
+    ZoomOut,
     Copy,
     Music,
-    Stars,
+    Attach,
     Sliders,
     Pen,
     Bookmark,
@@ -49,8 +53,8 @@ pub enum Icon {
     Instrument(Sound),
 }
 impl Icon {
-    fn glyph(self) -> Glyph {
-        match self {
+    fn paint_or_glyph(self, p: &Painter, at: Pos2, c: Color32) -> Option<Glyph> {
+        Some(match self {
             Self::Undo => Glyph::Undo2,
             Self::Redo => Glyph::Redo2,
             Self::Stop => Glyph::Square,
@@ -59,14 +63,58 @@ impl Icon {
             Self::Loop => Glyph::Repeat,
             Self::Start | Self::Next => Glyph::SkipBack,
             Self::Import => Glyph::Download,
-            Self::Panel => Glyph::PanelRight,
+            Self::Producer => {
+                // A conversation bubble for the panel, distinct from the new-chat plus.
+                let mid = at - vec2(0., 1.);
+                p.add(Shape::convex_polygon(
+                    vec![mid + vec2(-5., 4.), mid + vec2(1., 4.), mid + vec2(-5., 9.)],
+                    c,
+                    Stroke::NONE,
+                ));
+                p.rect_filled(Rect::from_center_size(mid, vec2(16., 12.)), 4., c);
+                for dx in [-4., 0., 4.] {
+                    p.circle_filled(mid + vec2(dx, 0.), 1.15, super::PANEL);
+                }
+                return None;
+            }
+            Self::ThreadColumn => Glyph::Layers,
             Self::Tracks => Glyph::PanelLeft,
             Self::Collapse => Glyph::ChevronDown,
             Self::Expand => Glyph::ChevronUp,
             Self::Settings => Glyph::Settings,
             Self::Close => Glyph::X,
-            Self::Plus => Glyph::Plus,
-            Self::Minus => Glyph::Minus,
+            Self::Plus => {
+                let stroke = Stroke::new(2.2_f32, c);
+                for arm in [vec2(6., 0.), vec2(0., 6.)] {
+                    p.line_segment([at - arm, at + arm], stroke);
+                }
+                return None;
+            }
+            Self::Pin => {
+                let stroke = Stroke::new(1.7_f32, c);
+                let pts = [
+                    (-4., -6.),
+                    (4., -6.),
+                    (2.7, -5.),
+                    (2.7, -1.),
+                    (5., 2.),
+                    (-5., 2.),
+                    (-2.7, -1.),
+                    (-2.7, -5.),
+                ]
+                .map(|(x, y)| at + vec2(x, y));
+                p.add(Shape::closed_line(pts.to_vec(), stroke));
+                p.line_segment([at + vec2(0., 2.), at + vec2(0., 7.)], stroke);
+                return None;
+            }
+            Self::More => {
+                for x in [-5., 0., 5.] {
+                    p.circle_filled(at + vec2(x, 0.), 1.55, c);
+                }
+                return None;
+            }
+            Self::ZoomIn => Glyph::ZoomIn,
+            Self::ZoomOut => Glyph::ZoomOut,
             Self::Copy => Glyph::Copy,
             Self::Sliders => Glyph::SlidersHorizontal,
             Self::Bookmark => Glyph::Bookmark,
@@ -75,7 +123,7 @@ impl Icon {
             Self::Send => Glyph::ArrowUp,
             Self::Check => Glyph::Check,
             Self::History => Glyph::History,
-            Self::Threads => Glyph::Layers,
+            Self::Threads => Glyph::Library,
             Self::Folder => Glyph::FolderOpen,
             Self::Trash => Glyph::Trash,
             Self::Brain => Glyph::Brain,
@@ -85,11 +133,11 @@ impl Icon {
             Self::Instrument(Sound::Keys) => Glyph::Piano,
             Self::Instrument(Sound::Drums) => Glyph::Drum,
             Self::Save => Glyph::Save,
-            Self::Stars => Glyph::Spark,
+            Self::Attach => Glyph::Paperclip,
             Self::Instrument(Sound::Bass) => Glyph::Bass,
             Self::Instrument(Sound::Pad) => Glyph::Pad,
             Self::Instrument(Sound::Bell) => Glyph::Bell,
-        }
+        })
     }
 }
 
@@ -138,7 +186,9 @@ fn place(at: Pos2, px: usize, density: f32) -> Rect {
 }
 
 pub fn icon(p: &Painter, at: Pos2, i: Icon, c: Color32) {
-    let glyph = i.glyph();
+    let Some(glyph) = i.paint_or_glyph(p, at, c) else {
+        return;
+    };
     let density = p.pixels_per_point();
     let sheet = sheet(p.ctx(), density);
     let cell = vec2(1. / GRID[0] as f32, 1. / GRID[1] as f32);

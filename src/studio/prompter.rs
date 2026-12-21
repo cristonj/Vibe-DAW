@@ -210,7 +210,7 @@ impl Studio {
         self.baseline = Some(self.project.clone());
     }
     pub(super) fn prompter_ui(&mut self, ctx: &Context) {
-        if self.recording.open {
+        if self.recording.open && !self.prompt.open {
             return;
         }
         if let Some(t) = &mut self.prompt.tap {
@@ -262,6 +262,7 @@ impl Studio {
         if !self.prompt.open {
             return;
         }
+        let music = self.wordmark_music();
         let project = if self.auditioning {
             self.producer.preview().unwrap_or(&self.project)
         } else {
@@ -300,10 +301,26 @@ impl Studio {
                             .max_rect(content)
                             .layout(Layout::left_to_right(Align::Center)),
                         |ui| {
-                            ui.heading("Teleprompter");
-                            ui.label(p.meter.position(self.beat));
+                            self.wordmark.draw(ui, music);
+                            ui.add_space(9.);
+                            for (label, font, ink) in [
+                                ("Teleprompter".to_owned(), bold(16.), FG),
+                                (p.meter.position(self.beat), FontId::monospace(13.), DIM),
+                            ] {
+                                let g = ui.painter().layout_no_wrap(label, font, ink);
+                                let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+                                ui.painter().galley(
+                                    ink_origin(&g, r.center(), Align::Center),
+                                    g,
+                                    ink,
+                                );
+                            }
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if tool(ui, Icon::Tracks, "Back to studio · Esc").clicked() {
+                                if ui
+                                    .ink_button("Back to studio")
+                                    .on_hover_text("Esc")
+                                    .clicked()
+                                {
                                     self.prompt.open = false;
                                 }
                                 let display = tool(ui, Icon::Sliders, "Display settings");
@@ -391,18 +408,22 @@ impl Studio {
                     for (i, (glyph, hint)) in controls.into_iter().enumerate() {
                         let enabled =
                             matches!(i, 1 | 4) || range.is_some() && (i != 3 || !self.auditioning);
-                        let hit = ui.add_enabled(
-                            enabled,
-                            InkButton::new("").min_size(vec2(42., 36.)).fill(if i == 1 {
-                                MINT
-                            } else if i == 3 && looping {
-                                FG
-                            } else {
-                                RAISED
-                            }),
-                        );
+                        let (hit, at) = ui
+                            .add_enabled_ui(enabled, |ui| {
+                                let (r, hit) =
+                                    ui.allocate_exact_size(vec2(42., 36.), Sense::click());
+                                let fill = if i == 1 {
+                                    MINT
+                                } else if i == 3 && looping {
+                                    FG
+                                } else {
+                                    RAISED
+                                };
+                                let face = key_face(ui.painter(), r, &hit, fill, i == 3 && looping);
+                                (hit.on_hover_cursor(CursorIcon::PointingHand), face.center())
+                            })
+                            .inner;
                         hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, hint));
-                        let at = hit.rect.center();
                         if let Some(glyph) = glyph {
                             icon(
                                 ui.painter(),
@@ -664,12 +685,6 @@ pub(super) fn stage(
     let small = r.height() < 260.;
     let row = r.height() * 0.20 * o.spacing.clamp(0.85, 1.08);
     let focus = r.center() - vec2(0., row * 0.10);
-    let drift = if o.lift {
-        brand_phase(ui.ctx(), Id::new("lyric stage"))
-    } else {
-        0.
-    };
-    let color_at = |t: f32| o.color((t.clamp(0., 1.) - drift).abs());
     if !small {
         let caption = [section, &c.singer]
             .into_iter()
@@ -704,6 +719,12 @@ pub(super) fn stage(
         let Some(l) = lines.get((i as i32 + k) as usize) else {
             continue;
         };
+        let drift = if motion {
+            brand_phase(ui.ctx(), Id::new(("lyric stage", i as i32 + k)))
+        } else {
+            0.
+        };
+        let color_at = |t: f32| o.color((t.clamp(0., 1.) - drift).abs());
         let y = focus.y + row * (k as f32 + shift);
         // The same separator travels with the lyrics before and after a pause.
         if o.count_rests {

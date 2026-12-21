@@ -242,6 +242,23 @@ impl Request {
         let note = self
             .note
             .filter(|i| clip.is_some_and(|c| *i < c.notes.len()));
+        let mut clips_selected = self.focus.clips.clone();
+        if let Some(j) = self.clip {
+            clips_selected.insert((self.track, j));
+        }
+        clips_selected.retain(|&(i, j)| p.tracks.get(i).is_some_and(|t| j < t.clips.len()));
+        let mut tracks_selected: std::collections::BTreeSet<_> =
+            clips_selected.iter().map(|&(i, _)| i).collect();
+        if track.is_some() {
+            tracks_selected.insert(self.track);
+        }
+        let mut notes_selected = self.focus.notes.clone();
+        notes_selected.extend(note);
+        notes_selected.retain(|&n| clip.is_some_and(|c| n < c.notes.len()));
+        let range = self.focus.range.map(|(start, end)| {
+            json!({"start":start,"end_exclusive":end,
+            "first_bar":p.meter.bar_at(start),"last_bar":p.meter.bar_before(end)})
+        });
         let target = if self.skills.clip_only && !self.ask {
             ensure!(
                 clip.is_some_and(|c| c.sample.is_none()),
@@ -278,7 +295,12 @@ impl Request {
             }
         }
         order.sort_by(|a, b| {
-            let other = |(i, j)| self.track != i || self.clip != Some(j);
+            let other = |(i, j)| {
+                (
+                    self.track != i || self.clip != Some(j),
+                    !clips_selected.contains(&(i, j)),
+                )
+            };
             other(a.0).cmp(&other(b.0)).then(a.1.total_cmp(&b.1))
         });
         let mut remaining = NOTE_BUDGET;
@@ -352,7 +374,9 @@ impl Request {
               "loop":{"enabled":p.repeat,"start":p.loop_start,"end":p.loop_end},
               "next_track":p.tracks.len(),"tracks":tracks,"tempo_changes":p.tempo,"key_changes":p.keys,"master_fx":p.master_fx,
               "grooves":p.grooves.iter().map(|g| &g.name).collect::<Vec<_>>(),"cues":cues(p)},
-            "selection":{"track":track.map(|_|self.track),"clip":clip.and(self.clip),"note":note,
+            "selection":{"tracks":tracks_selected,"clips":clips_selected.iter().map(|&(track,clip)|json!({"track":track,"clip":clip})).collect::<Vec<_>>(),
+                "notes_in_primary_clip":notes_selected,"range_beats":range,
+                "track":track.map(|_|self.track),"clip":clip.and(self.clip),"note":note,
                 "note_absolute_start":note.and_then(|i|clip.map(|c| c.start+c.notes[i].start)),"playhead":self.beat},
             "excerpt":wav.map(|bytes|meters(bytes,self.beat,p.bpm)).transpose()?,
             "name_thread":self.history.is_empty() && self.conversation.is_none_or(|(_,n)| n==0),

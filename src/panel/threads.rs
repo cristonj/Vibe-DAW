@@ -30,8 +30,9 @@ pub(super) fn next_id() -> u64 {
     ID.fetch_add(1, Ordering::Relaxed)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Chain {
+    focus: crate::producer::EditorFocus,
     track: usize,
     clip: Option<usize>,
     note: Option<usize>,
@@ -347,14 +348,16 @@ impl Producer {
             && self.followups.is_empty()
     }
     pub(super) fn chain_for(&self, r: &Request) -> Option<Chain> {
-        (!r.audio && !r.skills.clip_only && !self.needs_review() && self.followups.is_empty())
-            .then_some(Chain {
+        (!r.audio && !r.skills.clip_only && !self.needs_review() && self.followups.is_empty()).then(
+            || Chain {
+                focus: r.focus.clone(),
                 track: r.track,
                 clip: r.clip,
                 note: r.note,
                 beat: r.beat,
                 skills: r.skills,
-            })
+            },
+        )
     }
     pub(super) fn can_chain(&self) -> bool {
         self.sending && self.chain.is_some()
@@ -363,23 +366,30 @@ impl Producer {
         self.job.as_ref().is_some_and(Job::can_steer)
     }
     /// Gives the draft to the reply in progress.
-    pub(super) fn steer(&mut self) {
+    pub(super) fn steer(&mut self, selection: crate::producer::MessageFocus) {
         let Some(job) = &self.job else { return };
         let text = self.prompt.trim();
-        if !text.is_empty() && job.steer(text) {
+        if !text.is_empty() && job.steer(text, selection) {
             self.prompt.clear();
         }
     }
-    pub(super) fn enqueue_followup(&mut self) {
+    pub(super) fn enqueue_followup(&mut self, selection: crate::producer::MessageFocus) {
         if self.can_chain() && !self.prompt.trim().is_empty() && self.followups.len() < MAX_DRAFTS {
             self.remaining = 0;
-            self.followups.push(std::mem::take(&mut self.prompt));
+            self.followups
+                .push((std::mem::take(&mut self.prompt), selection));
         }
     }
-    fn next_instruction(&mut self, changed: bool) -> Option<String> {
+    fn next_instruction(&mut self, changed: bool, scope: &mut Chain) -> Option<String> {
         if !self.followups.is_empty() {
             self.remaining = 0;
-            return Some(self.followups.remove(0));
+            let (text, selection) = self.followups.remove(0);
+            scope.focus = selection.focus;
+            scope.track = selection.track;
+            scope.clip = selection.clip;
+            scope.note = selection.note;
+            scope.beat = selection.beat;
+            return Some(text);
         }
         if !changed || self.remaining == 0 {
             self.remaining = 0;
@@ -393,14 +403,14 @@ impl Producer {
         }.into())
     }
     fn continue_chain(&mut self, project: &Project, changed: bool) {
-        let Some(scope) = self.chain.take() else {
+        let Some(mut scope) = self.chain.take() else {
             return;
         };
         if self.pending.is_some() || self.needs_review() || self.connection.is_none() {
             self.remaining = 0;
             return;
         }
-        let Some(mut next) = self.next_instruction(changed) else {
+        let Some(mut next) = self.next_instruction(changed, &mut scope) else {
             return;
         };
         let prompts = std::mem::take(&mut self.followups);
@@ -414,6 +424,7 @@ impl Producer {
             .note
             .filter(|&i| clip.is_some_and(|c| i < project.tracks[track].clips[c].notes.len()));
         self.request(Request {
+            focus: scope.focus,
             project: project.clone(),
             track,
             clip,
@@ -605,13 +616,16 @@ impl Producer {
         (
             &self.prompt,
             &self.queue,
-            &self.followups,
+            self.followups.len(),
             &self.chat_name,
             &self.sent,
             &self.failed_prompt,
             self.pending.is_some(),
         )
             .hash(&mut h);
+        for (text, _) in &self.followups {
+            text.hash(&mut h);
+        }
         if let Some(c) = &self.connection {
             (&c.model, &c.effort).hash(&mut h);
         }
@@ -658,7 +672,7 @@ impl Producer {
                         } else {
                             a.failed_prompt.clone()
                         },
-                        followups: a.followups.clone(),
+                        followups: a.followups.iter().map(|(s, _)| s.clone()).collect(),
                     }
                 })
                 .collect(),
@@ -723,7 +737,11 @@ impl Producer {
             }
             a.prompt = record.chat.draft;
             a.queue = record.chat.queue;
-            a.followups = record.followups;
+            a.followups = record
+                .followups
+                .into_iter()
+                .map(|s| (s, Default::default()))
+                .collect();
             a.failed_prompt = record.stopped;
             if a.failed_prompt.is_some() {
                 a.error = Some("Previous request stopped. Restore the draft to try again.".into());

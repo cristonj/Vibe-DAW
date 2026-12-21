@@ -32,9 +32,19 @@ fn arrangement_header_fits_between_the_window_and_producer() {
                     .show(ctx, |ui| studio.arrangement(ui));
             });
             let mut ink = vec![];
+            let mut plus = Rect::NOTHING;
             for item in &out.shapes {
                 let rect = match &item.shape {
                     Shape::Text(t) => t.galley.mesh_bounds.translate(t.pos.to_vec2()),
+                    // Add track is drawn as two crossing strokes. Check their combined bounds.
+                    Shape::LineSegment { points, stroke }
+                        if points[0].y < 30.
+                            && stroke.width == 2.2
+                            && points[0].distance(points[1]) == 12. =>
+                    {
+                        plus = plus.union(item.shape.visual_bounding_rect());
+                        continue;
+                    }
                     // Only textured meshes are icons. Solid meshes are the keycaps behind them.
                     Shape::Mesh(m) if m.texture_id != TextureId::default() => m.calc_bounds(),
                     _ => continue,
@@ -43,6 +53,8 @@ fn arrangement_header_fits_between_the_window_and_producer() {
                     ink.push(rect);
                 }
             }
+            assert!(plus.width() >= 12. && plus.height() >= 12.);
+            ink.push(plus);
             ink.sort_unstable_by(|a, b| a.left().total_cmp(&b.left()));
             assert!(ink.len() >= 8, "Missing a control at {width}: {ink:?}");
             assert!(ink.iter().all(|r| r.left() >= 0. && r.right() <= width));

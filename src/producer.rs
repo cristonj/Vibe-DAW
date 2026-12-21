@@ -619,8 +619,27 @@ impl Proposal {
     }
 }
 
+/// Additional editor focus is descriptive. Only an explicit clip lock limits edits.
+#[derive(Clone, Default)]
+pub struct EditorFocus {
+    pub clips: std::collections::BTreeSet<(usize, usize)>,
+    pub notes: std::collections::BTreeSet<usize>,
+    pub range: Option<(f32, f32)>,
+}
+
+/// Captured per message so a later selection cannot retarget a queued instruction.
+#[derive(Clone, Default)]
+pub struct MessageFocus {
+    pub focus: EditorFocus,
+    pub track: usize,
+    pub clip: Option<usize>,
+    pub note: Option<usize>,
+    pub beat: f32,
+}
+
 #[derive(Clone)]
 pub struct Request {
+    pub focus: EditorFocus,
     pub project: Project,
     pub track: usize,
     pub clip: Option<usize>,

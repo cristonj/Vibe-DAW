@@ -143,6 +143,7 @@ fn scripted_client() {
                 let text = params["input"][0]["text"].as_str().unwrap();
                 let data: Value = serde_json::from_str(text).unwrap();
                 let text = data["musician_request"].as_str().unwrap();
+                assert_eq!(data["selection"]["range_beats"]["start"], 8.);
                 if text == "Late" {
                     println!(
                         "{}",
@@ -367,6 +368,7 @@ fn desktop_cli_requires_execute_permission_and_quotes_unix_paths() -> Result<()>
 }
 fn request(audio: bool) -> Request {
     Request {
+        focus: Default::default(),
         project: Project::demo(),
         track: 0,
         clip: Some(0),
@@ -659,8 +661,10 @@ fn a_message_can_join_the_reply_in_progress() -> Result<()> {
     while !lock(&shared.steering).open() && Instant::now() < end {
         thread::sleep(Duration::from_millis(5))
     }
-    assert!(lock(&shared.steering).add("Brighter"));
-    assert!(lock(&shared.steering).add("Late"));
+    let mut focus = crate::producer::MessageFocus::default();
+    focus.focus.range = Some((8., 36.));
+    assert!(lock(&shared.steering).add("Brighter", focus.clone()));
+    assert!(lock(&shared.steering).add("Late", focus));
     let Output::Reply(p) = worker.join().unwrap()? else {
         panic!()
     };
@@ -673,8 +677,10 @@ fn a_message_can_join_the_reply_in_progress() -> Result<()> {
         ]
     );
     let left = lock(&shared.steering).close();
-    assert_eq!(left, ["Late"]);
-    assert!(!lock(&shared.steering).add("Later"));
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].1.focus.range, Some((8., 36.)));
+    assert_eq!(left[0].0, "Late");
+    assert!(!lock(&shared.steering).add("Later", Default::default()));
     Ok(())
 }
 #[test]

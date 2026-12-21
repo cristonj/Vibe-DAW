@@ -253,13 +253,13 @@ impl Sidebar {
                     }
                     if ui.is_rect_visible(r) {
                         let p = ui.painter();
-                        quiet_face(p, r, &hit, selected);
+                        let face = quiet_face(p, r, &hit, selected);
                         let (status, ink) = t.tag().unwrap_or(("", DIM));
                         let x = r.left() + 28.;
-                        let y = r.center().y;
+                        let y = face.center().y;
                         let width = body.right() - x - 5.;
                         if t.favorite() {
-                            icon(p, pos2(r.left() + 13., y), Icon::Stars, AMBER);
+                            icon(p, pos2(r.left() + 13., y), Icon::Bookmark, AMBER);
                         } else if !status.is_empty() || selected {
                             p.circle_filled(
                                 pos2(r.left() + 13., y),
@@ -313,7 +313,7 @@ impl Sidebar {
                                 r.right_center() - vec2(12.5, 0.),
                                 vec2(25., 28.),
                             ),
-                            InkButton::new("…").frame_when_inactive(false),
+                            InkButton::more().frame_when_inactive(false),
                         )
                         .on_hover_text("Thread actions");
                     if selected && studio.capture_target("thread-actions") {

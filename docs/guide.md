@@ -34,7 +34,7 @@ On Mac use **Command** in place of **Ctrl** for the shortcuts below. **Command+S
 
 ### Uninstall and local data
 
-On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS move the app from Applications to the Trash. On Linux remove the `vibe-daw` package or delete the extracted app folder. Your projects, recent files list, local Producer threads, exported conversations, provider credentials and preferences remain. To remove all local thread history, close Vibe and remove only the files in `~/.vibe/threads/`. To stop Vibe reconnecting while keeping the CLI signed in, choose the **Producer** heading, then **Disconnect** for each provider. Deleting `~/.vibe/producer.json` resets your choices, including the disconnect flags. Earlier builds used a separate Codex profile at `~/.vibe/codex`. Its contents stay untouched. See [Google accounts](#google-accounts) for shared sign-out.
+On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS move the app from Applications to the Trash. On Linux remove the `vibe-daw` package or delete the extracted app folder. Your projects, recent files list, local Producer threads, exported conversations, provider credentials and preferences remain. To remove all local thread history, close Vibe and remove only the files in `~/.vibe/threads/`. To stop Vibe reconnecting while keeping the CLI signed in, open **Settings → Producer & accounts → Provider sign-in**, then **Disconnect** for each provider. Deleting `~/.vibe/producer.json` resets your choices, including the disconnect flags. Earlier builds used a separate Codex profile at `~/.vibe/codex`. Its contents stay untouched. See [Google accounts](#google-accounts) for shared sign-out.
 
 ### Updates
 
@@ -59,6 +59,8 @@ Vibe checks for changes every two seconds and finishes saving when you quit. If 
 On your first launch after upgrading, open previous files from **Projects → Recent**. Earlier versions didn't record the open tabs. An untouched blank tab stays in the workspace without creating an empty song in Music.
 
 ### Make room for the music
+
+Click a floating panel’s title to collapse or expand it. Drag the title to move it, or pin it to lock its position and size. Vibe remembers the layout for each saved project. In Master effects, Find or Paste lyrics, choose **… → Open pinned on new projects** to start with that panel in place.
 
 The top toolbar doubles as the title bar. Drag empty space beside the transport to move the window. Double-click that space to maximize or restore. On Windows, click the square beside Close to maximize or restore. Hover over it for Snap Layouts where the window fits. On Mac, use the usual traffic lights. In a narrow window, the position sits above the tempo and a check mark shows the save status. Open **File** for Undo, Redo and export. Undo on a fresh, unsaved New Project tab returns to the previous tab. Redo brings it back. Song edits undo first. A saved, linked or busy tab or one with a conversation stays open.
 
@@ -91,6 +93,8 @@ Click the signature beside the tempo. For a verse in 7/8 and a chorus in 4/4, ap
 Changing the meter redraws the bar lines. Clips, automation points and lyrics stay at their musical positions. A loop aligned to whole bars follows those bar numbers. The tempo is measured in quarter notes per minute throughout.
 
 ### Notes and drums
+
+Right-drag across the arrangement to pan. Right-click a track header, clip or mixer strip and open **Color** to choose a hue, adjust saturation and brightness, enter RGB values or paste a hex color. **Apply** colors the selection in one edit. **Default** restores the track palette or lets clips and mixer strips follow their track. The picker remembers your last ten colors during the session.
 
 Select a clip to open its editor. **Listen** (Shift+Space) plays the selected clips once in isolation. **Loop selection** (Ctrl+Shift+Space) repeats them while you edit. Both are in the Clip menu and on the audio toolbar. Stop returns to the previous playhead without changing the song loop. Change these defaults in **Settings → Shortcuts**. Click a grid cell to write a note and drag it to change position or pitch. Drum steps toggle with a click. Scroll to reach all pitches, and click the keyboard to audition a note while stopped. Edit instrument and track settings from the colored track name in the dock.
 
@@ -171,7 +175,7 @@ Choose **Time words** to spread a line to the next lyric. Drag blocks or their e
 
 **Tap along** starts playback up to one bar early. Hold **Space** or the word button while you sing each word. **Backspace** undoes a tap and **Esc** finishes. Nudge shifts future taps in milliseconds.
 
-Press **L** outside a text field or choose **Prompter** in the lyrics dock. Drag the top bar to move Vibe or use the panel icon or press **Esc** to return to the studio. The sliders icon opens **Display**, which controls size, weight, line spacing, visible lines, palette, lighting, motion, pronunciation, syllable timing, rest markers, mirror glass and lead time. Split and time syllables for precise entrances. A dot follows the current hold, and dashes mark pauses between lines and light up on the beat during rests. Pronunciation shows the words you entered in **Say it like**. Use the transport to rehearse a line. Press **Esc** to leave the display.
+Press **L** outside a text field or choose **Prompter** in the lyrics dock. Drag the top bar to move Vibe. Choose **Back to studio** or press **Esc** to return. The sliders icon opens **Display**, which controls size, weight, line spacing, visible lines, palette, lighting, motion, pronunciation, syllable timing, rest markers, mirror glass and lead time. Split and time syllables for precise entrances. A dot follows the current hold, and dashes mark pauses between lines and light up on the beat during rests. Pronunciation shows the words you entered in **Say it like**. Use the transport to rehearse a line. Press **Esc** to leave the display.
 
 ![Notes and lyrics pane with a timed verse](../site/lyrics.webp)
 
@@ -228,7 +232,7 @@ As you write drums, notes, lyrics or arrange clips, Vibe can suggest what comes 
 
 Drag a marquee across clips, then drag their bodies to move them together or either edge to trim them. Hold **Alt** while moving to copy. Press **S** to split at the playhead. Right-click a clip and open **Arrange** to glue compatible clips, group them, crossfade adjacent audio, or render a bounce. Moving audio into an overlap creates a crossfade. **Duplicate as linked** shares content across copies. Look for the chain mark. **Make unique** detaches a copy. **Takes** collects alternative performances and lets you choose or flatten them.
 
-Shift-drag the ruler, then open **Bars > Time selection and song tools**. Cut, copy, duplicate, delete, insert empty bars, loop or export the range as a WAV. Paste starts at the playhead. Enable **Ripple** to move later material with the edit. Without a time selection these commands use the loop bounds.
+Drag along the bottom edge of the ruler to set and enable a loop. Shift-drag anywhere on the ruler to select whole bars without changing playback. Choose **Bars → Loop selected bars** to loop that range or **Clear selection** to remove the highlight. Producer receives the selected bars, tracks, clips and notes as context and can still work on the whole song. For more actions, open **Bars > Time selection and song tools**. Cut, copy, duplicate, delete, insert empty bars, loop or export the range as a WAV. Paste starts at the playhead. Enable **Ripple** to move later material with the edit. Without a time selection these commands use the loop bounds.
 
 In the same menu, enable **Tempo and key lane**. Double-click to add tempo, drag a point to change time and BPM, or right-click for a ramp or deletion. Right-click the lane to set a key. Drag a cue to move it, double-click to jump, or right-click to rename or delete it. **Check song** lists possible problems. Click a result to jump to its track and bar.
 
@@ -261,7 +265,7 @@ The logo responds to the pointer and follows the beat during playback. It stays 
 
 ## Producer setup
 
-Open the model menu at the bottom of the prompt, then choose **OpenAI** or **Google**. Choose **Sign in** if Vibe cannot resume a session. The **Producer** heading opens account settings.
+Open the model menu at the bottom of the prompt, then choose **OpenAI** or **Google**. Choose **Sign in** if Vibe cannot resume a session. Open **Settings → Producer & accounts → Provider sign-in** to manage the connection.
 
 | Provider | Install | Sign in | Plan details |
 | --- | --- | --- | --- |
@@ -278,7 +282,7 @@ Vibe asks the official Codex App Server for the current ChatGPT sign-in. It uses
 
 Personal Google sign-in runs through Antigravity's [ACP server](https://antigravity.google/docs/ide/extensions/acp/). The green connection indicator means a session opened successfully. ACP does not identify the Google email, so Vibe cannot detect an external account switch. If you are unsure which account is active, switch before sending.
 
-**Disconnect Google** clears Vibe's connection only. To switch accounts, select **Producer → Copy sign-out command** and run it in Terminal on Mac or Linux, or in PowerShell on Windows. Copying while connected disconnects Vibe and resets automatic editing and sharing approvals. Local conversations stay on your computer. Copying alone leaves the shared Google login active.
+**Disconnect Google** clears Vibe's connection only. To switch accounts, select **Settings → Producer & accounts → Provider sign-in → Copy sign-out command** and run it in Terminal on Mac or Linux, or in PowerShell on Windows. Copying while connected disconnects Vibe and resets automatic editing and sharing approvals. Local conversations stay on your computer. Copying alone leaves the shared Google login active.
 
 The copied command points to the executable Vibe actually uses, for example `& 'C:\Program Files\Antigravity\agy.exe' logout`. If the client is on PATH, `agy logout` works too. The [official sign-out](https://antigravity.google/docs/install/) clears shared Antigravity credentials, which can sign out other local clients. Sign in again from Vibe.
 
@@ -306,7 +310,7 @@ After a minute without an update, **Quiet for** shows how long it has been. You 
 
 ![A sample Producer reply with time-stamped activity and a follow-up draft](../site/activity.webp)
 
-Press **Ctrl+B** for the thread list beside the chat. It groups threads by song with pinned ones on top, searches titles and messages as you type, and lets you rename, pin, archive or delete from the right-click menu. **Working** shows only active requests. Producer suggests a short title with its first reply. Renaming the thread takes precedence. **Threads** opens the larger browser across projects. The pencil next to a thread title lets you rename, pin, export, import or delete it. Use the branch icon below a reply to continue from there or its pencil to start just before that turn with the question ready to edit. Use **+** beside the model to attach a mix, mention a track or add a prompt starter.
+Use the chat bubble in the toolbar to toggle Producer. Select the layers icon or press **Ctrl+B** for the thread list beside the chat. It groups threads by song with pinned ones on top, searches titles and messages as you type, and lets you rename, pin, archive or delete from the right-click menu. **Working** shows only active requests. Producer suggests a short title with its first reply. Renaming the thread takes precedence. **Threads** opens the larger browser across projects. The pencil next to a thread title lets you rename, pin, export, import or delete it. Use the branch icon below a reply to continue from there or its pencil to start just before that turn with the question ready to edit. Use the paperclip beside the model to attach a mix, mention a track or add a prompt starter.
 
 In the composer, type **@** to mention a track, clip or marker, and **/** for commands: `/ask`, `/plan`, `/edit`, `/new`, `/clear`, `/model`, `/variations` and `/compare`. The model and reasoning picker sits in the composer and is remembered per thread. While Producer works, proposed clips keep their track colors and show a **Draft** label or a small dot on short clips. On an active Codex turn, **Steer** or **Enter** adds a separate message. **Steered** confirms delivery. **Send next** (Ctrl/Cmd+Enter when available) schedules a follow-up after the current reply. Late messages become follow-ups when eligible or return to drafts. **Queue draft** stores text for review. Click the live status for public summaries, timing and tool activity. Up to eight follow-ups can wait in order, replacing the remaining automatic passes. Each one uses your provider plan. The square button stops that thread.
 

@@ -36,8 +36,6 @@ struct Workspace {
     text: String,
     unit: usize,
     split: usize,
-    paste: String,
-    bars: u32,
     pasting: bool,
 }
 impl Workspace {
@@ -268,10 +266,10 @@ impl Studio {
             }
             ui.ctx().request_repaint()
         }
-        if self.capture_target("paste-lyrics") {
-            view.pasting = true;
+        if std::mem::take(&mut view.pasting) || self.capture_target("paste-lyrics") {
+            self.floating.lyrics.open = true;
+            self.floating.lyrics.collapsed = false;
         }
-        self.lyric_files(ui, &mut view);
         ui.data_mut(|d| *d.get_temp_mut_or_default::<Workspace>(id) = view);
     }
 }
@@ -316,7 +314,7 @@ fn cue_list(
         }
     }
     if head
-        .ink_button("...")
+        .add(InkButton::more().min_size(vec2(30., 28.)))
         .on_hover_text("Paste lyrics or exchange files")
         .clicked()
     {
@@ -426,7 +424,7 @@ fn cue_row(
         p,
         slot.center(),
         &place,
-        bold(13.),
+        bold(14.),
         if time.hovered() {
             col
         } else if selected {
@@ -445,11 +443,10 @@ fn cue_row(
         LayoutJob::simple_singleline(words.to_owned(), FontId::proportional(14.), words_color);
     job.wrap = TextWrapping::truncate_at_width((r.right() - 8. - x).max(0.));
     let galley = p.layout_job(job);
-    p.galley(
-        ink_origin(&galley, pos2(x, r.center().y), Align::Min),
-        galley,
-        words_color,
-    );
+    let cap = p.layout_no_wrap("H".into(), FontId::proportional(14.), words_color);
+    let mut origin = ink_origin(&galley, pos2(x, r.center().y), Align::Min);
+    origin.y = r.center().y - cap.mesh_bounds.center().y;
+    p.galley(origin, galley, words_color);
 
     if hit.double_clicked() || time.clicked() {
         Some(Act::Seek(index))
@@ -475,8 +472,9 @@ fn cue_kind(ui: &mut Ui, lyric: bool) -> Option<bool> {
             WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), on, name)
         });
         let p = ui.painter();
+        let mut face = half;
         if on && value {
-            brand_face(p, hit.id, half, 5., false, 0.14);
+            face = brand_key(p, &hit, half, 5.);
         } else if on {
             p.rect_filled(half, 5., PANEL.lerp_to_gamma(col, 0.2));
         }
@@ -485,7 +483,7 @@ fn cue_kind(ui: &mut Ui, lyric: bool) -> Option<bool> {
         }
         centered_text(
             p,
-            half.center(),
+            face.center(),
             name,
             bold(13.),
             if on && value {
@@ -544,30 +542,19 @@ fn cue_editor(
     let adjusting = head
         .scope(|ui| {
             ui.spacing_mut().interact_size = vec2(42., 28.);
-            let widgets = &mut ui.visuals_mut().widgets;
-            widgets.inactive.weak_bg_fill = BASE;
-            widgets.hovered.weak_bg_fill = BASE;
-            widgets.active.weak_bg_fill = BASE;
-            for w in [
-                &mut widgets.inactive,
-                &mut widgets.hovered,
-                &mut widgets.active,
-            ] {
-                w.corner_radius = CornerRadius::same(6)
-            }
             let hint = "Click to type, or drag sideways";
             label(ui, "Bar");
             let a = ui
-                .add(
+                .add(number_key(
                     DragValue::new(&mut bar)
                         .range(1..=meter.bar_at(MAX_BEATS))
                         .speed(0.05)
                         .update_while_editing(false),
-                )
+                ))
                 .on_hover_text(hint);
             label(ui, "Beat");
             let b = ui
-                .add(
+                .add(number_key(
                     DragValue::new(&mut beat)
                         .range(
                             1.0..=f64::from(meter.signature_at(meter.bar_start(bar)).numerator)
@@ -576,7 +563,7 @@ fn cue_editor(
                         .speed(0.02)
                         .max_decimals(3)
                         .update_while_editing(false),
-                )
+                ))
                 .on_hover_text(hint);
             a.has_focus() || a.dragged() || b.has_focus() || b.dragged()
         })

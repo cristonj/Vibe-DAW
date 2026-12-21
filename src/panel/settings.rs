@@ -32,6 +32,8 @@ pub(super) struct Preferences {
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub(crate) struct StudioPrefs {
+    /// Open and pin master, lyrics and find in newly opened projects.
+    pub auto_panels: [bool; 3],
     pub prompt: crate::studio::prompter::Options,
     pub snap: f32,
     pub zoom: f32,
@@ -52,6 +54,7 @@ pub(crate) struct StudioPrefs {
 impl Default for StudioPrefs {
     fn default() -> Self {
         Self {
+            auto_panels: [false; 3],
             prompt: Default::default(),
             snap: 0.25,
             zoom: 1.,

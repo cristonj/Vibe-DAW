@@ -6,7 +6,7 @@ use super::*;
 pub(super) enum ClipState {
     Normal,
     Selected,
-    Draft,
+    Draft(Id),
 }
 
 pub(super) fn draw_clip(
@@ -22,7 +22,7 @@ pub(super) fn draw_clip(
         return;
     }
     let selected = matches!(state, ClipState::Selected);
-    let draft = matches!(state, ClipState::Draft);
+    let draft = matches!(state, ClipState::Draft(_));
     let col = if muted {
         DIM
     } else if draft {
@@ -65,8 +65,10 @@ pub(super) fn draw_clip(
     let p = &p.with_clip_rect(p.clip_rect().intersect(r));
     let height = if r.height() < 47. { 15. } else { 18. };
     let head = Rect::from_min_size(r.min, vec2(r.width(), height));
-    if draft && !muted {
-        brand_face(p, Id::new(("draft clip", c.id.0)), head, 4., true, 0.13);
+    if let ClipState::Draft(id) = state
+        && !muted
+    {
+        brand_face(p, id, head, 4., true, 0.13);
     } else {
         p.rect_filled(
             head,
@@ -81,6 +83,11 @@ pub(super) fn draw_clip(
     }
     // Keep the rounded cap uninterrupted. Reserve badge space before laying out
     // the name so the preview stays readable even on linked or very short clips.
+    let ink = if !draft && Rgba::from(col).intensity() < 0.19 {
+        FG
+    } else {
+        BASE
+    };
     let mut title = head.shrink2(vec2(5., 0.));
     if draft {
         if head.width() >= 90. {
@@ -103,7 +110,7 @@ pub(super) fn draw_clip(
             p.rect_stroke(
                 Rect::from_center_size(title.left_center() + vec2(dx, 0.), vec2(9., 6.)),
                 3.,
-                Stroke::new(1.3_f32, BASE),
+                Stroke::new(1.3_f32, ink),
                 StrokeKind::Inside,
             );
         }
@@ -111,13 +118,13 @@ pub(super) fn draw_clip(
     }
     if title.width() >= 12. {
         let mut job =
-            eframe::egui::text::LayoutJob::simple_singleline(c.name.clone(), bold(11.8), BASE);
+            eframe::egui::text::LayoutJob::simple_singleline(c.name.clone(), bold(11.8), ink);
         job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(title.width());
         let label = p.layout_job(job);
         p.galley(
             ink_origin(&label, title.left_center(), Align::Min),
             label,
-            BASE,
+            ink,
         );
     }
     let area = Rect::from_min_max(r.min + vec2(3., height + 3.), r.max - vec2(3., 4.));

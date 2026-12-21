@@ -115,11 +115,11 @@ impl Studio {
                 self.begin_taps(c);
             }
             ui.label("Beats");
-            ui.add(
+            ui.add(number_key(
                 DragValue::new(&mut c.length)
                     .speed(0.05)
                     .range(0.0..=MAX_BEATS),
-            );
+            ));
             ui.add(input_box(
                 TextEdit::singleline(&mut c.singer)
                     .hint_text(RichText::new("Singer").color(DIM))
@@ -195,15 +195,26 @@ impl Studio {
                     v.unit = i;
                 }
                 let active = i == v.unit;
-                if active {
-                    brand_face(ui.painter(), hit.id, block, 4., false, 0.14);
+                let face = if active {
+                    brand_key(ui.painter(), &hit, block, 4.)
                 } else {
-                    ui.painter().rect_filled(block, 4., RAISED);
-                }
+                    let fill = if hit.hovered() {
+                        RAISED.lerp_to_gamma(FG, 0.09)
+                    } else {
+                        RAISED
+                    };
+                    raised(
+                        ui.painter(),
+                        block,
+                        CornerRadius::same(5),
+                        fill,
+                        hit.is_pointer_button_down_on(),
+                    )
+                };
                 let p = ui.painter().with_clip_rect(block.intersect(ui.clip_rect()));
                 centered_text(
                     &p,
-                    block.center(),
+                    face.center(),
                     &w.text,
                     bold(13.),
                     if active { BASE } else { FG },
@@ -266,7 +277,7 @@ impl Studio {
                     .char_limit(64),
                 false,
             ));
-            ui.checkbox(&mut w.stress, "Stress");
+            ui.add(switch(&mut w.stress, "Stress", MINT));
             ui.ink_menu_button(
                 w.pitch.map(pitch_name).unwrap_or_else(|| "Melody".into()),
                 |ui| {
@@ -316,7 +327,7 @@ impl Studio {
             let n = w.text.chars().count();
             if n > 1 && count < MAX_WORDS {
                 ui.label("After");
-                ui.add(DragValue::new(&mut v.split).range(1..=n - 1));
+                ui.add(number_key(DragValue::new(&mut v.split).range(1..=n - 1)));
                 if ui.ink_button("Split syllable").clicked() {
                     let at = w
                         .text

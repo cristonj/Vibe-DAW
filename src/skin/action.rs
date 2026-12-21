@@ -43,7 +43,7 @@ pub struct InkButton {
     fill: Option<Color32>,
     branded: bool,
     leading: Option<(super::Icon, Color32)>,
-    stroke: Option<Stroke>,
+    symbol: Option<super::Icon>,
     radius: Option<CornerRadius>,
     frame: Option<bool>,
     frame_when_inactive: bool,
@@ -64,7 +64,7 @@ impl InkButton {
             fill: None,
             branded: false,
             leading: None,
-            stroke: None,
+            symbol: None,
             radius: None,
             frame: None,
             selected: None,
@@ -80,6 +80,12 @@ impl InkButton {
         .frame(true)
         .frame_when_inactive(selected)
     }
+    pub fn more() -> Self {
+        Self {
+            symbol: Some(super::Icon::More),
+            ..Self::new("…")
+        }
+    }
     pub fn leading(mut self, icon: super::Icon, color: Color32) -> Self {
         self.leading = Some((icon, color));
         self
@@ -91,10 +97,6 @@ impl InkButton {
     pub fn fill(mut self, fill: impl Into<Color32>) -> Self {
         self.fill = Some(fill.into());
         self
-    }
-    pub fn stroke(mut self, stroke: impl Into<Stroke>) -> Self {
-        self.stroke = Some(stroke.into());
-        self.frame(true)
     }
     pub fn frame(mut self, frame: bool) -> Self {
         self.frame = Some(frame);
@@ -184,7 +186,7 @@ impl Widget for InkButton {
         });
         if ui.is_rect_visible(hit.rect) {
             let mut painter = ui.painter().clone();
-            if menu {
+            if super::in_popup(ui) {
                 painter.multiply_opacity(0.96);
             }
             let p = &painter;
@@ -200,24 +202,10 @@ impl Widget for InkButton {
             {
                 if menu && self.fill.is_none() {
                     if let Some(fill) = glass_highlight(hit, self.selected.unwrap_or(false)) {
-                        p.rect_filled(hit.rect, 6., fill);
+                        face = super::glass_face(p, hit.rect, hit, fill);
                     }
                 } else if self.branded {
-                    face = hit.rect;
-                    super::brand_face(
-                        p,
-                        hit.id,
-                        hit.rect,
-                        5.,
-                        false,
-                        if hit.is_pointer_button_down_on() {
-                            0.
-                        } else if hit.hovered() {
-                            0.3
-                        } else {
-                            0.14
-                        },
-                    );
+                    face = super::brand_key(p, hit, hit.rect, 5.);
                     if hit.has_focus() {
                         p.rect_stroke(
                             hit.rect,
@@ -226,8 +214,12 @@ impl Widget for InkButton {
                             StrokeKind::Inside,
                         );
                     }
+                } else if self.fill.is_none()
+                    && !v.weak_bg_fill.is_opaque()
+                    && v.weak_bg_fill.a() > 0
+                {
+                    face = super::glass_face(p, hit.rect, hit, v.weak_bg_fill);
                 } else if self.frame_when_inactive
-                    && self.stroke.is_none()
                     && self.fill.unwrap_or(v.weak_bg_fill).is_opaque()
                     && hit.rect.height() >= 20.
                     && self.fill != Some(Color32::TRANSPARENT)
@@ -252,7 +244,7 @@ impl Widget for InkButton {
                         hit.rect.expand(v.expansion),
                         self.radius.unwrap_or(v.corner_radius),
                         self.fill.unwrap_or(v.weak_bg_fill),
-                        self.stroke.unwrap_or(v.bg_stroke),
+                        v.bg_stroke,
                         StrokeKind::Inside,
                     );
                 }
@@ -275,7 +267,11 @@ impl Widget for InkButton {
                 };
                 ink_origin(label, content.center() - vec2(offset, 0.), Align::Center)
             };
-            p.galley(origin, label.clone(), v.text_color());
+            if let Some(symbol) = self.symbol {
+                super::icon(p, face.center(), symbol, v.text_color());
+            } else {
+                p.galley(origin, label.clone(), v.text_color());
+            }
             if let Some(right) = trailing {
                 p.galley(
                     ink_origin(right, content.right_center(), Align::Max),

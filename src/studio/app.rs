@@ -70,9 +70,11 @@ pub struct Studio {
     pub track: usize,
     pub clip: Option<usize>,
     pub notes_selected: std::collections::BTreeSet<usize>,
+    pub selected_range: Option<(f32, f32)>,
     pub clips_selected: std::collections::BTreeSet<(usize, usize)>,
     pub note: Option<usize>,
     pub dock: Dock,
+    pub(crate) floating: Floating,
     pub(crate) panes: panes::Panes,
     pub lane: crate::automation::LaneEditor,
     pub(super) recording: recording::Recorder,
@@ -147,8 +149,10 @@ impl Studio {
             clip: Some(0),
             notes_selected: Default::default(),
             clips_selected: Default::default(),
+            selected_range: None,
             note: None,
             dock: Dock::Mixer,
+            floating: Floating::default(),
             panes: panes::Panes::default(),
             lane: Default::default(),
             recording: Default::default(),
@@ -383,6 +387,7 @@ impl Studio {
         {
             s.show_producer = false;
         }
+        s.floating = Floating::new(&s.producer);
         let reopen = (s.capture.is_none() && s.producer.studio_prefs().reopen_last)
             .then(|| s.projects.recent.paths().first().cloned())
             .flatten()

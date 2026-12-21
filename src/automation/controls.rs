@@ -1,7 +1,10 @@
 use super::*;
 impl Studio {
     pub(super) fn automation_controls(&mut self, ui: &mut Ui) {
-        let accent = tint(self.project.tracks[self.track].tint, color(self.track));
+        let accent = track_ink(tint(
+            self.project.tracks[self.track].tint,
+            color(self.track),
+        ));
         let capture_grid = self.capture_target("automation-grid");
         for (mode, key) in [
             ("parameters", "capture parameters"),
@@ -20,34 +23,70 @@ impl Studio {
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
-                let tabs = ui.available_width() >= 615. && self.lane.target.basic().is_some();
-                ui.spacing_mut().button_padding.x = if tabs { 4. } else { 8. };
+                ui.spacing_mut().button_padding.x = 8.;
                 self.lane
                     .commands(ui, &mut self.project, self.track, &mut self.status);
                 let t = &mut self.project.tracks[self.track];
                 if self.lane.selected(t).is_none() {
                     self.lane.selection = None;
                 }
+                // Measure the real font at this DPI. Reserve More, grid, bypass,
+                // clear and their gaps before distributing the remaining space.
+                let labels: f32 = Target::ALL
+                    .into_iter()
+                    .take(6)
+                    .map(|target| {
+                        ui.painter()
+                            .layout_no_wrap(target.label().into(), bold(13.), FG)
+                            .size()
+                            .x
+                    })
+                    .sum();
+                let bypass =
+                    ui.painter()
+                        .layout_no_wrap("Bypass".into(), FontId::proportional(13.), FG);
+                let reserved = 66.
+                    + 63.
+                    + 39.
+                    + bypass.size().x
+                    + 30.
+                    + 5.
+                    + 11. * ui.spacing().item_spacing.x;
+                let padding = ((ui.available_width() - reserved - labels) / 12.).floor();
+                let tabs = padding >= 4. && self.lane.target.basic().is_some();
                 self.lane.pick(ui, t, tabs);
                 for target in Target::ALL.into_iter().take(if tabs { 6 } else { 0 }) {
                     let selected = target == self.lane.target;
-                    let hit = ui.add(
-                        InkButton::new(title(target.label(), 13.).color(if selected {
-                            FG
-                        } else {
-                            DIM
-                        }))
-                        .fill(if selected {
-                            PANEL.lerp_to_gamma(accent, 0.22)
-                        } else {
-                            Color32::TRANSPARENT
-                        })
-                        .stroke(Stroke::NONE),
-                    );
+                    let ink = if selected { FG } else { DIM };
+                    let p = ui.painter().clone();
+                    let label = p.layout_no_wrap(target.label().into(), bold(13.), ink);
+                    let size = vec2(label.size().x + 2. * padding.min(12.), 28.);
+                    let (r, hit) = ui.allocate_exact_size(size, Sense::click());
+                    hit.widget_info(|| {
+                        WidgetInfo::selected(
+                            WidgetType::SelectableLabel,
+                            ui.is_enabled(),
+                            selected,
+                            target.label(),
+                        )
+                    });
+                    let face = if selected {
+                        raised(
+                            &p,
+                            r,
+                            CornerRadius::same(6),
+                            RAISED.lerp_to_gamma(accent, 0.18),
+                            hit.is_pointer_button_down_on(),
+                        )
+                    } else {
+                        quiet_face(&p, r, &hit, false)
+                    };
+                    p.galley(ink_origin(&label, face.center(), Align::Center), label, ink);
+                    let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
                     let lane = t.automation.lane(target);
                     let changed = proposed.is_some_and(|t| t.automation.lane(target) != lane);
                     if lane.is_some() || changed {
-                        let y = hit.rect.bottom() - 1.;
+                        let y = face.bottom() - 3.;
                         let tint = if changed {
                             VIOLET.lerp_to_gamma(FG, 0.28)
                         } else if lane.is_some_and(|l| l.bypass) {
@@ -56,10 +95,7 @@ impl Studio {
                             accent
                         };
                         ui.painter().line_segment(
-                            [
-                                pos2(hit.rect.left() + 7., y),
-                                pos2(hit.rect.right() - 7., y),
-                            ],
+                            [pos2(face.left() + 7., y), pos2(face.right() - 7., y)],
                             Stroke::new(1.5_f32, tint),
                         );
                     }

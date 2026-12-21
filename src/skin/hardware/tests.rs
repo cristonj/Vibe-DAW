@@ -36,6 +36,29 @@ fn gesture(
 }
 
 #[test]
+fn arrows_step_without_entering_text_and_stop_at_limits() {
+    let ctx = Context::default();
+    let mut value = 0.99;
+    let mut frame = |pos, pressed| {
+        let mut rect = Rect::NOTHING;
+        gesture(&ctx, pos, pressed, false, |ui| {
+            ui.spacing_mut().interact_size = vec2(110., 34.);
+            let key = ui.add(number_key(DragValue::new(&mut value).range(0.0..=1.)));
+            rect = key.rect;
+            assert!(!key.has_focus());
+            step_arrows(ui, &key, &mut value, 0., 1.);
+        });
+        (rect, value)
+    };
+    let right = frame(Pos2::ZERO, None).0.right_center();
+    for (offset, expected) in [(-8., 1.), (-8., 1.), (8., 0.99)] {
+        let pos = right + vec2(-10., offset);
+        frame(pos, Some(true));
+        assert_eq!(frame(pos, Some(false)).1, expected);
+    }
+}
+
+#[test]
 fn cap_keeps_grip_through_drag_threshold_and_shift() {
     for (fine, expected) in [(false, 0.60), (true, 0.515)] {
         let ctx = Context::default();

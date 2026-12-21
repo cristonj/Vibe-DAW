@@ -93,7 +93,7 @@ pub struct Producer {
     outdated: bool,
     repo: Option<crate::versions::Repo>,
     reset_accounts: bool,
-    followups: Vec<String>,
+    followups: Vec<(String, crate::producer::MessageFocus)>,
     chain: Option<threads::Chain>,
     ready: bool,
     restored_model: Option<(String, Option<String>)>,
@@ -604,10 +604,10 @@ impl Producer {
                     self.chat_name =
                         generated.unwrap_or_else(|| conversations::short_title(&self.sent));
                 }
-                for text in job.unsent() {
+                for (text, selection) in job.unsent() {
                     // Too late for this reply, so it becomes the next message.
                     if self.chain.is_some() {
-                        self.followups.push(text)
+                        self.followups.push((text, selection))
                     } else {
                         self.queue.push(text)
                     }
@@ -718,7 +718,7 @@ fn guide_picker(ui: &mut Ui, title: &str, entries: &[Guide], chosen: &mut Option
         ui.ctx(),
         containers::menu::SubMenu::id_from_widget_id(hit.id),
     );
-    quiet_face(p, r, &hit, open);
+    let r = quiet_face(p, r, &hit, open);
     anchored_text(
         p,
         r.left_center() + vec2(8., 0.),
@@ -825,7 +825,7 @@ fn queued_prompts(ui: &mut Ui, a: &mut Producer, focus: &mut bool) {
         ui.label(title("Paused follow-ups", 13.));
         let mut restore = None;
         let mut delete = None;
-        for (i, s) in a.followups.iter().enumerate() {
+        for (i, (s, _)) in a.followups.iter().enumerate() {
             ui.horizontal(|ui| {
                 if tool(ui, Icon::Trash, "Remove follow-up").clicked() {
                     delete = Some(i);
@@ -843,7 +843,7 @@ fn queued_prompts(ui: &mut Ui, a: &mut Producer, focus: &mut bool) {
             });
         }
         if let Some(i) = restore {
-            a.prompt = a.followups.remove(i);
+            a.prompt = a.followups.remove(i).0;
             *focus = true;
         } else if let Some(i) = delete {
             a.followups.remove(i);
@@ -1031,8 +1031,12 @@ impl Studio {
         ui.allocate_ui_with_layout(vec2(w, 30.), Layout::right_to_left(Align::Center), |ui| {
             let chats = tool(ui, Icon::Pen, "Rename, pin or manage threads");
             show_history = tool(ui, Icon::History, shortcut!("Project history · ", "H")).clicked();
-            toggle_column =
-                tool(ui, Icon::Panel, shortcut!("Toggle thread column · ", "B")).clicked();
+            toggle_column = tool(
+                ui,
+                Icon::ThreadColumn,
+                shortcut!("Toggle thread column · ", "B"),
+            )
+            .clicked();
             let name = if !a.chat_name.trim().is_empty() {
                 a.chat_name.as_str()
             } else if self.project.name.trim().is_empty() {
@@ -1121,6 +1125,9 @@ impl Studio {
                 ui,
                 a,
                 controls::ContextSelection {
+                    clips: &self.clips_selected,
+                    notes: &self.notes_selected,
+                    range: self.selected_range,
                     project: &self.project,
                     track: self.track,
                     clip: self.clip,
@@ -1236,6 +1243,7 @@ mod tests {
         a.change_provider(Provider::Google);
         a.mode = Mode::Plan;
         a.request(Request {
+            focus: Default::default(),
             project: Project::default(),
             track: 0,
             clip: None,
@@ -1415,7 +1423,10 @@ mod tests {
                 }
             }
             let size = vec2(1000., 680.);
-            let mut tick = |events| {
+            let mut tick = |events, account: bool| {
+                if account {
+                    s.producer_settings = Some(crate::studio::ProducerSettings::Account);
+                }
                 ctx.run(
                     RawInput {
                         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
@@ -1437,29 +1448,37 @@ mod tests {
                     .unwrap_or_else(|| panic!("Missing {caption} in {menu}"))
             };
             for _ in 0..3 {
-                let _ = tick(vec![]);
+                let _ = tick(vec![], false);
             }
-            let before = tick(vec![]);
-            let pos = find(&before, if menu == "Skills" { menu } else { "Producer" });
+            let before = tick(vec![], false);
+
             if menu != "Setup" {
                 let send = find(&before, "Gemini Test");
                 assert!(send.y < 640., "Send is off screen");
             }
-            for pressed in [true, false] {
-                let _ = tick(vec![
-                    Event::PointerMoved(pos),
-                    Event::PointerButton {
-                        pos,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ]);
+            if menu == "Skills" {
+                let pos = find(&before, menu);
+                for pressed in [true, false] {
+                    let _ = tick(
+                        vec![
+                            Event::PointerMoved(pos),
+                            Event::PointerButton {
+                                pos,
+                                button: PointerButton::Primary,
+                                pressed,
+                                modifiers: Modifiers::NONE,
+                            },
+                        ],
+                        false,
+                    );
+                }
+            } else {
+                let _ = tick(vec![], true);
             }
             for _ in 0..3 {
-                let _ = tick(vec![]);
+                let _ = tick(vec![], false);
             }
-            let popup = tick(vec![]);
+            let popup = tick(vec![], false);
             let item = find(&popup, expected);
             assert!(item.x > 0. && item.x < 1000. && item.y > 0. && item.y < 680.);
             if menu != "Skills" && crate::providers::google_logout_command().is_some() {
@@ -1467,15 +1486,18 @@ mod tests {
                 assert!(copy.y < 680.);
                 if menu == "Account" {
                     for pressed in [true, false] {
-                        let _ = tick(vec![
-                            Event::PointerMoved(copy),
-                            Event::PointerButton {
-                                pos: copy,
-                                button: PointerButton::Primary,
-                                pressed,
-                                modifiers: Modifiers::NONE,
-                            },
-                        ]);
+                        let _ = tick(
+                            vec![
+                                Event::PointerMoved(copy),
+                                Event::PointerButton {
+                                    pos: copy,
+                                    button: PointerButton::Primary,
+                                    pressed,
+                                    modifiers: Modifiers::NONE,
+                                },
+                            ],
+                            false,
+                        );
                     }
                     assert!(s.producer.connection.is_none());
                     // The local thread and its permission survive sign-out. Sharing needs a new review.

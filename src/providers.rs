@@ -331,8 +331,8 @@ impl Job {
         lock(&self.shared.draft).take()
     }
     /// Adds to the message in progress. False when its client cannot take more now.
-    pub fn steer(&self, text: &str) -> bool {
-        lock(&self.shared.steering).add(text)
+    pub fn steer(&self, text: &str, selection: crate::producer::MessageFocus) -> bool {
+        lock(&self.shared.steering).add(text, selection)
     }
     pub fn steering_updates(&self) -> Vec<(String, &'static str)> {
         lock(&self.shared.steering).updates()
@@ -341,7 +341,7 @@ impl Job {
         lock(&self.shared.steering).open()
     }
     /// What was added too late for the reply to consider.
-    pub fn unsent(&self) -> Vec<String> {
+    pub fn unsent(&self) -> Vec<(String, crate::producer::MessageFocus)> {
         lock(&self.shared.steering).close()
     }
     pub fn progress(&self) -> String {

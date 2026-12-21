@@ -402,6 +402,35 @@ fn vst3_browser_and_rack_keep_the_title_clear_and_edits_undoable() {
 }
 
 #[test]
+fn floating_title_clicks_toggle_and_drags_respect_pin() {
+    let mut h = Harness::new(1200., 1.25);
+    h.studio.floating.master.open = true;
+    h.studio.floating.master.position = Some([110., 90.]);
+    for _ in 0..4 {
+        h.tick(vec![]);
+    }
+    let title = |h: &mut Harness| Harness::ink(&h.tick(vec![]), "Master effects").center();
+    let pos = title(&mut h);
+    h.drag(pos, pos + vec2(35., 25.));
+    let moved = title(&mut h);
+    assert!(
+        (moved - pos - vec2(35., 25.)).length() < 3.,
+        "{pos:?} -> {moved:?}"
+    );
+    h.click("Master effects");
+    assert!(h.studio.floating.master.collapsed);
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    h.studio.floating.master.pinned = true;
+    let pos = title(&mut h);
+    h.drag(pos, pos + vec2(40., 0.));
+    assert!((title(&mut h) - pos).length() < 2.);
+    h.click("Master effects");
+    assert!(!h.studio.floating.master.collapsed);
+}
+
+#[test]
 fn project_and_sound_headers_share_the_close_button_midline() {
     for scale in [1., 1.25, 1.5, 2.] {
         for caption in ["Projects", "Control sounds"] {
@@ -417,7 +446,19 @@ fn project_and_sound_headers_share_the_close_button_midline() {
             let padding = if caption == "Projects" { 488. } else { 292. } / 2. - 15.;
             let pos = title.center() + vec2(padding, 0.);
             let hover = h.tick(vec![Event::PointerMoved(pos + vec2(13., 0.))]);
-            assert!(hover.shapes.iter().any(|s|matches!(&s.shape,Shape::Rect(r) if r.rect.contains(pos) && r.rect.size()==Vec2::splat(30.) && s.clip_rect.contains_rect(r.rect))),"clipped {caption} hover at {scale}");
+            assert!(
+                hover.shapes.iter().any(|s| {
+                    let Shape::Mesh(m) = &s.shape else {
+                        return false;
+                    };
+                    let bounds = m.calc_bounds();
+                    m.texture_id == TextureId::default()
+                        && bounds.contains(pos)
+                        && (bounds.width() - 30. - 2. / scale).abs() < 0.1
+                        && s.clip_rect.contains_rect(bounds)
+                }),
+                "clipped {caption} hover at {scale}"
+            );
             for pressed in [true, false] {
                 h.tick(vec![
                     Event::PointerMoved(pos),
@@ -714,6 +755,24 @@ fn lyrics_accept_multiline_input_and_empty_delete_is_safe() {
 // Arrangement ruler, automation and clip menus
 
 #[test]
+fn dragging_the_loop_strip_uses_whole_bars_and_leaves_the_playhead_alone() {
+    let mut h = Harness::new(1440., 1.25);
+    h.studio.dock = Dock::Mixer;
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let start = Harness::ink(&out, "2").center() + vec2(0., 13.);
+    let end = Harness::ink(&out, "4").center() + vec2(0., 13.);
+    h.drag(start, end);
+    assert_eq!(h.studio.selected_range, Some((4., 16.)));
+    assert_eq!(
+        (h.studio.project.loop_start, h.studio.project.loop_end),
+        (4., 16.)
+    );
+    assert!(h.studio.project.repeat);
+    assert_eq!(h.studio.beat, 0.);
+}
+
+#[test]
 fn ruler_drag_previews_without_retriggering_then_seeks_once() {
     for (dock, ruler_tick) in [(Dock::Mixer, "2"), (Dock::Editor, "1.2")] {
         let mut h = Harness::new(1440., 1.25);
@@ -834,6 +893,75 @@ fn automation_aligns_to_the_arrangement_and_edits_only_its_points() {
         h.click("1/32");
         assert_eq!(h.studio.snap, 0.125);
     }
+}
+
+#[test]
+fn arrangement_pan_and_custom_color() {
+    let mut h = Harness::new(1440., 1.);
+    h.studio.project = Project::demo();
+    h.studio.zoom = 3.;
+    h.studio.show_producer = false;
+    h.studio.project.tracks[0].name = "Color target".into();
+    h.studio.project.tracks[0].clips[0].name = "Pan target".into();
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    let original = h.studio.project.clone();
+    let pos = Harness::ink(&h.tick(vec![]), "Pan target").center();
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: PointerButton::Secondary,
+        modifiers: Modifiers::NONE,
+    };
+    h.tick(vec![Event::PointerMoved(pos), button(pos, true)]);
+    let end = pos - vec2(86., 0.);
+    h.tick(vec![Event::PointerMoved(end)]);
+    h.tick(vec![button(end, false)]);
+    assert!(
+        h.studio.lane.offset > 80.,
+        "pan offset {}",
+        h.studio.lane.offset
+    );
+    assert_eq!(original, h.studio.project);
+    let target = pos2(80., pos.y);
+    h.tick(vec![Event::PointerMoved(target)]);
+    h.pointer_click(target, PointerButton::Secondary);
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let color = Harness::ink(&out, "Color").center();
+    for _ in 0..4 {
+        h.tick(vec![Event::PointerMoved(color)]);
+    }
+    let hex = Harness::ink(&h.tick(vec![]), "Hex").center() + vec2(55., 0.);
+    h.click_at(hex);
+    h.tick(vec![
+        Event::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        },
+        Event::Paste("#1234AF".into()),
+    ]);
+    h.click("Apply");
+    assert_eq!(h.studio.project.tracks[0].tint, Some([18, 52, 175]));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("color.vibe");
+    crate::files::save(&h.studio.project, &file).unwrap();
+    assert_eq!(
+        crate::files::load(&file).unwrap().0.tracks[0].tint,
+        Some([18, 52, 175])
+    );
+    h.tick(vec![Event::Key {
+        key: Key::Z,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    }]);
+    assert_eq!(h.studio.project.tracks[0].tint, original.tracks[0].tint);
 }
 
 #[test]
@@ -1251,8 +1379,15 @@ fn lyric_lane_drag_tap_and_stage() {
     h.key(Key::L);
     assert!(h.studio.prompt.open);
     h.tick(vec![]);
-    let width = ((h.size.x - 1000.) / 12. + 36.).clamp(36., 46.);
-    h.click_at(pos2(h.size.x - 3. * width - 9. - 16. - 15., 26.));
+    h.click_at(pos2(h.size.x * 0.5 + 94., h.size.y - 45.));
+    assert!(h.studio.recording.open);
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    Harness::ink(&out, "Back to studio");
+    Harness::ink(&out, "Record audio");
+    h.click("Cancel");
+    assert!(!h.studio.recording.open && h.studio.prompt.open);
+    h.click("Back to studio");
     assert!(!h.studio.prompt.open);
     h.key(Key::L);
     h.key(Key::Escape);

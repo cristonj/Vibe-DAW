@@ -9,7 +9,10 @@ impl Studio {
         ui.horizontal(|ui| {
             let mut first = meter.bar_at(self.project.loop_start);
             let mut last = meter.bar_before(self.project.loop_end);
-            let bars = format!("Bars {first} – {last}");
+            let bars = match self.selected_range {
+                Some((a, b)) => format!("Selected {} – {}", meter.bar_at(a), meter.bar_before(b)),
+                None => format!("Bars {first} – {last}"),
+            };
             let zoom = format!("{:.0}%", self.zoom * 100.);
             let width = ui.available_width();
             if width < 540. {
@@ -105,7 +108,7 @@ impl Studio {
             aligned_field(ui, &mut self.project.key, 62., 16, Align::Center)
                 .on_hover_text("Song key");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if tool(ui, Icon::Plus, "Zoom in").clicked() {
+                if tool(ui, Icon::ZoomIn, "Zoom in").clicked() {
                     self.zoom = (self.zoom * 1.4).min(10.)
                 }
                 if ui
@@ -115,7 +118,7 @@ impl Studio {
                 {
                     self.zoom = 1.
                 }
-                if tool(ui, Icon::Minus, "Zoom out").clicked() {
+                if tool(ui, Icon::ZoomOut, "Zoom out").clicked() {
                     self.zoom = (self.zoom / 1.4).max(0.5)
                 }
                 let range = if show_range {
@@ -124,6 +127,16 @@ impl Studio {
                     tool(ui, Icon::Loop, &format!("{bars} · Loop and swing"))
                 };
                 Popup::menu(&range).show(|ui| {
+                    if let Some((a, b)) = self.selected_range {
+                        if menu::clicked(ui, "Loop selected bars") {
+                            self.arrange_edit(|p| crate::edit::set_loop(p, a, b, true));
+                        }
+                        if menu::clicked(ui, "Clear selection") {
+                            self.selected_range = None;
+                        }
+                    } else {
+                        label(ui, "Drag the bottom of the ruler to loop bars");
+                    }
                     context::submenu(ui, "Time selection and song tools", |ui| {
                         range_state.menu(ui, self)
                     });
@@ -140,11 +153,13 @@ impl Studio {
                             )
                             .changed();
                         if change {
+                            self.selected_range = None;
                             self.project.loop_start = meter.bar_start(first);
                             self.project.loop_end = meter.bar_end(last);
                         }
                     });
                     if ui.ink_button("Fit whole song").clicked() {
+                        self.selected_range = None;
                         self.project.loop_start = 0.;
                         self.project.loop_end =
                             meter.bar_end(meter.bar_before(self.project.beats()));

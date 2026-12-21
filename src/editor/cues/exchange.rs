@@ -92,38 +92,42 @@ fn export(p: &Project, lrc: bool) -> String {
     }
     out
 }
+#[derive(Clone, Default)]
+struct LyricDraft {
+    paste: String,
+    bars: u32,
+}
+
 impl Studio {
-    pub(super) fn lyric_files(&mut self, ui: &Ui, v: &mut Workspace) {
-        if !v.pasting {
+    pub(crate) fn lyric_files(&mut self, ctx: &Context) {
+        if !self.floating.lyrics.open {
             return;
         }
-        let mut open = true;
+        let id = Id::new("paste lyrics");
+        let session = ctx
+            .data(|d| d.get_temp::<u64>(Id::new("floating session")))
+            .unwrap_or_default();
+        let draft = id.with(session);
+        let mut v = ctx
+            .data_mut(|d| d.remove_temp::<LyricDraft>(draft))
+            .unwrap_or_default();
         let mut add = None;
-        Window::new("Paste lyrics")
-            .open(&mut open)
-            .collapsible(false)
-            .default_width(430.)
-            .show(ui.ctx(), |ui| {
-                ui.multiply_opacity(0.96);
-                let visuals = ui.visuals_mut();
-                visuals.extreme_bg_color = Color32::from_black_alpha(100);
-                visuals.widgets.noninteractive.bg_stroke =
-                    Stroke::new(1_f32, Color32::from_white_alpha(32));
-                visuals.widgets.inactive.weak_bg_fill = Color32::from_white_alpha(19);
-                visuals.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(35);
-                visuals.widgets.active.weak_bg_fill = Color32::from_white_alpha(47);
-                visuals.widgets.inactive.bg_stroke =
-                    Stroke::new(1_f32, Color32::from_white_alpha(24));
-                visuals.selection.stroke.color =
-                    Color32::from_rgba_unmultiplied(185, 158, 255, 154);
+        crate::studio::floating_window(
+            ctx,
+            id,
+            "Paste lyrics",
+            &mut self.floating.lyrics,
+            vec2(430., 282.),
+            true,
+            |ui| {
                 ui.label("One line per cue. Put section names in brackets.");
-                ui.add(
+                ui.add(input_box(
                     TextEdit::multiline(&mut v.paste)
-                        .margin(Margin::symmetric(11, 8))
                         .desired_rows(7)
                         .desired_width(f32::INFINITY)
                         .hint_text(RichText::new("[Verse]\nFirst line\nSecond line").color(DIM)),
-                );
+                    false,
+                ));
                 ui.horizontal(|ui| {
                     if v.bars == 0 {
                         v.bars = 2;
@@ -157,7 +161,8 @@ impl Studio {
                         }
                     }
                 });
-            });
+            },
+        );
         if let Some(cues) = add {
             let mut draft = self.project.clone();
             let index = draft.cues.len();
@@ -173,10 +178,10 @@ impl Studio {
                 self.project = draft;
                 self.selected_cue = index;
                 v.paste.clear();
-                open = false;
+                self.floating.lyrics.open = self.floating.lyrics.pinned;
             }
         }
-        v.pasting = open;
+        ctx.data_mut(|d| d.insert_temp(draft, v));
     }
 }
 #[cfg(test)]

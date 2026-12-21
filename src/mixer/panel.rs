@@ -18,6 +18,7 @@ pub(crate) struct Panel {
     pub(super) effects: Option<Option<u64>>,
     pub(super) clipboard: Option<ChannelFx>,
     pub(super) spectrum: Option<[f32; 10]>,
+    pub(super) master_spectrum: Option<[f32; 10]>,
     pub(super) levels: Option<(String, Option<f32>)>,
     pub(super) target: bool,
     progress: Arc<AtomicUsize>,
@@ -77,7 +78,9 @@ impl Studio {
     }
     pub(super) fn show_effects(&mut self, i: Option<usize>) {
         self.inserts.panel.effects = Some(i.map(|i| self.project.tracks[i].channel_id()));
-        self.inserts.panel.spectrum = None;
+        if i.is_some() {
+            self.inserts.panel.spectrum = None;
+        }
         self.analyze(i, false);
     }
     pub(super) fn measure(&mut self) {
@@ -206,8 +209,17 @@ impl Studio {
                             }
                         }
                         Ok(Output::Spectrum(id, s, l)) => {
-                            if panel.effects == Some(id) {
-                                panel.spectrum = Some(s);
+                            if let Some(id) = id {
+                                if self
+                                    .floating
+                                    .effects
+                                    .track(&self.project)
+                                    .is_some_and(|i| self.project.tracks[i].channel_id() == id)
+                                {
+                                    panel.spectrum = Some(s);
+                                }
+                            } else {
+                                panel.master_spectrum = Some(s);
                             }
                             if l.is_some() {
                                 panel.levels = l;

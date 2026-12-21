@@ -9,6 +9,17 @@ pub fn button(ui: &mut Ui, label: &str, accent: Color32) -> Response {
             .corner_radius(5.),
     )
 }
+/// A short row of mutually exclusive choices with a persistent selected face.
+pub fn choice_key(ui: &mut Ui, name: &str, active: bool) -> Response {
+    let label = RichText::new(name)
+        .font(bold(13.))
+        .color(if active { BASE } else { FG });
+    let key = InkButton::selectable(active, label)
+        .frame_when_inactive(true)
+        .min_size(vec2(46., 28.));
+    ui.add(if active { key.branded() } else { key })
+}
+
 pub fn tab(ui: &mut Ui, label: &str, active: bool) -> Response {
     let ink = if active { FG } else { DIM };
     let text = ui.painter().layout_no_wrap(label.into(), bold(13.), ink);
@@ -89,12 +100,29 @@ pub fn input_box(edit: TextEdit<'_>, search: bool) -> impl Widget + '_ {
         if search {
             search_icon(&p, hit.rect);
         }
-        p.set(bg, Shape::rect_filled(hit.rect, 7., FIELD_FILL));
+        p.set(bg, Shape::rect_filled(hit.rect, 7., field_fill(ui)));
         hit
     }
 }
 
-pub const FIELD_FILL: Color32 = Color32::from_rgb(22, 25, 39);
+pub fn in_popup(ui: &Ui) -> bool {
+    ui.stack().iter().any(|s| {
+        matches!(
+            s.kind(),
+            Some(UiKind::Popup | UiKind::Menu | UiKind::Window | UiKind::Modal)
+        )
+    })
+}
+
+pub fn field_fill(ui: &Ui) -> Color32 {
+    if in_popup(ui) {
+        FIELD_FILL
+    } else {
+        Color32::from_rgb(22, 25, 40)
+    }
+}
+
+pub const FIELD_FILL: Color32 = Color32::from_rgba_premultiplied(6, 7, 12, 72);
 
 pub fn field_surface(p: &Painter, r: Rect, hit: &Response) {
     inset(p, r, 7.);
@@ -105,7 +133,12 @@ pub fn field_surface(p: &Painter, r: Rect, hit: &Response) {
     } else {
         BORDER
     };
-    p.rect_stroke(r, 7., Stroke::new(1_f32, edge), StrokeKind::Inside);
+    p.rect_stroke(
+        r,
+        7.,
+        Stroke::new(1_f32, edge.gamma_multiply(0.8)),
+        StrokeKind::Inside,
+    );
 }
 
 pub fn search_icon(p: &Painter, r: Rect) {
@@ -155,7 +188,7 @@ pub fn aligned_field(
         })
         .inner;
     ui.painter()
-        .set(bg, Shape::rect_filled(response.rect, 7., FIELD_FILL));
+        .set(bg, Shape::rect_filled(response.rect, 7., field_fill(ui)));
     if !editing {
         let p = ui.painter();
         let face = response.rect;

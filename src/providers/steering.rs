@@ -1,5 +1,6 @@
 //! Messages added while the client is still working on a reply.
 use super::*;
+use crate::producer::MessageFocus;
 
 /// Open only while a Codex turn runs. Antigravity's protocol has nothing like it.
 #[derive(Default)]
@@ -7,7 +8,7 @@ pub(super) struct Steering {
     /// The client's thread and turn.
     turn: Option<(String, String)>,
     pub connecting: bool,
-    messages: Vec<(String, Delivery)>,
+    messages: Vec<(String, Delivery, MessageFocus)>,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Delivery {
@@ -26,17 +27,18 @@ impl Steering {
     pub fn open(&self) -> bool {
         (self.connecting || self.turn.is_some()) && self.messages.len() < 64
     }
-    pub fn add(&mut self, text: &str) -> bool {
+    pub fn add(&mut self, text: &str, selection: MessageFocus) -> bool {
         if !self.open() || text.trim().is_empty() {
             return false;
         }
-        self.messages.push((text.into(), Delivery::Waiting));
+        self.messages
+            .push((text.into(), Delivery::Waiting, selection));
         true
     }
     pub fn updates(&self) -> Vec<(String, &'static str)> {
         self.messages
             .iter()
-            .map(|(s, d)| {
+            .map(|(s, d, _)| {
                 (
                     s.clone(),
                     match d {
@@ -50,10 +52,10 @@ impl Steering {
     }
     pub fn answered(&mut self, reply: &Value) {
         let Some((_, turn)) = &self.turn else { return };
-        if let Some((_, state)) = self
+        if let Some((_, state, _)) = self
             .messages
             .iter_mut()
-            .find(|(_, d)| matches!(d,Delivery::Sent(id) if reply["id"]==*id))
+            .find(|(_, d, _)| matches!(d,Delivery::Sent(id) if reply["id"]==*id))
         {
             *state = if reply["error"].is_null() && reply["result"]["turnId"] == *turn {
                 Delivery::Accepted
@@ -62,12 +64,12 @@ impl Steering {
             };
         }
     }
-    pub fn close(&mut self) -> Vec<String> {
+    pub fn close(&mut self) -> Vec<(String, MessageFocus)> {
         self.connecting = false;
         self.turn = None;
         std::mem::take(&mut self.messages)
             .into_iter()
-            .filter_map(|(s, d)| (d != Delivery::Accepted).then_some(s))
+            .filter_map(|(s, d, focus)| (d != Delivery::Accepted).then_some((s, focus)))
             .collect()
     }
 }
@@ -79,12 +81,17 @@ impl Rpc {
         let Some((thread, turn)) = steering.turn.clone() else {
             return Ok(());
         };
-        for (text, delivery) in &mut steering.messages {
+        for (text, delivery, s) in &mut steering.messages {
             if *delivery != Delivery::Waiting {
                 continue;
             }
             self.seq += 1;
-            let data = json!({"musician_request":text}).to_string();
+            let data = json!({"musician_request":text,"selection":{
+                "track":s.track,"clip":s.clip,"note":s.note,"playhead":s.beat,
+                "range_beats":s.focus.range.map(|(start,end)|json!({"start":start,"end_exclusive":end})),
+                "clips":s.focus.clips.iter().map(|&(track,clip)|json!({"track":track,"clip":clip})).collect::<Vec<_>>(),
+                "notes_in_primary_clip":s.focus.notes
+            }}).to_string();
             messages.push(json!({"jsonrpc":"2.0","id":self.seq,"method":"turn/steer","params":{
                 "threadId":thread,"expectedTurnId":turn,"input":[{"type":"text","text":data,"text_elements":[]}]}}));
             *delivery = Delivery::Sent(self.seq);

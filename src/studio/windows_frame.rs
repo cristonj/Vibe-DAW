@@ -28,14 +28,14 @@ struct Header {
     maximize: Rect,
     hovered: bool,
     pressed: bool,
-    moving: bool,
+    anchor: Option<DragAnchor>,
 }
 
 // The root viewport and its subclass run on the same thread. Keep only
 // geometry here, never a pointer to the Rust application or a borrowed UI.
 thread_local! {
     static HEADER: RefCell<Header> = const { RefCell::new(Header {
-        scale: 1., drag: Vec::new(), maximize: Rect::NOTHING, hovered: false, pressed: false, moving: false,
+        scale: 1., drag: Vec::new(), maximize: Rect::NOTHING, hovered: false, pressed: false, anchor: None,
     }) };
 }
 
@@ -220,6 +220,27 @@ fn projected_size(client: RECT, from: u32, to: u32) -> SIZE {
     }
 }
 
+// Capture the grab point once in logical pixels. Windows may propose a
+// different offset on each DPI transition, particularly above a lower monitor.
+#[derive(Clone, Copy)]
+struct DragAnchor {
+    offset: POINT,
+    dpi: u32,
+}
+impl DragAnchor {
+    fn place(self, cursor: POINT, target: u32, size: SIZE) -> RECT {
+        let scale = f64::from(target) / f64::from(self.dpi);
+        let left = cursor.x - (f64::from(self.offset.x) * scale).round() as i32;
+        let top = cursor.y - (f64::from(self.offset.y) * scale).round() as i32;
+        RECT {
+            left,
+            top,
+            right: left + size.cx,
+            bottom: top + size.cy,
+        }
+    }
+}
+
 unsafe extern "system" fn frame_proc(
     hwnd: HWND,
     msg: u32,
@@ -244,11 +265,58 @@ unsafe extern "system" fn frame_proc(
                 return result;
             }
         }
-        WM_MOVING => HEADER.with_borrow_mut(|h| h.moving = true),
-        WM_EXITSIZEMOVE | WM_SIZING | WM_ENTERSIZEMOVE => {
-            HEADER.with_borrow_mut(|h| h.moving = false)
+        WM_MOVING if lparam != 0 && HEADER.with_borrow(|h| h.anchor.is_none()) => {
+            // SAFETY: WM_MOVING supplies a proposed screen rectangle for this message.
+            unsafe {
+                let bounds = *(lparam as *const RECT);
+                let cursor = mouse_point(GetMessagePos() as LPARAM);
+                let dpi = GetDpiForWindow(hwnd);
+                let offset = POINT {
+                    x: cursor.x - bounds.left,
+                    y: cursor.y - bounds.top,
+                };
+                if dpi > 0
+                    && IsZoomed(hwnd) == 0
+                    && (0..bounds.right - bounds.left).contains(&offset.x)
+                    && (0..bounds.bottom - bounds.top).contains(&offset.y)
+                {
+                    HEADER.with_borrow_mut(|h| h.anchor = Some(DragAnchor { offset, dpi }));
+                }
+            }
         }
-        WM_GETDPISCALEDSIZE if lparam != 0 && HEADER.with_borrow(|h| h.moving) => {
+        WM_EXITSIZEMOVE | WM_SIZING | WM_ENTERSIZEMOVE => {
+            HEADER.with_borrow_mut(|h| h.anchor = None)
+        }
+        WM_DPICHANGED if lparam != 0 => {
+            let anchor = HEADER.with_borrow(|h| h.anchor);
+            let target = wparam as u16 as u32;
+            // SAFETY: forward a local suggested rect synchronously. winit still
+            // updates the scale and performs the only resize. Never warp the pointer.
+            unsafe {
+                let mut cursor = POINT::default();
+                let suggested = *(lparam as *const RECT);
+                let size = SIZE {
+                    cx: suggested.right - suggested.left,
+                    cy: suggested.bottom - suggested.top,
+                };
+                if let Some(anchor) = anchor
+                    && target > 0
+                    && size.cx > 0
+                    && size.cy > 0
+                    && IsZoomed(hwnd) == 0
+                    && GetCursorPos(&mut cursor) != 0
+                {
+                    let mut anchored = anchor.place(cursor, target, size);
+                    return DefSubclassProc(
+                        hwnd,
+                        msg,
+                        wparam,
+                        (&mut anchored as *mut RECT) as LPARAM,
+                    );
+                }
+            }
+        }
+        WM_GETDPISCALEDSIZE if lparam != 0 && HEADER.with_borrow(|h| h.anchor.is_some()) => {
             // Give Windows the same client size winit will use for WM_DPICHANGED
             // before it anchors the proposed rectangle to the drag point. Leave
             // positioning, scale notifications and the actual resize to winit.
@@ -293,7 +361,7 @@ unsafe extern "system" fn frame_proc(
         WM_SIZE => hover(hwnd, false),
         WM_CANCELMODE => {
             finish_maximize(hwnd, false);
-            HEADER.with_borrow_mut(|h| h.moving = false);
+            HEADER.with_borrow_mut(|h| h.anchor = None);
             hover(hwnd, false);
         }
         WM_NCDESTROY => {
@@ -304,7 +372,7 @@ unsafe extern "system" fn frame_proc(
                 header.maximize = Rect::NOTHING;
                 header.hovered = false;
                 header.pressed = false;
-                header.moving = false;
+                header.anchor = None;
             });
         }
         _ => {}
@@ -377,6 +445,26 @@ mod tests {
     }
 
     #[test]
+    fn drag_keeps_the_grab_point_across_offset_screens() {
+        let anchor = DragAnchor {
+            offset: POINT { x: 1255, y: 35 },
+            dpi: 120,
+        };
+        for (x, y, dpi, dx, dy) in [
+            (-210, 411, 96, 1004, 28),
+            (3580, 441, 96, 1004, 28),
+            (1010, 99, 120, 1255, 35),
+        ] {
+            let rect = anchor.place(POINT { x, y }, dpi, SIZE { cx: 1440, cy: 900 });
+            assert_eq!((rect.left, rect.top), (x - dx, y - dy));
+            assert_eq!(
+                (rect.right - rect.left, rect.bottom - rect.top),
+                (1440, 900)
+            );
+        }
+    }
+
+    #[test]
     fn a_monitor_change_preserves_logical_size_in_both_directions() {
         let scaled = |right, bottom, from, to| {
             let client = RECT {
@@ -405,7 +493,7 @@ mod tests {
                 maximize: Rect::from_min_max(pos2(150., 0.), pos2(198., 60.)),
                 hovered: false,
                 pressed: false,
-                moving: false,
+                anchor: None,
             };
             let hit = |x, y| header.hit(pos2(x, y) * scale);
             assert_eq!(hit(88., 52.), HTCAPTION);

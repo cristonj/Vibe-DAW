@@ -65,13 +65,13 @@ pub fn console_panel(ui: &Ui, padding: Vec2, base: Color32) {
         return;
     }
     let h = rect.height();
-    let lit = base.lerp_to_gamma(EDGE, 0.38);
+    let lit = base.lerp_to_gamma(EDGE, 0.085);
     let foot = base.lerp_to_gamma(BLACK, 0.48);
     let mut m = Mesh::default();
     for (i, (y, color)) in [
         (0., lit),
-        (0.045, base.lerp_to_gamma(EDGE, 0.20)),
-        (0.42, base),
+        (0.06, base.lerp_to_gamma(EDGE, 0.035)),
+        (0.22, base),
         (0.97, foot),
         (1., foot.lerp_to_gamma(BLACK, 0.4)),
     ]
@@ -92,28 +92,32 @@ pub fn console_panel(ui: &Ui, padding: Vec2, base: Color32) {
         }
     }
     p.add(m);
-    surface(p, rect.with_max_y(rect.top() + 2.), &[EDGE, lit]);
     surface(p, rect.with_min_y(rect.bottom() - 2.), &[foot, BLACK]);
 }
 
 pub fn inset(p: &Painter, r: Rect, radius: f32) {
-    let upper = p.with_clip_rect(p.clip_rect().intersect(r.with_max_y(r.center().y)));
-    for (i, a) in [130, 68, 27].into_iter().enumerate() {
+    // Continuous contours avoid a hard transition halfway down tall fields.
+    for (i, a) in [78, 38, 14].into_iter().enumerate() {
         let d = i as f32;
-        upper.rect_stroke(
+        p.rect_stroke(
             r.shrink(d),
             (radius - d).max(0.),
             Stroke::new(1_f32, Color32::from_black_alpha(a)),
             StrokeKind::Inside,
         );
     }
-    p.with_clip_rect(p.clip_rect().intersect(r.with_min_y(r.center().y)))
-        .rect_stroke(
-            r,
-            radius,
-            Stroke::new(1_f32, Color32::from_white_alpha(30)),
-            StrokeKind::Inside,
-        );
+}
+
+/// Translucent controls share the keycap geometry without an opaque socket.
+pub fn glass_face(p: &Painter, r: Rect, hit: &Response, fill: Color32) -> Rect {
+    let down = hit.is_pointer_button_down_on();
+    let face = r
+        .shrink2(vec2(0., 0.75))
+        .translate(vec2(0., if down { 1. } else { 0. }));
+    if face.width() >= 6. && face.height() >= 6. {
+        cap_mesh(p, face, 6., fill, if down { 0.25 } else { 1.25 });
+    }
+    face
 }
 
 /// Orthographic projection of a rounded keycap. The bevel follows the corner
@@ -137,15 +141,38 @@ fn cap_mesh(p: &Painter, face: Rect, radius: f32, fill: Color32, depth: f32) {
         spread: 0,
         color: Color32::from_black_alpha(84),
     };
-    p.add(shadow.as_shape(base, CornerRadius::same(radius as u8)));
-    p.rect_filled(base.expand(0.4), radius + 0.65, BLACK);
-    p.rect_filled(base, radius, fill.lerp_to_gamma(BLACK, 0.45));
+    let glass = !fill.is_opaque();
+    if glass {
+        p.rect_stroke(
+            base,
+            radius,
+            Stroke::new(1_f32, Color32::from_black_alpha(58)),
+            StrokeKind::Inside,
+        );
+    } else {
+        p.add(shadow.as_shape(base, CornerRadius::same(radius as u8)));
+        p.rect_filled(base.expand(0.4), radius + 0.65, BLACK);
+        p.rect_filled(base, radius, fill.lerp_to_gamma(BLACK, 0.45));
+    }
+    p.add(cap_top(face, radius, fill, 1. / p.pixels_per_point()));
+}
+fn cap_top(face: Rect, radius: f32, fill: Color32, px: f32) -> Mesh {
+    let glass = !fill.is_opaque();
+    let highlight = if glass {
+        Color32::from_white_alpha(112)
+    } else {
+        FG
+    };
+    let shade = if glass {
+        Color32::from_black_alpha(72)
+    } else {
+        BLACK
+    };
     let mut m = Mesh::default();
     m.vertices.reserve(101);
     m.indices.reserve(504);
     let inner = face.shrink(radius);
-    let px = 1. / p.pixels_per_point();
-    let center = fill.lerp_to_gamma(FG, 0.026);
+    let center = fill.lerp_to_gamma(highlight, 0.026);
     m.colored_vertex(face.center(), center);
     for (corner, origin) in [
         inner.right_bottom(),
@@ -160,12 +187,12 @@ fn cap_mesh(p: &Painter, face: Rect, radius: f32, fill: Color32, depth: f32) {
             let angle = (corner * 5 + step) as f32 * std::f32::consts::FRAC_PI_2 / 5.;
             let normal = Vec2::angled(angle);
             let light = normal.dot(vec2(-0.32, -0.94));
-            let tint = if light > 0. { FG } else { BLACK };
+            let tint = if light > 0. { highlight } else { shade };
             let edge = fill.lerp_to_gamma(tint, light.abs() * if light > 0. { 0.22 } else { 0.34 });
             let top = if corner >= 2 {
-                fill.lerp_to_gamma(FG, 0.077)
+                fill.lerp_to_gamma(highlight, 0.077)
             } else {
-                fill.lerp_to_gamma(BLACK, 0.09)
+                fill.lerp_to_gamma(shade, 0.09)
             };
             for (offset, color) in [
                 (-2., top),
@@ -186,7 +213,142 @@ fn cap_mesh(p: &Painter, face: Rect, radius: f32, fill: Color32, depth: f32) {
             m.add_triangle(b + j, a + j + 1, b + j + 1);
         }
     }
-    p.add(m);
+    m
+}
+
+pub fn step_arrows(ui: &Ui, key: &Response, value: &mut f32, min: f32, max: f32) {
+    let step = if max - min <= 20. {
+        0.01
+    } else if max - min <= 100. {
+        0.1
+    } else {
+        1.
+    };
+    for up in [true, false] {
+        let dir = if up { 1. } else { -1. };
+        let center = key.rect.right_center() - vec2(10., dir * key.rect.height() / 4.);
+        let area = Rect::from_center_size(center, vec2(20., key.rect.height() / 2.));
+        let hit = ui.interact(area, key.id.with(up), Sense::click_and_drag());
+        let enabled = if up { *value < max } else { *value > min };
+        let color = if !enabled {
+            DIM.gamma_multiply(0.35)
+        } else if hit.hovered() || hit.is_pointer_button_down_on() {
+            ui.painter()
+                .rect_filled(area.shrink(1.), 4., Color32::from_white_alpha(28));
+            FG
+        } else {
+            DIM
+        };
+        ui.painter().add(Shape::line(
+            vec![
+                center + vec2(-3., dir * 1.5),
+                center - vec2(0., dir * 1.5),
+                center + vec2(3., dir * 1.5),
+            ],
+            Stroke::new(1.5_f32, color),
+        ));
+        if enabled && hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            *value = (*value + dir * step).clamp(min, max);
+        }
+    }
+}
+
+pub fn parameter_grid(
+    ui: &mut Ui,
+    speed: fn(f32) -> f32,
+    fields: &mut [(&str, &mut f32, f32, f32)],
+) {
+    let gap = 10.;
+    let available = ui.available_width();
+    let columns = (((available + gap) / 98.) as usize).clamp(1, fields.len());
+    let width = ((available + gap) / columns as f32 - gap).min(132.).floor();
+    ui.add_space(2.);
+    for row in fields.chunks_mut(columns) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (name, v, min, max) in row {
+                ui.allocate_ui_with_layout(
+                    vec2(width, 56.),
+                    Layout::top_down(Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.;
+                        let (label, _) = ui.allocate_exact_size(vec2(width, 16.), Sense::hover());
+                        centered_text(ui.painter(), label.center(), name, bold(12.), DIM);
+                        ui.spacing_mut().interact_size = vec2(width, 34.);
+                        let hit = ui.add(number_key(
+                            DragValue::new(*v)
+                                .range(*min..=*max)
+                                .speed(speed(*max - *min))
+                                .max_decimals(3),
+                        ));
+                        if !hit.has_focus() && max > min {
+                            step_arrows(ui, &hit, v, *min, *max);
+                            let rail = Rect::from_min_size(
+                                hit.rect.left_bottom() + vec2(9., -6.),
+                                vec2(width - 30., 2.),
+                            );
+                            let end = rail.left()
+                                + rail.width() * remap_clamp(**v, *min..=*max, 0.0..=1.);
+                            ui.painter()
+                                .rect_filled(rail, 1., Color32::from_black_alpha(104));
+                            ui.painter().rect_filled(
+                                rail.with_max_x(end),
+                                1.,
+                                if hit.hovered() {
+                                    MINT
+                                } else {
+                                    Color32::from_gray(166)
+                                },
+                            );
+                        }
+                    },
+                );
+            }
+        });
+    }
+    ui.add_space(3.);
+}
+/// Keep native drag, text entry and keyboard behavior on a recessed numeric key.
+pub fn number_key(value: DragValue<'_>) -> impl Widget + '_ {
+    move |ui: &mut Ui| {
+        let p = ui.painter().clone();
+        let layer = p.add(Shape::Noop);
+        let hit = ui
+            .scope(|ui| {
+                ui.visuals_mut().button_frame = false;
+                ui.add(value)
+            })
+            .inner;
+        if !hit.has_focus() && ui.is_rect_visible(hit.rect) {
+            let pressed = hit.is_pointer_button_down_on();
+            let face = hit.rect.shrink2(vec2(0., 1.));
+            let base = face.translate(vec2(0., if pressed { 0.5 } else { 2. }));
+            let glass = super::in_popup(ui);
+            let fill = if glass {
+                Color32::from_white_alpha(if hit.hovered() { 45 } else { 27 })
+            } else if hit.hovered() {
+                RAISED.lerp_to_gamma(FG, 0.09)
+            } else {
+                RAISED
+            };
+            p.set(
+                layer,
+                Shape::Vec(vec![
+                    Shape::rect_filled(
+                        base,
+                        5.,
+                        if glass {
+                            Color32::from_black_alpha(58)
+                        } else {
+                            BLACK
+                        },
+                    ),
+                    Shape::mesh(cap_top(face, 5., fill, 1. / p.pixels_per_point())),
+                ]),
+            );
+        }
+        hit
+    }
 }
 
 fn rim(p: &Painter, r: Rect, c: Color32) {
@@ -308,7 +470,9 @@ pub fn switch<'a>(on: &'a mut bool, name: &'a str, accent: Color32) -> impl Widg
             .layout_no_wrap(name.to_owned(), FontId::proportional(13.), FG);
         let (r, mut hit) =
             ui.allocate_exact_size(vec2(39. + galley.size().x, 23.), Sense::click_and_drag());
-        let slot = Rect::from_center_size(r.left_center() + vec2(16., 0.), vec2(31., 15.));
+        let scale = ui.painter().pixels_per_point();
+        let mid = (r.center().y * scale).round() / scale;
+        let slot = Rect::from_center_size(pos2(r.left() + 16., mid), vec2(31., 15.));
         let desired = if let Some(v) = super::switch_menu(&hit, *on) {
             v
         } else if hit.dragged_by(PointerButton::Primary) {
@@ -347,7 +511,7 @@ pub fn switch<'a>(on: &'a mut bool, name: &'a str, accent: Color32) -> impl Widg
         );
         line(p, pos - vec2(0., 3.), pos + vec2(0., 3.), EDGE);
         p.galley(
-            ink_origin(&galley, r.left_center() + vec2(39., 0.), Align::Min),
+            ink_origin(&galley, pos2(r.left() + 39., slot.center().y), Align::Min),
             galley,
             FG,
         );

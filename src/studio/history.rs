@@ -337,17 +337,32 @@ fn switcher(ui: &mut Ui, h: &mut Timeline, p: &Project) {
     let button = ui.menu_button(
         format!("Version · {}", current.chars().take(20).collect::<String>()),
         |ui| {
-            ui.set_min_width(180.);
+            ui.set_width(224.);
+            ui.spacing_mut().button_padding = vec2(10., 5.);
             for name in h.status.branches.keys().cloned().collect::<Vec<_>>() {
                 ui.horizontal(|ui| {
-                    if ui.selectable_label(name == current, &name).clicked() {
+                    let deletable = name != "Main" && name != current;
+                    let width = ui.available_width() - if deletable { 68. } else { 0. };
+                    let row = InkButton::selectable(name == current, &name)
+                        .right_text(if name == current { "     " } else { "" })
+                        .min_size(vec2(width, 28.))
+                        .truncate();
+                    let hit = ui.add_sized([width, 28.], row);
+                    if name == current {
+                        icon(
+                            ui.painter(),
+                            hit.rect.right_center() - vec2(17., 0.),
+                            Icon::Check,
+                            MINT,
+                        );
+                    }
+                    if hit.on_hover_text(&name).clicked() {
                         if name != current {
                             h.apply("switch", name.clone(), p);
                         }
                         ui.close();
                     }
-                    if name != "Main" && name != current && ui.ink_small_button("Delete").clicked()
-                    {
+                    if deletable && ui.ink_small_button("Delete").clicked() {
                         h.change("delete".into(), name.clone(), String::new(), p);
                         ui.close();
                     }
@@ -372,7 +387,7 @@ fn switcher(ui: &mut Ui, h: &mut Timeline, p: &Project) {
                 ui.menu_button("Recently deleted", |ui| {
                     for key in h.status.deleted.keys() {
                         let name = key.rsplit('/').next().unwrap_or_default();
-                        if ui.button(name).clicked() {
+                        if ui.ink_button(name).clicked() {
                             h.prompt = Some(("recover".into(), key.clone(), name.into()));
                             ui.close();
                         }

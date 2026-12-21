@@ -7,6 +7,8 @@ use super::*;
 use crate::edit;
 use std::sync::Arc;
 
+pub(crate) mod colors;
+
 pub(super) fn submenu(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
     let hit = ui.add(
         InkButton::new(name)
@@ -94,33 +96,19 @@ impl Menus {
                 ui.close()
             }
         });
-        submenu(ui, "Color", |ui| {
-            for (name, value) in [
-                ("Default", None),
-                ("Mint", Some(MINT)),
-                ("Amber", Some(AMBER)),
-                ("Sky", Some(Color32::from_rgb(96, 184, 243))),
-                ("Coral", Some(Color32::from_rgb(255, 128, 111))),
-            ] {
-                if ui
-                    .ink_button(RichText::new(name).color(value.unwrap_or(FG)))
-                    .clicked()
-                {
-                    self.edit(move |s| {
-                        let rgb = value.map(|c| [c.r(), c.g(), c.b()]);
-                        if let Some(k) = j {
-                            let ids: Vec<_> = s.clip_ids(i, k).into_iter().collect();
-                            s.arrange_edit(|p| edit::colour_clips(p, &ids, true, rgb));
-                        } else {
-                            for k in track_ids(s, i) {
-                                s.project.tracks[k].tint = rgb;
-                            }
-                        }
-                    });
-                    ui.close()
+        let initial = tint(j.and_then(|k| t.clips[k].tint), tint(t.tint, color(i)));
+        if let Some(rgb) = colors::picker(ui, initial) {
+            self.edit(move |s| {
+                if let Some(k) = j {
+                    let ids: Vec<_> = s.clip_ids(i, k).into_iter().collect();
+                    s.arrange_edit(|p| edit::colour_clips(p, &ids, true, rgb));
+                } else {
+                    for k in track_ids(s, i) {
+                        s.project.tracks[k].tint = rgb;
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 
     fn paste(&mut self, ui: &mut Ui, t: &Track, i: usize, at: f32, name: &str) {

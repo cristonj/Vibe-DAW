@@ -5,6 +5,7 @@ mod app;
 mod caption;
 mod dialogs;
 mod feedback;
+pub(crate) mod floating;
 mod footer;
 pub(crate) mod ghost;
 mod history;
@@ -42,10 +43,13 @@ use crate::{audio, files, midi, model::*, panel::Producer};
 use anyhow::Result;
 pub(crate) use app::ProducerSettings;
 pub use app::{Action, Dock, Studio};
+pub(crate) use dialogs::floating_window;
 use dialogs::{dialog, studio_window};
 use eframe::egui;
 use eframe::egui::*;
 pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};
+use floating::Floating;
+pub(crate) use floating::PanelState;
 use rfd::FileDialog;
 use std::{
     path::{Path, PathBuf},

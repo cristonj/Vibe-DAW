@@ -15,7 +15,9 @@ impl Plan {
         ui.horizontal(|ui| {
             ui.label("Count-in");
             for (n, label) in ["Off", "1 bar", "2 bars"].iter().enumerate() {
-                ui.selectable_value(&mut self.count, n as u32, *label);
+                if choice_key(ui, label, self.count == n as u32).clicked() {
+                    self.count = n as u32;
+                }
             }
             ui.separator();
             ui.checkbox(&mut self.punch, "Punch");

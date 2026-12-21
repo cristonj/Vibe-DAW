@@ -240,7 +240,10 @@ impl Studio {
     ) -> Option<(usize, Target)> {
         let mut edit = None;
         let (fx, _) = ui.allocate_exact_size(vec2(fx_width, h), Sense::hover());
-        let col = tint(self.project.tracks[self.track].tint, color(self.track));
+        let col = track_ink(tint(
+            self.project.tracks[self.track].tint,
+            color(self.track),
+        ));
         let p = ui.painter();
         p.rect_filled(fx, 7., PANEL.lerp_to_gamma(RAISED, 0.45));
         icon(p, fx.min + vec2(20., 18.), Icon::Sliders, col);
@@ -408,6 +411,7 @@ impl Studio {
                         1.,
                         c,
                     );
+                    let c = track_ink(c);
                     let header = Rect::from_min_size(r.left_top(), vec2(r.width(), 33.));
                     let caption;
                     let name = if master {

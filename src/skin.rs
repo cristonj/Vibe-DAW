@@ -115,7 +115,10 @@ pub fn brand_phase(ctx: &Context, id: Id) -> f32 {
         sync::LazyLock,
     };
     static SEED: LazyLock<RandomState> = LazyLock::new(RandomState::new);
-    let start = (SEED.hash_one(id) as f64 / u64::MAX as f64) * std::f64::consts::TAU;
+    let hash = SEED.hash_one(id);
+    let start = (hash as u32 as f64 / u32::MAX as f64) * std::f64::consts::TAU;
+    // Separate phase and speed so nearby highlights do not stay locked together.
+    let period = 19. + 10. * ((hash >> 32) as f64 / u32::MAX as f64);
     if ctx.style().animation_time == 0. {
         return 0.;
     }
@@ -128,7 +131,7 @@ pub fn brand_phase(ctx: &Context, id: Id) -> f32 {
     if visible {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
-    0.5 - 0.5 * (start + time * std::f64::consts::PI / 12.).cos() as f32
+    0.5 - 0.5 * (start + time * std::f64::consts::TAU / period).cos() as f32
 }
 
 pub fn brand(t: f32) -> Color32 {
@@ -140,8 +143,51 @@ pub fn brand(t: f32) -> Color32 {
     }
 }
 
+/// Move the label and gradient together; the exposed wall stays in its socket.
+pub fn brand_key(p: &Painter, hit: &Response, rect: Rect, radius: f32) -> Rect {
+    let down = hit.is_pointer_button_down_on();
+    let face = rect
+        .shrink2(vec2(0., 1.))
+        .translate(vec2(0., if down { 1.5 } else { 0. }));
+    let base = face.translate(vec2(0., if down { 0.5 } else { 2. }));
+    let shadow = Shadow {
+        offset: [0, 2],
+        blur: 5,
+        spread: 0,
+        color: Color32::from_black_alpha(98),
+    };
+    p.add(shadow.as_shape(base, CornerRadius::same((radius + 2.) as u8)));
+    gradient_surface(
+        p,
+        hit.id,
+        face,
+        radius,
+        false,
+        base.top() - face.top(),
+        if down {
+            0.04
+        } else if hit.hovered() {
+            0.25
+        } else {
+            0.14
+        },
+    );
+    face
+}
+
 /// Vertical slices keep the gradient continuous through rounded corners.
 pub fn brand_face(p: &Painter, id: Id, rect: Rect, radius: f32, cap: bool, light: f32) {
+    gradient_surface(p, id, rect, radius, cap, 0., light)
+}
+fn gradient_surface(
+    p: &Painter,
+    id: Id,
+    rect: Rect,
+    radius: f32,
+    cap: bool,
+    depth: f32,
+    light: f32,
+) {
     if !rect.is_positive() || !p.clip_rect().intersects(rect) {
         return;
     }
@@ -196,6 +242,21 @@ pub fn brand_face(p: &Painter, id: Id, rect: Rect, radius: f32, cap: bool, light
             }
         }
     }
+    // Project the exact face colors down the sidewall. The face, bevel,
+    // sidewall and glow all sample the same phase and horizontal positions.
+    if depth > 0. {
+        let mut wall = Mesh::default();
+        for v in mesh.vertices.iter().skip(3).step_by(4) {
+            let n = wall.vertices.len() as u32;
+            wall.colored_vertex(v.pos, v.color);
+            wall.colored_vertex(v.pos + vec2(0., depth), v.color.lerp_to_gamma(BASE, 0.36));
+            if n > 0 {
+                wall.add_triangle(n - 2, n - 1, n);
+                wall.add_triangle(n, n - 1, n + 1);
+            }
+        }
+        p.add(wall);
+    }
     if !cap {
         // One physical pixel of edge coverage, followed by a wider falloff.
         // Include both side walls so the rim follows the bevel at the corners.
@@ -207,8 +268,12 @@ pub fn brand_face(p: &Painter, id: Id, rect: Rect, radius: f32, cap: bool, light
             .chain((0..18).rev().map(|i| i * 4 + 3))
             .chain([2, 1, 0])
         {
-            let v = mesh.vertices[idx];
+            let mut v = mesh.vertices[idx];
             let normal = (v.pos - inner.clamp(v.pos)).normalized();
+            if depth > 0. && idx % 4 == 3 {
+                v.pos.y += depth;
+                v.color = v.color.lerp_to_gamma(BASE, 0.36);
+            }
             let n = rim.vertices.len() as u32;
             let shine = (-normal.y).max(0.);
             let edge = v.color.lerp_to_gamma(Color32::WHITE, shine * 0.42);
@@ -334,24 +399,8 @@ fn control_face(
 }
 
 pub fn quiet_face(p: &Painter, r: Rect, hit: &Response, selected: bool) -> Rect {
-    if p.layer_id().order == Order::Foreground {
-        if let Some(fill) = action::glass_highlight(hit, selected) {
-            p.rect_filled(r, 6., fill);
-        }
-        return r;
-    }
-    if hit.is_pointer_button_down_on() || hit.hovered() || selected || hit.has_focus() {
-        let fill = if hit.is_pointer_button_down_on() {
-            BASE
-        } else if selected {
-            PANEL.lerp_to_gamma(FG, 0.09)
-        } else {
-            RAISED
-        };
-        p.rect_filled(r, 5., fill);
-        if hit.has_focus() {
-            p.rect_stroke(r, 5., Stroke::new(1.0_f32, ACCENT), StrokeKind::Inside);
-        }
+    if let Some(fill) = action::glass_highlight(hit, selected) {
+        return glass_face(p, r, hit, fill);
     }
     r
 }

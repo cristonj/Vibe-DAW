@@ -17,31 +17,43 @@ impl Studio {
             .and_then(|i| self.selected()?.notes.get(i))
             .map_or((self.length, self.velocity), |n| (n.duration, n.velocity));
         let mut lane = lane::Lane::load(ui);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            if ui.available_width() < 580. {
+                ui.spacing_mut().item_spacing.x = 5.;
+                ui.spacing_mut().button_padding.x = 7.;
+            }
             menu::snap_spacing(ui, &mut self.snap, None, false);
             if !drums {
-                if ui.ink_small_button("−12").clicked() {
+                if ui
+                    .add(InkButton::new("−12").min_size(vec2(44., 28.)))
+                    .on_hover_text("View one octave lower")
+                    .clicked()
+                {
                     self.pitch_top = (self.pitch_top - 12).max(8);
                     self.roll_focus = true
                 }
-                if ui.ink_small_button("+12").clicked() {
+                if ui
+                    .add(InkButton::new("+12").min_size(vec2(44., 28.)))
+                    .on_hover_text("View one octave higher")
+                    .clicked()
+                {
                     self.pitch_top = (self.pitch_top + 12).min(127);
                     self.roll_focus = true
                 }
                 label(ui, "Length");
-                ui.add(
+                ui.add(number_key(
                     DragValue::new(&mut dur)
                         .range(MIN_NOTE_BEATS..=MAX_BEATS)
                         .clamp_existing_to_range(false)
                         .max_decimals(3)
                         .speed(0.05),
-                );
+                ));
             }
             label(ui, "Vel");
             velocity_slider(ui, &mut vel, accent);
             if !drums
                 && ui
-                    .ink_small_button(if lane.open { "Hide lane" } else { "Show lane" })
+                    .ink_button(if lane.open { "Hide lane" } else { "Show lane" })
                     .clicked()
             {
                 lane.open = !lane.open;
@@ -54,7 +66,7 @@ impl Studio {
                 }
             }
             if self.note.is_some() && ui.available_width() > 90. {
-                if ui.ink_small_button("Delete note").clicked() {
+                if ui.ink_button("Delete note").clicked() {
                     self.delete_selection()
                 }
             } else if ui.available_width() > 195. {

@@ -21,18 +21,40 @@ impl Studio {
                     Some(Sound::Audio) => "Audio",
                     _ => "Piano roll",
                 };
-                for (d, name) in [
+                let width = ui.available_width();
+                let compact = width < 690.;
+                if compact {
+                    ui.spacing_mut().button_padding.x = 6.;
+                    ui.spacing_mut().item_spacing.x = 4.;
+                }
+                let tabs = [
                     (Dock::Editor, editor),
                     (Dock::Mixer, "Mixer"),
                     (Dock::Automation, "Automation"),
                     (Dock::Cues, "Notes & lyrics"),
-                ] {
-                    let active = !folded && self.dock == d;
-                    let response = tab(ui, name, active);
-                    if response.clicked() {
-                        self.dock = d;
-                        self.panes.collapsed = false;
-                        ui.ctx().request_repaint();
+                ];
+                let single = width < 445. || (width < 550. && self.dock == Dock::Editor);
+                if single {
+                    let current = tabs.iter().find(|(d, _)| *d == self.dock).unwrap().1;
+                    let hit = ui.add(InkButton::new(current).dropdown());
+                    Popup::menu(&hit).frame(glass_menu(ui)).show(|ui| {
+                        for (d, name) in tabs {
+                            if ui.ink_selectable(self.dock == d, name).clicked() {
+                                self.dock = d;
+                                self.panes.collapsed = false;
+                                ui.close();
+                            }
+                        }
+                    });
+                } else {
+                    for (d, name) in tabs {
+                        let active = !folded && self.dock == d;
+                        let response = tab(ui, name, active);
+                        if response.clicked() {
+                            self.dock = d;
+                            self.panes.collapsed = false;
+                            ui.ctx().request_repaint();
+                        }
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -64,7 +86,7 @@ impl Studio {
                         if control(
                             ui,
                             Icon::Copy,
-                            "Duplicate",
+                            if compact { "" } else { "Duplicate" },
                             shortcut!("Duplicate clip · ", "D"),
                             Color32::TRANSPARENT,
                             DIM,
@@ -147,8 +169,16 @@ impl Studio {
                         if t.name.chars().count() > 14 {
                             title.push('…')
                         }
+                        let label_width = ui
+                            .painter()
+                            .layout_no_wrap(title.clone(), bold(13.), FG)
+                            .size()
+                            .x;
+                        if label_width + 2. * ui.spacing().button_padding.x > ui.available_width() {
+                            title = "Track".into();
+                        }
                         ui.ink_menu_button(
-                            RichText::new(title).color(tint(t.tint, color(self.track))),
+                            RichText::new(title).color(track_ink(tint(t.tint, color(self.track)))),
                             |ui| {
                                 let t = &mut self.project.tracks[self.track];
                                 field(ui, &mut t.name, 165., 60);

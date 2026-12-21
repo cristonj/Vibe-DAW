@@ -5,6 +5,7 @@ use crate::audio;
 
 fn request(text: &str) -> Request {
     Request {
+        focus: Default::default(),
         project: Project::demo(),
         track: 0,
         clip: Some(1),
@@ -190,6 +191,24 @@ fn meter_context_and_drum_bars_follow_signature_changes() -> Result<()> {
     assert_eq!(result.project.loop_end, 6.5);
     assert!(result.changes[1].contains("bars 1–2"));
     assert!(Proposal::parse(&raw.replace("x.....\"", "x....\""), &r.project, false).is_err());
+    Ok(())
+}
+#[test]
+fn selection_includes_other_tracks_without_locking_edits() -> Result<()> {
+    let mut r = request("Balance these");
+    r.focus.clips.extend([(1, 0), (usize::MAX, 0)]);
+    r.focus.range = Some((8., 36.));
+    let prompt = r.prepare(None)?;
+    let selection = &prompt.data["selection"];
+    assert_eq!(
+        selection["clips"],
+        serde_json::json!([{"track":0,"clip":1},{"track":1,"clip":0}])
+    );
+    assert_eq!(selection["range_beats"]["last_bar"], 9);
+    assert_eq!(
+        prompt.data["session"]["tracks"].as_array().unwrap().len(),
+        r.project.tracks.len()
+    );
     Ok(())
 }
 #[test]

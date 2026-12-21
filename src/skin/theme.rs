@@ -29,6 +29,15 @@ pub fn tint(value: Option<[u8; 3]>, fallback: Color32) -> Color32 {
     value.map_or(fallback, |[r, g, b]| Color32::from_rgb(r, g, b))
 }
 
+/// Preserve custom fills exactly, lifting only ink that disappears on dark panels.
+pub fn track_ink(c: Color32) -> Color32 {
+    if Rgba::from(c).intensity() < 0.18 {
+        c.lerp_to_gamma(FG, 0.56)
+    } else {
+        c
+    }
+}
+
 /// Cycle through track colors in project order.
 pub fn color(i: usize) -> Color32 {
     const TRACK_COLORS: [Color32; 6] = [
@@ -51,7 +60,7 @@ pub(crate) fn theme(ctx: &Context) {
     v.disabled_alpha = 0.46;
     v.panel_fill = PANEL;
     // Native egui menus, submenus and context popovers all use window_fill.
-    v.window_fill = Color32::from_rgba_unmultiplied(25, 25, 40, 233);
+    v.window_fill = Color32::from_rgba_unmultiplied(22, 24, 39, 218);
     v.window_stroke = Stroke::new(1.0_f32, Color32::from_white_alpha(38));
     // Let the translucent window continue under the native title bar.
     v.window_highlight_topmost = false;

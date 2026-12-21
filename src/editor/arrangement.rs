@@ -8,7 +8,7 @@ use super::clip::{ClipState, draw_clip};
 use super::*;
 
 impl Studio {
-    pub(super) fn arrange_edit(
+    pub(crate) fn arrange_edit(
         &mut self,
         f: impl FnOnce(&mut Project) -> anyhow::Result<String>,
     ) -> bool {
@@ -82,6 +82,13 @@ impl Studio {
         let mut move_cue = None;
         let width = ui.available_width() - 10.;
         let (left, ppb, w) = self.arrangement_scale(width);
+        // Let row backgrounds meet the panel divider without moving beat zero
+        // relative to the automation editor or the inset toolbar.
+        let gutter = if self.panes.tracks_hidden { 0. } else { 10. };
+        let mut bounds = ui.available_rect_before_wrap();
+        bounds.min.x -= gutter;
+        let ui = &mut ui.new_child(UiBuilder::new().max_rect(bounds));
+        let (left, w, width) = (left + gutter, w + gutter, width + gutter);
         // Reserve a real gutter so neither the clips nor the pinned divider
         // paint underneath the thumb. Keep both scrollbar margins symmetric.
         let bars = style::ScrollStyle {
@@ -105,10 +112,42 @@ impl Studio {
         let rows = folders::Rows::new(ui.ctx(), visible, row);
         let h = height.max(32. + cue_h + rows.height);
         let previous = std::mem::replace(&mut ui.spacing_mut().scroll, bars);
-        let scroll = ScrollArea::both()
+        // Own secondary drags across child widgets, including clip edges and headers.
+        // Wait for the click threshold so a stationary right click still opens its menu.
+        let active_layer = ui.rect_contains_pointer(bounds);
+        let pan = ui.input(|i| {
+            let pointer = &i.pointer;
+            if pointer.button_pressed(PointerButton::Secondary) {
+                state.pan = pointer
+                    .press_origin()
+                    .filter(|p| active_layer && bounds.contains(*p));
+            }
+            if !pointer.secondary_down() {
+                state.pan = None;
+            }
+            let last = state.pan?;
+            if !pointer.is_decidedly_dragging() {
+                return None;
+            }
+            let pos = pointer.interact_pos()?;
+            state.pan = Some(pos);
+            Some(pos - last)
+        });
+        let mut area = ScrollArea::both()
+            .scroll_source(scroll_area::ScrollSource {
+                drag: false,
+                ..Default::default()
+            })
             .scroll_bar_rect(rail)
             .id_salt("lanes")
-            .horizontal_scroll_offset(self.lane.offset)
+            .horizontal_scroll_offset(self.lane.offset);
+        if let Some(delta) = pan {
+            let offset = vec2(self.lane.offset, state.scroll_y) - delta;
+            area = area.scroll_offset(
+                offset.clamp(Vec2::ZERO, vec2((w - width).max(0.), (h - height).max(0.))),
+            );
+        }
+        let scroll = area
             .auto_shrink([false, false])
             .show_viewport(ui, |ui, viewport| {
                 let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
@@ -121,7 +160,10 @@ impl Studio {
                 let p = header.with_clip_rect(header.clip_rect().intersect(view));
                 let ruler =
                     Rect::from_min_max(pos2(x0, pinned.y + cue_h), pos2(r.right(), lane_top));
-                header.rect_filled(r, 0., PANEL);
+                // Keep the label gutter continuous with the toolbar, even when
+                // the tracks have scrolled behind the pinned cue and ruler rows.
+                header.rect_filled(r.with_min_y(lane_top), 0., PANEL);
+                p.rect_filled(view.with_min_y(pinned.y).with_max_y(lane_top), 0., PANEL);
                 p.rect_filled(
                     Rect::from_min_max(pos2(x0, lane_top), r.max),
                     0.,
@@ -130,7 +172,7 @@ impl Studio {
                 if !self.panes.tracks_hidden {
                     text(
                         &header,
-                        pinned + vec2(13., 16. + cue_h),
+                        pinned + vec2(14., 16. + cue_h),
                         Align2::LEFT_CENTER,
                         format!(
                             "{}  {}",
@@ -147,13 +189,14 @@ impl Studio {
                 }
                 if cue_h > 0. {
                     if !self.panes.tracks_hidden {
-                        icon(&header, pinned + vec2(21., 13.), Icon::Pen, DIM);
-                        text(
+                        let mid = pinned + vec2(25., cue_h * 0.5);
+                        icon(&header, mid, Icon::Pen, DIM);
+                        anchored_text(
                             &header,
-                            pinned + vec2(36., 12.),
-                            Align2::LEFT_CENTER,
+                            mid + vec2(17., 0.),
+                            Align::Min,
                             "Notes & lyrics",
-                            12.,
+                            FontId::proportional(12.),
                             DIM,
                         );
                     }
@@ -246,7 +289,7 @@ impl Studio {
                         );
                         if !proposed {
                             menu.ruler(&cue_hit, self, x0, ppb, Some(index));
-                            if cue_hit.drag_stopped()
+                            if cue_hit.drag_stopped_by(PointerButton::Primary)
                                 && let Some(pos) = cue_hit.interact_pointer_pos()
                             {
                                 let mut value = (*c).clone();
@@ -275,15 +318,16 @@ impl Studio {
                     ppb,
                     pinned.y + 14. + cue_h,
                 );
+                let rail = ruler.with_min_y(lane_top - 7.);
+                p.rect_filled(rail, 0., RAISED);
                 if self.project.repeat {
-                    let x = x0 + self.project.loop_start * ppb;
-                    p.rect_filled(
-                        Rect::from_min_size(
-                            pos2(x, lane_top - 4.),
-                            vec2((self.project.loop_end - self.project.loop_start) * ppb, 3.),
+                    lanes::wash(
+                        &p,
+                        Rect::from_x_y_ranges(
+                            x0 + self.project.loop_start * ppb..=x0 + self.project.loop_end * ppb,
+                            rail.y_range(),
                         ),
-                        1.,
-                        ACCENT,
+                        0.88,
                     );
                 }
                 let hit = ui
@@ -294,26 +338,40 @@ impl Studio {
                     )
                     .on_hover_cursor(CursorIcon::PointingHand);
                 menu.ruler(&hit, self, x0, ppb, None);
-                let selecting = state.gesture(&hit, &meter, x0, ppb);
-                if !selecting {
+                if hit.hover_pos().is_some_and(|p| p.y >= lane_top - 9.) {
+                    hit.clone()
+                        .on_hover_cursor(CursorIcon::Crosshair)
+                        .on_hover_text("Drag to loop bars");
+                } else {
+                    hit.clone().on_hover_text(
+                        "Drag to scrub · Shift-drag to select bars · Drag the bottom strip to loop",
+                    );
+                }
+                let selecting = state.gesture(&hit, self, x0, ppb);
+                if !selecting && pan.is_none() && !hit.drag_stopped_by(PointerButton::Secondary) {
                     self.ruler_input(&hit, x0, ppb, 0.);
                 }
-                if let Some((a, b)) = state.span {
-                    p.rect_filled(
+                if let Some((a, b)) = self.selected_range {
+                    lanes::wash(
+                        &p,
                         Rect::from_min_max(
                             pos2(x0 + a * ppb, ruler.top()),
                             pos2(x0 + b * ppb, r.bottom()),
                         ),
-                        0.,
-                        MINT.gamma_multiply(0.15),
+                        0.18,
                     );
                 }
-                if !selecting && (hit.clicked() || hit.drag_stopped()) {
+                if !selecting && (hit.clicked() || hit.drag_stopped_by(PointerButton::Primary)) {
                     let b = self.cursor_beat();
                     self.ghost.arrange(b, None, true);
                 }
                 self.ghost.label(&p, pos2(x0, pinned.y), ppb);
-                let timeline = p.clone();
+                let cursor = x0 + self.cursor_beat() * ppb;
+                let timeline = if cursor >= view.left() {
+                    header.with_clip_rect(header.clip_rect().intersect(view.expand2(vec2(6., 0.))))
+                } else {
+                    p.clone()
+                };
                 let prev_clip = ui.clip_rect();
                 let body = Rect::from_min_max(pos2(pinned.x, lane_top), r.max);
                 ui.set_clip_rect(prev_clip.intersect(body));
@@ -356,7 +414,7 @@ impl Studio {
                         let t = &self.project.tracks[i];
                         if left > 180. {
                             let pos = head.left_center() + vec2(22., 0.);
-                            icon(hp, pos, Icon::Instrument(t.sound), col);
+                            icon(hp, pos, Icon::Instrument(t.sound), track_ink(col));
                         }
                         for (label, dy, font, ink) in [
                             (t.name.as_str(), -9., bold(13.5), FG),
@@ -389,7 +447,7 @@ impl Studio {
                             );
                         }
                         let name_hit = ui.interact(name_rect, id, Sense::click_and_drag());
-                        if name_hit.drag_stopped()
+                        if name_hit.drag_stopped_by(PointerButton::Primary)
                             && let Some(pos) = name_hit.interact_pointer_pos()
                             && let Some(to) = rows.target(pos.y - y0, row)
                         {
@@ -499,18 +557,19 @@ impl Studio {
                         if response
                             .hover_pos()
                             .is_some_and(|pos| left_edge(pos) || on_edge(rect, pos, RESIZE_WIDTH))
-                            || response.dragged() && edge != 0
+                            || response.dragged_by(PointerButton::Primary) && edge != 0
                         {
                             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                         }
                         if selection::starts_selection(&response) {
                             self.pick_clip(i, j, &response);
                             self.dock = Dock::Editor;
-                            if response.drag_started() {
+                            if response.drag_started_by(PointerButton::Primary) {
                                 self.drag = Some(original)
                             }
                         }
-                        if (response.dragged() || response.drag_stopped())
+                        if (response.dragged_by(PointerButton::Primary)
+                            || response.drag_stopped_by(PointerButton::Primary))
                             && let Some((start, len, edge)) = self.drag
                             && let Some(pos) = response.interact_pointer_pos()
                         {
@@ -518,7 +577,7 @@ impl Studio {
                             let origin = ui.ctx().data_mut(|d| {
                                 let v =
                                     d.get_temp_mut_or_default::<Pos2>(response.id.with("press"));
-                                if response.drag_started() {
+                                if response.drag_started_by(PointerButton::Primary) {
                                     *v = press;
                                 }
                                 *v
@@ -531,7 +590,7 @@ impl Studio {
                             let xx = x0 + at * ppb;
                             let yy = y0 + rows.positions[to].unwrap_or(top);
                             p.vline(xx, yy..=yy + row, Stroke::new(2_f32, ACCENT));
-                            if response.drag_stopped() {
+                            if response.drag_stopped_by(PointerButton::Primary) {
                                 drop_clip = Some((
                                     (i, j),
                                     to,
@@ -617,7 +676,7 @@ impl Studio {
                                 c,
                                 proposal,
                                 tint(c.tint, col),
-                                ClipState::Draft,
+                                ClipState::Draft(Id::new(("draft clip", i, j, c.id.0))),
                                 t.disabled || t.mute || c.muted,
                             );
                         }
@@ -642,15 +701,11 @@ impl Studio {
                     )
                 }
                 ui.set_clip_rect(prev_clip);
-                playhead(
-                    &timeline,
-                    x0 + self.cursor_beat() * ppb,
-                    pinned.y,
-                    r.bottom(),
-                )
+                playhead(&timeline, cursor, pinned.y, r.bottom())
             });
         ui.spacing_mut().scroll = previous;
         self.lane.offset = scroll.state.offset.x;
+        state.scroll_y = scroll.state.offset.y;
         if !self.panes.tracks_hidden {
             let area = scroll.inner_rect;
             let x = area.left() + left;
@@ -663,10 +718,13 @@ impl Studio {
                 )
                 .on_hover_cursor(CursorIcon::ResizeHorizontal)
                 .on_hover_text("Drag to resize track headers · Double-click to reset");
-            let active = hit.dragged() || hit.hovered();
+            let active = hit.dragged_by(PointerButton::Primary) || hit.hovered();
             let ink = if active { ACCENT } else { BORDER };
-            ui.painter()
-                .vline(x - 0.5, area.y_range(), Stroke::new(1.0_f32, ink));
+            ui.painter().vline(
+                x - 0.5,
+                area.top() + 7.0..=area.bottom(),
+                Stroke::new(1.0_f32, ink),
+            );
             let grip =
                 Rect::from_center_size(pos2(x - 1.5, area.top() + cue_h + 15.), vec2(3., 17.));
             ui.painter().rect_filled(
@@ -681,13 +739,18 @@ impl Studio {
             if hit.double_clicked() {
                 self.panes.track_width = None;
                 ui.ctx().request_repaint();
-            } else if hit.dragged()
+            } else if hit.dragged_by(PointerButton::Primary)
                 && let Some(pos) = hit.interact_pointer_pos()
             {
-                self.panes.track_width =
-                    Some((pos.x - area.left()).clamp(152., (width - 400.).clamp(152., 420.)));
+                self.panes.track_width = Some(
+                    (pos.x - area.left() - gutter)
+                        .clamp(152., (width - gutter - 400.).clamp(152., 420.)),
+                );
                 ui.ctx().request_repaint();
             }
+        }
+        if pan.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
         menu.apply(self);
         if let Some((i, to)) = drop_track {

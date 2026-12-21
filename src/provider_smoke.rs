@@ -69,6 +69,7 @@ fn turnaround(provider: Provider, audio: bool) {
         project.tracks.push(keys);
     }
     let request = Request {
+        focus: Default::default(),
         project,
         track: 0, clip: None, note: None, skills: Default::default(), beat: 0., audio,
         ask: true, history: vec![], conversation: None,
@@ -112,6 +113,7 @@ fn edits(provider: Provider) {
     assert!(!audio || c.audio, "Selected model has no audio");
     let project = Project::demo();
     let mut request = Request {
+        focus: Default::default(),
         project: project.clone(),
         track: 0,
         clip: None,
@@ -213,6 +215,7 @@ fn live_sample_production() -> anyhow::Result<()> {
     let provider = Provider::OpenAI;
     let c = selected(provider);
     let request=Request {
+        focus: Default::default(),
         project: Project::default(), track:0, clip:None, note:None, skills:Default::default(),
         beat:0., audio:false, ask:false, history:vec![],conversation:None,
         prompt:std::env::var("VIBE_SMOKE_BRIEF").unwrap_or_else(|_|"Make an emo rock beat with a chopped electric guitar sample and half-time drums. Use actual samples, not just MIDI.".to_owned())
@@ -303,6 +306,7 @@ fn live_prompt_eval() {
             Project::default()
         };
         let request = Request {
+            focus: Default::default(),
             project: project.clone(),
             track: 0,
             clip: None,
