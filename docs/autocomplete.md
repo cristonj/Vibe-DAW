@@ -1,11 +1,10 @@
 # Tab suggestions
 
-Write a two-bar piano part and pause. Vibe can sketch several more bars in the same clip. Press **Alt+P** to hear a suggestion with the other tracks. Switch ideas while listening to compare them from the same starting point. Accept as much as you like and keep editing.
+Write a two-bar piano part and pause. Vibe can sketch several more bars in the same clip. Press **Alt+P** to hear a suggestion with the other tracks. Accept as much as you like and keep editing.
 
 | Control | Action |
 | --- | --- |
 | Play or Alt+P | Start or stop the preview |
-| Alt+Up / Alt+Down | Previous or next idea |
 | Tab | Accept the whole suggestion |
 | Ctrl+Right | Take one bar or one lyric word at a time |
 | Esc | Dismiss |

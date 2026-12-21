@@ -61,7 +61,7 @@ impl Desk {
         while std::time::Instant::now() < deadline {
             self.idle(1);
             match &self.studio.ghost.preview {
-                Some(v) if v.ideas.is_empty() => std::thread::sleep(Duration::from_millis(2)),
+                Some(v) if v.idea.is_none() => std::thread::sleep(Duration::from_millis(2)),
                 Some(_) => {
                     self.idle(2);
                     return self.studio.ghost.visible.get();
@@ -140,13 +140,12 @@ impl Desk {
     fn propose(&mut self, ending: &str, next: &[&str]) {
         let v = self.studio.ghost.preview.as_mut().unwrap();
         let cue = |(i, t): (usize, &&str)| Cue::new(24. + 8. * i as f32, *t, true);
-        v.ideas = vec![Suggestion {
+        v.idea = Some(Suggestion {
             title: "Next lines".into(),
             text: vec![(2, ending.into())],
             cues: next.iter().enumerate().map(cue).collect(),
             ..Default::default()
-        }];
-        v.index = 0;
+        });
         self.idle(3);
         assert!(self.studio.ghost.active());
     }
@@ -231,24 +230,6 @@ fn ctrl_right_takes_bars_and_each_is_one_undo() {
             .unwrap();
     }
     assert_eq!(d.studio.project, before);
-}
-
-#[test]
-fn alternatives_cycle_and_tab_takes_the_one_shown() {
-    let mut d = Desk::chords();
-    d.key(Key::Space, CTRL);
-    assert!(d.settle());
-    let first = d.studio.ghost.idea().unwrap().clone();
-    d.key(Key::ArrowDown, Modifiers::ALT);
-    let second = d.studio.ghost.idea().unwrap().clone();
-    assert_ne!(first, second);
-    d.key(Key::ArrowUp, Modifiers::ALT);
-    assert_eq!(d.studio.ghost.idea(), Some(&first));
-    d.key(Key::ArrowDown, Modifiers::ALT);
-    d.key(Key::Tab, Modifiers::NONE);
-    let notes = &d.studio.selected().unwrap().notes;
-    assert_eq!(notes[6..], second.notes.unwrap().notes[..]);
-    assert_eq!(d.last(), 28.);
 }
 
 #[test]

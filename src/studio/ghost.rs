@@ -43,14 +43,29 @@ impl Anchor {
         }
     }
 
-    fn predict(self, p: &Project, s: Selection) -> Vec<Suggestion> {
-        match self {
+    fn predict(self, p: &Project, s: Selection) -> Option<Suggestion> {
+        let candidates = match self {
             Self::Roll { beat, edited, .. } => s
                 .clip
                 .map_or_else(Vec::new, |c| suggest::notes(p, s.track, c, beat, edited)),
             Self::Lyric(i, _) => suggest::lyric(p, i),
             Self::Arrange { beat, until, scope } => suggest::sections(p, beat, until, scope),
+        };
+        let mut choices = candidates.into_iter();
+        let mut best = choices.next()?;
+        // Keep the highest-ranked ending. Include its following lines when
+        // the predictor has also supplied a longer version of that same text.
+        if let Some(first) = best.text.first().cloned() {
+            for candidate in choices {
+                if candidate.text.first() == Some(&first)
+                    && candidate.text.len() + candidate.cues.len()
+                        > best.text.len() + best.cues.len()
+                {
+                    best = candidate;
+                }
+            }
         }
+        Some(best)
     }
 }
 
@@ -61,9 +76,8 @@ struct Preview {
     /// The song tab and editor this belongs to.
     place: (u64, Dock),
     due: f64,
-    worker: Option<mpsc::Receiver<Vec<Suggestion>>>,
-    ideas: Vec<Suggestion>,
-    index: usize,
+    worker: Option<mpsc::Receiver<Option<Suggestion>>>,
+    idea: Option<Suggestion>,
     asked: bool,
     announced: bool,
 }
@@ -143,7 +157,7 @@ impl Ghost {
 
     fn idea(&self) -> Option<&Suggestion> {
         let v = self.preview.as_ref()?;
-        v.ideas.get(v.index)
+        v.idea.as_ref()
     }
 }
 
@@ -216,21 +230,6 @@ impl Studio {
             self.ghost_accept(ctx, false);
         } else if press(Modifiers::CTRL, Key::ArrowRight) {
             self.ghost_accept(ctx, true);
-        } else if press(Modifiers::ALT, Key::ArrowDown) {
-            self.ghost_cycle(1);
-        } else if press(Modifiers::ALT, Key::ArrowUp) {
-            self.ghost_cycle(-1);
-        }
-    }
-
-    fn ghost_cycle(&mut self, by: isize) {
-        let replay = self.stop_idea();
-        if let Some(v) = &mut self.ghost.preview {
-            let count = v.ideas.len() as isize;
-            v.index = (v.index as isize + by).rem_euclid(count.max(1)) as usize;
-        }
-        if replay {
-            self.toggle_idea();
         }
     }
 
@@ -239,10 +238,12 @@ impl Studio {
         let Some(mut v) = self.ghost.preview.take() else {
             return;
         };
-        if self.project != v.project || v.index >= v.ideas.len() {
+        if self.project != v.project {
             return;
         }
-        let mut idea = v.ideas.swap_remove(v.index);
+        let Some(mut idea) = v.idea.take() else {
+            return;
+        };
         let mut next = self.project.clone();
         let rest = apply::accept(&mut next, &mut idea, partial);
         if next.validate().is_err() || next == self.project {
@@ -252,10 +253,8 @@ impl Studio {
         self.project = next;
         self.ghost.accepted = self.ghost.accepted.saturating_add(1);
         if rest {
-            // The other ideas no longer fit once one has been started.
             v.project = self.project.clone();
-            v.ideas = vec![idea];
-            v.index = 0;
+            v.idea = Some(idea);
             self.ghost.preview = Some(v);
         } else if let Anchor::Roll { drums, .. } = v.anchor
             && let Some(c) = self.selected()
@@ -390,23 +389,17 @@ impl Studio {
     pub(super) fn capture_lyric(&mut self, index: usize) {
         self.ghost.focus = true;
         self.capture_ghost(Anchor::Lyric(index, Id::NULL), 0);
-        // Show the idea that carries on into the next cues.
-        if let Some(v) = &mut self.ghost.preview {
-            v.index = v.ideas.iter().position(|s| s.cues.len() > 1).unwrap_or(0);
-        }
     }
 
     fn capture_ghost(&mut self, anchor: Anchor, accept: usize) {
         let selection = self.selection();
-        let mut ideas = anchor.predict(&self.project, selection);
-        if ideas.is_empty() {
+        let Some(mut idea) = anchor.predict(&self.project, selection) else {
             return;
-        }
+        };
         for _ in 0..accept {
-            if !apply::accept(&mut self.project, &mut ideas[0], true) {
+            if !apply::accept(&mut self.project, &mut idea, true) {
                 return;
             }
-            ideas.truncate(1);
         }
         self.ghost.preview = Some(Preview {
             anchor,
@@ -415,8 +408,7 @@ impl Studio {
             place: (self.workspace.id, self.dock),
             due: 0.,
             worker: None,
-            ideas,
-            index: 0,
+            idea: Some(idea),
             asked: false,
             announced: true,
         });
@@ -455,7 +447,6 @@ impl Studio {
                 }
             }
             Some(paint::Press::Listen) => self.toggle_idea(),
-            Some(paint::Press::Cycle(by)) => self.ghost_cycle(by),
             None => {}
         }
     }
@@ -487,8 +478,7 @@ impl Studio {
                 place: (self.workspace.id, self.dock),
                 due: now + if asked { 0. } else { delay },
                 worker: None,
-                ideas: vec![],
-                index: 0,
+                idea: None,
                 asked,
                 announced: false,
             });
@@ -502,7 +492,7 @@ impl Studio {
             return;
         }
         let v = self.ghost.preview.as_mut().unwrap();
-        if let Some(idea) = v.ideas.get(v.index) {
+        if let Some(idea) = v.idea.as_ref() {
             if !v.announced && self.ghost.visible.get() {
                 self.status = format!(
                     "{} · Tab accepts, Ctrl+Right takes {}, Esc dismisses",
@@ -523,8 +513,8 @@ impl Studio {
         }
         if let Some(rx) = &v.worker {
             match rx.try_recv() {
-                Ok(ideas) if !ideas.is_empty() => {
-                    v.ideas = ideas;
+                Ok(Some(idea)) => {
+                    v.idea = Some(idea);
                     self.ghost.reveal = v.asked;
                     ctx.request_repaint()
                 }

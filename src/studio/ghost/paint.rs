@@ -28,12 +28,11 @@ pub(super) struct Field {
 const LINE_START: f32 = 52.;
 
 /// Room set aside for the control before its text is laid out.
-const CONTROL: Vec2 = vec2(440., 34.);
+const CONTROL: Vec2 = vec2(360., 40.);
 
 pub(super) enum Press {
     Accept,
     Listen,
-    Cycle(isize),
 }
 
 impl Ghost {
@@ -63,7 +62,7 @@ impl Ghost {
         self.preview
             .iter()
             .filter(|v| matches!(v.anchor, Anchor::Arrange { .. }))
-            .flat_map(|v| &v.ideas)
+            .flat_map(|v| &v.idea)
             .flat_map(|s| &s.clips)
             .map(|(_, c)| c.end())
             .fold(0., f32::max)
@@ -125,12 +124,11 @@ impl Ghost {
             }
         }
         // Beside the first new bar, along an edge unless notes are in the way.
-        // Every idea counts, so the control holds still while cycling.
         let view = grid.intersect(p.clip_rect()).shrink(4.);
         let x = o.x + (project.meter.bar_start(bar) - clip.start).clamp(0., clip.length) * scale;
         let size = vec2(CONTROL.x.min(view.width()), CONTROL.y);
         let left = (x + 8.).min(view.right() - size.x).max(view.left());
-        let ideas = self.preview.iter().flat_map(|v| &v.ideas);
+        let ideas = self.preview.iter().flat_map(|v| &v.idea);
         let taken: Vec<Rect> = ideas
             .filter_map(|s| s.notes.as_ref())
             .flat_map(|s| &s.notes)
@@ -573,14 +571,13 @@ impl Ghost {
         self.pill = None;
         let spot = self.spot.take()?;
         let v = self.preview.as_ref()?;
-        let idea = v.ideas.get(v.index)?;
+        let idea = v.idea.as_ref()?;
         let bars = idea.bars(project);
         let name = match bars {
             0 => idea.title.clone(),
             1 => format!("{} · 1 bar", idea.title),
             n => format!("{} · {n} bars", idea.title),
         };
-        let (index, count) = (v.index, v.ideas.len());
         let learned = self.accepted >= 4 || spot.bounds.width() < 390.;
         let listening = self.listen_origin.is_some();
         let mut press = None;
@@ -596,17 +593,13 @@ impl Ghost {
                     .corner_radius(6.)
                     .inner_margin(Margin::symmetric(4, 3))
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.;
+                        ui.spacing_mut().item_spacing.x = 5.;
                         ui.horizontal(|ui| {
-                            let (r, hit) = ui.allocate_exact_size(vec2(26., 20.), Sense::CLICK);
-                            ui.painter().rect_filled(
-                                r,
-                                4.,
-                                if hit.hovered() { BORDER } else { RAISED },
-                            );
+                            let (r, hit) = ui.allocate_exact_size(vec2(30., 26.), Sense::CLICK);
+                            let face = key_face(ui.painter(), r, &hit, RAISED, listening);
                             icon(
                                 ui.painter(),
-                                r.center(),
+                                face.center(),
                                 if listening { Icon::Stop } else { Icon::Play },
                                 if listening { FG } else { MINT },
                             );
@@ -636,20 +629,6 @@ impl Ghost {
                             } else {
                                 "Ctrl+Right takes one word at a time. Esc dismisses."
                             });
-                            if count > 1 {
-                                for (icon, by, tip) in [
-                                    ("‹", -1, "Previous idea  Alt+Up"),
-                                    ("", 0, ""),
-                                    ("›", 1, "Next idea  Alt+Down"),
-                                ] {
-                                    if by == 0 {
-                                        word(ui, &format!("{}/{count}", index + 1), false, DIM);
-                                    } else if word(ui, icon, true, FG).on_hover_text(tip).clicked()
-                                    {
-                                        press = Some(Press::Cycle(by));
-                                    }
-                                }
-                            }
                         });
                     });
             });
@@ -690,19 +669,17 @@ fn word(ui: &mut Ui, label: &str, key: bool, color: Color32) -> Response {
         FontId::proportional(12.)
     };
     let g = ui.painter().layout_no_wrap(label.into(), font, color);
-    let size = vec2(
-        (g.mesh_bounds.width() + 12.).max(if key { 20. } else { 0. }),
-        20.,
-    );
+    let size = vec2(g.mesh_bounds.width() + if key { 18. } else { 10. }, 26.);
     // Without a focus stop, Tab always reaches the suggestion.
     let sense = if key { Sense::CLICK } else { Sense::hover() };
     let (r, hit) = ui.allocate_exact_size(size, sense);
     let p = ui.painter();
-    if key {
-        let fill = if hit.hovered() { BORDER } else { RAISED };
-        p.rect_filled(r, 4., fill);
-    }
-    p.galley(ink_origin(&g, r.center(), Align::Center), g, color);
+    let face = if key {
+        key_face(p, r, &hit, RAISED, false)
+    } else {
+        r.shrink2(vec2(0., 1.))
+    };
+    p.galley(ink_origin(&g, face.center(), Align::Center), g, color);
     if key {
         hit.on_hover_cursor(CursorIcon::PointingHand)
     } else {
