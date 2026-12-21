@@ -49,7 +49,11 @@ impl Studio {
                     .unwrap_or_else(|| shortcut!("Restored checkpoint · ", "Z", " to undo").into())
             }
             Err(e) => self.status = format!("History · {e:#}"),
-            Ok(None) => {}
+            Ok(None) => {
+                if let Some(msg) = self.history.versions.git_notice.take() {
+                    self.status = msg;
+                }
+            }
         }
         if !self.playing {
             self.levels.fill(0.);
@@ -367,6 +371,10 @@ impl eframe::App for Studio {
         self.project_window(ctx);
         self.sound_controls(ctx);
         self.settings_window(ctx);
+        if self.capture_target("github") {
+            self.history.versions.github_open = true;
+        }
+        self.history.versions.github_window(ctx, &self.project);
         self.sample_window(ctx);
         self.mix_window(ctx);
         self.store_prefs();

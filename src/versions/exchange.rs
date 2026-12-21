@@ -175,9 +175,9 @@ mod tests {
 
     /// Reads the published fixture, reproduces its hashes and log, then has the
     /// independent checker read a store written here. Set `MVC_DIR` to an MVC
-    /// checkout, or keep one beside this repository. Needs Python.
+    /// checkout, or keep one beside this repository. Needs the MVC CLI on PATH or set MVC_BIN.
     #[test]
-    #[ignore = "needs an MVC checkout and Python"]
+    #[ignore = "needs an MVC checkout and its Rust CLI"]
     fn mvc_conformance() -> Result<()> {
         let mvc = std::env::var_os("MVC_DIR").map_or_else(
             || Path::new(env!("CARGO_MANIFEST_DIR")).join("../mvc"),
@@ -214,11 +214,12 @@ mod tests {
         }
         fresh.write_log(&log)?;
         for path in [&fresh.0, &log] {
-            let run = std::process::Command::new("python")
-                .arg(mvc.join("mvc.py"))
-                .arg("check")
-                .arg(path)
-                .output()?;
+            let run = std::process::Command::new(
+                std::env::var_os("MVC_BIN").unwrap_or_else(|| "mvc".into()),
+            )
+            .arg("check")
+            .arg(path)
+            .output()?;
             assert!(
                 run.status.success(),
                 "{}",

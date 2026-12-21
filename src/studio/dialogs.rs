@@ -179,7 +179,7 @@ pub(crate) fn floating_window(
 
 /// Fixed studio dialogs use a real title row. The visible type and close glyph
 /// share one midline, independent of the font's leading or the body layout.
-pub(super) fn studio_window(
+pub(crate) fn studio_window(
     ctx: &Context,
     name: &str,
     open: &mut bool,

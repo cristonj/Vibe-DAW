@@ -31,6 +31,7 @@ pub struct Sample {
     pub rate: u32,
     pub frames: Vec<[f32; 2]>,
     pub(crate) source: Arc<[u8]>,
+    source_hash: std::sync::OnceLock<String>,
     peaks: Vec<f32>,
 }
 impl PartialEq for Sample {
@@ -45,6 +46,12 @@ fn max_abs(frames: &[[f32; 2]]) -> f32 {
         .fold(0., f32::max)
 }
 impl Sample {
+    // The immutable encoded audio is shared across drafts and checkpoints.
+    pub(crate) fn source_hash(&self) -> &str {
+        use sha2::{Digest, Sha256};
+        self.source_hash
+            .get_or_init(|| format!("{:x}", Sha256::digest(&self.source)))
+    }
     pub(crate) fn encoded_len(&self) -> usize {
         self.source.len()
     }
@@ -88,6 +95,7 @@ impl Sample {
         Arc::new(Self {
             peaks: frames.chunks(64).map(max_abs).collect(),
             source: Arc::new([]),
+            source_hash: Default::default(),
             rate,
             frames,
         })
@@ -150,6 +158,7 @@ impl Sample {
         Ok(Arc::new(Self {
             peaks: frames.chunks(64).map(max_abs).collect(),
             source,
+            source_hash: Default::default(),
             rate,
             frames,
         }))

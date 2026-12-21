@@ -20,7 +20,7 @@ Vibe applies the idea behind AI coding tools to music production. A coding assis
 
 You can describe a musical goal even if you don’t know the technique to achieve it. Ask Producer to make the vocal easier to hear, or specify exactly which frequencies to cut on the guitars. You can inspect the resulting EQ settings, adjust them yourself and hear the difference.
 
-You decide how much to delegate. Producer can help arrange a whole song, edit a few selected bars or explain a mix without changing anything. [Version history](docs/versions.md) lets you compare alternatives and revert individual edits. The full studio works offline without AI.
+You decide how much to delegate. Producer can help arrange a whole song, edit a few selected bars or explain a mix without changing anything. [Music Version Control (MVC)](docs/versions.md) lets you hear two mixes at the same beat, combine versions or undo a bass edit while keeping the drums you changed later. You can [back up songs in Git or review them on GitHub](docs/guide.md#git-and-github). The full studio works offline without AI.
 
 This page describes the latest work on `main`. See the [release notes](https://github.com/cristonj/Vibe-DAW/releases/latest) for what’s in the current download.
 

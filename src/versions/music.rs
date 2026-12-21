@@ -2,7 +2,6 @@
 use crate::model::*;
 use serde::Serialize;
 use serde_json::{Value as V, json};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default, Clone, Serialize)]
@@ -112,7 +111,7 @@ fn decode(mut v: V) -> anyhow::Result<Project> {
 fn hashes(p: &Project) -> Vec<String> {
     p.samples
         .iter()
-        .map(|s| format!("{:x}", Sha256::digest(&s.source)))
+        .map(|s| s.source_hash().to_owned())
         .collect()
 }
 fn normalize(p: &Project, pool: &mut Project, ids: &mut Vec<String>, tracks: &mut Vec<u64>) -> V {

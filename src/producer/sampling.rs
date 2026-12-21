@@ -10,7 +10,13 @@ use crate::{
     model::*,
 };
 use anyhow::{Context, Result, ensure};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 pub(super) struct Sampler<'a> {
     cache: HashMap<&'static str, Arc<Sample>>,
@@ -18,7 +24,7 @@ pub(super) struct Sampler<'a> {
     /// Song history, when the song has one.
     pub repo: Option<crate::versions::Repo>,
     progress: &'a dyn Fn(&'static str),
-    rendered: usize,
+    pub(super) rendered: Arc<AtomicUsize>,
 }
 impl<'a> Sampler<'a> {
     pub fn new(cancel: &'a (dyn Fn() -> bool + Sync), progress: &'a dyn Fn(&'static str)) -> Self {
@@ -27,7 +33,7 @@ impl<'a> Sampler<'a> {
             cancel,
             repo: None,
             progress,
-            rendered: 0,
+            rendered: Default::default(),
         }
     }
     pub fn repo(&self) -> Result<crate::versions::Repo> {
@@ -79,7 +85,7 @@ impl<'a> Sampler<'a> {
             "Sample clips need empty space on an audio track"
         );
         ensure!(
-            self.rendered < 96 && !(self.cancel)(),
+            !(self.cancel)() && self.rendered.fetch_add(1, Ordering::Relaxed) < 96,
             "Sample pass cancelled or over 96 clips"
         );
         if hits.is_empty() {
@@ -103,7 +109,6 @@ impl<'a> Sampler<'a> {
         t.clips.push(clip);
         let track = t.name.clone();
         room(p)?;
-        self.rendered += 1;
         Ok(format!(
             "{} / {} · {} cuts · {}",
             track,

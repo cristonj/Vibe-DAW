@@ -522,6 +522,9 @@ impl Studio {
         }
         false
     }
+    pub(in crate::studio) fn disk_stamp(&self) -> Option<Stamp> {
+        self.workspace.memory.stamp.clone()
+    }
     pub(in crate::studio) fn note_disk_stamp(&mut self, stamp: Option<Stamp>) {
         self.workspace.memory.stamp = stamp;
     }

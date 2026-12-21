@@ -97,8 +97,8 @@ impl Studio {
                 Icon::Import,
                 if show_import { "Import" } else { "" },
                 shortcut!("Import audio or MIDI  ·  ", "I"),
-                Color32::TRANSPARENT,
-                DIM,
+                RAISED,
+                FG,
             )
             .clicked()
             {

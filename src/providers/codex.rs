@@ -150,7 +150,7 @@ pub(super) fn open(mut rpc: Rpc, web: bool) -> Result<Session> {
         "thread/start",
         json!({
             "model":default_model(&rows)?,"modelProvider":"openai","sandbox":"read-only","approvalPolicy":"never",
-            "config":config,"ephemeral":true,"cwd":rpc.dir.path(),"developerInstructions":format!("{}\nWhen explicitly asked to use subagents, use native Codex delegation if available. Give each specialist only the musical context needed for independent analysis, no tools or writes. Wait for their advice and perform all edits yourself in the shared draft. Report unavailable delegation honestly.",*crate::producer::INSTRUCTIONS)
+            "config":config,"ephemeral":true,"cwd":rpc.dir.path(),"developerInstructions":format!("{}\nWhen explicitly asked to use subagents, use native Codex delegation if available. Give each specialist only the musical context needed. Ask each to return a named JSON edits array against the same snapshot. No tools or writes in child threads. Submit their proposals together via mvc, review each diff and merge compatible parts. Report unavailable delegation honestly.",*crate::producer::INSTRUCTIONS)
         }),
     )?;
     ensure!(

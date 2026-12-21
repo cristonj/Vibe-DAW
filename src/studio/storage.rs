@@ -104,8 +104,15 @@ impl Studio {
                 self.stop_waiting();
             }
             self.pending = None;
+            let expected = (self.path.as_ref() == Some(&path))
+                .then(|| self.disk_stamp())
+                .flatten();
             self.file_job("Saving project…", false, move |p| {
-                files::save(&p, &path)?;
+                files::save_checked(&p, &path, || {
+                    ensure!(expected.is_none() || stamp(&path) == expected,
+                        "Another app changed this song. Save a copy or reopen the updated file before merging.");
+                    Ok(())
+                })?;
                 Ok(Finished::Saved(path.clone(), then, stamp(&path)))
             })
         }

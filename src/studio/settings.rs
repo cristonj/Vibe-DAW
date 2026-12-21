@@ -7,13 +7,34 @@ fn zoom_slider(ui: &mut Ui, zoom: &mut f32) {
     let (r, hit) = ui.allocate_exact_size(vec2(106., 23.), Sense::click_and_drag());
     let lane = r.shrink2(vec2(7., 0.));
     let mut percent = *zoom * 100.;
-    value_menu(&hit, &mut percent, ZOOM_MIN * 100.0..=ZOOM_MAX * 100., 100., None);
+    value_menu(
+        &hit,
+        &mut percent,
+        ZOOM_MIN * 100.0..=ZOOM_MAX * 100.,
+        100.,
+        None,
+    );
     let span = (ZOOM_MAX / ZOOM_MIN).ln();
     let z = (percent / (100. * ZOOM_MIN)).ln() / span;
-    let next = travel(&hit, z, lane.left(), lane.width(), false, -ZOOM_MIN.ln() / span);
+    let next = travel(
+        &hit,
+        z,
+        lane.left(),
+        lane.width(),
+        false,
+        -ZOOM_MIN.ln() / span,
+    );
     *zoom = (ZOOM_MIN * (next * span).exp()).clamp(ZOOM_MIN, ZOOM_MAX);
-    slider_thumb(ui.painter(), lane, next, ACCENT, hit.hovered() || hit.dragged(), false);
-    hit.on_hover_cursor(CursorIcon::ResizeHorizontal).on_hover_text("Zoom · Shift for fine control");
+    slider_thumb(
+        ui.painter(),
+        lane,
+        next,
+        ACCENT,
+        hit.hovered() || hit.dragged(),
+        false,
+    );
+    hit.on_hover_cursor(CursorIcon::ResizeHorizontal)
+        .on_hover_text("Zoom · Shift for fine control");
 }
 
 const GRIDS: [(f32, &str); 6] = [
@@ -278,6 +299,9 @@ impl Studio {
                                     menu = Some(ProducerSettings::Account);
                                 }
                                 cloud = ui.ink_button("Vibe cloud…").clicked();
+                                if ui.ink_button("GitHub…").clicked() {
+                                    self.history.versions.github_open = true;
+                                }
                             });
                             ui.separator();
 

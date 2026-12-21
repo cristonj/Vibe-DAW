@@ -1,6 +1,7 @@
 //! The private draft behind Producer's tools. The official client decides what to read and
 //! change. Nothing reaches the song until it finishes and the musician's settings accept.
 use super::*;
+mod reviews;
 use crate::files::Sample;
 use inspect::Inspect;
 use measure::Cache;
@@ -35,6 +36,7 @@ pub(crate) struct Workspace<'a> {
     stage: &'a dyn Fn(&'static str),
     hears: bool,
     draft: Draft,
+    reviews: BTreeMap<String, reviews::Branch>,
     actions: Vec<Action>,
     notes: Option<String>,
     cache: Cache,
@@ -45,6 +47,7 @@ pub(crate) struct Workspace<'a> {
 struct Draft {
     project: Project,
     changes: Vec<String>,
+    edits: usize,
     points: usize,
 }
 /// Edits one request may make in total, by hand or in scripts.
@@ -130,6 +133,20 @@ pub(crate) fn tools() -> Value {
             ),
         ),
         tool(
+            "mvc",
+            "Review parallel edits",
+            "Submit up to four named musical pull requests from the same draft. Review and merge by name, or keep an alternative for the musician. Never publishes to GitHub.",
+            json!({"type":"object","required":["op"],"properties":{
+                "op":{"type":"string","enum":["submit","list","review","merge","keep","close"]},
+                "name":{"type":"string"},
+                "requests":{"type":"array","items":{"type":"object","required":["name","edits"],"properties":{
+                    "name":{"type":"string"},"edits":{"type":"array","items":{"type":"object","additionalProperties":true}}}}},
+                "parts":{"type":"array","items":{"type":"string"}},
+                "prefer":{"type":"string","enum":["current","proposed"]},
+                "page":{"type":"integer"}
+            }})
+        ),
+        tool(
             "note",
             "Remember the plan",
             "Replace this thread's working notes: a concise musical plan, decisions and remaining work. Up to 2048 bytes.",
@@ -163,9 +180,11 @@ impl Prompt {
             sampler,
             stage,
             hears,
+            reviews: BTreeMap::new(),
             draft: Draft {
                 project: request.project.clone(),
                 changes: vec![],
+                edits: 0,
                 points: 0,
             },
             actions: vec![],
@@ -179,6 +198,7 @@ impl Workspace<'_> {
     /// Answers one tool call. A mistake is explained to the client, which can correct it.
     pub fn call(&mut self, tool: &str, args: &Value) -> Answer {
         let result = match tool {
+            "mvc" => self.mvc(args),
             "edit" => items(args, "edits").and_then(|v| self.edit(&v)),
             "inspect" => items(args, "queries").and_then(|v| self.inspect(&v)),
             "script" => self.script(args["code"].as_str().unwrap_or_default()),
@@ -241,7 +261,7 @@ impl Workspace<'_> {
     fn apply(&mut self, edits: &[Value]) -> Result<(Vec<String>, bool)> {
         self.can_edit()?;
         ensure!(
-            edits.len() + self.draft.changes.len() <= MAX_EDITS,
+            edits.len() + self.draft.edits <= MAX_EDITS,
             "Too many edits for one request"
         );
         let points = edits
@@ -269,6 +289,7 @@ impl Workspace<'_> {
         ids.absorb(&p.project);
         let renumbered = !ids.current(&p.project);
         self.draft.project = p.project;
+        self.draft.edits += edits.len();
         self.draft.points += points;
         self.draft.changes.extend(p.changes.iter().cloned());
         Ok((p.changes, renumbered))
@@ -430,7 +451,10 @@ impl Workspace<'_> {
         Ok(())
     }
     fn act(&mut self, list: Vec<Value>) -> Result<Reading> {
-        ensure!(list.len() + self.actions.len() <= 64, "Too many actions");
+        ensure!(
+            list.len() + self.actions.len() + self.reviews.len() <= 64,
+            "Too many actions"
+        );
         if let [a] = list.as_slice()
             && a["action"] == "alternative"
         {
@@ -449,7 +473,9 @@ impl Workspace<'_> {
                 _ => None,
             });
             ensure!(
-                names.clone().count() < 4 && !names.any(|n| n == name),
+                names.clone().count() + self.reviews.len() < 4
+                    && !self.reviews.contains_key(name)
+                    && !names.any(|n| n == name),
                 "Use up to four distinct alternatives"
             );
             ensure!(
@@ -626,6 +652,10 @@ impl Workspace<'_> {
                 self.note(notes)?;
             }
             message = v["message"].as_str().unwrap_or_default().into();
+        }
+        // Unmerged work is reviewable after the user accepts the parent turn.
+        for (name, branch) in std::mem::take(&mut self.reviews) {
+            self.keep_branch(name, branch)?;
         }
         (self.stage)("Checking response");
         Ok(Proposal {

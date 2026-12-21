@@ -416,3 +416,36 @@ fn sample_edits_round_trip_without_network_and_obey_thread_permissions() -> Resu
     assert_eq!(result.project.tracks[1].clips[1].sample, Some(1));
     Ok(())
 }
+
+#[test]
+fn parallel_requests_merge_disjoint_edits_and_require_conflict_decisions() -> Result<()> {
+    use serde_json::json;
+    let mut req = request("Two agents");
+    let prompt = req.prepare(None)?;
+    let mut d = prompt.workspace(&req, Options::default(), false, &|| false, &|_| {});
+    let submit = json!({"op":"submit","requests":[
+        {"name":"Pulse","edits":[{"op":"tempo","bpm":112}]},
+        {"name":"Fast","edits":[{"op":"tempo","bpm":135}]},
+        {"name":"Words","edits":[{"op":"cue","start":3,"text":"Ready","lyric":false}]}
+    ]});
+    let r = d.call("mvc", &submit);
+    assert!(!r.failed, "{}", r.text);
+    for name in ["Pulse", "Words"] {
+        let r = d.call("mvc", &json!({"op":"merge","name":name}));
+        assert!(r.text.contains("\"merged\":true"), "{}", r.text);
+    }
+    let conflict = d.call("mvc", &json!({"op":"merge","name":"Fast"}));
+    assert!(
+        conflict.text.contains("\"merged\":false"),
+        "{}",
+        conflict.text
+    );
+    let result = d.finish("Two changes and one alternative")?;
+    assert_eq!(result.project.bpm, 112.);
+    assert_eq!(result.project.cues.len(), req.project.cues.len() + 1);
+    assert_eq!(result.actions.len(), 1);
+    req.ask = true;
+    let mut d = prompt.workspace(&req, Options::default(), false, &|| false, &|_| {});
+    assert!(d.call("mvc", &submit).failed);
+    Ok(())
+}

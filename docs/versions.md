@@ -87,8 +87,10 @@ review them before sharing.
 
 **Conformance.** With the `mvc` repository checked out beside this one, or
 `MVC_DIR` set to its path, run
-`cargo test mvc_conformance -- --ignored`. It needs Python with that
-repository's requirements.
+`cargo test mvc_conformance -- --ignored`. Build the Rust CLI in the MVC checkout
+with `cargo build --release`. Put `mvc` on PATH or set `MVC_BIN` to the executable.
+The test checks the shared fixtures and asks the independent reader to verify
+a store and log written by Vibe.
 
 ### Worker API
 

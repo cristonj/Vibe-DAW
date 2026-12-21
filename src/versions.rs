@@ -3,6 +3,8 @@
 //! across tabs, and drain waits for queued work at shutdown.
 mod commands;
 mod exchange;
+mod git;
+pub(crate) use git::github;
 #[cfg(test)]
 #[path = "versions/tests.rs"]
 mod laws;
@@ -56,6 +58,7 @@ pub fn drain() {
 type Row = (String, Checkpoint);
 enum Event {
     Done,
+    GitSaved(String),
     Loaded(Vec<Row>, Status),
     Compare(Box<Project>, Diff),
     Parts(String, Diff),
@@ -84,6 +87,9 @@ pub struct Timeline {
     pub open: bool,
     pub selected: Option<String>,
     pub query: String,
+    pub github_open: bool,
+    pub github: github::Panel,
+    pub git_notice: Option<String>,
     pub proposal: Option<(Author, String)>,
     path: Option<PathBuf>,
     writer: Option<PathBuf>,
@@ -117,6 +123,9 @@ impl Default for Timeline {
             open: false,
             selected: None,
             query: String::new(),
+            github_open: false,
+            github: Default::default(),
+            git_notice: None,
             proposal: None,
             path: None,
             writer: None,
@@ -343,6 +352,7 @@ impl Timeline {
         while let Ok(event) = self.rx.try_recv() {
             match event? {
                 Event::Done => {}
+                Event::GitSaved(msg) => self.git_notice = Some(msg),
                 Event::Loaded(rows, status) => {
                     self.rows = rows;
                     self.status = status;

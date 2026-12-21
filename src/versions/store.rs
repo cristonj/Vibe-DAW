@@ -128,8 +128,10 @@ impl Store {
             .join(format!("{}{suffix}", &h[2..])))
     }
     fn put(&self, data: &[u8], suffix: &str) -> Result<String> {
-        let h = digest(data);
-        let path = self.path(&h, suffix)?;
+        self.put_hashed(data, suffix, &digest(data))
+    }
+    fn put_hashed(&self, data: &[u8], suffix: &str, h: &str) -> Result<String> {
+        let path = self.path(h, suffix)?;
         if !path.is_file() {
             if suffix == AUDIO {
                 atomic(&path, data)?
@@ -137,7 +139,7 @@ impl Store {
                 atomic(&path, &zstd::encode_all(data, 3)?)?
             }
         }
-        Ok(h)
+        Ok(h.to_owned())
     }
     fn object(&self, v: &Value) -> Result<Value> {
         Ok(Value::String(self.put(&canonical(v)?, OBJECT)?))
@@ -190,7 +192,7 @@ impl Store {
         let samples = p
             .samples
             .iter()
-            .map(|s| self.put(&s.source, AUDIO))
+            .map(|s| self.put_hashed(&s.source, AUDIO, s.source_hash()))
             .collect::<Result<Vec<_>>>()?;
         // Serialize f32 directly before parsing to avoid widening it to f64 first.
         let mut root: Value = serde_json::from_slice(&serde_json::to_vec(p)?)?;
