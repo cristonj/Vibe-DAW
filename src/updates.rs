@@ -561,8 +561,9 @@ open "$3""#,
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        command.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        // DETACHED_PROCESS overrides CREATE_NO_WINDOW and can make Windows
+        // PowerShell exit successfully without ever executing the script.
+        command.creation_flags(CREATE_NO_WINDOW);
     }
     command.spawn().context("Could not start the installer")?;
     Ok(())
