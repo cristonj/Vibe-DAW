@@ -71,7 +71,7 @@ function dataSize(data) {
 
 async function pack(file) {
   const { project, samples } = file
-  if (file.format !== 'vibe-project' || ![2, 3].includes(file.version) ||
+  if (file.format !== 'vibe-project' || ![2, 3, 4].includes(file.version) ||
       typeof project?.name !== 'string' || !Number.isFinite(project.bpm) ||
       !Array.isArray(project.tracks) || !Array.isArray(samples) || samples.length > MAX_SAMPLES) {
     throw new Error('Expected a native Vibe project.')
@@ -117,7 +117,7 @@ async function pack(file) {
 
 async function unpack(data, download) {
   const { version = 2, project, samples } = JSON.parse(data.slice(PREFIX.length))
-  if (![2, 3].includes(version)) throw new Error('Unsupported project version.')
+  if (![2, 3, 4].includes(version)) throw new Error('Unsupported project version.')
   if (!Array.isArray(samples) || samples.length > MAX_SAMPLES) throw new Error('Invalid audio index.')
   const file = { format: 'vibe-project', version, project, samples: [] }
   let size = encoder.encode(JSON.stringify(file)).length

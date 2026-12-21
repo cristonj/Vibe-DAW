@@ -1,21 +1,31 @@
 //! Musical time is measured in quarter notes, independent of meter and tempo.
 mod automation;
+mod channel_fx;
 mod clip;
 mod history;
 mod ids;
+mod instrument;
+mod lyrics;
 mod meter;
 mod routing;
 mod shared;
+mod tempo;
 mod track;
+mod treatment;
 
 pub use automation::*;
+pub use channel_fx::*;
 pub use clip::*;
 pub use history::*;
-pub use ids::ObjectId;
+pub use ids::{HexId, ObjectId};
+pub use instrument::*;
+pub use lyrics::*;
 pub use meter::*;
 pub use routing::Routing;
 pub use shared::SharedList;
+pub use tempo::*;
 pub use track::*;
+pub use treatment::*;
 
 use crate::files::Sample;
 use anyhow::{Result, ensure};
@@ -34,6 +44,20 @@ pub struct Cue {
     pub start: f32,
     pub text: String,
     pub lyric: bool,
+    /// Word or syllable timing. Empty until the line is timed.
+    #[serde(default, skip_serializing_if = "SharedList::none")]
+    pub words: SharedList<Word>,
+    /// Quarter notes the line or section lasts. Zero when unknown.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub length: f32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub singer: String,
+}
+pub(crate) fn zero(v: &f32) -> bool {
+    *v == 0.
+}
+pub(crate) fn off(v: &bool) -> bool {
+    !*v
 }
 
 /// A song snapshot with quarter-note timeline positions. Audio is stored separately
@@ -52,6 +76,15 @@ pub struct Project {
     pub master_db: f32,
     pub tracks: Vec<Track>,
     pub cues: SharedList<Cue>,
+    /// Tempo changes after the opening `bpm`. Use `clock()` to convert time.
+    #[serde(default, skip_serializing_if = "SharedList::none")]
+    pub tempo: SharedList<TempoChange>,
+    #[serde(default, skip_serializing_if = "SharedList::none")]
+    pub keys: SharedList<KeyChange>,
+    #[serde(default, skip_serializing_if = "ChannelFx::is_default")]
+    pub master_fx: ChannelFx,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grooves: Vec<Groove>,
     #[serde(skip)]
     pub samples: Vec<Arc<Sample>>,
 }
@@ -70,6 +103,10 @@ impl Default for Project {
             master_db: 0.,
             tracks: vec![],
             cues: SharedList::default(),
+            tempo: SharedList::default(),
+            keys: SharedList::default(),
+            master_fx: ChannelFx::default(),
+            grooves: vec![],
             samples: vec![],
         }
     }
@@ -107,11 +144,14 @@ impl Project {
             "Project exceeds track or cue limit"
         );
         for c in &self.cues {
-            ensure!(
-                (0.0..=MAX_BEATS).contains(&c.start) && c.text.len() <= 4096,
-                "Invalid cue"
-            )
+            c.validate()?;
         }
+        self.validate_time()?;
+        self.master_fx.validate()?;
+        ensure!(
+            self.grooves.len() <= 64 && self.grooves.iter().all(Groove::valid),
+            "Invalid groove"
+        );
         let mut notes = 0;
         let mut clips = 0;
         for track in &self.tracks {
@@ -129,6 +169,22 @@ impl Project {
                         .iter()
                         .all(|x| (0.0..=1.).contains(x)),
                 "Invalid effect setting"
+            );
+            track.fx.validate()?;
+            if let Some(s) = &track.sampler {
+                ensure!(
+                    track.sound != Sound::Audio,
+                    "An instrument needs a MIDI track"
+                );
+                s.validate(self.samples.len())?;
+            }
+            ensure!(
+                track.frozen.is_none_or(|f| f.sample < self.samples.len())
+                    && track.folder.len() <= 256
+                    && track.swing.is_none_or(|s| (0.0..=1.).contains(&s))
+                    && track.keyswitches.len() <= 32
+                    && track.keyswitches.iter().all(|k| k.pitch < 128),
+                "Invalid frozen audio, folder, swing or keyswitch"
             );
             for c in &track.clips {
                 clips += 1;
@@ -162,7 +218,31 @@ impl Project {
                         "Invalid sample settings"
                     );
                 }
+                c.time.validate()?;
+                ensure!(
+                    c.loop_region.is_none_or(|l| l.valid())
+                        && c.takes.len() <= 64
+                        && c.takes.iter().all(|t| t.sample < self.samples.len()
+                            && t.name.len() <= 256
+                            && t.rating <= 5
+                            && (0.0..=8192.).contains(&t.offset)),
+                    "Invalid loop region or take"
+                );
+                ensure!(
+                    c.controls.len() <= MAX_CONTROL_POINTS
+                        && c.controls
+                            .iter()
+                            .all(|p| (0.0..=MAX_BEATS).contains(&p.beat)
+                                && p.control.range().contains(&p.value)
+                                && !matches!(p.control, Control::Cc(n) if n > 127)),
+                    "Invalid performance control"
+                );
                 for n in &c.notes {
+                    ensure!(
+                        n.expression.valid(),
+                        "Invalid note expression in {}",
+                        c.name
+                    );
                     ensure!(
                         n.pitch < 128
                             && n.start >= 0.
@@ -176,6 +256,38 @@ impl Project {
             }
         }
         Ok(())
+    }
+    /// Every stored reference into the sample pool. Anything that renumbers,
+    /// drops or imports recordings must go through this.
+    pub fn sample_refs(&mut self) -> Vec<&mut usize> {
+        let mut refs = vec![];
+        for t in &mut self.tracks {
+            if t.clips.iter().any(|c| c.sample.is_some()) {
+                for c in &mut t.clips {
+                    refs.extend(&mut c.sample);
+                    if !c.takes.is_empty() {
+                        refs.extend(c.takes.iter_mut().map(|t| &mut t.sample));
+                    }
+                }
+            }
+            if let Some(s) = &mut t.sampler {
+                refs.extend(s.zones.iter_mut().map(|z| &mut z.sample));
+            }
+            refs.extend(t.frozen.iter_mut().map(|f| &mut f.sample));
+        }
+        refs
+    }
+    /// True when the song uses anything a format 3 reader would drop.
+    pub(crate) fn modern(&self) -> bool {
+        !self.tempo.is_empty()
+            || !self.keys.is_empty()
+            || !self.grooves.is_empty()
+            || !self.master_fx.is_default()
+            || self
+                .cues
+                .iter()
+                .any(|c| !c.words.is_empty() || c.length != 0. || !c.singer.is_empty())
+            || self.tracks.iter().any(Track::modern)
     }
     pub fn demo() -> Self {
         let mut p = Self {
@@ -273,12 +385,7 @@ impl Project {
         }
         p.tracks = vec![keys, bass, kit, bell, pad];
         for (start, name) in [(0., "Intro"), (8., "Verse"), (16., "Break"), (24., "Hook")] {
-            p.cues.push(Cue {
-                id: crate::model::ObjectId::new(),
-                start,
-                text: name.into(),
-                lyric: false,
-            });
+            p.cues.push(Cue::new(start, name, false));
         }
         p.tracks[1].clips.remove(0);
         p.tracks[2].clips.remove(2);

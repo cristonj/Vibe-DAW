@@ -1,6 +1,6 @@
 //! Track envelopes use absolute quarter-note positions and the mixer's native
 //! units. This keeps them independent of clip moves, meter and sample rate.
-use super::{MAX_BEATS, SharedList, Track};
+use super::{HexId, MAX_BEATS, SharedList, Track};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,17 @@ pub enum AutomationTarget {
     Drive,
     Delay,
     Space,
+    HighPass,
+    Width,
+    SendA,
+    SendB,
+    EchoFeedback,
+    ReverbDecay,
+    CompThreshold,
+    /// Gain of an EQ band by index.
+    EqGain(u8),
+    /// A normalized VST3 parameter: insert ID and parameter ID.
+    Plugin(HexId, u32),
 }
 
 impl AutomationTarget {
@@ -28,8 +39,34 @@ impl AutomationTarget {
             Self::Drive => "Drive",
             Self::Delay => "Echo",
             Self::Space => "Space",
+            Self::HighPass => "High pass",
+            Self::Width => "Width",
+            Self::SendA => "Send A",
+            Self::SendB => "Send B",
+            Self::EchoFeedback => "Echo feedback",
+            Self::ReverbDecay => "Reverb decay",
+            Self::CompThreshold => "Threshold",
+            Self::EqGain(_) => "EQ gain",
+            Self::Plugin(..) => "Plug-in",
         }
     }
+
+    /// Position of the six original targets in `ALL`. None for the rest.
+    pub fn basic(self) -> Option<usize> {
+        Self::ALL.iter().position(|t| *t == self)
+    }
+
+    /// Fixed targets beyond the basic six. EQ bands and plug-in parameters
+    /// depend on the track.
+    pub const MORE: [Self; 7] = [
+        Self::HighPass,
+        Self::Width,
+        Self::SendA,
+        Self::SendB,
+        Self::EchoFeedback,
+        Self::ReverbDecay,
+        Self::CompThreshold,
+    ];
 
     pub const ALL: [Self; 6] = [
         Self::Volume,
@@ -48,6 +85,20 @@ impl AutomationTarget {
             Self::Drive => track.drive,
             Self::Delay => track.delay,
             Self::Space => track.space,
+            Self::HighPass => track.fx.high_pass.unwrap_or(20.),
+            Self::Width => track.fx.width,
+            Self::SendA => track.routing.sends[0].1,
+            Self::SendB => track.routing.sends[1].1,
+            Self::EchoFeedback => track.fx.echo.unwrap_or_default().feedback,
+            Self::ReverbDecay => track.fx.reverb.unwrap_or_default().decay,
+            Self::CompThreshold => track.fx.compressor.unwrap_or_default().threshold_db,
+            Self::EqGain(i) => track.fx.eq.get(i as usize).map_or(0., |b| b.gain_db),
+            Self::Plugin(slot, id) => track
+                .inserts
+                .iter()
+                .find(|s| s.id.0 == slot.0)
+                .and_then(|s| s.value(id))
+                .unwrap_or(0.) as f32,
         }
     }
 
@@ -56,6 +107,12 @@ impl AutomationTarget {
             Self::Volume => -60.0..=12.,
             Self::Pan => -1.0..=1.,
             Self::Cutoff => 40.0..=20_000.,
+            Self::HighPass => 20.0..=20_000.,
+            Self::Width => 0.0..=2.,
+            Self::EchoFeedback => 0.0..=0.95,
+            Self::ReverbDecay => 0.1..=20.,
+            Self::CompThreshold => -80.0..=0.,
+            Self::EqGain(_) => -24.0..=24.,
             _ => 0.0..=1.,
         }
     }
@@ -67,7 +124,14 @@ impl AutomationTarget {
             Self::Volume => (value + 60.) / 72.,
             Self::Pan => (value + 1.) * 0.5,
             Self::Cutoff => (value / 40.).ln() / 500f32.ln(),
-            _ => value,
+            _ => {
+                let (low, high) = self.range().into_inner();
+                if self.logarithmic() {
+                    (value / low).ln() / (high / low).ln()
+                } else {
+                    (value - low) / (high - low)
+                }
+            }
         }
     }
 
@@ -77,16 +141,68 @@ impl AutomationTarget {
             Self::Volume => t * 72. - 60.,
             Self::Pan => t * 2. - 1.,
             Self::Cutoff => (40. * 500f32.powf(t)).min(20_000.),
-            _ => t,
+            _ => {
+                let (low, high) = self.range().into_inner();
+                if self.logarithmic() {
+                    (low * (high / low).powf(t)).min(high)
+                } else {
+                    low + t * (high - low)
+                }
+            }
+        }
+    }
+
+    pub fn logarithmic(self) -> bool {
+        matches!(self, Self::Cutoff | Self::HighPass | Self::ReverbDecay)
+    }
+}
+
+/// How a curve leaves a point.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Curve {
+    #[default]
+    Linear,
+    /// Keep this value until the next point.
+    Hold,
+    /// Slow start.
+    EaseIn,
+    /// Slow finish.
+    EaseOut,
+    /// Slow start and finish.
+    Smooth,
+}
+impl Curve {
+    fn linear(&self) -> bool {
+        *self == Self::Linear
+    }
+    pub fn shape(self, t: f32) -> f32 {
+        match self {
+            Self::Linear => t,
+            Self::Hold => 0.,
+            Self::EaseIn => t * t,
+            Self::EaseOut => 1. - (1. - t) * (1. - t),
+            Self::Smooth => t * t * (3. - 2. * t),
         }
     }
 }
 
 /// A control value at an absolute quarter-note position.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AutomationPoint {
     pub beat: f32,
     pub value: f32,
+    #[serde(default, skip_serializing_if = "Curve::linear")]
+    pub curve: Curve,
+}
+impl AutomationPoint {
+    pub fn new(beat: f32, value: f32) -> Self {
+        Self {
+            beat,
+            value,
+            curve: Curve::Linear,
+        }
+    }
 }
 
 /// Ordered points for one control. Bypassing keeps the points intact.
@@ -111,8 +227,10 @@ impl AutomationLane {
         let Some(right) = self.points.get(i) else {
             return left.value;
         };
-        let t = (beat - left.beat) / (right.beat - left.beat);
-        if self.target == AutomationTarget::Cutoff {
+        let t = left
+            .curve
+            .shape((beat - left.beat) / (right.beat - left.beat));
+        if self.target.logarithmic() {
             left.value * (right.value / left.value).powf(t)
         } else {
             left.value + t * (right.value - left.value)
@@ -136,6 +254,16 @@ impl Automation {
             .filter_map(|lane| lane.points.last())
             .map(|p| p.beat)
             .fold(0., f32::max)
+    }
+
+    pub fn lanes(&self) -> impl Iterator<Item = &AutomationLane> {
+        self.0.iter()
+    }
+
+    pub(super) fn modern(&self) -> bool {
+        self.0
+            .iter()
+            .any(|l| l.target.basic().is_none() || l.points.iter().any(|p| !p.curve.linear()))
     }
 
     pub fn active(&self) -> impl Iterator<Item = &AutomationLane> {
@@ -176,11 +304,9 @@ impl Automation {
     }
 
     pub fn validate(&self) -> Result<()> {
-        let mut seen = [false; AutomationTarget::ALL.len()];
+        let mut seen = std::collections::HashSet::new();
         for lane in &self.0 {
-            let key = lane.target as usize;
-            ensure!(!seen[key], "Duplicate automation lane");
-            seen[key] = true;
+            ensure!(seen.insert(lane.target), "Duplicate automation lane");
             ensure!(
                 (1..=MAX_LANE_POINTS).contains(&lane.points.len()),
                 "Invalid automation point count"
@@ -220,10 +346,12 @@ mod tests {
                 AutomationPoint {
                     beat: 1.,
                     value: start,
+                    ..Default::default()
                 },
                 AutomationPoint {
                     beat: 3.,
                     value: end,
+                    ..Default::default()
                 },
             ]
             .into();

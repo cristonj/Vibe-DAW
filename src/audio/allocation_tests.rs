@@ -60,14 +60,8 @@ fn changing_automation_looping_and_seeking_do_not_allocate_or_free() {
                 automation.clear(target);
             } else {
                 automation.lane_mut(target).points = vec![
-                    AutomationPoint {
-                        beat: 0.,
-                        value: target.value(0.1),
-                    },
-                    AutomationPoint {
-                        beat: 0.02,
-                        value: target.value(0.9 - edit as f32 * 0.5),
-                    },
+                    AutomationPoint::new(0., target.value(0.1)),
+                    AutomationPoint::new(0.02, target.value(0.9 - edit as f32 * 0.5)),
                 ]
                 .into();
             }

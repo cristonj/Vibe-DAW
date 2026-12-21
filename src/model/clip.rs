@@ -45,13 +45,15 @@ pub fn pitch_name(n: u8) -> String {
 }
 
 /// A MIDI pitch with clip-relative start and duration in quarter notes.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Note {
     pub pitch: u8,
     pub start: f32,
     pub duration: f32,
     pub velocity: f32,
+    #[serde(default, skip_serializing_if = "Expression::is_default")]
+    pub expression: Expression,
 }
 
 impl Note {
@@ -61,6 +63,7 @@ impl Note {
             start,
             duration,
             velocity,
+            expression: Expression::default(),
         }
     }
 }
@@ -95,6 +98,22 @@ pub struct Clip {
     pub fade_in: f32,
     #[serde(default)]
     pub fade_out: f32,
+    /// Time-stretch, pitch, formant and warp markers for a recording.
+    #[serde(default, skip_serializing_if = "Treatment::is_default")]
+    pub time: Treatment,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loop_region: Option<LoopRegion>,
+    #[serde(default, skip_serializing_if = "SharedList::none")]
+    pub takes: SharedList<Take>,
+    /// Pitch bend, CC and aftertouch, sorted by beat.
+    #[serde(default, skip_serializing_if = "SharedList::none")]
+    pub controls: SharedList<ControlPoint>,
+    /// Clips that share a link show the same content. See `edit::sync_links`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<HexId>,
+    /// Clips that share a group are selected, moved and cut together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<HexId>,
 }
 
 impl Clip {
@@ -115,6 +134,12 @@ impl Clip {
             semitones: 0.,
             fade_in: 0.,
             fade_out: 0.,
+            time: Treatment::default(),
+            loop_region: None,
+            takes: SharedList::default(),
+            controls: SharedList::default(),
+            link: None,
+            group: None,
         }
     }
     pub fn end(&self) -> f32 {

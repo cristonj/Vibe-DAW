@@ -15,6 +15,30 @@ impl ObjectId {
     }
 }
 
+/// An identifier that does take part in equality, for links between objects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HexId(pub u64);
+impl HexId {
+    pub fn new() -> Self {
+        Self(ObjectId::new().0)
+    }
+}
+impl From<ObjectId> for HexId {
+    fn from(id: ObjectId) -> Self {
+        Self(id.0)
+    }
+}
+impl Serialize for HexId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        ObjectId(self.0).serialize(s)
+    }
+}
+impl<'de> Deserialize<'de> for HexId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        ObjectId::deserialize(d).map(|id| Self(id.0))
+    }
+}
+
 impl Serialize for ObjectId {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&format!("{:016x}", self.0))

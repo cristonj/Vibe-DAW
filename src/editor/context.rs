@@ -568,12 +568,7 @@ impl Menus {
             ) {
                 self.edit(move |s| {
                     s.selected_cue = s.project.cues.len();
-                    s.project.cues.push(Cue {
-                        id: crate::model::ObjectId::new(),
-                        start: at,
-                        text: "Marker".into(),
-                        lyric: false,
-                    });
+                    s.project.cues.push(Cue::new(at, "Marker", false));
                     s.dock = Dock::Cues;
                     s.panes.collapsed = false
                 })

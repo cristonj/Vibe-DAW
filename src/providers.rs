@@ -243,6 +243,8 @@ struct Shared {
     finished: OnceLock<Instant>,
     process: Mutex<Option<Child>>,
 }
+// One value per request, moved twice. Boxing it would not pay.
+#[allow(clippy::large_enum_variant)]
 pub enum Output {
     Connected(Connected),
     SignedOut,

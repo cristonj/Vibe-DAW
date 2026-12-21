@@ -39,6 +39,7 @@ fn portable_versions_keep_classic_projects_compatible_and_protect_new_data() -> 
         .push(AutomationPoint {
             beat: 1.,
             value: 0.25,
+            ..Default::default()
         });
     assert_eq!(files::cloud_file(&p)?["version"], 3);
     p.tracks[0].automation.clear(AutomationTarget::Pan);

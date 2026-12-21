@@ -111,12 +111,7 @@ pub fn suggest_arrangement(
                 }
                 _ => return None,
             };
-            Some(Suggestion::Label(Cue {
-                id: crate::model::ObjectId::new(),
-                start: at,
-                text: label.into(),
-                lyric: false,
-            }))
+            Some(Suggestion::Label(Cue::new(at, label, false)))
         }
         LastAction::ExtendedSection => {
             if at != cursor_beat {
@@ -232,12 +227,7 @@ mod tests {
         let p = Project::demo();
         assert_eq!(
             suggest_arrangement(&p, 32., LastAction::Boundary),
-            Some(Suggestion::Label(Cue {
-                id: crate::model::ObjectId::new(),
-                start: 32.,
-                text: "Verse".into(),
-                lyric: false
-            }))
+            Some(Suggestion::Label(Cue::new(32., "Verse", false)))
         );
         for beat in [24., 32.5, -1., MAX_BEATS] {
             assert!(suggest_arrangement(&p, beat, LastAction::Boundary).is_none())

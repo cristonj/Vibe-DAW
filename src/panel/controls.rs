@@ -1160,7 +1160,7 @@ fn signed_out_thread_permissions_fit_the_narrow_composer() {
             }
         };
         draw(&mut a, vec![]);
-        let toggle = ink(&draw(&mut a, vec![]), "Review");
+        let toggle = ink(&draw(&mut a, vec![]), "Auto edit");
         click(&mut a, toggle.center());
         for _ in 0..3 {
             draw(&mut a, vec![]);

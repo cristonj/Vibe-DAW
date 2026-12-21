@@ -2,6 +2,8 @@
 //! Version 1 imports web songs as copies. Version 2 is the desktop baseline.
 //! Version 3 protects meter changes, inserts and automation from older readers
 //! that would silently drop them. Write version 2 whenever those features are absent.
+//! Version 4 likewise protects stretching, channel effects, instruments, tempo
+//! maps, takes and timed lyrics.
 //! Missing and duplicate IDs are repaired from the original file bytes on disk
 //! or the serialized JSON value in the cloud. Keep these inputs distinct.
 use crate::model::*;
@@ -57,6 +59,37 @@ impl Sample {
     }
     pub fn seconds(&self) -> f32 {
         self.frames.len() as f32 / self.rate as f32
+    }
+    /// A new project recording from processed audio, stored as 24-bit WAV.
+    /// Levels above full scale are clamped, so trim first.
+    #[allow(dead_code)]
+    pub(crate) fn from_frames(frames: Vec<[f32; 2]>, rate: u32) -> Result<Arc<Self>> {
+        ensure!(!frames.is_empty(), "No audio frames");
+        let mut wav = Cursor::new(Vec::with_capacity(frames.len() * 6 + 128));
+        let mut writer = hound::WavWriter::new(
+            &mut wav,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: rate,
+                bits_per_sample: 24,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )?;
+        for value in frames.iter().flatten() {
+            writer.write_sample((value.clamp(-1., 1.) * 8_388_607.).round() as i32)?;
+        }
+        writer.finalize()?;
+        Self::decode(wav.into_inner(), frames.len())
+    }
+    /// Audio for playback only. It has no encoded source and cannot be saved.
+    #[allow(dead_code)]
+    pub(crate) fn transient(frames: Vec<[f32; 2]>, rate: u32) -> Arc<Self> {
+        Arc::new(Self {
+            peaks: frames.chunks(64).map(max_abs).collect(),
+            source: Arc::new([]),
+            rate,
+            frames,
+        })
     }
     pub(crate) fn decode(data: Vec<u8>, limit: usize) -> Result<Arc<Self>> {
         ensure!(
@@ -152,6 +185,7 @@ const FORMAT: &str = "vibe-project";
 const WEB: u8 = 1;
 const DESKTOP: u8 = 2;
 const EXTENDED: u8 = 3;
+const MODERN: u8 = 4;
 
 #[derive(Serialize, Deserialize)]
 struct Document {
@@ -171,7 +205,9 @@ fn document(p: &Project) -> Result<Document> {
         .collect();
     Ok(Document {
         format: FORMAT.into(),
-        version: if p.meter != MeterMap::default()
+        version: if p.modern() {
+            MODERN
+        } else if p.meter != MeterMap::default()
             || p.tracks
                 .iter()
                 .any(|t| !t.inserts.is_empty() || !t.automation.is_empty())
@@ -246,7 +282,7 @@ fn restore<'de>(
     let imported = version == Some(WEB);
     let mut project = match version {
         Some(WEB) => legacy(Value::deserialize(input)?)?,
-        Some(DESKTOP | EXTENDED) => restore_document(Document::deserialize(input)?)?,
+        Some(DESKTOP | EXTENDED | MODERN) => restore_document(Document::deserialize(input)?)?,
         _ => bail!("Unsupported Vibe file version"),
     };
     project.validate()?;
@@ -278,18 +314,12 @@ pub fn compact(p: &mut Project) {
     }
     let mut ids = vec![None; p.samples.len()];
     let mut samples = vec![];
-    for clip in p
-        .tracks
-        .iter_mut()
-        .filter(|t| t.sound == Sound::Audio)
-        .flat_map(|t| &mut t.clips)
-    {
-        if let Some(i) = clip.sample {
-            clip.sample = Some(*ids[i].get_or_insert_with(|| {
-                samples.push(p.samples[i].clone());
-                samples.len() - 1
-            }));
-        }
+    let pool = std::mem::take(&mut p.samples);
+    for i in p.sample_refs() {
+        *i = *ids[*i].get_or_insert_with(|| {
+            samples.push(pool[*i].clone());
+            samples.len() - 1
+        });
     }
     p.samples = samples;
 }
@@ -377,12 +407,11 @@ fn legacy(root: Value) -> Result<Project> {
             c.muted = oc["muted"] == true;
             if oc["type"] == "audio" {
                 let Some(&idx) = ids.get(string(oc, "sampleId")) else {
-                    p.cues.push(Cue {
-                        id: crate::model::ObjectId::new(),
-                        start: c.start,
-                        text: format!("Missing web audio · {} / {}", t.name, c.name),
-                        lyric: false,
-                    });
+                    p.cues.push(Cue::new(
+                        c.start,
+                        format!("Missing web audio · {} / {}", t.name, c.name),
+                        false,
+                    ));
                     continue;
                 };
                 c.sample = Some(idx);
@@ -415,20 +444,18 @@ fn legacy(root: Value) -> Result<Project> {
         p.tracks.push(t)
     }
     for section in items(&v["sections"]) {
-        p.cues.push(Cue {
-            id: crate::model::ObjectId::new(),
-            start: number(section, "start", 0.),
-            text: string(section, "name").into(),
-            lyric: false,
-        });
+        p.cues.push(Cue::new(
+            number(section, "start", 0.),
+            string(section, "name"),
+            false,
+        ));
     }
     for a in items(&v["annotations"]) {
-        p.cues.push(Cue {
-            id: crate::model::ObjectId::new(),
-            start: number(a, "start", 0.),
-            text: string(a, "text").into(),
-            lyric: a["kind"] == "lyric",
-        });
+        p.cues.push(Cue::new(
+            number(a, "start", 0.),
+            string(a, "text"),
+            a["kind"] == "lyric",
+        ));
     }
     Ok(p)
 }

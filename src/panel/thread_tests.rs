@@ -212,7 +212,7 @@ fn simultaneous_edits_on_one_song_commit_once_and_pause_the_older_chain() {
     let older = s.start(Permission::AutoEdit, "Slow down");
     s.follow_up("Make the intro longer");
     s.producer.new_chat();
-    assert_eq!(s.producer.permission, Permission::Review);
+    assert_eq!(s.producer.permission, Permission::AutoEdit);
     let foreground = s.start(Permission::AutoEdit, "Speed up");
     assert!(older.send(reply(&s.project, 84)).is_ok());
     assert!(foreground.send(reply(&s.project, 132)).is_ok());
@@ -335,7 +335,7 @@ fn reopening_saved_threads_restores_drafts_without_restarting_or_granting_auto_e
         .unwrap();
     assert!(!reopened.tick(true, true));
     let a = &mut reopened.producer;
-    assert_eq!(a.permission, Permission::Review);
+    assert_eq!(a.permission, Permission::AutoEdit);
     assert!(a.chain.is_none() && !a.has_work() && !a.busy());
     assert_eq!(a.followups, ["Shorten the outro"]);
     assert_eq!(a.prompt, "Try a counterline");

@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Permission {
     ReadOnly,
-    #[default]
     Review,
+    /// Applies edits as they arrive. Every edit stays undoable.
+    #[default]
     AutoEdit,
 }
 pub(crate) enum ThreadEdit {
@@ -52,11 +53,7 @@ impl Producer {
                 clip_only: false,
                 ..self.skills
             },
-            permission: if self.permission == Permission::ReadOnly {
-                Permission::ReadOnly
-            } else {
-                Permission::Review
-            },
+            permission: self.permission,
             ..Self::default()
         }
     }
@@ -162,11 +159,6 @@ impl Producer {
         self.audio = false;
         self.chain = None;
         self.remaining = 0;
-        self.permission = if self.permission == Permission::ReadOnly {
-            Permission::ReadOnly
-        } else {
-            Permission::Review
-        };
         self.passes = 1;
         self.restored_model = None;
         for turn in &mut self.history {
@@ -532,6 +524,8 @@ struct Saved {
     chat: Conversation,
     read_only: bool,
     #[serde(default)]
+    review: bool,
+    #[serde(default)]
     starred: bool,
     #[serde(default)]
     archived: bool,
@@ -600,6 +594,7 @@ impl Producer {
                         history_thread: a.history_thread,
                         chat,
                         read_only: a.permission == Permission::ReadOnly,
+                        review: a.permission == Permission::Review,
                         starred: a.starred,
                         archived: a.archived,
                         updated: a.updated,
@@ -665,8 +660,10 @@ impl Producer {
             a.mode = record.mode;
             a.set_permission(if record.read_only {
                 Permission::ReadOnly
-            } else {
+            } else if record.review {
                 Permission::Review
+            } else {
+                Permission::default()
             });
             a.chat_name = record.chat.title;
             a.prompt = record.chat.draft;

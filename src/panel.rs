@@ -235,7 +235,7 @@ impl Producer {
         self.history_thread = None;
         self.ideas = None;
         self.followups.clear();
-        self.permission = Permission::Review;
+        self.permission = Permission::default();
         self.passes = 1;
         self.remaining = 0;
         self.starred = false;
@@ -1259,10 +1259,10 @@ mod tests {
                         ]);
                     }
                     assert!(s.producer.connection.is_none());
-                    // The local thread survives sign-out, its permissions do not.
+                    // The local thread and its permission survive sign-out. Sharing needs a new review.
                     assert_eq!(s.producer.prompt, "Write a lo-fi bassline");
                     assert!(s.producer.prefs.disconnected[slot(Provider::Google)]);
-                    assert!(!s.producer.audio && s.producer.permission == Permission::Review);
+                    assert!(!s.producer.audio && s.producer.permission == Permission::AutoEdit);
                     assert_eq!(s.producer.passes, 1);
                     assert!(s.producer.history[0].shared && s.producer.needs_review());
                 }

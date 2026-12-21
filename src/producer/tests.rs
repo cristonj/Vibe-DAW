@@ -226,18 +226,9 @@ fn producer_automation_edits_are_bounded_to_the_visible_lane_and_passage() -> Re
     let mut r = request("Automate a fade in the middle of the keys");
     let target = AutomationTarget::Volume;
     r.project.tracks[0].automation.lane_mut(target).points = vec![
-        AutomationPoint {
-            beat: 0.,
-            value: -6.,
-        },
-        AutomationPoint {
-            beat: 12.,
-            value: -3.,
-        },
-        AutomationPoint {
-            beat: 32.,
-            value: -9.,
-        },
+        AutomationPoint::new(0., -6.),
+        AutomationPoint::new(12., -3.),
+        AutomationPoint::new(32., -9.),
     ]
     .into();
     let prompt = r.prepare(None)?;
@@ -303,6 +294,7 @@ fn producer_automation_protects_unseen_points_and_omits_private_plugin_data() ->
         .map(|i| AutomationPoint {
             beat: i as f32 / 32.,
             value: 0.2,
+            ..Default::default()
         })
         .collect::<Vec<_>>()
         .into();

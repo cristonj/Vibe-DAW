@@ -370,6 +370,7 @@ mod tests {
             .push(AutomationPoint {
                 beat: 1.,
                 value: 0.12,
+                ..Default::default()
             });
         let mut slot = plugins::Entry {
             path: PathBuf::new(),

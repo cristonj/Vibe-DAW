@@ -200,12 +200,11 @@ impl Studio {
             match act {
                 Act::Add { lyric } => {
                     self.selected_cue = self.project.cues.len();
-                    self.project.cues.push(Cue {
-                        id: crate::model::ObjectId::new(),
-                        start: self.beat.clamp(0., MAX_BEATS),
-                        text: String::new(),
+                    self.project.cues.push(Cue::new(
+                        self.beat.clamp(0., MAX_BEATS),
+                        String::new(),
                         lyric,
-                    });
+                    ));
                     view.focus = true
                 }
                 Act::Select(i) => self.selected_cue = i,
@@ -682,12 +681,7 @@ mod tests {
     }
     #[test]
     fn rows_sort_by_position_and_hold_still_while_moving() {
-        let cue = |start| Cue {
-            id: crate::model::ObjectId::new(),
-            start,
-            text: String::new(),
-            lyric: false,
-        };
+        let cue = |start| Cue::new(start, String::new(), false);
         let mut view = Workspace::default();
         let mut cues: SharedList<Cue> = vec![cue(8.), cue(0.), cue(4.)].into();
         view.arrange(&cues);

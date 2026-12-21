@@ -66,12 +66,50 @@ pub struct Track {
     pub automation: Automation,
     #[serde(default, skip_serializing_if = "rack_empty")]
     pub inserts: SharedList<crate::plugins::Slot>,
+    /// EQ, dynamics, delay, reverb and stereo tools.
+    #[serde(default, skip_serializing_if = "ChannelFx::is_default")]
+    pub fx: ChannelFx,
+    /// A sampled instrument that replaces the built-in voice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sampler: Option<Box<Sampler>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen: Option<Frozen>,
+    /// Switched off: no sound and no processing, regardless of solo.
+    #[serde(default, skip_serializing_if = "off")]
+    pub disabled: bool,
+    /// Overrides the song swing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swing: Option<f32>,
+    /// Tracks with the same folder name sit together. Empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keyswitches: Vec<Keyswitch>,
 }
 fn rack_empty(rack: &SharedList<crate::plugins::Slot>) -> bool {
     rack.is_empty()
 }
 
 impl Track {
+    pub(super) fn modern(&self) -> bool {
+        !self.fx.is_default()
+            || self.sampler.is_some()
+            || self.frozen.is_some()
+            || self.disabled
+            || self.swing.is_some()
+            || !self.folder.is_empty()
+            || !self.keyswitches.is_empty()
+            || self.automation.modern()
+            || self.clips.iter().any(|c| {
+                !c.time.is_default()
+                    || c.loop_region.is_some()
+                    || !c.takes.is_empty()
+                    || !c.controls.is_empty()
+                    || c.link.is_some()
+                    || c.group.is_some()
+                    || c.notes.iter().any(|n| !n.expression.is_default())
+            })
+    }
     pub(crate) fn duplicate_channel(&self) -> Self {
         let mut t = self.clone();
         t.id = ObjectId::new();
@@ -125,6 +163,13 @@ impl Track {
             space: 0.,
             automation: Automation::default(),
             inserts: SharedList::default(),
+            fx: ChannelFx::default(),
+            sampler: None,
+            frozen: None,
+            disabled: false,
+            swing: None,
+            folder: String::new(),
+            keyswitches: vec![],
         }
     }
 }

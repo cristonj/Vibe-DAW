@@ -413,7 +413,7 @@ impl Proposal {
                         first..after,
                         points
                             .into_iter()
-                            .map(|(beat, value)| AutomationPoint { beat, value }),
+                            .map(|(beat, value)| AutomationPoint::new(beat, value)),
                     );
                     label
                 }
@@ -468,12 +468,7 @@ impl Proposal {
                 }
                 Edit::Cue { start, text, lyric } => {
                     let label = format!("{} · {text}", p.meter.position(start));
-                    p.cues.push(Cue {
-                        id: crate::model::ObjectId::new(),
-                        start,
-                        text,
-                        lyric,
-                    });
+                    p.cues.push(Cue::new(start, text, lyric));
                     label
                 }
             };

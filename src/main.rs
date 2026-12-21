@@ -15,6 +15,8 @@ macro_rules! shortcut {
 
 mod audio;
 mod automation;
+mod dsp;
+mod edit;
 mod editor;
 mod files;
 mod midi;

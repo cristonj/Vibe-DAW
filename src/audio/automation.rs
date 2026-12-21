@@ -39,7 +39,9 @@ impl Motion {
         let mut values = self.base;
         let beat = (frame as f64 / self.spb) as f32;
         for lane in self.lanes.active() {
-            values[lane.target as usize] = lane.at(beat);
+            if let Some(i) = lane.target.basic() {
+                values[i] = lane.at(beat);
+            }
         }
         levels(values, rate, true)
     }
@@ -101,7 +103,7 @@ mod tests {
     fn write(song: &mut Project, target: AutomationTarget, points: &[(f32, f32)]) {
         song.tracks[0].automation.lane_mut(target).points = points
             .iter()
-            .map(|&(beat, value)| AutomationPoint { beat, value })
+            .map(|&(beat, value)| AutomationPoint::new(beat, value))
             .collect::<Vec<_>>()
             .into();
         song.validate().unwrap();

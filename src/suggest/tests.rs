@@ -119,12 +119,7 @@ fn lyric_prefix_and_rhyme_are_local_and_unicode_safe() {
         (2., "Velvet night!"),
         (4., ""),
     ] {
-        p.cues.push(Cue {
-            id: crate::model::ObjectId::new(),
-            start,
-            text: text.into(),
-            lyric: true,
-        });
+        p.cues.push(Cue::new(start, text, true));
     }
     assert_eq!(
         suggest_lyric(&p, 7),

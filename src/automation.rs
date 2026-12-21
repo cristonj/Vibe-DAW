@@ -67,6 +67,7 @@ impl LaneEditor {
             points.push(Point {
                 beat: 0.,
                 value: initial,
+                ..Default::default()
             });
         }
         let i = points.partition_point(|k| k.beat < p.beat);
@@ -148,6 +149,7 @@ impl Plot {
         Point {
             beat: self.beat(pos.x, snap, meter),
             value,
+            ..Default::default()
         }
     }
 
@@ -287,7 +289,14 @@ impl Studio {
             (30., 16_000.),
             (32., 400.),
         ] {
-            self.lane.insert(t, Point { beat, value });
+            self.lane.insert(
+                t,
+                Point {
+                    beat,
+                    value,
+                    ..Default::default()
+                },
+            );
         }
         self.lane.selection = None;
     }
@@ -433,6 +442,7 @@ impl Studio {
                     .automation
                     .read(target, beat)
                     .unwrap_or_else(|| target.base(t)),
+                ..Default::default()
             },
             |i| t.automation.lane(target).unwrap().points[i],
         );
@@ -662,6 +672,7 @@ impl Studio {
                 .automation
                 .read(target, self.cursor_beat())
                 .unwrap_or_else(|| target.base(t)),
+            ..Default::default()
         });
         let info = format!(
             "{}     {}",

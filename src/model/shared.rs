@@ -11,6 +11,12 @@ impl<T> From<Vec<T>> for SharedList<T> {
     }
 }
 
+impl<T> SharedList<T> {
+    pub(crate) fn none(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl<T> Default for SharedList<T> {
     fn default() -> Self {
         Vec::new().into()
