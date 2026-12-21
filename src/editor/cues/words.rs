@@ -11,7 +11,7 @@ fn units(c: &Cue) -> Vec<Vec<Word>> {
     groups
 }
 // Match whole words, keeping all syllables in each matched group.
-pub(super) fn reconcile(c: &mut Cue) {
+pub(crate) fn reconcile(c: &mut Cue) {
     let old = units(c);
     let names: Vec<String> = old
         .iter()

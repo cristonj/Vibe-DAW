@@ -265,8 +265,15 @@ impl Studio {
                             ui.separator();
 
                             let mut prefs = self.producer.studio_prefs();
-                            ui.label(title("Autocomplete", 15.));
-                            ui.horizontal_wrapped(|ui| {
+                            ui.label(title("Suggestions", 15.));
+                            let mut on = prefs.autocomplete.contains(&true);
+                            if ui
+                                .checkbox(&mut on, "Suggest what comes next as I edit")
+                                .changed()
+                            {
+                                prefs.autocomplete = [on; 4];
+                            }
+                            ui.add_enabled_ui(on, |ui| ui.horizontal_wrapped(|ui| {
                                 for (flag, label) in prefs.autocomplete.iter_mut().zip([
                                     "Drums",
                                     "Notes",
@@ -275,7 +282,14 @@ impl Studio {
                                 ]) {
                                     ui.checkbox(flag, label);
                                 }
-                            });
+                            }));
+                            label(
+                                ui,
+                                &format!(
+                                    "Only for the clip, tracks or line you are changing. {} asks any time.",
+                                    self.key_hint(super::shortcuts::Command::Suggest)
+                                ),
+                            );
                             self.producer.set_studio_prefs(prefs);
                             ui.separator();
                         }

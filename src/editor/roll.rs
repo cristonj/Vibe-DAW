@@ -398,7 +398,9 @@ impl Studio {
             }
             self.compare_notes(&p, pos2(x0, r.top()), ppb, row, drums.then_some(&lane_for));
             self.ghost.notes(
+                &self.project,
                 &p,
+                grid,
                 pos2(x0, r.top()),
                 ppb,
                 row,
@@ -604,8 +606,10 @@ impl Studio {
                 self.note_command(cmd, &response.ctx, beat, pitch, &mut audition);
             } else if let Some(i) = remove {
                 let removed = self.selected_mut().unwrap().notes.remove(i);
+                // Never offer a removed hit again. Look at the bars after it.
+                let bar = meter.bar_at(origin + removed.start);
                 self.ghost
-                    .roll(removed.start, drums.then_some(removed.pitch), drums);
+                    .roll((meter.bar_end(bar) - origin).min(length), None, drums);
                 self.note = None
             } else if let Some((i, n)) = edit {
                 if self.notes_selected.len() > 1 {
@@ -618,7 +622,7 @@ impl Studio {
                 } else {
                     self.selected_mut().unwrap().notes[i] = n
                 }
-                self.ghost.roll(n.start, drums.then_some(n.pitch), drums);
+                self.ghost.roll(n.start, Some(n.pitch), drums);
             } else if response.clicked()
                 && let Some(pos) = response.interact_pointer_pos()
             {
@@ -633,11 +637,7 @@ impl Studio {
                     let c = self.selected_mut().unwrap();
                     c.add(n, b, dur.min(length - b).max(MIN_NOTE_BEATS), vel);
                     self.note = (!drums).then_some(c.notes.len() - 1);
-                    if right == meter.bar_end(meter.bar_at(left)) && right - origin < length {
-                        self.ghost.roll(right - origin, None, drums);
-                    } else {
-                        self.ghost.roll(b, drums.then_some(n), drums);
-                    }
+                    self.ghost.roll(b, Some(n), drums);
                     audition = Some((n, vel))
                 }
             }
@@ -689,14 +689,6 @@ impl Studio {
                 .interact(ruler, ui.id().with("roll ruler"), Sense::click_and_drag())
                 .on_hover_cursor(CursorIcon::PointingHand);
             self.ruler_input(&hit, x0, ppb, origin);
-            if hit.clicked() || hit.drag_stopped() {
-                let b = self.cursor_beat();
-                self.ghost.roll(
-                    grid_cell(&meter, origin, b, self.snap).0 - origin,
-                    None,
-                    drums,
-                );
-            }
         });
         if !drums {
             if reserve > 12. {

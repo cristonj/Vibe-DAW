@@ -305,7 +305,16 @@ impl Studio {
                     s.automation_example();
                     s.baseline = Some(s.project.clone());
                 }
-                Ok("roll" | "expression" | "autocomplete" | "accepted") => {
+                Ok(
+                    mode @ ("autocomplete" | "accepted" | "suggest-drums" | "suggest-section"
+                    | "suggest-lyric"),
+                ) => {
+                    // Leave the roll its full height instead of opening a lane.
+                    cc.egui_ctx
+                        .data_mut(|d| d.insert_temp(Id::new("demo chord"), true));
+                    s.showcase_suggestion(mode)
+                }
+                Ok("roll" | "expression") => {
                     let keys = &mut s.project.tracks[0].clips[0];
                     keys.notes.clear();
                     // A two-bar broken Fm9, with a softer answer in the second bar.
@@ -329,21 +338,6 @@ impl Studio {
                     }
                     s.select(0, Some(0));
                     s.pitch_top = 65;
-                    if let Ok(mode @ ("autocomplete" | "accepted")) =
-                        std::env::var("VIBE_VIEW").as_deref()
-                    {
-                        let clip = &mut s.project.tracks[0].clips[0];
-                        clip.notes.clear();
-                        for (beat, pitch) in
-                            [(0., 58), (0.5, 60), (1., 61), (1.5, 58), (2., 53), (2., 60)]
-                        {
-                            clip.add(pitch, beat, 0.5, 0.8);
-                        }
-                        s.pitch_top = 61;
-                        cc.egui_ctx
-                            .data_mut(|d| d.insert_temp(Id::new("demo chord"), true));
-                        s.capture_chord_hint(2., mode == "accepted");
-                    }
                     if std::env::var("VIBE_VIEW").as_deref() == Ok("expression") {
                         cc.egui_ctx
                             .data_mut(|d| d.insert_temp(Id::new("demo modulation"), true));
@@ -414,6 +408,20 @@ impl Studio {
                 .filter(|p| p.is_file())
                 .or(reopen),
         );
+        if s.capture.is_some()
+            && std::env::var_os("VIBE_COMPACT").is_none()
+            && matches!(
+                std::env::var("VIBE_VIEW").as_deref(),
+                Ok("autocomplete" | "accepted")
+            )
+        {
+            // Tall enough to show the whole suggested phrase.
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(1080., 432.));
+            let key = Id::new(("dock", s.workspace.id, false));
+            cc.egui_ctx.data_mut(|d| {
+                d.insert_persisted(key, egui::containers::panel::PanelState { rect })
+            });
+        }
         if s.capture.is_none() && !cfg!(test) {
             crate::updates::clean_up();
             if s.producer.studio_prefs().check_updates {

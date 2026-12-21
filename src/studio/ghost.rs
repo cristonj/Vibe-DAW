@@ -1,52 +1,54 @@
-//! Schedule, display and accept suggestions tied to the current editor selection.
+//! Suggest what comes next in the clip, tracks or lyric being edited. A preview
+//! starts after an edit or on request, never from playback or navigation.
 
 use super::*;
-use crate::suggest::{self, LastAction, Suggestion};
+use crate::suggest::{self, Suggestion};
 use std::{cell::Cell, sync::mpsc, time::Duration};
+
+mod apply;
+mod paint;
+#[cfg(test)]
+mod tests;
 
 const LYRIC_DELAY_SECONDS: f64 = 0.12;
 const EDIT_DELAY_SECONDS: f64 = 0.02;
+/// Accepting everything offers the next bars until a clip is this long.
+const CHAIN_BARS: u32 = 16;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Anchor {
-    Roll(f32, Option<u8>, bool),
+    Roll {
+        beat: f32,
+        edited: Option<u8>,
+        drums: bool,
+    },
     Lyric(usize, Id),
-    Arrange(f32, Option<usize>, bool),
+    /// `scope` holds one bit per track being arranged. None means the song.
+    Arrange {
+        beat: f32,
+        until: Option<f32>,
+        scope: Option<u64>,
+    },
 }
 
 impl Anchor {
+    /// Index into the per-editor switches in Settings.
     fn surface(self) -> usize {
         match self {
-            Self::Roll(_, _, true) => 0,
-            Self::Roll(..) => 1,
+            Self::Roll { drums: true, .. } => 0,
+            Self::Roll { .. } => 1,
             Self::Lyric(..) => 2,
-            Self::Arrange(..) => 3,
+            Self::Arrange { .. } => 3,
         }
     }
 
-    fn predict(self, mut p: Project, s: Selection) -> Option<Suggestion> {
+    fn predict(self, p: &Project, s: Selection) -> Vec<Suggestion> {
         match self {
-            Self::Roll(b, lane, true) => match lane {
-                Some(_) => suggest::suggest_drum_lane(&p, s.track, s.clip?, b, lane),
-                None => suggest::suggest_drum_steps(&p, s.track, s.clip?, b),
-            },
-            Self::Roll(b, _, false) => suggest::suggest_notes(&p, s.track, s.clip?, b),
-            Self::Lyric(i, _) => suggest::suggest_lyric(&p, i),
-            Self::Arrange(b, t, boundary) => {
-                let action = if let Some(i) = t {
-                    let clips = &mut p.tracks.get_mut(i)?.clips;
-                    if clips.len() != 1 || !clips[0].notes.is_empty() || clips[0].sample.is_some() {
-                        return None;
-                    }
-                    clips.clear();
-                    LastAction::AddedTrack(i)
-                } else if boundary {
-                    LastAction::Boundary
-                } else {
-                    LastAction::ExtendedSection
-                };
-                suggest::suggest_arrangement(&p, b, action)
-            }
+            Self::Roll { beat, edited, .. } => s
+                .clip
+                .map_or_else(Vec::new, |c| suggest::notes(p, s.track, c, beat, edited)),
+            Self::Lyric(i, _) => suggest::lyric(p, i),
+            Self::Arrange { beat, until, scope } => suggest::sections(p, beat, until, scope),
         }
     }
 }
@@ -55,191 +57,74 @@ struct Preview {
     anchor: Anchor,
     project: Project,
     selection: Selection,
+    /// The song tab and editor this belongs to.
+    place: (u64, Dock),
     due: f64,
-    worker: Option<mpsc::Receiver<Option<Suggestion>>>,
-    result: Option<Suggestion>,
+    worker: Option<mpsc::Receiver<Vec<Suggestion>>>,
+    ideas: Vec<Suggestion>,
+    index: usize,
+    asked: bool,
     announced: bool,
 }
 
 #[derive(Default)]
 pub(crate) struct Ghost {
     trigger: Option<Anchor>,
+    asked: bool,
     preview: Option<Preview>,
     visible: Cell<bool>,
+    spot: Cell<Option<paint::Spot>>,
+    pill: Option<Rect>,
+    /// The lyric field has no room for the control.
+    below: Cell<bool>,
     caret: bool,
+    /// Scroll to the suggested section when it was asked for.
+    reveal: bool,
+    /// Put the caret in the lyric for a screenshot.
+    focus: bool,
     accepted: u8,
 }
 
 impl Ghost {
     pub(super) fn invalidate(&mut self) {
         self.trigger = None;
+        self.asked = false;
         self.preview = None;
+        self.pill = None;
+        self.reveal = false;
         self.visible.set(false);
     }
 
-    pub(crate) fn roll(&mut self, b: f32, lane: Option<u8>, drums: bool) {
-        self.trigger = Some(Anchor::Roll(b, lane, drums))
+    /// An edit in the open clip. `edited` is the pitch that was written.
+    pub(crate) fn roll(&mut self, beat: f32, edited: Option<u8>, drums: bool) {
+        self.trigger = Some(Anchor::Roll {
+            beat,
+            edited,
+            drums,
+        })
     }
 
-    pub(crate) fn arrange(&mut self, b: f32, t: Option<usize>, boundary: bool) {
-        self.trigger = Some(Anchor::Arrange(b, t, boundary))
+    /// Clips were placed on these tracks and end at `beat`.
+    pub(crate) fn arrange(&mut self, beat: f32, tracks: impl IntoIterator<Item = usize>) {
+        let scope = tracks
+            .into_iter()
+            .filter(|i| *i < 64)
+            .fold(0, |bits, i| bits | 1 << i);
+        self.trigger = Some(Anchor::Arrange {
+            beat,
+            until: None,
+            scope: Some(scope),
+        })
     }
 
-    fn result(&self) -> Option<&Suggestion> {
-        self.preview.as_ref()?.result.as_ref()
+    /// Only a screenshot holds the caret in the lyric.
+    pub(crate) fn holds_caret(&self) -> bool {
+        self.focus
     }
 
-    fn hint(&self, p: &Painter, r: Rect) {
-        if !p.clip_rect().intersects(r) || self.visible.replace(true) {
-            return;
-        }
-        if self.accepted < 4 {
-            let at = r.left_top().max(p.clip_rect().min + vec2(2., 15.));
-            p.text(
-                at,
-                Align2::LEFT_BOTTOM,
-                "Tab to accept",
-                FontId::proportional(11.),
-                DIM.gamma_multiply(1. - self.accepted as f32 * 0.22),
-            );
-        }
-    }
-
-    fn outline(&self, p: &Painter, r: Rect) {
-        p.rect_filled(r, 2., ACCENT.gamma_multiply(0.26));
-        p.rect_stroke(
-            r,
-            2.,
-            Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.65)),
-            StrokeKind::Inside,
-        );
-        self.hint(p, r)
-    }
-
-    pub(crate) fn notes(
-        &self,
-        p: &Painter,
-        o: Pos2,
-        scale: f32,
-        row: f32,
-        lane: impl Fn(u8) -> i32,
-        snap: Option<f32>,
-    ) {
-        if let Some(Suggestion::Add(_, _, notes)) = self.result() {
-            for n in notes {
-                let i = lane(n.pitch);
-                if i >= 0 {
-                    self.outline(
-                        p,
-                        Rect::from_min_size(
-                            o + vec2(n.start * scale + 1., i as f32 * row + 1.),
-                            vec2((snap.unwrap_or(n.duration) * scale - 2.).max(3.), row - 2.),
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    pub(crate) fn clips(&self, p: &Painter, o: Pos2, scale: f32, row: f32) {
-        if let Some(Suggestion::Clips(clips)) = self.result() {
-            for (i, c) in clips {
-                let r = Rect::from_min_size(
-                    o + vec2(c.start * scale + 1., *i as f32 * row + 3.),
-                    vec2(c.length * scale - 2., row - 6.),
-                );
-                p.rect_stroke(
-                    r,
-                    4.,
-                    Stroke::new(1.5_f32, ACCENT.gamma_multiply(0.7)),
-                    StrokeKind::Inside,
-                );
-                p.with_clip_rect(p.clip_rect().intersect(r)).text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    &c.name,
-                    FontId::proportional(13.),
-                    ACCENT,
-                );
-                self.hint(p, r)
-            }
-        }
-    }
-
-    pub(crate) fn label(&self, p: &Painter, o: Pos2, scale: f32) {
-        if let Some(Suggestion::Label(c)) = self.result() {
-            let r = p.text(
-                o + vec2(c.start * scale, 4.),
-                Align2::LEFT_TOP,
-                &c.text,
-                FontId::proportional(13.),
-                DIM,
-            );
-            self.hint(p, r)
-        }
-    }
-
-    pub(crate) fn lyric(
-        &mut self,
-        ui: &Ui,
-        body: Rect,
-        index: usize,
-        out: &text_edit::TextEditOutput,
-        draft: &str,
-    ) {
-        self.caret = true;
-        if out.response.changed() {
-            self.trigger = Some(Anchor::Lyric(index, out.response.id));
-            return;
-        }
-        if let Some(Suggestion::Append(i, s)) = self.result()
-            && *i == index
-        {
-            let mut job = text::LayoutJob::default();
-            job.wrap.max_width = out.galley.job.wrap.max_width;
-            let font_id = FontId::proportional(17.);
-            job.append(
-                draft,
-                0.,
-                TextFormat {
-                    font_id: font_id.clone(),
-                    color: Color32::TRANSPARENT,
-                    ..Default::default()
-                },
-            );
-            job.append(
-                s,
-                0.,
-                TextFormat {
-                    font_id,
-                    color: DIM,
-                    italics: true,
-                    ..Default::default()
-                },
-            );
-            let p = ui
-                .painter()
-                .with_clip_rect(body.intersect(out.text_clip_rect));
-            let g = p.layout_job(job);
-            let end = g
-                .pos_from_cursor(eframe::egui::text::CCursor::new(draft.chars().count()))
-                .translate(out.galley_pos.to_vec2());
-            p.galley(out.galley_pos, g, DIM);
-            self.hint(&p, end.expand(1.));
-            if self.visible.get() {
-                ui.memory_mut(|m| {
-                    m.set_focus_lock_filter(
-                        out.response.id,
-                        EventFilter {
-                            tab: true,
-                            escape: true,
-                            horizontal_arrows: true,
-                            vertical_arrows: true,
-                        },
-                    )
-                });
-            }
-        }
+    fn idea(&self) -> Option<&Suggestion> {
+        let v = self.preview.as_ref()?;
+        v.ideas.get(v.index)
     }
 }
 
@@ -261,13 +146,12 @@ impl Studio {
             Anchor::Lyric(i, id) => {
                 self.dock == Dock::Cues
                     && self.selected_cue == i
-                    && self.ghost.caret
-                    && focus == Some(id)
+                    && (self.capture.is_some() || self.ghost.caret && focus == Some(id))
             }
-            Anchor::Roll(..) => {
+            Anchor::Roll { .. } => {
                 self.dock == Dock::Editor && !self.panes.collapsed && focus.is_none()
             }
-            Anchor::Arrange(..) => focus.is_none(),
+            Anchor::Arrange { .. } => focus.is_none(),
         }
     }
 
@@ -275,49 +159,67 @@ impl Studio {
         let visible = self.ghost.visible.replace(false);
         let Some(v) = &self.ghost.preview else { return };
         let s = v.selection;
-        if !self.ghost_valid(ctx, v.anchor)
-            || self.track != s.track
-            || self.clip != s.clip
-            || self.note != s.note
-            || (ctx.input(|i| i.key_pressed(Key::Tab) || i.key_pressed(Key::ArrowRight))
-                && self.project != v.project)
-            || ctx.input(|i| {
-                i.pointer.any_pressed()
-                    || i.events
-                        .iter()
-                        .any(|e| matches!(e, Event::Ime(_) | Event::Text(_)))
+        let on_control = |p: Pos2| self.ghost.pill.is_some_and(|r| r.contains(p));
+        let moved = ctx.input(|i| {
+            i.events.iter().any(|e| match e {
+                Event::PointerButton {
+                    pos, pressed: true, ..
+                } => !on_control(*pos),
+                Event::Ime(_) | Event::Text(_) => true,
+                _ => false,
             })
+        });
+        if moved
+            || !self.ghost_valid(ctx, v.anchor)
+            || v.place != (self.workspace.id, self.dock)
+            || (self.track, self.clip, self.note) != (s.track, s.clip, s.note)
         {
             self.ghost.preview = None;
             return;
         }
-        self.ghost.caret = false;
         if !visible {
+            self.ghost.caret = false;
             return;
         }
-        let key = ctx.input_mut(|i| {
-            if i.consume_key(Modifiers::NONE, Key::Escape) {
-                Some(false)
-            } else if i.consume_key(Modifiers::NONE, Key::Tab) {
-                Some(true)
-            } else {
-                None
-            }
-        });
-        let partial =
-            key.is_none() && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::ArrowRight));
-        if key.is_none() && !partial {
-            return;
+        if let Anchor::Lyric(_, id) = v.anchor
+            && ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())
+        {
+            // Using the control must not take the caret out of the line.
+            ctx.memory_mut(|m| m.request_focus(id));
         }
-        let mut v = self.ghost.preview.take().unwrap();
-        if key == Some(false) {
-            return;
+        self.ghost.caret = false;
+        let plain = ctx.input(|i| !i.modifiers.any());
+        let press = |m, k| ctx.input_mut(|i| i.consume_key(m, k));
+        if plain && press(Modifiers::NONE, Key::Escape) {
+            self.ghost.preview = None;
+        } else if plain && press(Modifiers::NONE, Key::Tab) {
+            self.ghost_accept(ctx, false);
+        } else if press(Modifiers::CTRL, Key::ArrowRight) {
+            self.ghost_accept(ctx, true);
+        } else if press(Modifiers::ALT, Key::ArrowDown) {
+            self.ghost_cycle(1);
+        } else if press(Modifiers::ALT, Key::ArrowUp) {
+            self.ghost_cycle(-1);
         }
-        let Some(mut result) = v.result.take() else {
+    }
+
+    fn ghost_cycle(&mut self, by: isize) {
+        if let Some(v) = &mut self.ghost.preview {
+            let count = v.ideas.len() as isize;
+            v.index = (v.index as isize + by).rem_euclid(count.max(1)) as usize;
+        }
+    }
+
+    fn ghost_accept(&mut self, ctx: &Context, partial: bool) {
+        let Some(mut v) = self.ghost.preview.take() else {
             return;
         };
+        if self.project != v.project || v.index >= v.ideas.len() {
+            return;
+        }
+        let mut idea = v.ideas.swap_remove(v.index);
         let mut next = self.project.clone();
-        let rest = apply(&mut next, v.anchor, &mut result, partial);
+        let rest = apply::accept(&mut next, &mut idea, partial);
         if next.validate().is_err() || next == self.project {
             return;
         }
@@ -325,37 +227,210 @@ impl Studio {
         self.project = next;
         self.ghost.accepted = self.ghost.accepted.saturating_add(1);
         if rest {
+            // The other ideas no longer fit once one has been started.
             v.project = self.project.clone();
-            v.result = Some(result);
+            v.ideas = vec![idea];
+            v.index = 0;
             self.ghost.preview = Some(v);
+        } else if let Anchor::Roll { drums, .. } = v.anchor
+            && let Some(c) = self.selected()
+        {
+            let bars = self.project.meter.bars_between(c.start, c.end());
+            if bars < CHAIN_BARS as f32 {
+                self.ghost.roll(c.length, None, drums);
+            }
         }
         ctx.request_repaint();
     }
-    // Hidden screenshot windows have no keyboard focus. Resolve the real prediction
-    // synchronously so the capture never races the interactive debounce timer.
-    pub(super) fn capture_chord_hint(&mut self, beat: f32, accept: bool) {
-        let anchor = Anchor::Roll(beat, None, false);
-        let selection = self.selection();
-        let Some(mut result) = anchor.predict(self.project.clone(), selection) else {
+
+    /// Ask for a suggestion where the musician is working right now.
+    pub(super) fn suggest_now(&mut self, ctx: &Context) {
+        self.ghost.invalidate();
+        let anchor = self.working_place(ctx);
+        if let Some(a) = anchor
+            && !self.producer.studio_prefs().autocomplete[a.surface()]
+        {
+            self.status = "Turn on suggestions in Settings, Editing".into();
             return;
+        }
+        self.ghost.trigger = anchor;
+        self.ghost.asked = anchor.is_some();
+        ctx.request_repaint();
+    }
+
+    fn working_place(&self, ctx: &Context) -> Option<Anchor> {
+        let song = self
+            .project
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .map(Clip::end)
+            .fold(0., f32::max);
+        if self.dock == Dock::Cues
+            && self
+                .project
+                .cues
+                .get(self.selected_cue)
+                .is_some_and(|c| c.lyric)
+            && let Some(id) = ctx.data(|d| d.get_temp::<Id>(Id::new("song text focus")))
+            && ctx.memory(|m| m.has_focus(id))
+        {
+            return Some(Anchor::Lyric(self.selected_cue, id));
+        }
+        // A bar range drawn on the ruler is the most explicit place there is.
+        if let Some((beat, end)) = self.selected_range {
+            return Some(Anchor::Arrange {
+                beat,
+                until: Some(end),
+                scope: None,
+            });
+        }
+        if self.clips_selected.len() > 1 {
+            let clips = self
+                .clips_selected
+                .iter()
+                .filter_map(|&(i, j)| self.project.tracks.get(i)?.clips.get(j));
+            return Some(Anchor::Arrange {
+                beat: clips.map(Clip::end).fold(0., f32::max),
+                until: None,
+                scope: Some(self.clips_selected.iter().fold(0, |b, (i, _)| b | 1 << i)),
+            });
+        }
+        if self.dock == Dock::Editor
+            && !self.panes.collapsed
+            && let Some(c) = self.selected().filter(|c| c.sample.is_none())
+            && (self.beat < song || song == 0.)
+        {
+            let drums = self.project.tracks[self.track].sound == Sound::Drums;
+            if let Some(n) = self.note.and_then(|i| c.notes.get(i)) {
+                return Some(Anchor::Roll {
+                    beat: n.start,
+                    edited: Some(n.pitch),
+                    drums,
+                });
+            }
+            // Resume after the last written bar, or later at the playhead.
+            let meter = &self.project.meter;
+            let last = c.notes.iter().map(|n| n.start).reduce(f32::max);
+            let written = last.map_or(0., |b| {
+                (meter.bar_end(meter.bar_at(c.start + b)) - c.start).min(c.length)
+            });
+            let head = self.beat - c.start;
+            let beat = if head > written && head < c.length {
+                meter.bar_start(meter.bar_at(self.beat)).max(c.start) - c.start
+            } else {
+                written
+            };
+            return Some(Anchor::Roll {
+                beat,
+                edited: None,
+                drums,
+            });
+        }
+        let taken = self.project.tracks.iter().any(|t| {
+            t.clips
+                .iter()
+                .any(|c| c.start <= self.beat && c.end() > self.beat)
+        });
+        Some(Anchor::Arrange {
+            beat: if taken { song } else { self.beat },
+            until: None,
+            scope: None,
+        })
+    }
+
+    /// Hidden capture windows never receive an edit. Resolve the real prediction
+    /// at once so a screenshot cannot race the worker.
+    pub(super) fn capture_suggestion(&mut self, beat: f32, accept: usize) {
+        let drums = self.project.tracks[self.track].sound == Sound::Drums;
+        let anchor = Anchor::Roll {
+            beat,
+            edited: None,
+            drums,
         };
-        if accept {
-            apply(&mut self.project, anchor, &mut result, false);
+        self.capture_ghost(anchor, accept);
+    }
+
+    pub(super) fn capture_section(&mut self, beat: f32) {
+        self.capture_ghost(
+            Anchor::Arrange {
+                beat,
+                until: None,
+                scope: None,
+            },
+            0,
+        );
+    }
+
+    pub(super) fn capture_lyric(&mut self, index: usize) {
+        self.ghost.focus = true;
+        self.capture_ghost(Anchor::Lyric(index, Id::NULL), 0);
+        // Show the idea that carries on into the next cues.
+        if let Some(v) = &mut self.ghost.preview {
+            v.index = v.ideas.iter().position(|s| s.cues.len() > 1).unwrap_or(0);
+        }
+    }
+
+    fn capture_ghost(&mut self, anchor: Anchor, accept: usize) {
+        let selection = self.selection();
+        let mut ideas = anchor.predict(&self.project, selection);
+        if ideas.is_empty() {
             return;
+        }
+        for _ in 0..accept {
+            if !apply::accept(&mut self.project, &mut ideas[0], true) {
+                return;
+            }
+            ideas.truncate(1);
         }
         self.ghost.preview = Some(Preview {
             anchor,
             selection,
             project: self.project.clone(),
+            place: (self.workspace.id, self.dock),
             due: 0.,
             worker: None,
-            result: Some(result),
+            ideas,
+            index: 0,
+            asked: false,
             announced: true,
         });
     }
 
-    /// Schedule a preview after input settles and poll its worker without blocking the UI.
+    /// The top note of a clip together with what is suggested for it.
+    pub(super) fn capture_top(&self, clip: &Clip) -> Option<u8> {
+        let added = self.ghost.idea().and_then(|s| s.notes.as_ref());
+        let added = added.into_iter().flat_map(|n| &n.notes);
+        clip.notes.iter().chain(added).map(|n| n.pitch).max()
+    }
+
+    /// Schedule a preview after input settles and poll its worker without
+    /// blocking the interface. Audio never waits for it.
     pub(super) fn ghost_update(&mut self, ctx: &Context, changed: bool) {
+        self.ghost_schedule(ctx, changed);
+        if self.ghost.preview.is_none() || !self.ghost.visible.get() {
+            self.ghost.pill = None;
+            self.ghost.spot.set(None);
+            return;
+        }
+        match self.ghost.control(ctx, &self.project) {
+            Some(paint::Press::Accept) => {
+                // Outside the frame's own before and after comparison.
+                let (before, focus) = (self.project.clone(), self.editor_selection());
+                self.ghost_accept(ctx, false);
+                if self.project != before {
+                    crate::edit::sync_links(&before, &mut self.project);
+                    self.history.versions.edit(&before, &self.project, None);
+                    self.history.record(before, focus, false);
+                    self.changed();
+                }
+            }
+            Some(paint::Press::Cycle(by)) => self.ghost_cycle(by),
+            None => {}
+        }
+    }
+
+    fn ghost_schedule(&mut self, ctx: &Context, changed: bool) {
         // During a drag keep only the latest anchor. Snapshot once on release.
         if ctx.input(|i| i.pointer.any_down()) {
             return;
@@ -363,6 +438,10 @@ impl Studio {
         let now = ctx.input(|i| i.time);
         if let Some(anchor) = self.ghost.trigger.take() {
             self.ghost.preview = None;
+            let asked = std::mem::take(&mut self.ghost.asked);
+            if matches!(anchor, Anchor::Lyric(..)) && asked {
+                self.ghost.caret = true;
+            }
             if !self.ghost_valid(ctx, anchor) {
                 return;
             }
@@ -375,27 +454,35 @@ impl Studio {
                 anchor,
                 project: self.project.clone(),
                 selection: self.selection(),
-                due: now + delay,
+                place: (self.workspace.id, self.dock),
+                due: now + if asked { 0. } else { delay },
                 worker: None,
-                result: None,
+                ideas: vec![],
+                index: 0,
+                asked,
                 announced: false,
             });
         }
         let Some(v) = &self.ghost.preview else { return };
-        if !self.ghost_valid(ctx, v.anchor) || (changed && v.project != self.project) {
+        if !self.ghost_valid(ctx, v.anchor)
+            || v.place != (self.workspace.id, self.dock)
+            || (changed && v.project != self.project)
+        {
             self.ghost.preview = None;
             return;
         }
         let v = self.ghost.preview.as_mut().unwrap();
-        if let Some(result) = &v.result {
+        if let Some(idea) = v.ideas.get(v.index) {
             if !v.announced && self.ghost.visible.get() {
-                let description = match result {
-                    Suggestion::Add(_, _, notes) => format!("Add {} notes", notes.len()),
-                    Suggestion::Append(..) => "Continue lyric".to_owned(),
-                    Suggestion::Clips(clips) => format!("Add {} clips", clips.len()),
-                    Suggestion::Label(c) => format!("Mark {}", c.text),
-                };
-                self.status = format!("{description} · Tab to accept · Esc to dismiss");
+                self.status = format!(
+                    "{} · Tab accepts, Ctrl+Right takes {}, Esc dismisses",
+                    idea.title,
+                    if idea.text.is_empty() {
+                        "one bar"
+                    } else {
+                        "one word"
+                    }
+                );
                 v.announced = true;
             }
             return;
@@ -406,12 +493,18 @@ impl Studio {
         }
         if let Some(rx) = &v.worker {
             match rx.try_recv() {
-                Ok(Some(result)) => {
-                    v.result = Some(result);
+                Ok(ideas) if !ideas.is_empty() => {
+                    v.ideas = ideas;
+                    self.ghost.reveal = v.asked;
                     ctx.request_repaint()
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
-                _ => self.ghost.preview = None,
+                _ => {
+                    if v.asked {
+                        self.status = "Nothing to suggest here yet. Add a few notes first.".into();
+                    }
+                    self.ghost.preview = None
+                }
             }
         } else {
             // The receiver is the request token. Discarding it makes even a
@@ -421,93 +514,10 @@ impl Studio {
             let ctx = ctx.clone();
             let (a, p, s) = (v.anchor, v.project.clone(), v.selection);
             std::thread::spawn(move || {
-                if tx.send(a.predict(p, s)).is_ok() {
+                if tx.send(a.predict(&p, s)).is_ok() {
                     ctx.request_repaint()
                 }
             });
-        }
-    }
-}
-
-// Mutate a private candidate and keep only the unaccepted suffix in the preview.
-fn apply(p: &mut Project, anchor: Anchor, result: &mut Suggestion, partial: bool) -> bool {
-    match result {
-        Suggestion::Add(t, c, notes) => {
-            let first = notes
-                .iter()
-                .map(|n| n.start)
-                .min_by(f32::total_cmp)
-                .unwrap_or_default();
-            let kit = matches!(anchor, Anchor::Roll(_, None, true));
-            let clip = &mut p.tracks[*t].clips[*c];
-            notes.retain(|n| {
-                if partial && !kit && n.start != first {
-                    return true;
-                }
-                clip.add(n.pitch, n.start, n.duration, n.velocity);
-                false
-            });
-            !notes.is_empty()
-        }
-        Suggestion::Append(i, text) => {
-            let cut = if partial {
-                let skip = text.len() - text.trim_start().len();
-                text[skip..]
-                    .find(char::is_whitespace)
-                    .map_or(text.len(), |n| skip + n)
-            } else {
-                text.len()
-            };
-            p.cues[*i].text.push_str(&text[..cut]);
-            text.drain(..cut);
-            !text.is_empty()
-        }
-        Suggestion::Label(c) => {
-            p.cues.push(c.clone());
-            false
-        }
-        Suggestion::Clips(clips) => {
-            if let Anchor::Arrange(_, Some(i), _) = anchor {
-                p.tracks[i].clips.clear()
-            }
-            let start = clips
-                .iter()
-                .map(|(_, c)| c.start)
-                .min_by(f32::total_cmp)
-                .unwrap_or_default();
-            let end = if partial {
-                p.meter.bar_end(p.meter.bar_at(start))
-            } else {
-                f32::INFINITY
-            };
-            clips.retain_mut(|(i, c)| {
-                if c.start >= end {
-                    return true;
-                }
-                let mut part = c.clone();
-                let split = c.end() > end;
-                if split {
-                    c.id = crate::model::ObjectId::new();
-                    let len = end - c.start;
-                    part.length = len;
-                    let notes = std::mem::take(&mut part.notes);
-                    c.notes.clear();
-                    for n in notes.iter() {
-                        if n.start < len && (len - n.start) >= MIN_NOTE_BEATS {
-                            part.add(n.pitch, n.start, n.duration.min(len - n.start), n.velocity)
-                        }
-                        let tail = n.start + n.duration - len.max(n.start);
-                        if tail >= MIN_NOTE_BEATS {
-                            c.add(n.pitch, (n.start - len).max(0.), tail, n.velocity)
-                        }
-                    }
-                    c.start = end;
-                    c.length -= len;
-                }
-                p.tracks[*i].clips.push(part);
-                split
-            });
-            !clips.is_empty()
         }
     }
 }
@@ -517,22 +527,4 @@ impl Ghost {
     pub(super) fn active(&self) -> bool {
         self.preview.is_some()
     }
-}
-
-#[test]
-fn partial_section_preserves_crossing_notes() {
-    let mut p = Project::demo();
-    p.tracks[0].clips.clear();
-    let mut c = Clip::new("Return", 0., 8.);
-    c.add(36, 3., 2., 0.8);
-    let mut suggestion = Suggestion::Clips(vec![(0, c)]);
-    let anchor = Anchor::Arrange(0., None, false);
-    assert!(apply(&mut p, anchor, &mut suggestion, true));
-    assert!(!apply(&mut p, anchor, &mut suggestion, true));
-    let clips = &p.tracks[0].clips;
-    assert_eq!(clips.len(), 2);
-    assert_eq!(clips[0].notes[0].duration, 1.);
-    assert_eq!(clips[1].start, 4.);
-    assert_eq!(clips[1].notes[0], Note::new(36, 0., 1., 0.8));
-    p.validate().unwrap();
 }

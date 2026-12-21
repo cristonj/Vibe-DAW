@@ -1281,7 +1281,7 @@ fn autocomplete_lyric_tab() {
 }
 
 #[test]
-fn autocomplete_partial_hit_then_escape() {
+fn autocomplete_partial_bar_then_escape() {
     let mut h = Harness::drum_edit(true);
     h.wait_for_ghost();
     h.tick(vec![Event::Key {
@@ -1291,10 +1291,13 @@ fn autocomplete_partial_hit_then_escape() {
         repeat: false,
         modifiers: Modifiers::CTRL,
     }]);
-    assert_eq!(h.studio.selected().unwrap().notes.len(), 5);
+    // The rest of this bar's kick lane, and nothing from the bars after it.
+    let bar = h.studio.selected().unwrap().notes.clone();
+    assert_eq!(bar.len(), 7);
+    assert!(bar.iter().all(|n| n.start < 8.));
     h.wait_for_ghost();
     h.key(Key::Escape);
-    assert_eq!(h.studio.selected().unwrap().notes.len(), 5);
+    assert_eq!(h.studio.selected().unwrap().notes, bar);
     assert!(!h.studio.ghost.active());
 }
 

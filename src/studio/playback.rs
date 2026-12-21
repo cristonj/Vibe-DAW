@@ -227,15 +227,6 @@ impl Studio {
             }
         }
         self.playing = !self.playing;
-        if !self.playing
-            && self
-                .project
-                .meter
-                .bar_start(self.project.meter.bar_at(self.beat))
-                == self.beat
-        {
-            self.ghost.arrange(self.beat, None, true);
-        }
         self.peak = 0.;
         self.sync();
     }

@@ -6,7 +6,7 @@ mod exchange;
 mod words;
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use std::{borrow::Cow, ops::Range};
-pub(crate) use words::spread;
+pub(crate) use words::{reconcile, spread};
 
 const TEXT_LIMIT: usize = 4096;
 const CUE_LIMIT: usize = 4096;
@@ -204,6 +204,7 @@ impl Studio {
                             view.unit = 2;
                         }
                         self.word_lane(ui, &mut draft, &mut view);
+                        self.ghost.lines(ui, &self.project);
                         if &draft != cue {
                             edited = Some(draft);
                         }
@@ -672,10 +673,11 @@ fn cue_editor(
     }
     let p = ui.painter();
     if cue.lyric
-        && input.response.has_focus()
-        && input
-            .cursor_range
-            .is_some_and(|r| r.is_empty() && r.primary.index == draft.0.chars().count())
+        && (ghost.holds_caret()
+            || input.response.has_focus()
+                && input
+                    .cursor_range
+                    .is_some_and(|r| r.is_empty() && r.primary.index == draft.0.chars().count()))
     {
         ghost.lyric(ui, body, index, &input, &draft.0);
     }

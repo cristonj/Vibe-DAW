@@ -43,6 +43,65 @@ impl Studio {
         self.selected_cue = 3;
     }
 
+    /// The first two bars of a part, with the rest of its eight bars suggested.
+    /// Every ghost note comes from the live predictor and the open song.
+    pub(super) fn showcase_suggestion(&mut self, view: &str) {
+        match view {
+            "suggest-section" => {
+                let end = self.project.beats();
+                self.dock = Dock::Mixer;
+                self.capture_section(end);
+                return;
+            }
+            "suggest-lyric" => {
+                self.showcase_lyrics();
+                self.project.cues.truncate(4);
+                self.project.cues[3].text = "Every window ".into();
+                self.project.cues[3].words = Default::default();
+                self.selected_cue = 3;
+                self.dock = Dock::Cues;
+                self.capture_lyric(3);
+                return;
+            }
+            _ => {}
+        }
+        let drums = view == "suggest-drums";
+        let sound = if drums { Sound::Drums } else { Sound::Pad };
+        let part = |t: &Track| t.sound == sound;
+        let i = self.project.tracks.iter().position(part).unwrap_or(0);
+        let t = &mut self.project.tracks[i];
+        let mut c = Clip::new(if drums { "Pocket" } else { "Call" }, 0., 32.);
+        if drums {
+            for (pitch, beats) in [
+                (36, &[0., 1.75, 2.5][..]),
+                (38, &[1., 3.]),
+                (42, &[0., 0.5, 1., 1.5, 2., 2.5, 3., 3.5]),
+            ] {
+                for &b in beats {
+                    c.add(pitch, b, 0.25, if b.fract() == 0. { 0.86 } else { 0.6 });
+                }
+            }
+            c.length = 16.;
+        } else {
+            for old in t.clips.iter().filter(|c| c.start < 8.) {
+                for n in old.notes.iter().filter(|n| old.start + n.start < 8.) {
+                    let mut n = *n;
+                    n.start += old.start;
+                    c.notes.push(n);
+                }
+            }
+        }
+        let start = if drums { 4. } else { 8. };
+        t.clips = vec![c].into();
+        self.select(i, Some(0));
+        self.dock = Dock::Editor;
+        self.capture_suggestion(start, if view == "accepted" { usize::MAX } else { 0 });
+        if let Some(top) = self.capture_top(&self.project.tracks[i].clips[0]) {
+            self.pitch_top = i32::from(top) + 1;
+        }
+        self.baseline = Some(self.project.clone());
+    }
+
     /// Choose a clip, a dock and the playhead for one shot of the open song.
     pub(super) fn showcase(&mut self) {
         self.showcase_lyrics();

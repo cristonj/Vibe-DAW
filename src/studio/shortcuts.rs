@@ -57,6 +57,7 @@ commands! {
     Stop,"Stop and rewind",Home,false,false;
     Listen,"Listen to selection",Space,false,true;
     Loop,"Loop selection",Space,true,true;
+    Suggest,"Suggest what comes next",Space,true,false;
     Undo,"Undo",Z,true,false;
     Redo,"Redo",Z,true,true;
     AltRedo,"Redo (alternate)",Y,true,false;
@@ -249,7 +250,9 @@ impl Studio {
             );
             if focused
                 && !(global && key.unwrap().command
-                    || song_text && matches!(cmd, Undo | Redo | AltRedo) && key.unwrap().command)
+                    || song_text
+                        && matches!(cmd, Undo | Redo | AltRedo | Suggest)
+                        && key.unwrap().command)
             {
                 return;
             }
@@ -295,6 +298,7 @@ impl Studio {
                 Stop => self.stop(),
                 Listen => self.listen_selection(false),
                 Loop => self.listen_selection(true),
+                Suggest => self.suggest_now(ctx),
                 Delete => self.delete_selection(),
             }
             return;

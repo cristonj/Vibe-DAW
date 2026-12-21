@@ -250,6 +250,21 @@ impl Studio {
             t.clips.push(c);
         }
         self.set_clips(ids, None);
+        self.suggest_after_clips();
+    }
+
+    /// Offer more of the tracks whose clips were just placed.
+    pub(super) fn suggest_after_clips(&mut self) {
+        let ids = match self.clip {
+            Some(j) => self.clip_ids(self.track, j),
+            None => return,
+        };
+        let end = ids
+            .iter()
+            .filter_map(|&(i, j)| self.project.tracks.get(i)?.clips.get(j))
+            .map(Clip::end)
+            .fold(0., f32::max);
+        self.ghost.arrange(end, ids.into_iter().map(|(i, _)| i));
     }
 }
 
@@ -283,6 +298,7 @@ impl Studio {
         t.clips.push(c);
         let id = t.clips.len() - 1;
         self.select(self.track, Some(id));
+        self.suggest_after_clips();
         self.status = shortcut!("Duplicated clip · ", "D").into()
     }
 

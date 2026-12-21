@@ -39,8 +39,8 @@ impl Studio {
         t.clips.push(pattern(&self.project.meter, self.beat));
         self.project.tracks.push(t);
         self.select(self.project.tracks.len() - 1, Some(0));
-        self.ghost.arrange(self.beat, Some(self.track), false);
         self.dock = Dock::Editor;
+        self.ghost.roll(0., None, sound == Sound::Drums);
     }
     // Both editors use the same horizontal clock, so a node stays directly
     // below its clip through zoom, meter changes and scrolling.
@@ -52,7 +52,8 @@ impl Studio {
             .tracks
             .iter()
             .map(|t| t.automation.end())
-            .fold(visible.beats().max(self.project.loop_end), f32::max);
+            .fold(visible.beats().max(self.project.loop_end), f32::max)
+            .max(self.ghost.end());
         let last = meter
             .bar_before(end)
             .max(meter.changes().last().map_or(1, |m| m.bar))
@@ -133,6 +134,12 @@ impl Studio {
             state.pan = Some(pos);
             Some(pos - last)
         });
+        if let Some((a, b)) = self.ghost.reveal() {
+            let (from, room) = (self.lane.offset, width - left);
+            if a * ppb < from || b * ppb > from + room {
+                self.lane.offset = (a * ppb - room * 0.25).clamp(0., (w - width).max(0.));
+            }
+        }
         let mut area = ScrollArea::both()
             .scroll_source(scroll_area::ScrollSource {
                 drag: false,
@@ -361,11 +368,8 @@ impl Studio {
                         0.18,
                     );
                 }
-                if !selecting && (hit.clicked() || hit.drag_stopped_by(PointerButton::Primary)) {
-                    let b = self.cursor_beat();
-                    self.ghost.arrange(b, None, true);
-                }
-                self.ghost.label(&p, pos2(x0, pinned.y), ppb);
+                self.ghost
+                    .label(&self.project, &p, pos2(x0, pinned.y), ppb, cue_h);
                 let cursor = x0 + self.cursor_beat() * ppb;
                 let timeline = if cursor >= view.left() {
                     header.with_clip_rect(header.clip_rect().intersect(view.expand2(vec2(6., 0.))))
@@ -502,8 +506,10 @@ impl Studio {
                         if t.fits(clip.start, clip.length, None) {
                             t.clips.push(clip);
                             let n = t.clips.len() - 1;
+                            let drums = t.sound == Sound::Drums;
                             self.select(i, Some(n));
                             self.dock = Dock::Editor;
+                            self.ghost.roll(0., None, drums);
                         } else {
                             self.status = "Choose an empty bar for a new clip".into();
                         }
@@ -620,7 +626,10 @@ impl Studio {
                     }
                     self.set_clips(ids, None);
                 }
-                self.ghost.clips(&p, pos2(x0, y0), ppb, row);
+                self.ghost
+                    .clips(&self.project, &p, pos2(x0, y0), ppb, row, |i| {
+                        rows.positions.get(i).copied().flatten()
+                    });
                 self.compare_clips(ui, &p, pos2(x0, y0), ppb, row);
                 if let Some(proposal) = self.producer.preview() {
                     for (i, t) in proposal.tracks.iter().enumerate() {
@@ -758,7 +767,8 @@ impl Studio {
         }
         if let Some((id, to, at, edge, delta, copy)) = drop_clip {
             if edge == 0 {
-                commands::move_selection(self, id, to, at, copy)
+                commands::move_selection(self, id, to, at, copy);
+                self.suggest_after_clips();
             } else {
                 let ids: Vec<_> = self.clip_ids(id.0, id.1).into_iter().collect();
                 self.arrange_edit(|p| crate::edit::resize_clips(p, &ids, true, edge == 2, delta));
