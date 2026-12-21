@@ -17,7 +17,7 @@ impl Studio {
                 p.repeat = false;
                 player.update(&p, self.beat, self.playing)
             } else {
-                player.update(&self.project, self.beat, self.playing)
+                player.update(self.compared_song(), self.beat, self.playing)
             }
         }
     }
@@ -37,7 +37,7 @@ impl Studio {
                 song.repeat = false;
                 player.refresh(&song, self.beat, true);
             } else {
-                player.refresh(&self.project, self.beat, true);
+                player.refresh(self.compared_song(), self.beat, true);
             }
         } else {
             self.sync()

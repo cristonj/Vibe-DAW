@@ -300,6 +300,12 @@ Vibe does not merge simultaneous edits. The cloud limit is about 900 KB of proje
 
 Open **File → History** or press **Ctrl+H** (**Cmd+H** on macOS) to browse checkpoints. Select a row to read the full summary. Double-click to restore, or right-click for **Restore** and **Copy summary**. Restore keeps later work in the timeline and takes one undo step. **Revert to here** in a Producer work log restores the song as it sounded just after that turn.
 
+Open **Main** beside the song tabs to create a version, switch versions or combine a draft into Main. Select **New version from here** to start from an earlier checkpoint. **Name this** gives a checkpoint a permanent label. Switch away from a draft before deleting it. **Recently deleted** can recover it for 30 days.
+
+**Compare with current** outlines changed parts in the arrangement and piano roll. Use the strip to jump to a track. Switch between **A · Current** and **B · Checkpoint** to listen at the same beat, then choose **Done**. **Take parts of this** selects individual changes. **Revert only this change** applies the inverse of that checkpoint and keeps unrelated later edits.
+
+When both versions edit the same note differently, look for a muted **Alternate** below the original. Click its badge to audition it and right-click to keep the original, the alternate or both.
+
 Vibe records settled edits, applied proposals and saves locally. Keep `Song.vibe-versions/` beside `Song.vibe` when moving or backing up a song. The folder can contain deleted recordings, thread titles and proposal messages. Sharing the song alone leaves its history private. See the [format guide](versions.md).
 
 ## Moving from the web edition

@@ -57,7 +57,9 @@ impl Studio {
                     self.history
                         .step(&mut self.project, focus, matches!(a, Action::Redo))
                 {
-                    self.history.versions.edit(&old, &self.project, None);
+                    if back.version.is_none() {
+                        self.history.versions.edit(&old, &self.project, None);
+                    }
                     self.select(back.primary.track, back.primary.clip);
                     self.note = back.primary.note;
                     self.notes_selected = back.notes;

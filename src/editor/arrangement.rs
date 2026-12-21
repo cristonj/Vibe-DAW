@@ -595,6 +595,7 @@ impl Studio {
                     self.set_clips(ids, None);
                 }
                 self.ghost.clips(&p, pos2(x0, y0), ppb, row);
+                self.compare_clips(ui, &p, pos2(x0, y0), ppb, row);
                 if let Some(proposal) = self.producer.preview() {
                     for (i, t) in proposal.tracks.iter().enumerate() {
                         for (j, c) in t.clips.iter().enumerate() {

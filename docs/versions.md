@@ -128,11 +128,37 @@ Restore and Combine never delete anything immediately.
 
 ## Format 1 implementation
 
-Phase 1 exposes Main in **File → History**. Click for the full summary,
-double-click to restore or right-click for Restore and Copy summary. A restore
-adds before and after checkpoints and one undo step. Producer's Revert to here
-loads the **post-application** checkpoint. Comparison, other versions, combining,
-overlays, history export and cloud transfer remain future work.
+The desktop app implements checkpoints, version management, comparison,
+selective application and three-way combination. Per-thread Producer automation,
+variant generation, history export and cloud transfer are separate integrations.
+
+### Extended objects and references
+
+Format 1 carries optional version 4 song fields. Expression is an optional
+fifth element on a note row. Takes, sampler zones and frozen tracks use the
+same hash and optional duplicate index as a clip. The ordered sample pool
+remains the garbage collector's audio root. Tempo, key changes, grooves,
+effects, controls, treatments and word timings live on their owning object.
+
+The flat reference file reserves HEAD, Main, tag/NAME and
+deleted/UNIX_SECONDS/NONCE/NAME. Deletion moves a pointer into the last
+namespace atomically. Collection drops expired pointers after 30 days.
+Tags retain all parents. A combination has destination and source parents
+in that order. A checkpoint's own change is measured against its first parent.
+
+Timeline::repo returns a cloneable worker handle. Use checkout to read a
+Project without moving HEAD and commit to advance a named version. Log accepts
+a limit and an optional starting reference. Show returns metadata, parents,
+version names and tags. References support HEAD, names, tags, unique reachable
+hash prefixes and first-parent suffixes such as HEAD~2. Calls wait for earlier
+work on the background queue. Keep blocking calls off UI and audio threads.
+
+The diff returns slash-separated keys. Track, clip, lane, cue and insert
+components are hex IDs. Note components include pitch and start with an
+occurrence suffix for duplicates. A conflicting clip is muted on an adjacent
+track ending in “ · alternates”. Its group is the original clip ID.
+If a combination violates song limits or routing constraints it keeps the
+current song and reports the validation error. Both inputs remain in history.
 
 ### Song compatibility and identity
 

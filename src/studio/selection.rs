@@ -5,6 +5,7 @@ use super::*;
 impl Studio {
     pub(super) fn editor_selection(&self) -> EditorSelection {
         EditorSelection {
+            version: None,
             primary: self.selection(),
             notes: self.notes_selected.clone(),
             clips: self.clips_selected.clone(),

@@ -283,6 +283,7 @@ impl Studio {
                     }
                 }
             }
+            self.compare_notes(&p, pos2(x0, r.top()), ppb, row, drums.then_some(&lane_for));
             self.ghost.notes(
                 &p,
                 pos2(x0, r.top()),

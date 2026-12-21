@@ -11,6 +11,7 @@ pub struct Selection {
 /// Primary focus plus selected note indices and (track, clip) pairs for undo.
 #[derive(Default)]
 pub struct EditorSelection {
+    pub version: Option<String>,
     pub primary: Selection,
     pub notes: std::collections::BTreeSet<usize>,
     pub clips: std::collections::BTreeSet<(usize, usize)>,
@@ -80,7 +81,12 @@ impl History {
             (&mut self.before, &mut self.after)
         };
         let (p, restore) = from.pop()?;
-        to.push((std::mem::replace(project, p), selection.into()));
+        let mut selection = selection.into();
+        if let Some(name) = &restore.version {
+            selection.version = Some(self.versions.status.current.clone());
+            self.versions.move_head(name.clone());
+        }
+        to.push((std::mem::replace(project, p), selection));
         Some(restore)
     }
 }

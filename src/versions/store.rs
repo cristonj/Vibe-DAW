@@ -64,9 +64,49 @@ fn canonical(value: &Value) -> Result<Vec<u8>> {
     sorted.sort_all_objects();
     Ok(serde_json::to_vec(&sorted)?)
 }
+#[path = "refs.rs"]
+mod refs;
+pub use refs::*;
+fn sample_links(v: &mut Value, hashes: &[String], encode: bool) -> Result<()> {
+    match v {
+        Value::Array(items) => {
+            for item in items {
+                sample_links(item, hashes, encode)?
+            }
+        }
+        Value::Object(map) => {
+            if let Some(i) = map.get("sample").and_then(Value::as_u64).filter(|_| encode) {
+                let i = i as usize;
+                let h = hashes.get(i).context("Missing sample")?;
+                if hashes[..i].contains(h) {
+                    map.insert("sample_index".into(), json!(i));
+                }
+                map.insert("sample".into(), json!(h));
+            } else if !encode && let Some(h) = map.get("sample").and_then(Value::as_str) {
+                let i = map
+                    .get("sample_index")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize)
+                    .or_else(|| hashes.iter().position(|x| x == h))
+                    .context("Missing sample")?;
+                ensure!(
+                    hashes.get(i).is_some_and(|x| x == h),
+                    "Invalid sample index"
+                );
+                map.remove("sample_index");
+                map.insert("sample".into(), json!(i));
+            }
+            for child in map.values_mut() {
+                sample_links(child, hashes, encode)?
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
 impl Store {
     // Serialize publication and pruning across Vibe processes sharing a song.
-    fn lock(&self) -> Result<fs::File> {
+    pub(crate) fn lock(&self) -> Result<fs::File> {
         fs::create_dir_all(&self.0)?;
         let file = fs::File::options()
             .read(true)
@@ -121,10 +161,10 @@ impl Store {
         ensure!(digest(&data) == h, "Damaged history object");
         Ok(data)
     }
-    fn get(&self, h: &str) -> Result<Value> {
+    pub(crate) fn get(&self, h: &str) -> Result<Value> {
         Ok(serde_json::from_slice(&self.bytes(h, OBJECT)?)?)
     }
-    fn refs(&self) -> Result<Refs> {
+    pub(crate) fn refs(&self) -> Result<Refs> {
         let format = self.0.join("FORMAT");
         let path = self.0.join("versions.json");
         if format.try_exists()? {
@@ -155,6 +195,7 @@ impl Store {
             .collect::<Result<Vec<_>>>()?;
         // Serialize f32 directly before parsing to avoid widening it to f64 first.
         let mut root: Value = serde_json::from_slice(&serde_json::to_vec(p)?)?;
+        sample_links(&mut root["tracks"], &samples, true)?;
         root["kind"] = json!("project");
         root["samples"] = json!(samples);
         for cue in list(&mut root["cues"])? {
@@ -176,13 +217,6 @@ impl Store {
             }
             for c in list(&mut t["clips"])? {
                 c["kind"] = json!("clip");
-                if let Some(i) = c["sample"].as_u64() {
-                    let index = i as usize;
-                    if samples[..index].contains(&samples[index]) {
-                        c["sample_index"] = json!(index)
-                    }
-                    c["sample"] = json!(samples[index])
-                }
                 let notes = list(&mut c["notes"])?;
                 let mut order: Vec<_> = (0..notes.len()).collect();
                 order.sort_by(|&a, &b| {
@@ -196,7 +230,11 @@ impl Store {
                     .iter()
                     .map(|&i| {
                         let n = &notes[i];
-                        json!([n["pitch"], n["start"], n["duration"], n["velocity"]])
+                        let mut row = json!([n["pitch"], n["start"], n["duration"], n["velocity"]]);
+                        if let Some(e) = n.get("expression") {
+                            row.as_array_mut().unwrap().push(e.clone());
+                        }
+                        row
                     })
                     .collect();
                 *notes = rows;
@@ -217,14 +255,29 @@ impl Store {
     ) -> Result<(String, Checkpoint)> {
         let _lock = self.lock()?;
         let mut refs = self.refs()?;
+        let head = refs["HEAD"].clone();
+        self.append(&mut refs, head, p, author, summary, None)
+    }
+    pub(crate) fn append(
+        &self,
+        refs: &mut Refs,
+        head: String,
+        p: &Project,
+        author: Author,
+        summary: String,
+        second: Option<String>,
+    ) -> Result<(String, Checkpoint)> {
+        ensure!(
+            head == "Main" || refs.contains_key(&head) && head != "HEAD" && !head.contains('/'),
+            "Unknown version"
+        );
         if !self.0.join("FORMAT").try_exists()? {
             atomic(&self.0.join("FORMAT"), FORMAT.as_bytes())?
         }
-        let head = refs["HEAD"].clone();
         if let Some(h) = refs.get(&head) {
             ensure!(self.path(h, OBJECT)?.is_file(), "Missing parent checkpoint");
         }
-        let parents = refs.get(&head).cloned().into_iter().collect();
+        let parents = refs.get(&head).cloned().into_iter().chain(second).collect();
         let cp = Checkpoint {
             parents,
             root: self.snapshot(p)?,
@@ -234,9 +287,10 @@ impl Store {
         };
         let h = hash(&self.object(&serde_json::to_value(&cp)?)?)?.to_owned();
         refs.insert(head, h.clone());
-        atomic(&self.0.join("versions.json"), &serde_json::to_vec(&refs)?)?;
+        self.publish(refs)?;
         Ok((h, cp))
     }
+    #[cfg(test)]
     pub fn timeline(&self) -> Result<Vec<(String, Checkpoint)>> {
         let refs = self.refs()?;
         let mut next = refs.get(&refs["HEAD"]).cloned();
@@ -280,21 +334,6 @@ impl Store {
                 clip_count += 1;
                 ensure!(clip_count <= 4096, "Too many clips");
                 *c = self.get(hash(c)?)?;
-                if let Some(s) = c["sample"].as_str() {
-                    let index = if let Some(i) = c["sample_index"].as_u64() {
-                        ensure!(
-                            samples.get(i as usize).is_some_and(|v| v == s),
-                            "Invalid sample index"
-                        );
-                        i as usize
-                    } else {
-                        samples
-                            .iter()
-                            .position(|h| h == s)
-                            .context("Missing sample")?
-                    };
-                    c["sample"] = json!(index)
-                }
                 let order: Option<Vec<usize>> = serde_json::from_value(c["order"].take())?;
                 let notes = list(&mut c["notes"])?;
                 note_count += notes.len();
@@ -308,10 +347,14 @@ impl Store {
                     };
                     *expanded.get_mut(j).context("Invalid note index")? =
                         json!({"pitch":n[0],"start":n[1],"duration":n[2],"velocity":n[3]});
+                    if let Some(e) = n.get(4) {
+                        expanded[j]["expression"] = e.clone()
+                    }
                 }
                 *notes = expanded;
             }
         }
+        sample_links(&mut root["tracks"], &samples, false)?;
         let mut p: Project = serde_json::from_value(root)?;
         for (s, id) in p
             .tracks
@@ -333,7 +376,7 @@ impl Store {
     pub fn collect(&self, age: Duration) -> Result<()> {
         let _lock = self.lock()?;
         let mut queue: Vec<_> = self
-            .refs()?
+            .prune()?
             .into_iter()
             .filter(|(k, _)| k != "HEAD")
             .map(|(_, v)| v)
