@@ -12,6 +12,9 @@ impl Studio {
         {
             return;
         }
+        if self.prompt_keys(ctx) {
+            return;
+        }
         if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Comma)) {
             self.settings_open = !self.settings_open;
             return;

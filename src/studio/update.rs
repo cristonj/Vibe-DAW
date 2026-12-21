@@ -211,6 +211,7 @@ impl eframe::App for Studio {
             self.plugin_ui(ctx);
         }
         history::show(ctx, &mut self.history.versions);
+        self.prompter_ui(ctx);
         self.recording_ui(ctx);
         if dock != self.dock || focus.primary.track != self.track || focus.primary.clip != self.clip
         {

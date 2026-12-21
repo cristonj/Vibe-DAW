@@ -38,6 +38,7 @@ pub(crate) enum ProducerSettings {
 
 /// State shared by all editors and project tabs in one native window.
 pub struct Studio {
+    pub(crate) prompt: prompter::Prompt,
     pub(crate) ghost: ghost::Ghost,
     pub(super) workspace: workspace::Workspace,
     pub project: Project,
@@ -162,6 +163,7 @@ impl Studio {
             sounds: feedback::Sounds::default(),
             focus_prompt: false,
             levels: [0.; MAX_TRACKS],
+            prompt: Default::default(),
             auditioning: false,
             roll_focus: true,
             drum_lanes: vec![],
@@ -256,6 +258,7 @@ impl Studio {
                     s.select(2, Some(2));
                     s.dock = Dock::Editor
                 }
+                Ok("words" | "prompter") => s.lyric_example(),
                 Ok("cues") => s.dock = Dock::Cues,
                 Ok("lyrics") => {
                     s.dock = Dock::Cues;
@@ -268,6 +271,9 @@ impl Studio {
             }
         }
         s.apply_prefs();
+        if s.capture.is_some() && std::env::var("VIBE_VIEW").as_deref() == Ok("words") {
+            s.show_producer = false;
+        }
         let reopen = (s.capture.is_none() && s.producer.studio_prefs().reopen_last)
             .then(|| s.projects.recent.paths().first().cloned())
             .flatten()

@@ -1,6 +1,7 @@
 //! Recording is modal so an incoming take keeps its exact project, tempo and
 //! insertion point. Microphone access starts only on Check levels or Record.
 mod input;
+mod passes;
 #[cfg(test)]
 mod tests;
 
@@ -10,6 +11,8 @@ use input::{Capture, Input, Room, Route, Take};
 type Scan = Receiver<Result<(Room, Vec<Input>)>>;
 #[derive(Default)]
 pub(super) struct Recorder {
+    plan: passes::Plan,
+    punch_limit: Option<usize>,
     pub(super) open: bool,
     scan: Option<Scan>,
     inputs: Vec<Input>,
@@ -110,7 +113,15 @@ impl Recorder {
         self.clipped = false;
         self.confirm_discard = false;
     }
-    fn draw(&mut self, ui: &mut Ui, position: &str, has_music: bool) -> Option<Command> {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        position: &str,
+        has_music: bool,
+        project: &Project,
+        beat: f32,
+        opts: prompter::Options,
+    ) -> Option<Command> {
         let mut cmd = None;
         let active = self.live.is_some();
         let checking = self.live.as_ref().is_some_and(Capture::checking);
@@ -121,6 +132,7 @@ impl Recorder {
             Some(_) if finishing => "Finishing take…",
             Some(c) if !c.ready() => "Opening input…",
             Some(_) if checking => "Checking levels",
+            Some(c) if c.frames() == 0 && self.plan.count > 0 => "Count-in",
             Some(c) if c.frames() == 0 => "Starting playback…",
             Some(_) => "Recording",
         };
@@ -164,34 +176,46 @@ impl Recorder {
         }
         let mut enabled = false;
         if !self.inputs.is_empty() {
-            ui.add_enabled_ui(!active, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(i) = selector(ui, 266., self.selected, self.inputs.len(), |i| {
-                        self.inputs[i].name.clone()
-                    }) {
-                        self.selected = i;
-                        self.preferred = Some(self.inputs[i].name.clone());
-                        self.route = Route::default();
-                        self.notice = None;
-                    }
-                    let width = self.inputs[self.selected].config.channels() as usize;
-                    let route = |i| Route {
-                        first: if i < width { i } else { 2 * (i - width) },
-                        stereo: i >= width,
-                    };
-                    let current = if self.route.stereo {
-                        width + self.route.first / 2
-                    } else {
-                        self.route.first
-                    };
-                    if let Some(i) =
-                        selector(ui, 138., current, width + width / 2, |i| route(i).label())
-                    {
-                        self.route = route(i);
-                        self.notice = None;
-                    }
+            if live && project.cues.iter().any(|c| c.lyric) {
+                let (rect, _) = ui.allocate_exact_size(vec2(412., 176.), Sense::hover());
+                let clock = project.clock();
+                let shown =
+                    clock.beat(clock.seconds(beat as f64) + opts.lead as f64 / 1000.) as f32;
+                prompter::stage(ui, rect, project, shown, opts);
+                ui.label(project.meter.position(beat.max(0.)));
+            } else {
+                ui.add_enabled_ui(!active, |ui| {
+                    ui.horizontal(|ui| {
+                        if let Some(i) = selector(ui, 266., self.selected, self.inputs.len(), |i| {
+                            self.inputs[i].name.clone()
+                        }) {
+                            self.selected = i;
+                            self.preferred = Some(self.inputs[i].name.clone());
+                            self.route = Route::default();
+                            self.notice = None;
+                        }
+                        let width = self.inputs[self.selected].config.channels() as usize;
+                        let route = |i| Route {
+                            first: if i < width { i } else { 2 * (i - width) },
+                            stereo: i >= width,
+                        };
+                        let current = if self.route.stereo {
+                            width + self.route.first / 2
+                        } else {
+                            self.route.first
+                        };
+                        if let Some(i) =
+                            selector(ui, 138., current, width + width / 2, |i| route(i).label())
+                        {
+                            self.route = route(i);
+                            self.notice = None;
+                        }
+                    });
                 });
-            });
+                if !active {
+                    self.plan.setup(ui, project);
+                }
+            }
             let rate = self.inputs[self.selected].config.sample_rate().0;
             let limit = self
                 .live
@@ -218,7 +242,7 @@ impl Recorder {
                 12.5,
                 DIM,
             );
-            if has_music {
+            if has_music && !live {
                 ui.add_enabled(
                     !active,
                     switch(&mut self.backing, "Play arrangement while recording", MINT),
@@ -229,9 +253,9 @@ impl Recorder {
             } else if live {
                 "Space stops recording and keeps your take."
             } else if has_music && self.backing {
-                "Use headphones. The arrangement plays once without looping."
+                "Use headphones to keep playback out of the microphone."
             } else {
-                "Your take will appear on a new audio track at the playhead."
+                "Check levels before recording."
             };
             label(ui, help);
             if !enabled {
@@ -298,106 +322,8 @@ impl Recorder {
     }
 }
 
-fn timer(seconds: f32) -> String {
-    let tenths = (seconds * 10.) as u32;
-    format!(
-        "{:02}:{:02}.{}",
-        tenths / 600,
-        tenths / 10 % 60,
-        tenths % 10
-    )
-}
-
-fn selector(
-    ui: &mut Ui,
-    width: f32,
-    current: usize,
-    count: usize,
-    label: impl Fn(usize) -> String,
-) -> Option<usize> {
-    let name = label(current);
-    let hit = ui
-        .allocate_ui_with_layout(
-            vec2(width, 32.),
-            Layout::top_down_justified(Align::Min),
-            |ui| {
-                ui.add(
-                    InkButton::new(&name)
-                        .min_size(vec2(width, 32.))
-                        .dropdown()
-                        .truncate(),
-                )
-            },
-        )
-        .inner
-        .on_hover_text(name);
-    let mut choice = None;
-    Popup::menu(&hit).width(width).show(|ui| {
-        ScrollArea::vertical()
-            .max_height(200.)
-            .show_rows(ui, 29., count, |ui, range| {
-                ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-                    for i in range {
-                        let name = label(i);
-                        if ui
-                            .add(
-                                InkButton::selectable(i == current, name.clone())
-                                    .truncate()
-                                    .min_size(vec2(0., 29.)),
-                            )
-                            .on_hover_text(name)
-                            .clicked()
-                        {
-                            choice = Some(i);
-                            ui.close();
-                        }
-                    }
-                });
-            });
-    });
-    choice
-}
-
-fn meter(ui: &mut Ui, peak: f32, clipped: bool) {
-    let (bounds, _) = ui.allocate_exact_size(vec2(412., 18.), Sense::hover());
-    let p = ui.painter();
-    let db = 20. * peak.max(0.0001).log10();
-    let value = if clipped {
-        "Clip".into()
-    } else if db <= -60. {
-        "−∞ dB".into()
-    } else {
-        format!("{db:.1} dB")
-    };
-    text(
-        p,
-        bounds.right_center(),
-        Align2::RIGHT_CENTER,
-        value,
-        13.,
-        if clipped { PINK } else { FG },
-    );
-    let bars = Rect::from_min_size(bounds.min, vec2(340., 18.));
-    p.rect_filled(bars, 4., BASE);
-    for i in 0..48 {
-        let threshold = -60. + i as f32 * 1.25;
-        let color = if db <= threshold {
-            RAISED
-        } else if threshold >= -3. {
-            PINK
-        } else if threshold >= -12. {
-            AMBER
-        } else {
-            MINT
-        };
-        p.rect_filled(
-            Rect::from_min_size(bars.min + vec2(3. + i as f32 * 7., 3.), vec2(5., 12.)),
-            1.,
-            color,
-        );
-    }
-}
-
+mod controls;
+use controls::*;
 impl Studio {
     pub(super) fn record_button(&mut self, ui: &mut Ui, key: Rect) {
         let hit = ui
@@ -412,23 +338,33 @@ impl Studio {
             .on_hover_text("Record from a microphone or line input")
             .clicked()
         {
-            if self.file_job.is_some() || self.projects.open || self.pending.is_some() {
-                self.status = "Finish opening or saving your project first.".into();
-                return;
-            }
-            self.playing = false;
-            self.auditioning = false;
-            self.scrubbing = None;
-            self.sync();
-            let r = &mut self.recording;
-            r.start = self.beat;
-            r.backing = !self.project.tracks.is_empty() && r.start < self.project.beats();
-            r.open = true;
-            if cfg!(test) || self.capture.is_some() {
-                r.example();
-            } else {
-                r.scan(&self.project);
-            }
+            self.open_recording();
+        }
+    }
+    pub(super) fn open_recording(&mut self) {
+        if self.file_job.is_some() || self.projects.open || self.pending.is_some() {
+            self.status = "Finish opening or saving your project first.".into();
+            return;
+        }
+        self.playing = false;
+        self.auditioning = false;
+        self.scrubbing = None;
+        self.sync();
+        let r = &mut self.recording;
+        r.start = self.beat;
+        let from = self.project.meter.bar_at(r.start);
+        r.plan = passes::Plan {
+            origin: r.start,
+            from,
+            to: from + 2,
+            ..Default::default()
+        };
+        r.backing = !self.project.tracks.is_empty() && r.start < self.project.beats();
+        r.open = true;
+        if cfg!(test) || self.capture.is_some() {
+            r.example();
+        } else {
+            r.scan(&self.project);
         }
     }
     fn start_input(&mut self, check: bool) -> Result<()> {
@@ -438,7 +374,7 @@ impl Studio {
                 .is_some(),
             "Input unavailable."
         );
-        let playback = if self.recording.backing {
+        let playback = if self.recording.backing || self.recording.plan.count > 0 {
             if self.player.as_ref().is_some_and(|p| p.status().3) {
                 self.player = None;
             }
@@ -452,7 +388,23 @@ impl Studio {
         };
         let r = &mut self.recording;
         let input = &r.inputs[r.selected];
-        let limit = r.room.limit(input.config.sample_rate().0, r.route);
+        let rate = input.config.sample_rate().0;
+        r.start = if r.plan.punch {
+            self.project.meter.bar_start(r.plan.from.max(1))
+        } else {
+            r.plan.origin
+        };
+        let mut limit = Room::available(&self.project, r.start)?.limit(rate, r.route);
+        r.punch_limit = None;
+        if r.plan.punch {
+            let passes = if r.plan.looping { 64. } else { 1. };
+            let frames =
+                (r.plan.period(&self.project, r.start) * rate as f64 * passes).round() as usize;
+            if frames <= limit {
+                r.punch_limit = Some(frames);
+                limit = frames;
+            }
+        }
         r.live = Some(Capture::start(
             input.clone(),
             r.route,
@@ -495,9 +447,9 @@ impl Studio {
             && !c.playing
             && let Some(player) = &self.player
         {
-            let mut song = self.project.clone();
-            song.repeat = false;
-            player.update(&song, r.start, true);
+            let (song, first, delay) = r.plan.backing(&self.project, r.start, r.backing);
+            c.delay(delay);
+            player.update(&song, first, true);
             c.playing = true;
         }
         if c.playing
@@ -512,6 +464,21 @@ impl Studio {
         }
         self.beat =
             (r.start + c.frames() as f32 / c.rate as f32 * self.project.bpm / 60.).min(MAX_BEATS);
+        if c.playing
+            && c.frames() == 0
+            && r.plan.count > 0
+            && let Some(player) = &self.player
+        {
+            let lead = r.plan.count as f32 * self.project.meter.signature_at(r.start).length();
+            self.beat = player.status().0 - (lead - r.start).max(0.);
+        } else if r.plan.looping {
+            let clock = self.project.clock();
+            let elapsed = c.frames() as f64 / c.rate as f64;
+            self.beat = clock.beat(
+                clock.seconds(r.start as f64)
+                    + elapsed.rem_euclid(r.plan.period(&self.project, r.start)),
+            ) as f32;
+        }
         let completed = match c.result.try_recv() {
             // Discard wins even when the input stopped at its limit and the
             // worker was already decoding a large take when the click arrived.
@@ -528,7 +495,10 @@ impl Studio {
         }
         r.live = None;
         match completed {
-            Ok(Some(take)) => {
+            Ok(Some(mut take)) => {
+                if r.punch_limit.is_some() && take.notice == Some("Recording limit reached.") {
+                    take.notice = None;
+                }
                 r.close();
                 self.insert_take(take);
             }
@@ -561,12 +531,24 @@ impl Studio {
             p.repeat = false;
         }
         clip.sample = Some(p.samples.len());
+        self.recording.plan.assign(p, &mut clip, duration);
         p.samples.push(take.sample);
-        let mut track = Track::new(&name, Sound::Audio);
-        track.clips.push(clip);
-        p.tracks.push(track);
-        let index = p.tracks.len() - 1;
-        self.select(index, Some(0));
+        let index = self
+            .recording
+            .plan
+            .target
+            .filter(|&i| {
+                p.tracks
+                    .get(i)
+                    .is_some_and(|t| t.sound == Sound::Audio && t.fits(start, clip.length, None))
+            })
+            .unwrap_or_else(|| {
+                p.tracks.push(Track::new(&name, Sound::Audio));
+                p.tracks.len() - 1
+            });
+        let n = p.tracks[index].clips.len();
+        p.tracks[index].clips.push(clip);
+        self.select(index, Some(n));
         self.dock = Dock::Editor;
         self.status = format!("Recorded {name}   ·   {}", timer(duration));
         if crossed_loop {
@@ -590,11 +572,24 @@ impl Studio {
             return;
         }
         let r = &mut self.recording;
-        let position = self.project.meter.position(r.start);
+        let position = self.project.meter.position(if r.plan.punch {
+            self.project.meter.bar_start(r.plan.from.max(1))
+        } else {
+            r.start
+        });
         let has_music = !self.project.tracks.is_empty() && r.start < self.project.beats();
         let modal = Modal::new("record-input".into())
             .frame(Frame::window(&ctx.style()).inner_margin(18.))
-            .show(ctx, |ui| r.draw(ui, &position, has_music));
+            .show(ctx, |ui| {
+                r.draw(
+                    ui,
+                    &position,
+                    has_music,
+                    &self.project,
+                    self.beat,
+                    self.producer.studio_prefs().prompt,
+                )
+            });
         let closing = ctx.input(|i| i.viewport().close_requested());
         let active = r.live.as_ref().is_some_and(|c| !c.checking());
         let stop = active && ctx.input(|i| i.key_pressed(Key::Space) || i.key_pressed(Key::Home));

@@ -74,7 +74,9 @@ Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** for the wo
 
 Move the playhead to the punch-in point and click the pink **Record** button beside Play. Choose your microphone or interface, then a mono channel or stereo pair. **Check levels** shows the input meter without saving audio. If your operating system asks, grant microphone access to Vibe.
 
-Enable **Play arrangement while recording** to hear a single pass of the backing track. Use headphones to keep that playback out of the mic. Click **Record**, then **Stop & keep** or press **Space**. Vibe places the 24-bit take on a new audio track. Undo removes the take in one step. If a take extends beyond the loop, Vibe turns repeat off so you can hear the whole performance.
+Enable **Play arrangement while recording** to hear the backing track. Choose a one- or two-bar count-in for a click before capture begins. **Punch** starts at the first bar and stops at the beginning of the end bar. Enable **Loop** for repeated passes. The audio dock lists up to 64 complete passes with the last selected. Play, choose, rate or delete passes there. If you stop during the first pass, Vibe keeps that partial recording. Once a pass completes, the unfinished tail is outside the selected clip.
+
+Use **Record into** to choose an existing audio track with room for the take. Overlapping material goes to a new track. Lyrics appear above the level meter while recording. Use headphones to keep that playback out of the mic. Click **Record**, then **Stop & keep** or press **Space**. By default Vibe places the 24-bit take on a new audio track. Undo removes the take in one step. If a take extends beyond the loop, Vibe turns repeat off so you can hear the whole performance.
 
 ![Recording setup with channel selection, meter and backing-track switch](../site/recording.webp)
 
@@ -124,6 +126,16 @@ Projects using VST3, automation or a non-default meter need Vibe 0.2.0 or newer.
 ### Notes & lyrics
 
 Choose **+ Note** or **+ Lyric** to add a cue at the playhead. Click the time beside a cue to jump there. Drag its **Bar** or **Beat** to reposition it, or type a value and press Enter. Click a cue on the timeline to edit its text.
+
+### Lyrics and teleprompter
+
+Open **…** beside **+ Lyric** to paste several lines at the playhead. Each line gets two bars by default. A heading such as **[Chorus]** adds a section note without using a bar. The same window imports timestamped LRC files and exports LRC or plain text.
+
+Choose **Time words** to spread a line to the next lyric. Drag blocks or their edges to adjust timing. Hold **Alt** for free movement. Select a word to enter **Say it like** (for example, FY-uh), mark stress, or pick the note sounding on a melody track. **After** sets the letter where **Split syllable** cuts. Select the continuation to join it back. Editing line text preserves matching words.
+
+**Tap along** starts playback up to one bar early. Hold **Space** or the word button while you sing each word. **Backspace** undoes a tap and **Esc** finishes. Nudge shifts future taps in milliseconds.
+
+Press **L** outside a text field or choose **Prompter** in the lyrics dock. **Display** controls text size, line count, pronunciation, mirror glass and lead time. Use the transport to rehearse a line. Press **Esc** to leave the display.
 
 ![Notes and lyrics pane with a timed verse](../site/lyrics.webp)
 

@@ -131,6 +131,7 @@ const DISCARD: u8 = 3;
 
 #[derive(Default)]
 struct State {
+    delay: AtomicUsize,
     mode: AtomicU8,
     peak: AtomicU32,
     frames: AtomicUsize,
@@ -187,6 +188,11 @@ impl Capture {
             needs_playback,
             playing: false,
         })
+    }
+    pub fn delay(&self, seconds: f64) {
+        self.state
+            .delay
+            .store((seconds * self.rate as f64).round() as usize, Relaxed);
     }
     pub fn ready(&self) -> bool {
         self.state.callbacks.load(Relaxed) > 0
@@ -280,7 +286,13 @@ impl Sink {
                 let Some(time) = out.time() else {
                     return;
                 };
-                alignment(first(), time, self.rate)
+                alignment(
+                    first(),
+                    time + std::time::Duration::from_secs_f64(
+                        state.delay.load(Relaxed) as f64 / self.rate as f64,
+                    ),
+                    self.rate,
+                )
             } else {
                 (0, 0)
             };
@@ -436,7 +448,9 @@ fn collect<S>(
         if state.frames.load(Relaxed) >= limit {
             break Some("Recording limit reached.");
         }
-        let progress = if mode == CHECK {
+        let progress = if mode == CHECK
+            || (state.delay.load(Relaxed) > 0 && state.frames.load(Relaxed) == 0)
+        {
             state.callbacks.load(Relaxed)
         } else {
             state.frames.load(Relaxed)
