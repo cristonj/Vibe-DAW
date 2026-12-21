@@ -472,6 +472,8 @@ footer {
   .wallets {grid-template-columns:1fr}
 }
 @media(max-width:760px) {
+  /* Floating toolbars can cover content beyond the reported safe inset. */
+  .pitch {padding-top:88px}
   .bento {grid-template-columns:1fr}
   .card,.card.wide,.card.tall {grid-column:auto;min-height:0}
   .card.tall > img {height:300px}
