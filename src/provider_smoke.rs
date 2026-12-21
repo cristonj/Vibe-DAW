@@ -71,7 +71,7 @@ fn turnaround(provider: Provider, audio: bool) {
     let request = Request {
         project,
         track: 0, clip: None, note: None, skills: Default::default(), beat: 0., audio,
-        ask: true, history: vec![],
+        ask: true, history: vec![], conversation: None,
         prompt: "Connection check. State only this project's tempo as digits followed by BPM. Do not edit it.".into(),
     };
     let started = Instant::now();
@@ -111,7 +111,7 @@ fn edits(provider: Provider) {
     let audio = std::env::var("VIBE_SMOKE_AUDIO").is_ok_and(|v| v == "1");
     assert!(!audio || c.audio, "Selected model has no audio");
     let project = Project::demo();
-    let request = Request {
+    let mut request = Request {
         project: project.clone(),
         track: 0,
         clip: None,
@@ -121,10 +121,11 @@ fn edits(provider: Provider) {
         audio,
         ask: false,
         history: vec![],
+        conversation: Some((1, 0)),
         prompt: "Add two new tracks for bar 1 only. Give the pluck and lead one short note each that fits the opening chord. Leave everything else alone.".into(),
     };
     let started = Instant::now();
-    let job = Job::start(provider, Some(request), Some(c));
+    let job = Job::start(provider, Some(request.clone()), Some(c.clone()));
     let mut last = None;
     let reply = loop {
         match job.result.recv_timeout(Duration::from_millis(100)) {
@@ -172,6 +173,24 @@ fn edits(provider: Provider) {
         started.elapsed().as_secs_f32(),
         reply.changes.len()
     );
+    // The same client continues, so this should start much sooner.
+    let started = Instant::now();
+    request.project = reply.project;
+    request.conversation = Some((1, 1));
+    request.history = vec![(request.prompt, reply.message)];
+    request.prompt = "Make the new lead note an octave lower.".into();
+    let pitch = |p: &Project| p.tracks[p.tracks.len() - 1].clips[0].notes[0].pitch;
+    let before = pitch(&request.project);
+    let Output::Reply(next) = wait(Job::start(provider, Some(request), Some(c))) else {
+        panic!("No reply")
+    };
+    println!(
+        "Follow-up in {:.2}s. {:?} {}",
+        started.elapsed().as_secs_f32(),
+        next.changes,
+        next.message
+    );
+    assert!(!next.changes.is_empty() && before != pitch(&next.project));
 }
 #[test]
 #[ignore = "sends one synthetic text request using the signed-in Google plan"]
@@ -195,7 +214,7 @@ fn live_sample_production() -> anyhow::Result<()> {
     let c = selected(provider);
     let request=Request {
         project: Project::default(), track:0, clip:None, note:None, skills:Default::default(),
-        beat:0., audio:false, ask:false, history:vec![],
+        beat:0., audio:false, ask:false, history:vec![],conversation:None,
         prompt:std::env::var("VIBE_SMOKE_BRIEF").unwrap_or_else(|_|"Make an emo rock beat with a chopped electric guitar sample and half-time drums. Use actual samples, not just MIDI.".to_owned())
     };
     let started = Instant::now();
@@ -293,6 +312,7 @@ fn live_prompt_eval() {
             audio: false,
             ask: false,
             history: vec![],
+            conversation: None,
             prompt: brief.into(),
         };
         let started = Instant::now();

@@ -49,7 +49,7 @@ fn store(p: &mut Project, frames: Vec<[f32; 2]>, rate: u32) -> Result<usize> {
     Ok(p.samples.len() - 1)
 }
 /// Clips alone, without their channel, over a range of the song.
-fn dry(
+pub(super) fn dry(
     p: &Project,
     clips: &[&Clip],
     from: f32,
@@ -726,6 +726,37 @@ impl Op {
                 }
                 p.tracks[i].clips[j].muted = true;
                 format!("{} · Split into four stems", c.name)
+            }
+            Op::Place {
+                source,
+                name,
+                start,
+                track,
+                gain_db,
+            } => {
+                let index = source_index(p, tools, &source)?;
+                let clock = p.clock();
+                let end = clock.seconds(start.into()) + f64::from(p.samples[index].seconds());
+                let length = (clock.beat(end) as f32 - start).max(0.01);
+                let i = match track {
+                    Some(id) => ids.track(p, id)?,
+                    None => {
+                        p.tracks.push(Track::new(&name, Sound::Audio));
+                        p.tracks.len() - 1
+                    }
+                };
+                let t = &mut p.tracks[i];
+                ensure!(t.sound == Sound::Audio, "Recordings need an audio track");
+                ensure!(
+                    t.fits(start, length, None),
+                    "No open space on {} for this recording",
+                    t.name
+                );
+                let mut c = Clip::new(&name, start, length);
+                c.sample = Some(index);
+                c.gain_db = gain_db.unwrap_or(0.);
+                t.clips.push(c);
+                format!("{} / {name} · Placed a recording", t.name)
             }
             Op::ReplaceAudio { clips, source } => {
                 let index = source_index(p, tools, &source)?;

@@ -15,6 +15,7 @@ ab_glyph_rasterizer 0.1.10  Apache-2.0  https://github.com/alexheretic/ab-glyph
 accesskit 0.19.0  MIT  https://github.com/AccessKit/accesskit
 adler2 2.0.1  MIT  https://github.com/oyvindln/adler2
 ahash 0.8.17  MIT  https://github.com/tkaitchuck/ahash
+allocator-api2 0.2.22  MIT  https://github.com/zakarumych/allocator-api2
 alsa 0.9.1  MIT  https://github.com/diwic/alsa-rs
 alsa-sys 0.3.1  MIT  https://github.com/diwic/alsa-sys
 anyhow 1.0.105  MIT  https://github.com/dtolnay/anyhow
@@ -112,6 +113,7 @@ fax 0.2.7  MIT  https://github.com/pdf-rs/fax
 fdeflate 0.3.7  MIT  https://github.com/image-rs/fdeflate
 flate2 1.1.11  MIT  https://github.com/rust-lang/flate2-rs
 foldhash 0.1.5  Zlib  https://github.com/orlp/foldhash
+foldhash 0.2.0  Zlib  https://github.com/orlp/foldhash
 foreign-types 0.5.0  MIT  https://github.com/sfackler/foreign-types
 foreign-types-macros 0.2.4  MIT  https://github.com/sfackler/foreign-types
 foreign-types-shared 0.3.1  MIT  https://github.com/sfackler/foreign-types
@@ -234,10 +236,14 @@ rand 0.9.5  MIT  https://github.com/rust-random/rand
 rand_chacha 0.9.0  MIT  https://github.com/rust-random/rand
 rand_core 0.9.5  MIT  https://github.com/rust-random/rand
 raw-window-handle 0.6.2  MIT  https://github.com/rust-windowing/raw-window-handle
+relative-path 2.1.0  MIT  https://github.com/udoprog/relative-path
 renderdoc-sys 1.1.0  MIT  https://github.com/ebkalderon/renderdoc-rs
 rfd 0.15.4  MIT  https://github.com/PolyMeilex/rfd
 ring 0.17.14  Apache-2.0 AND ISC  https://github.com/briansmith/ring
 ron 0.10.1  MIT  https://github.com/ron-rs/ron
+rquickjs 0.15.0  MIT  https://github.com/DelSkayn/rquickjs.git
+rquickjs-core 0.15.0  MIT  https://github.com/DelSkayn/rquickjs.git
+rquickjs-sys 0.15.0  MIT  https://github.com/DelSkayn/rquickjs.git
 rtrb 0.3.6  MIT  https://github.com/mgeier/rtrb
 rustc-hash 1.1.0  MIT  https://github.com/rust-lang-nursery/rustc-hash
 rustc-hash 2.1.5  MIT  https://github.com/rust-lang/rustc-hash
@@ -394,7 +400,7 @@ zvariant_derive 5.15.1  MIT  https://github.com/z-galaxy/zbus/
 zvariant_utils 4.2.0  MIT  https://github.com/z-galaxy/zbus/
 
 ================================================================================
-adler2, anyhow, async-channel, async-executor, async-fs, async-io, async-lock, async-net, async-process, async-recursion, async-signal, async-task, async-trait, atomic-waker, blocking, concurrent-queue, displaydoc, endi, enumn, event-listener, event-listener-strategy, fastrand, futures-lite, glow, home, itoa, lazy_static, linux-raw-sys, once_cell, ordered-stream, parking, pin-project-lite, piper, polling, proc-macro-crate, proc-macro2, quote, rtrb, rustc-hash, rustix, rustversion, serde, serde_core, serde_derive, serde_json, serde_repr, smol_str, syn, thiserror, thiserror-impl, unicode-ident, utf8-zero, vst3, x11-dl, zmij, zvariant_utils
+adler2, allocator-api2, anyhow, async-channel, async-executor, async-fs, async-io, async-lock, async-net, async-process, async-recursion, async-signal, async-task, async-trait, atomic-waker, blocking, concurrent-queue, displaydoc, endi, enumn, event-listener, event-listener-strategy, fastrand, futures-lite, glow, home, itoa, lazy_static, linux-raw-sys, once_cell, ordered-stream, parking, pin-project-lite, piper, polling, proc-macro-crate, proc-macro2, quote, rtrb, rustc-hash, rustix, rustversion, serde, serde_core, serde_derive, serde_json, serde_repr, smol_str, syn, thiserror, thiserror-impl, unicode-ident, utf8-zero, vst3, x11-dl, zmij, zvariant_utils
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -896,7 +902,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-bitflags, log, num-complex, num-integer, num-traits
+bitflags, log, num-complex, num-integer, num-traits, relative-path
 
 Copyright (c) 2014 The Rust Project Developers
 
@@ -2654,6 +2660,29 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+================================================================================
+foldhash
+
+Copyright (c) 2024 Orson Peters
+
+This software is provided 'as-is', without any express or implied warranty. In
+no event will the authors be held liable for any damages arising from the use of
+this software.
+
+Permission is granted to anyone to use this software for any purpose, including
+commercial applications, and to alter it and redistribute it freely, subject to
+the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim
+    that you wrote the original software. If you use this software in a product,
+    an acknowledgment in the product documentation would be appreciated but is
+    not required.
+
+2. Altered source versions must be plainly marked as such, and must not be
+    misrepresented as being the original software.
+
+3. This notice may not be removed or altered from any source distribution.
 
 ================================================================================
 half, simdutf8
@@ -5182,29 +5211,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-foldhash
-
-Copyright (c) 2024 Orson Peters
-
-This software is provided 'as-is', without any express or implied warranty. In
-no event will the authors be held liable for any damages arising from the use of
-this software.
-
-Permission is granted to anyone to use this software for any purpose, including
-commercial applications, and to alter it and redistribute it freely, subject to
-the following restrictions:
-
-1. The origin of this software must not be misrepresented; you must not claim
-    that you wrote the original software. If you use this software in a product,
-    an acknowledgment in the product documentation would be appreciated but is
-    not required.
-
-2. Altered source versions must be plainly marked as such, and must not be
-    misrepresented as being the original software.
-
-3. This notice may not be removed or altered from any source distribution.
-
-================================================================================
 form_urlencoded
 
 Copyright (c) 2013-2016 The rust-url developers
@@ -6921,6 +6927,94 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ron
 
 Copyright (c) 2017 RON developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+================================================================================
+rquickjs
+
+MIT License
+
+Copyright (c) 2020 Mees Delzenne
+Copyright (c) 2025 Rquickjs Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+rquickjs-core
+
+MIT License
+
+Copyright (c) Mees Delzenne, K.
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+================================================================================
+rquickjs-sys
+
+MIT License
+
+Copyright (c) Mees Delzenne
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

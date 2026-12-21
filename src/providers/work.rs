@@ -11,6 +11,8 @@ pub struct Row {
     pub text: bool,
     #[serde(skip)]
     pub started: Option<Instant>,
+    #[serde(skip)]
+    pub id: u64,
 }
 impl Row {
     fn finish(&mut self, result: Value, failed: bool) {
@@ -22,11 +24,15 @@ impl Row {
         self.failed = failed;
     }
 }
+/// Names a started row, so steps inside a longer one can finish first.
+#[derive(Clone, Copy)]
+pub struct Step(u64);
 #[derive(Default, Clone)]
 pub struct Log(Arc<Mutex<Vec<Row>>>);
 impl Log {
-    pub fn start(&self, label: &str, args: Value) {
+    pub fn start(&self, label: &str, args: Value) -> Step {
         let mut rows = lock(&self.0);
+        let id = rows.iter().map(|r| r.id).max().unwrap_or(0) + 1;
         if rows.len() >= 200 {
             rows.remove(0);
         }
@@ -34,11 +40,13 @@ impl Log {
             label: label.chars().take(180).collect(),
             args,
             started: Some(Instant::now()),
+            id,
             ..Default::default()
         });
+        Step(id)
     }
-    pub fn finish(&self, v: Value, failed: bool) {
-        if let Some(row) = lock(&self.0).last_mut() {
+    pub fn finish(&self, step: Step, v: Value, failed: bool) {
+        if let Some(row) = lock(&self.0).iter_mut().find(|r| r.id == step.0) {
             row.finish(v, failed)
         }
     }
@@ -154,10 +162,16 @@ impl Log {
                 self.start(
                     &format!("Searching the web · {query}"),
                     json!({"query":query}),
-                )
+                );
             }
             if method == "item/completed" {
-                self.finish(json!({"query":query,"action":item["action"]}), false)
+                let mut rows = lock(&self.0);
+                let search = rows
+                    .iter_mut()
+                    .rfind(|r| r.started.is_some() && r.args.get("query").is_some());
+                if let Some(row) = search {
+                    row.finish(json!({"query":query,"action":item["action"]}), false)
+                }
             }
         }
     }
@@ -172,15 +186,15 @@ mod tests {
         log.event("item/reasoning/textDelta", &json!({"delta":"secret"}));
         assert!(log.snapshot(false).is_empty());
         for _ in 0..202 {
-            log.start("Read notes", json!({"track":0}));
-            log.finish(json!("ok"), false);
+            let step = log.start("Read notes", json!({"track":0}));
+            log.finish(step, json!("ok"), false);
         }
         log.event(
             "item/reasoning/summaryTextDelta",
             &json!({"delta":"Checking timing"}),
         );
-        log.start("Read lyrics", Value::Null);
-        log.finish(json!("x".repeat(260000)), false);
+        let step = log.start("Read lyrics", Value::Null);
+        log.finish(step, json!("x".repeat(260000)), false);
         let saved = log.snapshot(true);
         assert_eq!(saved.len(), 200);
         assert!(serde_json::to_vec(&saved).unwrap().len() <= 256 * 1024);

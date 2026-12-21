@@ -186,22 +186,31 @@ impl Studio {
 
                 ui.label(title("Producer", 15.));
                 let mut options = self.producer.studio_prefs();
-                let changed=ui.add(switch(&mut options.producer_listen,"Let Producer listen to the song",ACCENT)).changed()
- |ui.add(switch(&mut options.web_research,"Web research",ACCENT)).changed()
- |ui.add(switch(&mut options.show_work,"Show work details",ACCENT)).changed();
- if changed{self.producer.set_studio_prefs(options);}
- let mut enabled = !options.disable_specialists;
-                if ui.add(switch(&mut enabled, "Automatic specialists", ACCENT)).changed() {
-                    options.disable_specialists = !enabled;
+                let changed = ui
+                    .add(switch(
+                        &mut options.producer_listen,
+                        "Let Producer listen to the song",
+                        ACCENT,
+                    ))
+                    .changed()
+                    | ui.add(switch(&mut options.web_research, "Web research", ACCENT))
+                        .changed()
+                    | ui.add(switch(&mut options.show_work, "Show work details", ACCENT))
+                        .changed();
+                if changed {
                     self.producer.set_studio_prefs(options);
                 }
-                label(ui, "Ask, Plan and longer edits may use up to two extra read-only sessions on your selected plan, including attached audio.");
                 ui.separator();
 
                 let mut prefs = self.producer.studio_prefs();
                 ui.label(title("Autocomplete", 15.));
                 ui.horizontal_wrapped(|ui| {
-                    for (flag, label) in prefs.autocomplete.iter_mut().zip(["Drums", "Notes", "Lyrics", "Arrangement"]) {
+                    for (flag, label) in prefs.autocomplete.iter_mut().zip([
+                        "Drums",
+                        "Notes",
+                        "Lyrics",
+                        "Arrangement",
+                    ]) {
                         ui.checkbox(flag, label);
                     }
                 });

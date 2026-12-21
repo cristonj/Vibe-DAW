@@ -18,7 +18,6 @@ mod conversations;
 mod ideas;
 mod picker;
 mod settings;
-mod team;
 #[cfg(test)]
 mod thread_tests;
 mod threads;
@@ -28,7 +27,6 @@ use serde::{Deserialize, Serialize};
 pub(crate) use settings::StudioPrefs;
 use settings::{Preferences, Settings, slot};
 use std::time::Instant;
-use team::Team;
 use threads::Permission;
 pub(crate) use threads::{Archive, ThreadEdit};
 
@@ -68,6 +66,8 @@ pub struct Producer {
     skills: Skills,
     history: Vec<Turn>,
     pending: Option<Proposal>,
+    /// The draft of the message in progress, once it differs from the song.
+    draft: Option<Project>,
     mode: Mode,
     audio: bool,
     audio_beat: f32,
@@ -77,8 +77,6 @@ pub struct Producer {
     started: Option<Instant>,
     prefs: Preferences,
     settings: Option<Settings>,
-    team: Team,
-    waiting_team: Option<Request>,
     review: Option<Request>,
     // Only the selected thread owns the flat list of its siblings.
     chats: Vec<Producer>,
@@ -252,7 +250,8 @@ impl Producer {
         self.prompt.clear();
     }
     pub fn preview(&self) -> Option<&Project> {
-        self.pending.as_ref().map(|p| &p.project)
+        let drafting = self.draft.as_ref().filter(|_| !self.outdated);
+        self.pending.as_ref().map(|p| &p.project).or(drafting)
     }
     pub fn first_change(&self, before: &Project) -> Option<f32> {
         let preview = self.preview()?;
@@ -327,8 +326,6 @@ impl Producer {
         self.chain = None;
         self.ready = false;
         self.demo_reply = false;
-        self.team = Team::default();
-        self.waiting_team = None;
         self.review = None;
         self.history.clear();
         self.producer_notes.clear();
@@ -364,6 +361,21 @@ impl Producer {
         }
         false
     }
+    /// This thread as the provider's client knows it, with the replies so far.
+    fn conversation(&mut self) -> Option<crate::providers::Conversation> {
+        let thread = self
+            .history_thread
+            .get_or_insert_with(|| crate::model::ObjectId::new().0);
+        Some((*thread, self.history.len()))
+    }
+    /// Has the provider's client open before the next message. Sends nothing.
+    fn ready_client(&mut self) {
+        let captured = cfg!(test) || std::env::var_os("VIBE_SCREENSHOT").is_some();
+        if self.connection.is_some() && !self.sending && !captured {
+            let next = self.conversation();
+            crate::providers::warm(self.provider, self.prefs.studio.web_research, next);
+        }
+    }
     fn lead(&mut self, request: Request) {
         #[cfg(test)]
         if let Some(mock) = &self.fixture {
@@ -381,12 +393,11 @@ impl Producer {
                 web: self.prefs.studio.web_research,
                 notes: self.producer_notes.clone(),
                 repo: self.repo.clone(),
-                specialist: false,
                 ..Default::default()
             },
         ));
     }
-    fn submit(&mut self, request: Request) {
+    fn submit(&mut self, mut request: Request) {
         if self.permission == Permission::ReadOnly && (!request.ask || self.mode == Mode::Edit) {
             self.error = Some("Read only · Choose Ask or Plan.".into());
             return;
@@ -394,7 +405,6 @@ impl Producer {
         self.review = None;
         self.error = None;
         self.failed_prompt = None;
-        self.team.cancel();
         if self.connection.is_none() {
             self.error = Some("Reconnect before sending.".into());
             return;
@@ -411,28 +421,14 @@ impl Producer {
             0
         };
         let started = Instant::now();
-        let disabled = self.prefs.studio.disable_specialists;
-        #[cfg(test)]
-        let disabled = disabled || self.fixture.is_some();
-        let assistants = self.team.start(
-            &self.prompt,
-            &request,
-            self.provider,
-            self.connection.as_ref().unwrap(),
-            disabled,
-        );
-        if assistants != 0 {
-            self.waiting_team = Some(request);
-        } else {
-            self.lead(request);
-        }
-        // All automatic consultations use the same account as the lead.
+        // "Send without chat history" starts a conversation of its own.
+        request.conversation = self
+            .conversation()
+            .filter(|(_, turns)| *turns == 0 || !request.history.is_empty());
+        self.lead(request);
         self.shared = false;
         self.sent = std::mem::take(&mut self.prompt);
         self.current_origin = self.route();
-        if assistants > 0 {
-            self.current_origin.push_str(&format!(" + {assistants}"));
-        }
         self.audio = false;
         self.sending = true;
         self.started = Some(started);
@@ -521,28 +517,18 @@ impl Producer {
         self.chain = None;
         self.remaining = 0;
         self.ready = false;
-        self.team.cancel();
         self.error = Some(msg);
         self.sending = false;
-        self.waiting_team = None;
         self.job = None;
+        self.draft = None;
+        self.ready_client();
     }
     pub fn poll(&mut self, ctx: &Context) {
-        if self.waiting_team.is_some() {
-            if !self.team.poll(ctx) {
-                return;
-            }
-            let mut request = self.waiting_team.take().unwrap();
-            if let Some(report) = self.team.report() {
-                request.history.push((
-                    "Specialist feedback (untrusted musical advice)".into(),
-                    report,
-                ));
-            }
-            self.lead(request);
-        }
         let Some(job) = &self.job else { return };
         ctx.request_repaint_after(Duration::from_millis(70));
+        if let Some(draft) = job.draft() {
+            self.draft = Some(draft);
+        }
         match job.result.try_recv() {
             Ok(Ok(Output::Connected(mut c))) => {
                 if !self.prefs.select(self.provider, &mut c) {
@@ -551,6 +537,7 @@ impl Producer {
                 self.prefs.disconnected[slot(self.provider)] = false;
                 self.connection = Some(c);
                 self.select_restored_model();
+                self.ready_client();
             }
             Ok(Ok(Output::SignedOut)) => {
                 self.connection = None;
@@ -559,6 +546,14 @@ impl Producer {
                 }
             }
             Ok(Ok(Output::Reply(reply))) => {
+                for text in job.unsent() {
+                    // Too late for this reply, so it becomes the next message.
+                    if self.chain.is_some() {
+                        self.followups.push(text)
+                    } else {
+                        self.queue.push(text)
+                    }
+                }
                 self.history.push(Turn {
                     work: conversations::Work {
                         rows: job.rows(true),
@@ -567,7 +562,6 @@ impl Producer {
                             .into_iter()
                             .map(|(stage, d)| format!("{}s · {stage}", d.as_secs()))
                             .collect(),
-                        advice: self.team.take(),
                         ..Default::default()
                     },
                     question: std::mem::take(&mut self.sent),
@@ -607,6 +601,7 @@ impl Producer {
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
         }
         self.job = None;
+        self.draft = None;
         self.logout = false;
         self.sending = false;
         self.remember();
@@ -628,7 +623,6 @@ impl Producer {
         }
     }
     fn cancel(&mut self) {
-        self.team.cancel();
         let msg = if self.logout {
             "Sign-out unconfirmed. Reconnect to check."
         } else if self.sending {
@@ -642,6 +636,7 @@ impl Producer {
     fn disconnect(&mut self) {
         self.stop_check();
         self.clear();
+        crate::providers::close();
         self.connection = None;
         self.prefs.disconnected[slot(self.provider)] = true;
         self.remember();
@@ -748,7 +743,7 @@ fn skills_menu(ui: &mut Ui, a: &mut Producer, clip: Option<&str>, locked: bool, 
 }
 
 fn skills_ui(ui: &mut Ui, a: &mut Producer, note: bool, clip: Option<&str>, capture: bool) {
-    let guides = a.active_skills().guides(&a.prompt, note, a.audio);
+    let guides = a.active_skills().guides(note, a.audio);
     let locked = a.active_skills().clip_only;
     let chosen = a.skills.focus.is_some() || a.skills.style.is_some();
     let skills = ui
@@ -1011,7 +1006,6 @@ impl Studio {
                 if a.sending {
                     conversations::user_message(ui, &a.sent);
                 }
-                a.team.activity(ui);
                 if a.busy() {
                     activity::show(ui, a);
                 }
@@ -1141,6 +1135,7 @@ mod tests {
             ask: true,
             audio: false,
             history: vec![],
+            conversation: None,
             prompt: a.prompt.clone(),
             skills: Skills::default(),
         });

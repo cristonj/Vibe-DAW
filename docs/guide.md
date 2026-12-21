@@ -66,7 +66,7 @@ On Windows 11, if the pointer catches where two displays don’t line up, try **
 
 Drag the divider beside the track names, above the editor or beside Producer. Right-click the Producer button in the top bar to dock it on the left or right. Hide the track names with the button beside **Arrangement**. The arrow at the far right of the editor tabs folds the editor down to a strip. Click any tab to bring it back. Each editor remembers its height across launches.
 
-Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** for the workspace layout, Producer side, zoom, snap and new-note defaults, autocomplete, control sounds, Producer sign-in, automatic specialists and cloud projects. Settings are remembered between launches. **Reset layout** restores the default view and **Restore defaults** resets everything.
+Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** for the workspace layout, Producer side, zoom, snap and new-note defaults, autocomplete, control sounds, Producer sign-in and cloud projects. Settings are remembered between launches. **Reset layout** restores the default view and **Restore defaults** resets everything.
 
 ![Settings with workspace, click volume and account controls](../site/settings.webp)
 
@@ -295,7 +295,7 @@ In a new thread, **Session ideas** suggests moves based on your song and selecti
 
 **Watch Producer work.** The green dot pulses on real provider updates, including during Thinking. The little meter shows the last minute, with the newest activity on the right. Each bar represents two seconds. Gaps mean Vibe received no signals during that interval. Open the update count to see earlier steps. The active row shows total elapsed time.
 
-When a reply arrives, **Worked for** records how long the request took, including any specialists. Open the reply's work log to see the steps it took and what it changed in the song. **Revert to here** takes the song back to how it was right after that reply. Take as long as you like to audition the result. The clock has already stopped. Saved threads retain these times for new replies.
+When a reply arrives, **Worked for** records how long the request took. Open the reply's work log to see the steps it took and what it changed in the song. **Revert to here** takes the song back to how it was right after that reply. Take as long as you like to audition the result. The clock has already stopped. Saved threads retain these times for new replies.
 
 After a minute without an update, **Quiet for** shows how long it has been. You can keep waiting or press **Stop**. If a follow-up is already in the composer, choose **Restore stopped request** to recover the original prompt. Vibe has no time limit on a submitted turn. The provider can still reject or disconnect a request.
 
@@ -303,11 +303,11 @@ After a minute without an update, **Quiet for** shows how long it has been. You 
 
 Press **Ctrl+B** for the thread list beside the chat. It groups threads by song with pinned ones on top, searches titles and messages as you type, and lets you rename, pin, archive or delete from the right-click menu. **Threads** opens the larger browser across projects. The pencil next to a thread title lets you rename, pin, export, import or delete it. Use the branch icon below a reply to continue from there or its pencil to start just before that turn with the question ready to edit. Use **+** beside the model to attach a mix, mention a track or add a prompt starter.
 
-In the composer, type **@** to mention a track, clip or marker, and **/** for commands: `/ask`, `/plan`, `/edit`, `/new`, `/clear` and `/model`. The model and reasoning picker sits in the composer and is remembered per thread. While a reply arrives, **Queue draft** or **Ctrl+Enter** stores a follow-up for you to review. Only **Send next** explicitly schedules a follow-up for automatic delivery. It appears on eligible solo Auto edit requests. Up to eight follow-ups can wait in order, replacing the remaining automatic passes. Each one uses your provider plan. The square button stops that thread.
+In the composer, type **@** to mention a track, clip or marker, and **/** for commands: `/ask`, `/plan`, `/edit`, `/new`, `/clear` and `/model`. The model and reasoning picker sits in the composer and is remembered per thread. While Producer works, its draft takes shape in pink in the arrangement. With Codex, **Add now** or **Ctrl+Enter** gives it another instruction for the same reply. Otherwise **Queue draft** or **Ctrl+Enter** stores a follow-up for you to review. Only **Send next** explicitly schedules a follow-up for automatic delivery. It appears on eligible Auto edit requests. Up to eight follow-ups can wait in order, replacing the remaining automatic passes. Each one uses your provider plan. The square button stops that thread.
 
-**Plan** creates a read-only sequence of changes. **Use plan** prepares an Edit request for review. **Ask** is read-only. **Edit** can propose tracks, sampled audio clips, MIDI clips, note changes, drum patterns, repeated phrases, mix settings, automation curves, time signatures, tempo and cues. In Review, inspect the highlighted clips, use **Audition changes** for a preview, then choose **Keep** or **Discard**. One undo reverses the entire accepted change. An earlier version can be recovered with **Fork result**. Responses are data and cannot supply executable code or arbitrary file operations.
+**Plan** creates a read-only sequence of changes. **Use plan** prepares an Edit request for review. **Ask** is read-only. **Edit** can propose tracks, sampled audio clips, MIDI clips, note changes, drum patterns, repeated phrases, mix settings, automation curves, time signatures, tempo and cues. In Review, inspect the highlighted clips, use **Audition changes** for a preview, then choose **Keep** or **Discard**. One undo reverses the entire accepted change. An earlier version can be recovered with **Fork result**. Producer has no access to your files or other programs.
 
-**Specialists.** For bigger questions Producer can consult up to two read-only specialists on its own, for example a mix engineer or a harmony coach. Each consultation appears as a collapsible block in the thread, and only the main Producer can propose edits. Turn automatic specialists off in Settings. Each consultation is a separate request on your plan.
+**Scripts.** For repetitive or measured work Producer can write a short script: change every clip that matches, balance a track until it reaches a level, or build a sound from raw audio such as a plucked string, a room's echo or a riser. Scripts run inside Vibe in a closed engine with no files, network or other programs. They can only read and change the private draft, and a script that fails changes nothing. Open the step in the thread to read the script.
 
 **Skills.** Producer has a library of short procedures for composition, groove, harmony, arrangement, transitions, development, mix, sound design, samples, tempo and meter, lyrics, selection and listening, plus 18 styles. It decides which ones a request needs. Mentioning a genre is treated as context, not an instruction to apply that genre's recipe. Open **Skills** to pin a focus or style so it is always included. Both clients use the same [musical instructions](../src/producer/instructions.md), [sample instructions](../src/producer/sampling.md), [editing contract](../src/producer/edits.md) and [skills](../src/producer/skills.rs).
 
@@ -329,9 +329,9 @@ Choose a permission level below each thread’s prompt.
 | **Review** | Audition the proposed take, then keep or discard it. |
 | **Auto edit** | The default. In Edit mode, apply validated changes to that project even while another tab is active. Undo each applied reply separately. Vibe saves the result automatically. |
 
-Auto edit starts at one pass. For a solo request you can set a maximum of two or three passes. Each extra pass sends a separate request with the latest song and recent conversation. A reply with no edits ends the extra passes. Requests with specialists, attached audio, clip-only edits and requests requiring a sharing review stay at one pass.
+Auto edit starts at one pass. You can set a maximum of two or three passes. Each extra pass sends a separate request with the latest song and recent conversation. A reply with no edits ends the extra passes. Requests with attached audio, clip-only edits and requests requiring a sharing review stay at one pass.
 
-If you or another thread change the song while a request is running, Vibe stops automatic follow-ups. A result based on the earlier version stays separate. **Fork result** opens it in a new project so you can compare both takes.
+If you or another thread change the song while a request is running, Vibe stops automatic follow-ups. The result still lands, combined with what changed. **Fork result** opens it in a new project so you can compare both takes.
 
 ## Privacy and provider terms
 
@@ -342,9 +342,10 @@ If you or another thread change the song while a request is running, Vibe stops 
 **Your plan, through the provider's own app.** Producer runs on the unmodified [Codex CLI](https://developers.openai.com/codex/cli/) or [Antigravity CLI](https://antigravity.google/docs/cli/) that you install and sign in to yourself. Vibe is a window onto that agent, in the way an editor extension is.
 
 - The provider's client signs in, stores credentials, picks its own steps and calls the model. Vibe never reads, copies or stores a token, and never contacts a model service itself.
-- Each message you send becomes one prompt to that client. Vibe offers it a small set of song tools over the [Model Context Protocol](https://modelcontextprotocol.io): inspect, edit, act and note. The client decides when to use them.
+- Each message you send becomes one prompt to that client. Vibe offers it a small set of song tools over the [Model Context Protocol](https://modelcontextprotocol.io): inspect, edit, script, act and note. The client decides when to use them.
 - Vibe has no API key field, hosted relay, account pool, account rotation or way around a usage limit. If your plan runs out, Producer waits until your provider lets you continue.
-- Nothing is sent without your action. A specialist, an extra pass you allowed or a follow-up you scheduled is a separate prompt on your plan, and Stop ends all of them.
+- Vibe keeps the client open between messages so replies start sooner, and closes it after fifteen minutes. Opening it sends no prompt and nothing about your song.
+- Nothing is sent without your action. An extra pass you allowed or a follow-up you scheduled is a separate prompt on your plan, and Stop ends all of them.
 
 Your provider decides your limits, charges and data policy. A work or school plan may have extra rules. Use only your own account.
 

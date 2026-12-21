@@ -2,43 +2,55 @@
 
 use super::*;
 use serde_json::{Value, json};
-use std::io::Cursor;
+use std::{io::Cursor, sync::LazyLock};
 
-const BASE: &str = include_str!("instructions.md");
-const EDIT: &str = include_str!("edits.md");
-const ASK: &str = "ASK MODE. Read only. The song cannot change, so there is no edit tool. Give concrete musical advice with track names, bars and one listening test where useful. For factual questions answer directly.";
+/// Every message has the same instructions, so providers can reuse what they already read.
+/// What differs between messages is in their data.
+pub static INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
+    [
+        include_str!("instructions.md"),
+        include_str!("edits.md"),
+        include_str!("inspect.md"),
+        include_str!("script.md"),
+        include_str!("actions.md"),
+        &skills::library(),
+        include_str!("sampling.md"),
+        &json!(sampling::catalog("")).to_string(),
+    ]
+    .join("\n")
+});
+const EDIT: &str = "EDIT. Make the requested changes.";
+const ASK: &str = "ASK. Read only. The song cannot change, so the edit tool and edits in scripts refuse. Give concrete musical advice with track names, bars and one listening test where useful. For factual questions answer directly.";
 const LOCKED: &str = "CLIP LOCK. Only patch or notes operations on the selected MIDI clip are permitted. Do not change anything else.";
 // Reserve room for the brief, IDs and chat. Never truncate a clip halfway through
 // its note list: partial reads could make an all-notes replacement destructive.
 const NOTE_BUDGET: usize = 12000;
 
+/// One message to the model, apart from the instructions.
 pub struct Prompt {
-    pub instructions: String,
-    pub data: String,
+    pub data: Value,
     pub(super) scope: Scope,
 }
 
 impl Prompt {
-    pub(crate) fn configure(&mut self, options: &Options, audio: bool) -> Result<()> {
-        if options.specialist {
-            return Ok(());
-        }
-        self.instructions.push_str(include_str!("inspect.md"));
-        self.instructions.push_str(include_str!("actions.md"));
-        self.instructions.push_str(if options.listen && audio {
-            " Draft audio enabled."
-        } else {
-            " Draft audio disabled."
-        });
-        self.instructions.push_str(if options.web {
-            " Web research enabled."
-        } else {
-            " Web research disabled."
-        });
-        let mut data: Value = serde_json::from_str(&self.data)?;
-        data["producer_notes"] = json!(options.notes);
-        self.data = data.to_string();
-        ensure!(self.data.len() <= 600000, "Session text too large");
+    pub(crate) fn configure(&mut self, options: &Options, hears: bool) {
+        self.data["draft_audio"] = json!(options.listen && hears);
+        self.data["web_research"] = json!(options.web);
+        self.data["producer_notes"] = json!(options.notes);
+    }
+    /// Shortens the message for a conversation whose last one described the song as `before`.
+    pub(crate) fn follow(&mut self, before: &Value) {
+        let data = self.data.as_object_mut().expect("A message is an object");
+        let song = data.remove("session").unwrap_or_default();
+        data.remove("recent_chat");
+        data.remove("producer_notes");
+        data.insert("session_changes".into(), changes(before, &song));
+    }
+    pub(crate) fn check(&self) -> Result<()> {
+        ensure!(
+            self.data.to_string().len() <= 600_000,
+            "Session text is too large to share. Clear chat or work on a smaller arrangement."
+        );
         Ok(())
     }
 
@@ -62,12 +74,23 @@ impl Prompt {
             &mut sampling::Sampler::new(cancel, progress),
         )
     }
-    pub fn combined(&self) -> String {
-        format!(
-            "{}\n\nMusician and session data (JSON)\n{}",
-            self.instructions, self.data
-        )
+}
+/// The fields and tracks of a song that differ from how it was last described.
+fn changes(before: &Value, now: &Value) -> Value {
+    let fields = now.as_object().into_iter().flatten();
+    let mut changed: serde_json::Map<_, _> = fields
+        .filter(|(key, value)| *key != "tracks" && before[key.as_str()] != **value)
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let rows = now["tracks"].as_array().into_iter().flatten().enumerate();
+    let tracks: Vec<_> = rows
+        .filter(|(i, row)| before["tracks"][*i] != **row)
+        .map(|(_, row)| row.clone())
+        .collect();
+    if !tracks.is_empty() {
+        changed.insert("tracks".into(), tracks.into());
     }
+    changed.into()
 }
 
 fn meters(bytes: &[u8], start: f32, bpm: f32) -> Result<Value> {
@@ -184,6 +207,32 @@ pub(super) fn channel(p: &Project, i: usize) -> Value {
     row
 }
 
+/// The whole song for a script, with notes as named objects.
+pub(super) fn song(p: &Project) -> Value {
+    let tracks: Vec<_> = (0..p.tracks.len())
+        .map(|i| {
+            let mut row = channel(p, i);
+            for (j, c) in p.tracks[i].clips.iter().enumerate() {
+                if c.sample.is_none() {
+                    row["clips"][j]["notes"] = c
+                        .notes
+                        .iter()
+                        .map(|n| json!({"pitch":n.pitch,"start":n.start,"duration":n.duration,"velocity":n.velocity}))
+                        .collect()
+                }
+            }
+            let lanes = p.tracks[i].automation.0.iter();
+            row["automation"] = lanes
+                .map(|l| json!({"target":l.target,"bypass":l.bypass,"points":l.points.iter().map(knot).collect::<Vec<_>>()}))
+                .collect();
+            row
+        })
+        .collect();
+    json!({"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,
+        "beats":p.beats(),"meter":p.meter,"loop":[p.loop_start,p.loop_end],
+        "tempo_changes":p.tempo,"key_changes":p.keys,"tracks":tracks,"cues":cues(p)})
+}
+
 impl Request {
     pub fn prepare(&self, wav: Option<&[u8]>) -> Result<Prompt> {
         ensure!(self.audio == wav.is_some(), "Attachment state changed");
@@ -202,25 +251,16 @@ impl Request {
         } else {
             None
         };
-        let mut instructions = format!("{BASE}\n{}", if self.ask { ASK } else { EDIT });
-
+        let mut mode = vec![if self.ask { ASK } else { EDIT }];
         if target.is_some() {
-            instructions.push('\n');
-            instructions.push_str(LOCKED)
+            mode.push(LOCKED)
         }
-        instructions.push_str(if wav.is_some() {
-            "\nThe attached mono WAV is the current mix only within the excerpt bounds. Peak and RMS measure that mono render in dBFS. Use audio only when actually available. Only claim to hear a draft if a later listen request returns audio."
-        } else {
-            "\nNo audio is attached. Use measurements or ask for a listen excerpt before claiming to have heard anything."
-        });
-        let pinned = self.skills.guides(&self.prompt, note.is_some(), self.audio);
-        for guide in &pinned {
-            instructions.push_str(&format!(
-                "\n\n{} guidance (within the requested scope only)\n{}",
-                guide.title, guide.advice
-            ));
-        }
-        instructions.push_str(&skills::library(&pinned, !self.ask && target.is_none()));
+        let guidance: Vec<_> = self
+            .skills
+            .guides(note.is_some(), self.audio)
+            .iter()
+            .map(|g| json!({"title":g.title,"advice":g.advice}))
+            .collect();
         // Prioritize the selection and its accompanying parts. Denser arrangements
         // still include every clip's place, name, state and note count.
         let focus = clip.map_or(self.beat, |c| c.start);
@@ -254,9 +294,6 @@ impl Request {
             target.is_none_or(|id| !omitted.contains(&id)),
             "Locked clip exceeds the 12,000-note Producer limit"
         );
-        if !omitted.is_empty() {
-            instructions.push_str("\nSome dense clips have notes_omitted. Never infer their pitches or rewrite them. Ask for a smaller passage when necessary.")
-        }
         // Share complete curves or summarize and protect them. Give the
         // selected track first use of the point budget, as with clip notes.
         let mut omitted_lanes = HashSet::new();
@@ -297,8 +334,7 @@ impl Request {
             }
             if !t.automation.is_empty() {
                 row["automation"] = t.automation.0.iter().map(|lane| {
-                    let mut curve = json!({"target":lane.target, "bypass":lane.bypass,
-                        "at_playhead":lane.at(self.beat)});
+                    let mut curve = json!({"target":lane.target, "bypass":lane.bypass});
                     if omitted_lanes.contains(&(i, lane.target)) {
                         curve["points_omitted"] = json!(lane.points.len());
                     } else {
@@ -309,11 +345,9 @@ impl Request {
             }
             row
         }).collect();
-        if !self.ask && target.is_none() {
-            instructions.push_str(include_str!("sampling.md"));
-            instructions.push_str(&serde_json::to_string(&sampling::catalog(&self.prompt))?);
-        }
-        let data = serde_json::to_string(&json!({
+        let data = json!({
+            "mode":mode.join(" "),
+            "guidance":guidance,
             "session":{"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,"meter":p.meter,
               "loop":{"enabled":p.repeat,"start":p.loop_start,"end":p.loop_end},
               "next_track":p.tracks.len(),"tracks":tracks,"tempo_changes":p.tempo,"key_changes":p.keys,"master_fx":p.master_fx,
@@ -322,13 +356,8 @@ impl Request {
                 "note_absolute_start":note.and_then(|i|clip.map(|c| c.start+c.notes[i].start)),"playhead":self.beat},
             "excerpt":wav.map(|bytes|meters(bytes,self.beat,p.bpm)).transpose()?,
             "recent_chat":self.history,"musician_request":self.prompt
-        }))?;
-        ensure!(
-            data.len() <= 600_000,
-            "Session text is too large to share. Clear chat or work on a smaller arrangement."
-        );
+        });
         Ok(Prompt {
-            instructions,
             data,
             scope: Scope {
                 target: target.map(|(i, j)| p.tracks[i].clips[j].id.0),

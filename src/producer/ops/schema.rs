@@ -451,6 +451,14 @@ pub(in crate::producer) enum Op {
         track: usize,
         clip: usize,
     },
+    /// Puts a whole recording on the timeline, on a new track unless one is named.
+    Place {
+        source: String,
+        name: String,
+        start: f32,
+        track: Option<usize>,
+        gain_db: Option<f32>,
+    },
     ReplaceAudio {
         clips: Pick,
         source: String,
@@ -673,6 +681,7 @@ impl Op {
             Crossfade { .. }
             | Normalize { .. }
             | StripSilence { .. }
+            | Place { .. }
             | ReplaceAudio { .. }
             | Takes { .. }
             | Take { .. } => "Editing audio",

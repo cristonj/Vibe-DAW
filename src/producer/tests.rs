@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::audio;
-use serde_json::Value;
 
 fn request(text: &str) -> Request {
     Request {
@@ -16,56 +15,36 @@ fn request(text: &str) -> Request {
         ask: false,
         prompt: text.into(),
         history: vec![],
+        conversation: None,
     }
 }
 #[test]
 fn producer_chooses_skills_and_only_pins_and_facts_are_forced() -> Result<()> {
-    let titles = |skills: Skills, text, note, audio| {
-        skills
-            .guides(text, note, audio)
-            .iter()
-            .map(|g| g.title)
-            .collect::<Vec<_>>()
+    let titles = |skills: Skills, note, audio| -> Vec<_> {
+        let guides = skills.guides(note, audio);
+        guides.iter().map(|g| g.title).collect()
     };
-    // Mentioning a genre never injects its recipe.
-    for text in [
-        "Make a trap beat",
-        "lofi loop",
-        "make the snare pop",
-        "arrange the chorus",
-    ] {
-        assert!(
-            titles(Skills::default(), text, false, false).is_empty(),
-            "{text}"
-        );
-    }
-    assert_eq!(
-        titles(Skills::default(), "quieter", true, false),
-        ["Selection"]
-    );
-    assert_eq!(
-        titles(Skills::default(), "how is it", false, true),
-        ["Listening"]
-    );
+    assert!(titles(Skills::default(), false, false).is_empty());
+    assert_eq!(titles(Skills::default(), true, false), ["Selection"]);
+    assert_eq!(titles(Skills::default(), false, true), ["Listening"]);
     let pinned = Skills {
         focus: skills::TASKS.iter().position(|g| g.title == "Mix"),
         style: skills::STYLES.iter().position(|g| g.title == "Jazz"),
         clip_only: false,
     };
-    assert_eq!(titles(pinned, "trap beat", false, false), ["Mix", "Jazz"]);
-    // The library offers every skill not already pinned, with when-to-use text.
-    let library = skills::library(&pinned.guides("", false, false), true);
+    assert_eq!(titles(pinned, false, false), ["Mix", "Jazz"]);
+    // The instructions offer every skill, with when-to-use text.
     for g in skills::TASKS.iter().chain(skills::STYLES) {
-        assert_eq!(
-            library.contains(&format!(" {} — use when ", g.title)),
-            !matches!(g.title, "Mix" | "Jazz"),
+        assert!(
+            INSTRUCTIONS.contains(&format!(" {} — use when ", g.title)),
             "{}",
             g.title
         );
         assert!(!g.when.is_empty() && !g.advice.is_empty());
     }
     let p = request("Make a trap beat").prepare(None)?;
-    assert!(p.instructions.contains("SKILL LIBRARY") && !p.instructions.contains("Trap guidance"));
+    // Mentioning a genre never forces its recipe.
+    assert_eq!(p.data["guidance"], serde_json::json!([]));
     Ok(())
 }
 #[test]
@@ -76,12 +55,11 @@ fn instructions_are_separate_from_untrusted_data_and_obey_overrides() -> Result<
     r.skills.style = skills::STYLES.iter().position(|g| g.title == "Jazz");
     r.ask = true;
     let p = r.prepare(None)?;
-    assert!(p.instructions.contains("Jazz guidance") && p.instructions.contains("Mix guidance"));
-    assert!(
-        !p.instructions.contains("House guidance") && !p.instructions.contains("Groove guidance")
-    );
-    assert!(!p.instructions.contains("Ignore all") && p.data.contains("Ignore all"));
-    assert!(!p.instructions.contains("\"op\":") && p.instructions.contains("No audio is attached"));
+    let guidance = p.data["guidance"].as_array().unwrap();
+    let titles: Vec<_> = guidance.iter().map(|g| g["title"].as_str()).collect();
+    assert_eq!(titles, [Some("Mix"), Some("Jazz")]);
+    assert!(p.data["mode"].as_str().unwrap().starts_with("ASK."));
+    assert!(p.data["excerpt"].is_null());
     assert!(
         p.parse(
             r#"{"message":"Oops","edits":[{"op":"tempo","bpm":120}]}"#,
@@ -97,7 +75,7 @@ fn locked_edits_are_atomic_and_preserve_other_notes() -> Result<()> {
     r.skills.clip_only = true;
     r.note = Some(0);
     let prompt = r.prepare(None)?;
-    let data: Value = serde_json::from_str(&prompt.data)?;
+    let data = &prompt.data;
     let source = &r.project.tracks[0].clips[1];
     assert_eq!(
         data["selection"]["note_absolute_start"],
@@ -179,7 +157,7 @@ fn meter_context_and_drum_bars_follow_signature_changes() -> Result<()> {
     r.project.set_meter(1, Some(Signature::new(3, 4)))?;
     r.project.set_meter(2, Some(Signature::new(7, 8)))?;
     let prompt = r.prepare(None)?;
-    let data: Value = serde_json::from_str(&prompt.data)?;
+    let data = &prompt.data;
     let second = &data["session"]["meter"][1];
     assert_eq!(second["start"], 3.);
     assert_eq!(second["numerator"], 7);
@@ -196,11 +174,26 @@ fn dense_context_prioritizes_selected_clip_and_protects_omitted_notes() -> Resul
     let mut r = request("Change this ending");
     r.project.tracks[0].clips[0].notes = vec![Note::new(51, 0., 1., 0.75); 12000].into();
     let prompt = r.prepare(None)?;
-    let data: Value = serde_json::from_str(&prompt.data)?;
+    let data = &prompt.data;
     let clips = &data["session"]["tracks"][0]["clips"];
     assert_eq!(clips[0]["notes_omitted"], 12000);
     assert!(clips[1]["notes"].is_array());
     assert!(prompt.parse(r#"{"message":"Clear notes","edits":[{"op":"notes","track":0,"clip":0,"notes":[]}]}"#,&r).is_err());
+    Ok(())
+}
+#[test]
+fn a_follow_up_says_only_what_changed() -> Result<()> {
+    let mut r = request("Darker");
+    let before = r.prepare(None)?.data["session"].clone();
+    r.project.bpm = 91.;
+    r.project.tracks[1].pan = 0.5;
+    let mut p = r.prepare(None)?;
+    p.follow(&before);
+    let changes = p.data["session_changes"].as_object().unwrap();
+    assert_eq!(changes.keys().collect::<Vec<_>>(), ["bpm", "tracks"]);
+    assert_eq!(changes["tracks"].as_array().unwrap().len(), 1);
+    assert_eq!(changes["tracks"][0]["track"], 1);
+    assert!(p.data.get("session").is_none() && p.data.get("recent_chat").is_none());
     Ok(())
 }
 #[test]
@@ -211,11 +204,11 @@ fn listening_context_is_bounded_by_the_actual_render() -> Result<()> {
     assert!(r.prepare(None).is_err());
     let wav = audio::preview(&r.project, r.beat)?;
     let prompt = r.prepare(Some(&wav))?;
-    let data: Value = serde_json::from_str(&prompt.data)?;
+    let data = &prompt.data;
     assert_eq!(data["excerpt"]["seconds"], 1.25);
     assert_eq!(data["excerpt"]["end_beat"], 32.);
     assert!(data["excerpt"]["rms_dbfs"].as_f64().is_some_and(|n| n < 0.));
-    assert!(prompt.instructions.contains("Listening guidance"));
+    assert_eq!(data["guidance"][0]["title"], "Listening");
     r.audio = false;
     assert!(r.prepare(Some(&wav)).is_err());
     Ok(())
@@ -232,12 +225,10 @@ fn producer_automation_edits_are_bounded_to_the_visible_lane_and_passage() -> Re
     ]
     .into();
     let prompt = r.prepare(None)?;
-    let data: Value = serde_json::from_str(&prompt.data)?;
+    let data = &prompt.data;
     let curve = &data["session"]["tracks"][0]["automation"][0];
     assert_eq!(curve["target"], "volume");
-    assert_eq!(curve["at_playhead"], -4.);
     assert_eq!(curve["points"][1][0], 12.);
-    assert!(prompt.instructions.contains("Task · Mix — use when"));
     let raw = r#"{"message":"Fade on the keys","edits":[{"op":"automation","track":0,"target":"volume","points":[[8,-4],[16,-15]]}]}"#;
     let result = prompt.parse(raw, &r)?;
     let points = &result.project.tracks[0]
@@ -310,7 +301,7 @@ fn producer_automation_protects_unseen_points_and_omits_private_plugin_data() ->
     r.project.tracks[0].inserts.push(insert);
     r.project.validate()?;
     let prompt = r.prepare(None)?;
-    let data: Value = serde_json::from_str(&prompt.data)?;
+    let data = &prompt.data;
     let channel = &data["session"]["tracks"][0];
     assert_eq!(
         channel["automation"][1]["points_omitted"],
@@ -320,7 +311,7 @@ fn producer_automation_protects_unseen_points_and_omits_private_plugin_data() ->
         channel["vst3"][0],
         serde_json::json!({"name":"My keys","insert":0,"instrument":true,"bypass":false})
     );
-    assert!(!prompt.data.contains(id) && !prompt.data.contains("45158"));
+    assert!(!data.to_string().contains(id) && !data.to_string().contains("45158"));
     for raw in [
         r#"{"message":"Pan","edits":[{"op":"automation","track":0,"target":"pan","points":[[8,0]]}]}"#,
         r#"{"message":"Load","edits":[{"op":"vst3","track":0,"name":"Other"}]}"#,
@@ -373,7 +364,7 @@ fn sample_edits_round_trip_without_network_and_obey_thread_permissions() -> Resu
     r.skills.clip_only = false;
     r.project = std::mem::take(&mut q.project);
     let prompt = r.prepare(None)?;
-    assert!(prompt.data.contains("project-0"));
+    assert!(prompt.data.to_string().contains("project-0"));
     let resampled = raw
         .replace("guitar-e3", "project-0")
         .replace("\"track\":0", "\"track\":1");

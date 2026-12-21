@@ -58,7 +58,7 @@ fn collect(mut r: Renderer, cancel: &dyn Fn() -> bool) -> Result<Vec<Frame>> {
             ensure!(!cancel(), "Render cancelled");
             frames.try_reserve(4096)?;
         }
-        if let Some(x) = r.next() {
+        if let Some(x) = r.next_offline() {
             frames.push(x)
         } else {
             break;
@@ -97,7 +97,7 @@ pub(super) fn wav<W: Write + Seek>(
         },
     )?;
     for _ in 0..max {
-        let Some([left, right]) = engine.next() else {
+        let Some([left, right]) = engine.next_offline() else {
             break;
         };
         if mono {
@@ -144,7 +144,7 @@ impl Stems {
             engine.end = (engine.clock.seconds(song.beats() as f64) * engine.rate).round() as u64
                 + (self.tail.clamp(0., 10.) * EXPORT_RATE as f32).round() as u64;
             engine.check_plugins()?;
-            while let Some(frame) = engine.next() {
+            while let Some(frame) = engine.next_offline() {
                 if engine.position % 1024 == 1 {
                     ensure!(!self.cancel.load(Relaxed), "Stem export cancelled");
                     let frac = engine.position as f64 / engine.end as f64;

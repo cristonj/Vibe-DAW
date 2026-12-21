@@ -2,7 +2,7 @@
 //!
 //! The client runs the conversation, decides which tool to call and when to stop. It starts
 //! `Vibe --vibe-tools` as a stdio server, which relays to this process on the loopback
-//! interface. One random key per request keeps other local programs out.
+//! interface. One random key per session keeps other local programs out.
 use super::*;
 use crate::producer::Answer;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -27,9 +27,13 @@ pub(super) enum Work {
     Finish(String),
 }
 
+/// Where calls go. Empty between messages, when there is no draft to work on.
+type Desk = Arc<Mutex<Option<mpsc::Sender<Work>>>>;
+
 pub(super) struct Server {
     port: u16,
     key: String,
+    desk: Desk,
     open: Arc<Mutex<Vec<TcpStream>>>,
     closed: Arc<AtomicBool>,
 }
@@ -44,7 +48,7 @@ impl Drop for Server {
     }
 }
 impl Server {
-    pub fn open(tools: Value, work: mpsc::Sender<Work>) -> Result<Self> {
+    pub fn open() -> Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         let mut key = String::new();
@@ -55,10 +59,12 @@ impl Server {
         let server = Self {
             port,
             key: key.clone(),
+            desk: Default::default(),
             open: Default::default(),
             closed: Default::default(),
         };
         let (open, closed) = (server.open.clone(), server.closed.clone());
+        let desk = server.desk.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
                 if closed.load(SeqCst) {
@@ -74,13 +80,17 @@ impl Server {
                 }
                 list.push(held);
                 drop(list);
-                let (key, tools, work) = (key.clone(), tools.clone(), work.clone());
+                let (key, desk) = (key.clone(), desk.clone());
                 thread::spawn(move || {
-                    let _ = serve(stream, &key, &tools, &work);
+                    let _ = serve(stream, &key, &desk);
                 });
             }
         });
         Ok(server)
+    }
+    /// Sends calls to the draft of the current message, or refuses them when there is none.
+    pub fn attend(&self, work: Option<mpsc::Sender<Work>>) {
+        *lock(&self.desk) = work
     }
     fn env(&self) -> [(&'static str, String); 2] {
         [(PORT, self.port.to_string()), (KEY, self.key.clone())]
@@ -96,7 +106,8 @@ impl Server {
         let mut config = json!({});
         config[format!("mcp_servers.{NAME}")] = json!({
             "command": program()?, "args": [FLAG], "env": env,
-            "default_tools_approval_mode": "approve", "tool_timeout_sec": 600
+            "default_tools_approval_mode": "approve", "tool_timeout_sec": 600,
+            "supports_parallel_tool_calls": true
         });
         for name in others.iter().filter(|n| *n != NAME) {
             config[format!("mcp_servers.{name}.enabled")] = json!(false);
@@ -120,7 +131,7 @@ fn program() -> Result<PathBuf> {
     Ok(exe)
 }
 
-fn serve(stream: TcpStream, key: &str, tools: &Value, work: &mpsc::Sender<Work>) -> Result<()> {
+fn serve(stream: TcpStream, key: &str, desk: &Desk) -> Result<()> {
     stream.set_nodelay(true)?;
     let mut out = stream.try_clone()?;
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
@@ -144,7 +155,7 @@ fn serve(stream: TcpStream, key: &str, tools: &Value, work: &mpsc::Sender<Work>)
             continue; // A notification.
         }
         let mut reply = json!({"jsonrpc":"2.0","id":message["id"]});
-        match answer(&message, tools, work) {
+        match answer(&message, desk) {
             Some(result) => reply["result"] = result,
             None => reply["error"] = json!({"code":-32601,"message":"Unavailable in Vibe"}),
         }
@@ -153,7 +164,7 @@ fn serve(stream: TcpStream, key: &str, tools: &Value, work: &mpsc::Sender<Work>)
         out.write_all(&bytes)?;
     }
 }
-fn answer(message: &Value, tools: &Value, work: &mpsc::Sender<Work>) -> Option<Value> {
+fn answer(message: &Value, desk: &Desk) -> Option<Value> {
     let params = &message["params"];
     match message["method"].as_str()? {
         "initialize" => {
@@ -167,15 +178,17 @@ fn answer(message: &Value, tools: &Value, work: &mpsc::Sender<Work>) -> Option<V
             }))
         }
         "ping" => Some(json!({})),
-        "tools/list" => Some(json!({"tools":tools})),
+        "tools/list" => Some(json!({"tools":crate::producer::tools()})),
         "tools/call" => {
             let (reply, result) = mpsc::channel();
+            let work = lock(desk).clone()?;
             work.send(Work::Call {
                 tool: params["name"].as_str().unwrap_or_default().into(),
                 args: params["arguments"].clone(),
                 reply,
             })
             .ok()?;
+            drop(work);
             let answer = result.recv().ok()?;
             let mut content = vec![json!({"type":"text","text":answer.text})];
             if let Some(wav) = answer.wav {
@@ -191,7 +204,7 @@ fn answer(message: &Value, tools: &Value, work: &mpsc::Sender<Work>) -> Option<V
 /// True when an Antigravity permission request is for one of Vibe's own tools. Everything else,
 /// including a command that merely mentions Vibe, is declined.
 pub(super) fn ours(params: &Value) -> bool {
-    const TOOLS: [&str; 4] = ["edit", "inspect", "act", "note"];
+    const TOOLS: [&str; 5] = ["edit", "script", "inspect", "act", "note"];
     let call = &params["toolCall"];
     let input = &call["rawInput"];
     if input["CommandLine"].is_string() {
@@ -293,7 +306,7 @@ pub(super) mod tests {
     #[test]
     fn the_server_answers_only_callers_with_the_key() -> Result<()> {
         let (tx, rx) = mpsc::channel();
-        let server = Server::open(json!([{"name":"inspect"}]), tx)?;
+        let server = Server::open()?;
         thread::spawn(move || {
             for work in rx {
                 if let Work::Call { tool, args, reply } = work {
@@ -310,6 +323,9 @@ pub(super) mod tests {
         assert_eq!(hello["result"]["protocolVersion"], "2025-03-26");
         let list = peer.request("tools/list", json!({}))?;
         assert_eq!(list["result"]["tools"][0]["name"], "inspect");
+        let idle = peer.request("tools/call", json!({"name":"inspect"}))?;
+        assert_eq!(idle["error"]["code"], -32601);
+        server.attend(Some(tx));
         let r = peer.tool("inspect", json!({"n":7}));
         assert_eq!(r["content"][0]["text"], "inspect 7");
         assert_eq!(r["content"][1]["data"], "AQID");

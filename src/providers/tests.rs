@@ -1,7 +1,6 @@
 //! Tests provider protocol handling and session behavior.
 
 use super::*;
-use crate::model::Project;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 // Launch this same test binary as a scripted provider. No credentials, browser,
@@ -14,6 +13,7 @@ fn scripted_client() {
     println!();
     let mut authenticated = false;
     let mut logins = 0;
+    let mut turns = 0;
     let mut tools = Value::Null;
     let mut prompt_id = Value::Null;
     let mut model = if matches!(case.as_str(), "google-model-change" | "google-select") {
@@ -87,7 +87,7 @@ fn scripted_client() {
                 tools = params["config"]["mcp_servers.vibe"].clone();
                 assert_eq!(tools["default_tools_approval_mode"], "approve");
                 reply(
-                    json!({"thread":{"id":"demo"},"modelProvider":"openai","sandbox":{"type":"readOnly"},"model":if case=="no-audio"{"other"}else{"mock"}}),
+                    json!({"thread":{"id":"demo"},"modelProvider":"openai","sandbox":{"type":"readOnly"},"model":"mock"}),
                 )
             }
             "config/read" => reply(json!({"config":{"mcp_servers":{"files":{"command":"files"}}}})),
@@ -117,6 +117,47 @@ fn scripted_client() {
                         "turn/completed",
                         json!({"turn":{"id":"turn","status":"completed"}}),
                     )
+                }
+            }
+            // Only a session's first message brings the song and the chat so far.
+            "turn/start" if case == "follow" => {
+                let text = params["input"][0]["text"].as_str().unwrap();
+                let data: Value = serde_json::from_str(text).unwrap();
+                turns += 1;
+                assert_eq!(data["session"].is_null(), turns > 1);
+                assert_eq!(data["session_changes"].is_null(), turns == 1);
+                reply(json!({"turn":{"id":"turn"}}));
+                let text = turns.to_string();
+                notice(
+                    "item/completed",
+                    json!({"item":{"type":"agentMessage","text":text}}),
+                );
+                notice(
+                    "turn/completed",
+                    json!({"turn":{"id":"turn","status":"completed"}}),
+                );
+            }
+            "turn/start" if case == "steer" => reply(json!({"turn":{"id":"turn"}})),
+            "turn/steer" => {
+                assert_eq!(params["expectedTurnId"], "turn");
+                let text = params["input"][0]["text"].as_str().unwrap();
+                let data: Value = serde_json::from_str(text).unwrap();
+                let text = data["musician_request"].as_str().unwrap();
+                if text == "Late" {
+                    println!(
+                        "{}",
+                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32600}})
+                    );
+                    notice(
+                        "turn/completed",
+                        json!({"turn":{"id":"turn","status":"completed"}}),
+                    );
+                } else {
+                    reply(json!({"turnId":"turn"}));
+                    notice(
+                        "item/completed",
+                        json!({"item":{"type":"agentMessage","text":text}}),
+                    );
                 }
             }
             "turn/start" => {
@@ -194,7 +235,7 @@ fn scripted_client() {
                     assert_eq!((model.as_str(), effort.as_str()), ("gemini-test", "high"));
                 }
                 let text = params["prompt"][0]["text"].as_str().unwrap();
-                assert!(text.contains("Listening guidance") && text.contains("peak_dbfs"));
+                assert!(text.contains(r#""title":"Listening""#) && text.contains("peak_dbfs"));
                 let audio = &params["prompt"][1];
                 assert_eq!(audio["type"], "audio");
                 assert_eq!(audio["mimeType"], "audio/wav");
@@ -271,20 +312,6 @@ fn login_logout_switch_and_reject_wrong_identity() -> Result<()> {
     assert!(chatgpt(&mut rpc, false, |_| panic!()).is_err());
     let second = chatgpt(&mut rpc, true, |_| Ok(()))?;
     assert_eq!(second, "artist2@example.org · Studio · plus");
-    assert!(
-        codex(
-            &mut rpc,
-            None,
-            Some(&Connected {
-                identity: first,
-                model: "mock".into(),
-                audio: true,
-                ..Default::default()
-            }),
-            true
-        )
-        .is_err()
-    );
     let mut failed = fixture("login-failure")?;
     assert!(chatgpt(&mut failed, true, |_| Ok(())).is_err());
     Ok(())
@@ -334,8 +361,8 @@ fn desktop_cli_requires_execute_permission_and_quotes_unix_paths() -> Result<()>
     assert!(logout_command(Path::new("bad\npath")).is_none());
     Ok(())
 }
-fn request(audio: bool) -> Option<Request> {
-    Some(Request {
+fn request(audio: bool) -> Request {
+    Request {
         project: Project::demo(),
         track: 0,
         clip: Some(0),
@@ -346,32 +373,56 @@ fn request(audio: bool) -> Option<Request> {
         ask: false,
         prompt: "Listen".into(),
         history: vec![],
-    })
+        conversation: Some((7, 0)),
+    }
 }
 fn choice(model: &str, effort: Option<&str>) -> Connected {
+    let gemini = model.starts_with("gemini");
+    let identity = if gemini {
+        ""
+    } else {
+        "ChatGPT · identity unavailable"
+    };
     Connected {
+        identity: identity.into(),
         model: model.into(),
         effort: effort.map(Into::into),
         audio: true,
         ..Default::default()
     }
 }
-fn run(case: &str) -> Result<Output> {
-    let mut rpc = fixture(case)?;
-    let r = request(case != "text");
-    let output = if case.starts_with("google") {
-        let effort = (case == "google-select").then_some("high");
-        let expected = choice("gemini-test", effort);
-        google::exchange(&mut rpc, r, Some(&expected), true, || true)
-    } else if case == "effort" {
-        let expected = Connected {
-            identity: "ChatGPT · identity unavailable".into(),
-            ..choice("mock", Some("high"))
-        };
-        codex(&mut rpc, r, Some(&expected), true)
+/// Opens a scripted client the way a message does.
+fn session(case: &str) -> Result<Session> {
+    let rpc = fixture(case)?;
+    if case.starts_with("google") {
+        google::open(rpc, false, || true)
     } else {
-        codex(&mut rpc, r, None, true)
-    }?;
+        codex::open(rpc, false)
+    }
+}
+fn turn(
+    session: &mut Session,
+    r: Request,
+    expected: Option<&Connected>,
+    options: Options,
+) -> Result<Output> {
+    match session.catalog["hears"].is_null() {
+        true => codex::turn(session, r, expected, options),
+        false => google::turn(session, r, expected, options, || true),
+    }
+}
+fn run(case: &str) -> Result<Output> {
+    let mut session = session(case)?;
+    let expected = match case {
+        "google-select" => Some(choice("gemini-test", Some("high"))),
+        "effort" => Some(choice("mock", Some("high"))),
+        "no-audio" => Some(choice("plain", None)),
+        _ if case.starts_with("google") => Some(choice("gemini-test", None)),
+        _ => None,
+    };
+    let r = request(case != "text");
+    let output = turn(&mut session, r, expected.as_ref(), Options::default())?;
+    let rpc = &session.rpc;
     // Both harnesses show the message inside the reply, never its JSON or the reasoning.
     let status = lock(&rpc.shared.progress);
     assert_eq!(status.display().1.as_deref(), Some("Listening test"));
@@ -409,15 +460,9 @@ fn rejects_key_accounts_and_unadvertised_audio() {
             .contains("no audio")
     );
 }
-fn connected(output: Output) -> Connected {
-    match output {
-        Output::Connected(c) => c,
-        _ => panic!("Expected a connection"),
-    }
-}
 #[test]
 fn codex_reports_every_page_of_models_and_rejects_stale_choices() -> Result<()> {
-    let mut c = connected(codex(&mut fixture("codex")?, None, None, false)?);
+    let mut c = codex::connect(&mut fixture("codex")?, false)?;
     assert_eq!(
         c.models,
         [("mock".to_string(), true), ("plain".to_string(), false)]
@@ -429,19 +474,38 @@ fn codex_reports_every_page_of_models_and_rejects_stale_choices() -> Result<()> 
     assert!(!c.select_model("missing") && c.model == "mock");
     assert!(c.select_model("plain") && c.effort.is_none() && !c.audio);
     assert!(c.available_efforts().is_empty());
+    // Someone else signed in to the client since the last message.
+    c.identity = "someone else".into();
+    let changed = codex::turn(
+        &mut session("codex")?,
+        request(false),
+        Some(&c),
+        Options::default(),
+    );
+    assert!(
+        changed
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("account changed")
+    );
     for (model, effort, reason) in [
         ("mock", Some("extreme"), "effort is unavailable"),
         ("plain", Some("high"), "effort is unavailable"),
         ("retired", None, "model is unavailable"),
     ] {
         let stale = Connected {
-            identity: c.identity.clone(),
             efforts: vec![(model.into(), vec!["extreme".into(), "high".into()])],
             ..choice(model, effort)
         };
-        let err = codex(&mut fixture("codex")?, request(false), Some(&stale), true)
-            .err()
-            .unwrap();
+        let err = turn(
+            &mut session("codex")?,
+            request(false),
+            Some(&stale),
+            Options::default(),
+        )
+        .err()
+        .unwrap();
         assert!(err.to_string().contains(reason), "{err}");
     }
     Ok(())
@@ -449,13 +513,7 @@ fn codex_reports_every_page_of_models_and_rejects_stale_choices() -> Result<()> 
 #[test]
 fn google_lists_gemini_models_with_their_own_efforts() -> Result<()> {
     for (case, interactive) in [("google-connect", true), ("google-resume", false)] {
-        let c = connected(google::exchange(
-            &mut fixture(case)?,
-            None,
-            None,
-            interactive,
-            || true,
-        )?);
+        let c = google::connect(&mut fixture(case)?, interactive, || true)?;
         assert_eq!(c.model, "gemini-test");
         let ids: Vec<_> = c.models.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["gemini-different", "gemini-test", "gemini-plain"]);
@@ -468,14 +526,14 @@ fn google_lists_gemini_models_with_their_own_efforts() -> Result<()> {
 fn resume_reports_signed_out_without_starting_a_login() -> Result<()> {
     // The scripted client panics on `authenticate` here, and `account/login/start` would
     // sign the "login" case in.
-    let signed_out = |r: Result<Output>| matches!(resumed(r), Ok(Output::SignedOut));
-    assert!(signed_out(codex(&mut fixture("login")?, None, None, false)));
-    assert!(signed_out(codex(&mut fixture("key")?, None, None, false)));
-    let google =
-        |case: &str, r, saved| google::exchange(&mut fixture(case)?, r, None, false, move || saved);
-    assert!(signed_out(google("google-signed-out", None, true)));
-    assert!(signed_out(google("google-resume", None, false)));
-    assert!(google("google", request(false), false).is_err());
+    let signed_out =
+        |r: Result<Connected>| matches!(resumed(r.map(Output::Connected)), Ok(Output::SignedOut));
+    assert!(signed_out(codex::connect(&mut fixture("login")?, false)));
+    assert!(signed_out(codex::connect(&mut fixture("key")?, false)));
+    let google = |case: &str, saved| google::connect(&mut fixture(case)?, false, move || saved);
+    assert!(signed_out(google("google-signed-out", true)));
+    assert!(signed_out(google("google-resume", false)));
+    assert!(google::open(fixture("google")?, false, || false).is_err());
     assert!(resumed(Err(anyhow::anyhow!("Provider timed out"))).is_err());
     Ok(())
 }
@@ -543,19 +601,18 @@ fn use_tools(case: &str, vibe: &mut tools::tests::Peer) -> String {
     vibe.tool("act", json!({"actions":[{"action":"seek","beat":1}]}));
     "Done".into()
 }
-fn with_tools(case: &str, rpc: &mut Rpc) -> Result<Output> {
-    rpc.options.listen = true;
-    if case.starts_with("google") {
-        google::exchange(rpc, request(false), None, true, || true)
-    } else {
-        codex(rpc, request(false), None, true)
-    }
+fn with_tools(session: &mut Session) -> Result<Output> {
+    let options = Options {
+        listen: true,
+        ..Default::default()
+    };
+    turn(session, request(false), None, options)
 }
 #[test]
 fn both_clients_edit_and_listen_through_vibes_tools() -> Result<()> {
     for case in ["tools-listen", "google-tools-listen", "tools-json"] {
-        let mut rpc = fixture(case)?;
-        let Output::Reply(p) = with_tools(case, &mut rpc)? else {
+        let mut session = session(case)?;
+        let Output::Reply(p) = with_tools(&mut session)? else {
             panic!()
         };
         assert_eq!(p.project.bpm, Project::demo().bpm);
@@ -563,26 +620,70 @@ fn both_clients_edit_and_listen_through_vibes_tools() -> Result<()> {
         assert_eq!(p.actions.len(), 1);
         assert_eq!(p.notes.as_deref(), Some("Check verse"));
         assert_eq!(p.changes.len(), 1);
-        let log = rpc.shared.log.snapshot(false);
+        let shown = lock(&session.rpc.shared.draft).take();
+        assert!(case == "tools-json" || shown.unwrap() == p.project);
+        let log = session.rpc.shared.log.snapshot(false);
         assert!(log.iter().any(|r| r.label == "Reading the verse"), "{case}");
     }
-    let mut rpc = fixture("tools-malformed")?;
-    let error = with_tools("tools-malformed", &mut rpc).err().unwrap();
+    let error = with_tools(&mut session("tools-malformed")?).err().unwrap();
     assert!(error.to_string().contains("invalid proposal"), "{error}");
     Ok(())
 }
 #[test]
 fn stopping_a_request_ends_its_tools() -> Result<()> {
-    let mut rpc = fixture("tools-stall")?;
-    let shared = rpc.shared.clone();
-    let worker = thread::spawn(move || with_tools("tools-stall", &mut rpc));
+    let mut session = session("tools-stall")?;
+    let shared = session.rpc.shared.clone();
+    let worker = thread::spawn(move || with_tools(&mut session));
     let end = Instant::now() + Duration::from_secs(10);
     while shared.log.snapshot(false).is_empty() && Instant::now() < end {
         thread::sleep(Duration::from_millis(10))
     }
     assert!(!shared.log.snapshot(false).is_empty());
+    let stopped = Instant::now();
     shared.cancel.store(true, SeqCst);
     let error = worker.join().unwrap().err().unwrap();
     assert!(error.to_string().contains("Cancelled"), "{error}");
+    assert!(stopped.elapsed() < Duration::from_secs(5));
+    Ok(())
+}
+#[test]
+fn a_message_can_join_the_reply_in_progress() -> Result<()> {
+    let mut session = session("steer")?;
+    let shared = session.rpc.shared.clone();
+    let worker = thread::spawn(move || with_tools(&mut session));
+    let end = Instant::now() + Duration::from_secs(10);
+    while !lock(&shared.steering).open() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5))
+    }
+    assert!(lock(&shared.steering).add("Brighter"));
+    assert!(lock(&shared.steering).add("Late"));
+    let Output::Reply(p) = worker.join().unwrap()? else {
+        panic!()
+    };
+    assert_eq!(p.message, "Brighter");
+    let left = lock(&shared.steering).close();
+    assert_eq!(left, ["Late"]);
+    assert!(!lock(&shared.steering).add("Later"));
+    Ok(())
+}
+#[test]
+fn a_kept_session_continues_only_its_own_conversation() -> Result<()> {
+    let kind = (Provider::OpenAI, false);
+    let mut held = session("follow")?;
+    for turns in 0..2 {
+        let mut r = request(false);
+        r.conversation = Some((7, turns));
+        assert!(held.fits(kind, r.conversation));
+        // Another thread, or this one from an earlier reply, needs a new session.
+        assert_eq!(held.fits(kind, Some((8, turns))), turns == 0);
+        assert!(!held.fits((Provider::Google, false), r.conversation));
+        let job = Arc::new(Shared::default());
+        assert!(held.serve(job.clone()));
+        let Output::Reply(p) = turn(&mut held, r, None, Options::default())? else {
+            panic!()
+        };
+        assert_eq!(p.message, (turns + 1).to_string());
+        assert!(job.submitted.load(SeqCst));
+    }
     Ok(())
 }

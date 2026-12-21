@@ -23,6 +23,7 @@ mod midi;
 mod mixer;
 mod model;
 mod panel;
+mod parallel;
 #[cfg(test)]
 mod performance;
 mod plugins;
@@ -91,6 +92,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(studio::Studio::new(cc)))),
     );
+    providers::close();
     versions::drain();
     result
 }

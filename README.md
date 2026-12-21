@@ -26,7 +26,7 @@ Producer picks the tempo, pulls real recordings from its [sample library](docs/s
 
 **A real studio, locally, for free.** A Rust audio engine with MIDI and audio tracks, a piano roll and drum grid, automation, VST® 3 instruments and effects, bus routing with sends and sidechain ducking, mixed meters, recording, and WAV, stem and MIDI export. No account needed.
 
-**Producer, your second pair of ears.** Ask, plan or let it edit. It reads the whole arrangement, can listen to an excerpt you share, consults specialists when a question calls for it, and proposes changes you audition before keeping. It runs on your existing ChatGPT or Google AI plan through the official Codex or Antigravity client.
+**Producer, your second pair of ears.** Ask, plan or let it edit. It reads the whole arrangement, measures and listens to what it is working on, writes scripts for the fiddly parts, and makes changes you can undo in one step. It runs on your existing ChatGPT or Google AI plan through the official Codex or Antigravity client.
 
 **Tab to complete music.** Autocomplete suggests the rest of a drum bar, the next phrase of a melody, the next lyric line or the next section of the arrangement, built from your song's own material. It runs on your computer.
 

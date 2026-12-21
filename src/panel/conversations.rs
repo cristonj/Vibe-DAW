@@ -9,11 +9,10 @@ use std::{
 };
 
 #[derive(Default, Clone, Deserialize, Serialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub(super) struct Work {
     pub rows: Vec<crate::providers::work::Row>,
     pub steps: Vec<String>,
-    pub advice: Vec<(String, String)>,
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<u64>,
@@ -81,11 +80,6 @@ impl Work {
         self.summary = Some(summary);
     }
     fn show(&self, ui: &mut Ui, history: &crate::model::History, revert: &mut Option<u64>) {
-        for (title, body) in &self.advice {
-            ui.collapsing(title, |ui| {
-                ui.label(body);
-            });
-        }
         if (self.steps.is_empty() || !self.rows.is_empty()) && self.summary.is_none() {
             return;
         }
@@ -292,9 +286,7 @@ fn branch_button(ui: &mut Ui) -> Response {
 }
 
 fn byline(mode: Mode, origin: &str) -> String {
-    // Stored routes include an optional effort and the number of specialists.
-    let (route, team) = origin.rsplit_once(" + ").unwrap_or((origin, ""));
-    let (model, effort) = route.split_once(" · ").unwrap_or((route, ""));
+    let (model, effort) = origin.split_once(" · ").unwrap_or((origin, ""));
     let mut line = mode.name().to_owned();
     if !model.is_empty() {
         line.push_str("  ·  ");
@@ -303,10 +295,6 @@ fn byline(mode: Mode, origin: &str) -> String {
     if !effort.is_empty() {
         line.push_str("  ·  ");
         line.push_str(&picker::effort_name(effort));
-    }
-    if !team.is_empty() {
-        line.push_str(" + ");
-        line.push_str(team);
     }
     line
 }

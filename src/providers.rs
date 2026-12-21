@@ -2,6 +2,7 @@
 
 use crate::{
     audio,
+    model::Project,
     producer::{Prompt, Proposal, Request},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -12,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering::SeqCst},
         mpsc::{self, Receiver, RecvTimeoutError},
     },
@@ -24,6 +25,10 @@ use tempfile::TempDir;
 mod google;
 use crate::producer::Options;
 mod progress;
+mod session;
+mod steering;
+use session::Session;
+pub use session::{Conversation, close, warm};
 pub mod tools;
 pub mod work;
 pub use progress::Activity;
@@ -244,6 +249,8 @@ struct Shared {
     submitted: AtomicBool,
     progress: Mutex<progress::Status>,
     log: work::Log,
+    draft: Arc<Mutex<Option<Project>>>,
+    steering: Mutex<steering::Steering>,
     finished: OnceLock<Instant>,
     process: Mutex<Option<Child>>,
 }
@@ -293,20 +300,13 @@ impl Job {
         expected: Option<Connected>,
         options: Options,
     ) -> Self {
-        Self::spawn(move |shared| {
-            let mut session = Rpc::configured(provider, shared, options.web)?;
-            let rpc = &mut session;
-            rpc.options = options;
-            match provider {
-                Provider::OpenAI => codex(rpc, request, expected.as_ref(), true),
-                Provider::Google => google::exchange(
-                    rpc,
-                    request,
-                    expected.as_ref(),
-                    true,
-                    google::saved_personal_login,
-                ),
-            }
+        Self::spawn(move |shared| match request {
+            Some(request) => session::send(provider, shared, request, expected.as_ref(), options),
+            None => connect(
+                &mut Rpc::configured(provider, shared, false)?,
+                provider,
+                true,
+            ),
         })
     }
     /// Restores a sign-in the official client already saved. Never opens a browser or starts a
@@ -314,18 +314,29 @@ impl Job {
     pub fn resume(provider: Provider) -> Self {
         Self::spawn(move |shared| {
             resumed(
-                Rpc::start(provider, shared).and_then(|mut rpc| match provider {
-                    Provider::OpenAI => codex(&mut rpc, None, None, false),
-                    Provider::Google => {
-                        google::exchange(&mut rpc, None, None, false, google::saved_personal_login)
-                    }
-                }),
+                Rpc::configured(provider, shared, false)
+                    .and_then(|mut rpc| connect(&mut rpc, provider, false)),
             )
         })
     }
     /// Latest visible assistant text, or a short activity label. Safe to call every frame.
     pub fn rows(&self, archive: bool) -> Vec<work::Row> {
         self.shared.log.snapshot(archive)
+    }
+    /// The draft as of the latest edit, if it changed since the last call.
+    pub fn draft(&self) -> Option<Project> {
+        lock(&self.shared.draft).take()
+    }
+    /// Adds to the message in progress. False when its client cannot take more now.
+    pub fn steer(&self, text: &str) -> bool {
+        lock(&self.shared.steering).add(text)
+    }
+    pub fn can_steer(&self) -> bool {
+        lock(&self.shared.steering).open()
+    }
+    /// What was added too late for the reply to consider.
+    pub fn unsent(&self) -> Vec<String> {
+        lock(&self.shared.steering).close()
     }
     pub fn progress(&self) -> String {
         let (stage, preview) = lock(&self.shared.progress).display();
@@ -348,16 +359,12 @@ impl Job {
         lock(&self.shared.progress).milestones()
     }
     pub fn logout() -> Self {
-        Self::launch(Provider::OpenAI, |rpc| {
-            initialize_codex(rpc)?;
-            logout(rpc)
+        close();
+        Self::spawn(|shared| {
+            let mut rpc = Rpc::configured(Provider::OpenAI, shared, false)?;
+            initialize_codex(&mut rpc)?;
+            logout(&mut rpc)
         })
-    }
-    fn launch(
-        provider: Provider,
-        f: impl FnOnce(&mut Rpc) -> Result<Output> + Send + 'static,
-    ) -> Self {
-        Self::spawn(move |shared| f(&mut Rpc::start(provider, shared)?))
     }
     fn spawn(f: impl FnOnce(Arc<Shared>) -> Result<Output> + Send + 'static) -> Self {
         let (tx, result) = mpsc::sync_channel(1);
@@ -370,6 +377,15 @@ impl Job {
         });
         Self { result, shared }
     }
+}
+
+/// Checks the account and what it offers. `interactive` may open a browser to sign in.
+fn connect(rpc: &mut Rpc, provider: Provider, interactive: bool) -> Result<Output> {
+    match provider {
+        Provider::OpenAI => codex::connect(rpc, interactive),
+        Provider::Google => google::connect(rpc, interactive, google::saved_personal_login),
+    }
+    .map(Output::Connected)
 }
 
 mod command;
@@ -406,8 +422,11 @@ fn sweep_abandoned_sessions(temp: &Path) {
     }
 }
 const SESSION: &str = "vibe-session-";
+/// Time to connect and hand over a message. The reply itself has no deadline.
+const SETUP: Duration = Duration::from_secs(480);
 struct Rpc {
-    input: mpsc::SyncSender<Value>,
+    /// Messages with the job they belong to.
+    input: mpsc::SyncSender<(Value, Arc<Shared>)>,
     lines: Receiver<Value>,
     // Release the lock before TempDir removes the working directory.
     _lease: fs::File,
@@ -417,7 +436,6 @@ struct Rpc {
     seq: u32,
     answer: String,
     stream: progress::Stream,
-    options: Options,
 }
 impl Drop for Rpc {
     fn drop(&mut self) {
@@ -430,9 +448,6 @@ impl Drop for Rpc {
     }
 }
 impl Rpc {
-    fn start(provider: Provider, shared: Arc<Shared>) -> Result<Self> {
-        Self::configured(provider, shared, false)
-    }
     fn configured(provider: Provider, shared: Arc<Shared>, web: bool) -> Result<Self> {
         let exe = provider
             .executable()
@@ -449,10 +464,9 @@ impl Rpc {
         // A stalled client can fill the OS pipe while receiving a WAV. Keep cancellation
         // and the deadline independent of both directions of stdio.
         let mut stdin = process.stdin.take().unwrap();
-        let (input, writes) = mpsc::sync_channel::<Value>(16);
-        let writer = shared.clone();
+        let (input, writes) = mpsc::sync_channel::<(Value, Arc<Shared>)>(16);
         thread::spawn(move || {
-            for msg in writes {
+            for (msg, job) in writes {
                 let Ok(mut bytes) = serde_json::to_vec(&msg) else {
                     break;
                 };
@@ -461,8 +475,8 @@ impl Rpc {
                     break;
                 }
                 if is_prompt(&msg) {
-                    writer.submitted.store(true, SeqCst);
-                    lock(&writer.progress).sent();
+                    job.submitted.store(true, SeqCst);
+                    lock(&job.progress).sent();
                 }
             }
         });
@@ -492,12 +506,11 @@ impl Rpc {
             lines,
             _lease: lease,
             dir,
-            deadline: Instant::now() + Duration::from_secs(480),
+            deadline: Instant::now() + SETUP,
             shared,
             seq: 0,
             answer: String::new(),
             stream: Default::default(),
-            options: Options::default(),
         };
         rpc.check()?;
         Ok(rpc)
@@ -516,18 +529,20 @@ impl Rpc {
     fn send(&mut self, v: Value) -> Result<()> {
         self.check()?;
         self.input
-            .try_send(v)
+            .try_send((v, self.shared.clone()))
             .map_err(|_| anyhow::anyhow!("Provider stopped accepting requests"))?;
         Ok(())
     }
     fn receive(&mut self) -> Result<Value> {
         loop {
             self.check()?;
+            self.steer()?;
             let v = match self.lines.recv_timeout(Duration::from_millis(100)) {
                 Ok(v) => v,
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(_) => bail!("Provider closed the connection. Update the CLI and reconnect."),
             };
+            lock(&self.shared.steering).answered(&v);
             let method = v["method"].as_str().unwrap_or_default();
             if !method.is_empty() && !v["id"].is_null() {
                 let params = &v["params"];
@@ -582,7 +597,7 @@ impl Rpc {
             if let Some(event) = self.stream.update(method, params) {
                 lock(&self.shared.progress).event(event);
                 for (label, args) in self.stream.drafted() {
-                    self.shared.log.start(label, args)
+                    self.shared.log.start(label, args);
                 }
             }
             return Ok(v);
@@ -617,83 +632,6 @@ impl Rpc {
             lock(&self.shared.progress).event(progress::Event::Reply);
             return Ok(v["result"].take());
         }
-    }
-    fn prepare(&self, r: &Request) -> Result<(Prompt, Option<Vec<u8>>)> {
-        let audio = if r.audio {
-            self.stage("Rendering mix");
-            Some(audio::preview(&r.project, r.beat)?)
-        } else {
-            None
-        };
-        self.stage("Preparing your project");
-        Ok((r.prepare(audio.as_deref())?, audio))
-    }
-    /// Runs one request. The client owns the conversation from here: it plans, calls Vibe's
-    /// tools as often as it needs and ends the turn itself. Vibe sends a single prompt.
-    fn agent(
-        &mut self,
-        r: &Request,
-        prompt: &Prompt,
-        hears: bool,
-        tools: Offer,
-        send: impl FnOnce(&mut Rpc) -> Result<()>,
-    ) -> Result<Output> {
-        let shared = self.shared.clone();
-        let mut options = std::mem::take(&mut self.options);
-        options.log = shared.log.clone();
-        let Offer {
-            server,
-            work,
-            finish,
-        } = tools;
-        let proposal = thread::scope(|scope| {
-            let worker = scope.spawn(move || {
-                let cancel = || shared.cancel.load(SeqCst);
-                let stage = |s| lock(&shared.progress).stage(s);
-                let mut draft = prompt.workspace(r, options, hears, &cancel, &stage);
-                for item in work {
-                    match item {
-                        tools::Work::Call { tool, args, reply } => {
-                            let _ = reply.send(draft.call(&tool, &args));
-                        }
-                        tools::Work::Finish(text) => return Some(draft.finish(&text)),
-                    }
-                }
-                None
-            });
-            self.answer.clear();
-            let sent = send(self).and_then(|_| self.check());
-            // Closing the server first means no call can land after the reply.
-            drop(server);
-            if sent.is_ok() {
-                let _ = finish.send(tools::Work::Finish(std::mem::take(&mut self.answer)));
-            }
-            drop(finish);
-            let done = worker.join();
-            sent?;
-            done.ok()
-                .flatten()
-                .context("Producer's draft was interrupted")?
-        })?;
-        self.check()?;
-        Ok(Output::Reply(proposal))
-    }
-}
-/// The tools of one request, open before the client starts its session.
-struct Offer {
-    server: tools::Server,
-    work: Receiver<tools::Work>,
-    finish: mpsc::Sender<tools::Work>,
-}
-impl Offer {
-    fn new(r: &Request, options: &Options) -> Result<Self> {
-        let (finish, work) = mpsc::channel();
-        let list = crate::producer::tools(r.ask, options.specialist);
-        Ok(Self {
-            server: tools::Server::open(list, finish.clone())?,
-            work,
-            finish,
-        })
     }
 }
 fn is_prompt(message: &Value) -> bool {

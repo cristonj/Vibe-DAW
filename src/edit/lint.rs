@@ -47,7 +47,7 @@ pub fn problems(p: &Project) -> Vec<String> {
                 if !c.muted
                     && c.gain_db > -60.
                     && start < s.seconds()
-                    && s.peak(0, s.frames.len()) > 0.
+                    && s.frames.iter().any(|f| *f != [0.; 2])
                 {
                     audible = true
                 }

@@ -364,14 +364,13 @@ fn context_excludes_samples_and_local_paths() -> Result<()> {
         ask: true,
         prompt: "How is it?".into(),
         history: vec![],
+        conversation: None,
     };
-    let text = r.prepare(None)?.combined();
+    let text = r.prepare(None)?.data.to_string();
     assert!(
-        text.contains("No audio is attached")
-            && !text.contains("samples")
+        !text.contains("samples")
             && !text.contains(&dir.path().to_string_lossy().to_string())
-            // Instructions carry the skill library (~11 KB, ~3k tokens) so Producer can choose skills.
-            && text.len() < 20000
+            && text.len() < 4000
     );
     Ok(())
 }

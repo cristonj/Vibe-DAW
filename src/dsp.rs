@@ -6,6 +6,7 @@
 pub mod analysis;
 pub mod repair;
 pub mod separate;
+pub mod signal;
 pub mod stretch;
 pub mod tune;
 

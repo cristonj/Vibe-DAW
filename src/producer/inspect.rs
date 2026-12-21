@@ -1,10 +1,7 @@
-use super::*;
-use crate::dsp::analysis::{self, Levels};
+//! Everything Producer can read or measure without changing the song.
+use super::{measure::*, *};
+use crate::dsp::analysis;
 use serde_json::{Value, json};
-use std::collections::HashMap;
-const RATE: u32 = crate::audio::EXPORT_RATE;
-/// Long enough to judge a passage and short enough to keep edits flowing.
-const CHECK_SECONDS: f64 = 30.;
 #[derive(Debug, Deserialize, Default)]
 pub(super) struct Range {
     tracks: Option<Vec<usize>>,
@@ -62,20 +59,21 @@ pub(super) enum Inspect {
     },
     Lyrics,
 }
-fn render(
+/// One clip on its own, through its channel.
+pub(super) fn alone(
     p: &Project,
-    from: f32,
-    to: f32,
-    solo: &[usize],
-    cancel: &dyn Fn() -> bool,
+    track: usize,
+    clip: usize,
+    cancel: Cancel,
 ) -> Result<Vec<[f32; 2]>> {
-    let solo = (!solo.is_empty()).then_some(solo);
-    crate::audio::render_range(p, from, to, solo, true, cancel)
-}
-/// The end of a passage of at most ninety seconds.
-fn within(p: &Project, from: f32, to: f32) -> f32 {
-    let k = p.clock();
-    to.min(k.beat(k.seconds(from.into()) + 90.) as f32)
+    let mut song = p.clone();
+    let t = song.tracks.get_mut(track).context("Missing track")?;
+    let mut c = t.clips.get(clip).context("Missing clip")?.clone();
+    c.muted = false;
+    let (from, to) = (c.start, c.end());
+    t.clips = vec![c].into();
+    t.mute = false;
+    render(&song, from, to, &[track], cancel)
 }
 /// Every track, clip and marker by its current ID.
 pub(super) fn outline(p: &Project) -> Value {
@@ -100,92 +98,6 @@ pub(super) fn outline(p: &Project) -> Value {
         .map(|(i, c)| json!([i, c.start, c.text]))
         .collect();
     json!({"clip_fields":["clip","name","start","length"],"tracks":tracks,"cues":cues})
-}
-type Window = (bool, u32, u32, Option<usize>);
-type Measurement = (Levels, [f32; 10]);
-#[derive(Default)]
-pub(super) struct Cache(HashMap<Window, Measurement>);
-impl Cache {
-    fn measure(
-        &mut self,
-        p: &Project,
-        before: bool,
-        a: f32,
-        b: f32,
-        id: Option<usize>,
-        cancel: &dyn Fn() -> bool,
-    ) -> Result<(Levels, [f32; 10])> {
-        ensure!(!cancel(), "Cancelled");
-        let key = (before, a.to_bits(), b.to_bits(), id);
-        if let Some(v) = self.0.get(&key) {
-            return Ok(v.clone());
-        }
-        let frames = render(p, a, b, id.as_slice(), cancel)?;
-        let v = (
-            analysis::levels(&frames, RATE),
-            analysis::spectrum(&frames, RATE),
-        );
-        self.0.insert(key, v.clone());
-        Ok(v)
-    }
-    /// Keeps what was measured of the original song.
-    pub fn changed(&mut self) {
-        self.0.retain(|key, _| key.0)
-    }
-    /// Compares the changed passage before and after, rendering both at once.
-    pub fn check(
-        &mut self,
-        p: &Project,
-        old: &Project,
-        (start, end): (f32, f32),
-        cancel: &(dyn Fn() -> bool + Sync),
-    ) -> Result<(String, bool)> {
-        let clock = p.clock();
-        let longest = clock.beat(clock.seconds(start.into()) + CHECK_SECONDS) as f32;
-        let end = end.min(longest).min(p.beats().max(old.beats()));
-        let mut original = Self(std::mem::take(&mut self.0));
-        let (a, b) = std::thread::scope(|s| {
-            let a = s.spawn(|| original.measure(old, true, start, end, None, cancel));
-            let b = self.measure(p, false, start, end, None, cancel);
-            (a.join().expect("Measuring the original failed"), b)
-        });
-        self.0.extend(original.0);
-        let ((a, _), (b, _)) = (a?, b?);
-        let prior = slips(old);
-        let issues = slips(p)
-            .into_iter()
-            .filter(|x| !prior.contains(x))
-            .collect::<Vec<_>>();
-        let silent = a.peak_dbfs.is_some() && b.peak_dbfs.is_none();
-        let clips = b.clipped > 0 || b.true_peak_dbfs.is_some_and(|x| x > 0.);
-        let db = |v: Option<f32>| v.map_or("n/a".into(), |x| format!("{x:.1}"));
-        Ok((
-            format!(
-                "Checked: beats {start:.1}–{end:.1}, peak {} → {} dBFS, {} → {} LUFS, {} clipped samples{}{}{}",
-                db(a.peak_dbfs),
-                db(b.peak_dbfs),
-                db(a.lufs),
-                db(b.lufs),
-                b.clipped,
-                if clips { " (overload)" } else { "" },
-                if silent { ", went silent" } else { "" },
-                issues.first().map_or(String::new(), |s| format!(", {s}"))
-            ),
-            silent || clips || !issues.is_empty(),
-        ))
-    }
-}
-/// Slips worth raising on their own. Muting, empty tracks and chromatic notes
-/// are musical choices, so those only appear when asked for.
-fn slips(p: &Project) -> Vec<String> {
-    crate::edit::problems(p)
-        .into_iter()
-        .filter(|s| {
-            ["overlaps", "past the audio", "missing its", "clipped fades"]
-                .iter()
-                .any(|k| s.contains(k))
-        })
-        .collect()
 }
 fn changes(d: &crate::versions::Diff) -> Value {
     json!({"total":d.0.len(),"changes":d.0.iter().take(400).map(|c| json!({"part":c.key,"what":c.label})).collect::<Vec<_>>()})
@@ -218,7 +130,39 @@ impl Inspect {
             _ => {}
         }
     }
-    pub fn audio(&self, p: &Project, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+    /// Every passage this query measures: the mix, then its tracks unless `stems` is off.
+    pub fn passages(&self, p: &Project, old: &Project) -> Vec<Passage> {
+        let (Self::Listen(r)
+        | Self::Levels(r)
+        | Self::Spectrum(r)
+        | Self::Masking(r)
+        | Self::Compare(r)
+        | Self::Problems(r)) = self
+        else {
+            return vec![];
+        };
+        let from = r.from.unwrap_or(0.);
+        let to = within(p, from, r.to.unwrap_or(p.beats().max(old.beats())));
+        // A listener hears the balance, so the breakdown is there only when asked for.
+        let stems = r.stems.unwrap_or(!matches!(self, Self::Listen(_)));
+        let tracks = (0..p.tracks.len())
+            .filter(|i| stems && r.tracks.as_ref().is_none_or(|v| v.contains(i)));
+        std::iter::once(None)
+            .chain(tracks.map(Some))
+            .flat_map(|track| {
+                let compared =
+                    matches!(self, Self::Compare(_)) && track.is_none_or(|i| i < old.tracks.len());
+                let passage = |original| Passage {
+                    original,
+                    from,
+                    to,
+                    track,
+                };
+                std::iter::once(passage(false)).chain(compared.then(|| passage(true)))
+            })
+            .collect()
+    }
+    pub fn audio(&self, p: &Project, cancel: Cancel) -> Result<Vec<u8>> {
         let Self::Listen(r) = self else {
             bail!("Expected listen")
         };
@@ -267,9 +211,9 @@ impl Inspect {
         &self,
         p: &Project,
         old: &Project,
-        cache: &mut Cache,
+        cache: &Cache,
         repo: Option<&crate::versions::Repo>,
-        cancel: &dyn Fn() -> bool,
+        cancel: Cancel,
     ) -> Result<Value> {
         let repo = || repo.context("This song has no version history yet");
         let clip_at = |i: usize, j: usize| {
@@ -349,11 +293,7 @@ impl Inspect {
             }
             Self::ClipAudio { track, clip } | Self::Pitch { track, clip } => {
                 let c = clip_at(*track, *clip)?;
-                let mut song = p.clone();
-                song.tracks[*track].clips = vec![c.clone()].into();
-                song.tracks[*track].mute = false;
-                song.tracks[*track].clips[0].muted = false;
-                let f = render(&song, c.start, c.end(), &[*track], cancel)?;
+                let f = alone(p, *track, *clip, cancel)?;
                 let mut pitches = vec![];
                 let mut segments: Vec<(f32, f32, f32)> = vec![];
                 for x in analysis::pitch(&f, RATE) {
@@ -385,30 +325,38 @@ impl Inspect {
             | Self::Masking(r)
             | Self::Compare(r)
             | Self::Problems(r) => {
-                let a = r.from.unwrap_or(0.);
-                let b = within(p, a, r.to.unwrap_or(p.beats().max(old.beats())));
+                let passages = self.passages(p, old);
+                let first = passages.first().context("Invalid range")?;
+                let (a, b) = (first.from, first.to);
                 ensure!(a >= 0. && a < b && a < 4096., "Invalid range");
-                let mut rows = vec![];
-                let mut bands = vec![];
-                let mut problems = crate::edit::problems(p);
                 ensure!(
                     r.tracks
                         .as_ref()
                         .is_none_or(|ids| ids.iter().all(|&id| id < p.tracks.len())),
                     "Missing track"
                 );
-                let ids = (0..p.tracks.len()).filter(|i| {
-                    r.stems != Some(false) && r.tracks.as_ref().is_none_or(|v| v.contains(i))
-                });
-                for id in std::iter::once(None).chain(ids.map(Some)) {
-                    let (l, s) = cache.measure(p, false, a, b, id, cancel)?;
+                let measured = cache.measure(p, old, &passages, cancel)?;
+                let find = |original, track| {
+                    let at = passages
+                        .iter()
+                        .position(|x| (x.original, x.track) == (original, track));
+                    at.map(|i| &measured[i])
+                };
+                let mut rows = vec![];
+                let mut bands = vec![];
+                let mut problems = crate::edit::problems(p);
+                for (passage, m) in passages.iter().zip(&measured) {
+                    if passage.original {
+                        continue;
+                    }
+                    let id = passage.track;
                     if let Some(i) = id {
-                        bands.push((i, s));
-                        if l.peak_dbfs.is_none() {
+                        bands.push((i, m.bands));
+                        if m.levels.peak_dbfs.is_none() {
                             problems.push(format!("silent track {i}"))
                         }
                     }
-                    if l.clipped > 0 {
+                    if m.levels.clipped > 0 {
                         problems.push(format!(
                             "clipping {}",
                             id.map_or("mix".into(), |i| format!("track {i}"))
@@ -416,14 +364,13 @@ impl Inspect {
                     }
                     let mut row = json!({"track":id});
                     if !matches!(self, Self::Spectrum(_)) {
-                        row["levels"] = json!(l)
+                        row["levels"] = json!(m.levels)
                     }
                     if !matches!(self, Self::Levels(_)) {
-                        row["spectrum"] = json!(s)
+                        row["spectrum"] = json!(m.bands)
                     }
-                    if matches!(self, Self::Compare(_)) && id.is_none_or(|i| i < old.tracks.len()) {
-                        let (l, s) = cache.measure(old, true, a, b, id, cancel)?;
-                        row["before"] = json!({"levels":l,"spectrum":s});
+                    if let Some(m) = find(true, id) {
+                        row["before"] = json!({"levels":m.levels,"spectrum":m.bands});
                     }
                     rows.push(row);
                 }
@@ -460,7 +407,7 @@ mod tests {
         let mut song = Project::demo();
         song.tracks.truncate(2);
         song.tracks[0].clips[0].length = 0.25;
-        let mut cache = Cache::default();
+        let cache = Cache::default();
         for get in [
             "levels",
             "spectrum",
@@ -482,13 +429,56 @@ mod tests {
             let q: Inspect = serde_json::from_value(
                 json!({"get":get,"track":0,"clip":0,"target":"volume","query":"bass","from":0,"to":1}),
             )?;
-            let v = q.run(&song, &song, &mut cache, None, &|| false)?;
+            let v = q.run(&song, &song, &cache, None, &|| false)?;
             assert!(v.get("error").is_none(), "{get}");
             if get == "listen" {
                 assert!(q.audio(&song, &|| false)?.starts_with(b"RIFF"))
             }
         }
         assert!(render(&song, 0., 1., &[], &|| true).is_err());
+        Ok(())
+    }
+    /// Every tool call holds up the agent, so each one is timed on a full song.
+    #[test]
+    #[ignore = "performance test, run separately in release mode"]
+    fn every_query_on_a_full_song() -> Result<()> {
+        let path = std::path::Path::new("examples/last-light/last-light.vibe");
+        let (song, _) = crate::files::load(path)?;
+        let mut slow = vec![];
+        for q in [
+            json!({"get":"levels","from":0,"to":32,"stems":false}),
+            json!({"get":"levels","from":0,"to":32}),
+            json!({"get":"spectrum","from":0,"to":32}),
+            json!({"get":"masking","from":0,"to":32}),
+            json!({"get":"compare","from":0,"to":32}),
+            json!({"get":"problems","from":0,"to":32}),
+            json!({"get":"listen","from":0,"to":32}),
+            json!({"get":"clip_audio","track":2,"clip":0}),
+            json!({"get":"clip_audio","track":0,"clip":0}),
+            json!({"get":"pitch","track":0,"clip":0}),
+            json!({"get":"notes","track":0,"clip":0}),
+            json!({"get":"automation","track":0,"target":"volume"}),
+            json!({"get":"samples","query":"kick"}),
+            json!({"get":"plugins"}),
+            json!({"get":"outline"}),
+            json!({"get":"diff"}),
+        ] {
+            let query: Inspect = serde_json::from_value(q.clone())?;
+            let start = std::time::Instant::now();
+            let size = query
+                .run(&song, &song, &Cache::default(), None, &|| false)?
+                .to_string()
+                .len();
+            if matches!(query, Inspect::Listen(_)) {
+                query.audio(&song, &|| false)?;
+            }
+            let took = start.elapsed();
+            println!("{took:>9.0?} {size:>6} bytes  {q}");
+            if took.as_millis() > 1000 {
+                slow.push(q)
+            }
+        }
+        assert!(slow.is_empty(), "Too slow: {slow:?}");
         Ok(())
     }
 }

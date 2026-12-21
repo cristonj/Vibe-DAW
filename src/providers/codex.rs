@@ -106,87 +106,48 @@ pub(super) fn initialize_codex(rpc: &mut Rpc) -> Result<()> {
     rpc.send(json!({"jsonrpc":"2.0","method":"initialized"}))?;
     Ok(())
 }
-/// `interactive` allows a browser sign-in, and only while connecting: a request never signs in.
-pub(super) fn codex(
-    rpc: &mut Rpc,
-    r: Option<Request>,
-    expected: Option<&Connected>,
-    interactive: bool,
-) -> Result<Output> {
+/// `interactive` allows a browser sign-in. Only connecting does that: a message never signs in.
+pub(super) fn connect(rpc: &mut Rpc, interactive: bool) -> Result<Connected> {
     initialize_codex(rpc)?;
-    let identity = chatgpt(rpc, interactive && r.is_none(), |url| {
+    let identity = chatgpt(rpc, interactive, |url| {
         webbrowser::open(url)?;
         Ok(())
     })?;
-    ensure!(
-        expected.is_none_or(|x| x.identity == identity),
-        "ChatGPT account changed. Reconnect before sharing your project."
-    );
     let rows = codex_models(rpc)?;
-    let model = rows
-        .iter()
-        .find(|m| expected.map_or(m["isDefault"] == true, |c| m["model"] == c.model))
-        .or_else(|| {
-            if expected.is_none() {
-                rows.first()
-            } else {
-                None
-            }
-        })
+    let model = default_model(&rows)?;
+    Ok(Connected {
+        model: model.into(),
+        models: rows
+            .iter()
+            .filter_map(|m| m["model"].as_str())
+            .map(|id| (id.into(), audio_model(&rows, id)))
+            .collect(),
+        efforts: codex_efforts(&rows),
+        effort: None,
+        audio: audio_model(&rows, model),
+        identity,
+    })
+}
+fn default_model(rows: &[Value]) -> Result<&str> {
+    rows.iter()
+        .find(|m| m["isDefault"] == true)
+        .or(rows.first())
         .and_then(|m| m["model"].as_str())
-        .context(if expected.is_some() {
-            "Selected model is unavailable. Reconnect to refresh the list."
-        } else {
-            "No available Codex model"
-        })?;
-    let efforts = codex_efforts(&rows);
-    // Check the choice against this catalog, not the one the picker was filled from.
-    let effort = expected
-        .map(|c| {
-            Connected {
-                efforts: efforts.clone(),
-                ..c.clone()
-            }
-            .checked_effort()
-            .map(|e| e.map(str::to_owned))
-        })
-        .transpose()?
-        .flatten();
-    let Some(r) = r else {
-        return Ok(Output::Connected(Connected {
-            model: model.into(),
-            models: rows
-                .iter()
-                .filter_map(|m| {
-                    m["model"]
-                        .as_str()
-                        .map(|id| (id.into(), audio_model(&rows, id)))
-                })
-                .collect(),
-            efforts,
-            effort,
-            audio: audio_model(&rows, model),
-            identity,
-        }));
-    };
-    if r.audio {
-        ensure!(
-            audio_model(&rows, model),
-            "Codex model has no audio input. Uncheck Mix and try again."
-        );
-    }
-    let (mut prompt, audio) = rpc.prepare(&r)?;
-    let supports = audio_model(&rows, model);
-    prompt.configure(&rpc.options, supports)?;
+        .context("No available Codex model")
+}
+pub(super) fn open(mut rpc: Rpc, web: bool) -> Result<Session> {
+    initialize_codex(&mut rpc)?;
+    chatgpt(&mut rpc, false, |_| Ok(()))?;
+    let rows = codex_models(&mut rpc)?;
     rpc.stage("Opening session");
-    let offer = Offer::new(&r, &rpc.options)?;
-    let mut config = offer.server.codex(&coding_servers(rpc)?)?;
-    config["web_search"] = json!(if rpc.options.web { "live" } else { "disabled" });
+    let server = tools::Server::open()?;
+    let mut config = server.codex(&coding_servers(&mut rpc)?)?;
+    config["web_search"] = json!(if web { "live" } else { "disabled" });
     let thread = rpc.call(
         "thread/start",
         json!({
-            "model":model,"modelProvider":"openai","sandbox":"read-only","approvalPolicy":"never",
-            "config":config,"ephemeral":true,"cwd":rpc.dir.path(),"developerInstructions":prompt.instructions
+            "model":default_model(&rows)?,"modelProvider":"openai","sandbox":"read-only","approvalPolicy":"never",
+            "config":config,"ephemeral":true,"cwd":rpc.dir.path(),"developerInstructions":*crate::producer::INSTRUCTIONS
         }),
     )?;
     ensure!(
@@ -196,33 +157,62 @@ pub(super) fn codex(
     let id = thread["thread"]["id"]
         .as_str()
         .context("Missing Codex thread ID")?;
+    let kind = (Provider::OpenAI, web);
+    Ok(Session::new(rpc, kind, id, server, rows.into()))
+}
+pub(super) fn turn(
+    s: &mut Session,
+    r: Request,
+    expected: Option<&Connected>,
+    options: Options,
+) -> Result<Output> {
+    // The account can change between messages, outside Vibe.
+    let identity = chatgpt(&mut s.rpc, false, |_| Ok(()))?;
     ensure!(
-        thread["model"] == model || r.audio,
-        "Selected model is unavailable. Reconnect to refresh the list."
+        expected.is_none_or(|x| x.identity == identity),
+        "ChatGPT account changed. Reconnect before sharing your project."
     );
-    let mut input = vec![json!({"type":"text","text":prompt.data,"text_elements":[]})];
+    let rows = s.catalog.as_array().cloned().unwrap_or_default();
+    let model = match expected {
+        Some(c) => rows
+            .iter()
+            .filter_map(|m| m["model"].as_str())
+            .find(|m| *m == c.model)
+            .context("Selected model is unavailable. Reconnect to refresh the list.")?,
+        None => default_model(&rows)?,
+    };
+    // Check the choice against this catalog, not the one the picker was filled from.
+    let current = expected.map(|c| Connected {
+        efforts: codex_efforts(&rows),
+        ..c.clone()
+    });
+    let effort = current
+        .as_ref()
+        .map(Connected::checked_effort)
+        .transpose()?;
+    let hears = audio_model(&rows, model);
+    ensure!(
+        hears || !r.audio,
+        "Codex model has no audio input. Uncheck Mix and try again."
+    );
+    let (prompt, audio) = s.message(&r, &options, hears)?;
+    let mut input = vec![json!({"type":"text","text":prompt.data.to_string(),"text_elements":[]})];
     if let Some(wav) = audio {
-        ensure!(
-            audio_model(&rows, thread["model"].as_str().unwrap_or_default()),
-            "Codex model has no audio input. Uncheck Mix and try again."
-        );
-        ensure!(
-            thread["model"] == model,
-            "Selected model changed. Reconnect to refresh the list."
-        );
-        let path = rpc.dir.path().join("mix.wav");
+        let path = s.rpc.dir.path().join("mix.wav");
         fs::write(&path, wav)?;
         input.push(json!({"type":"localAudio","path":path}));
     }
-    let mut params = json!({"threadId":id,"input":input});
-    if let Some(effort) = effort {
+    let mut params = json!({"threadId":s.id,"input":input,"model":model});
+    if let Some(effort) = effort.flatten() {
         params["effort"] = effort.into();
     }
-    rpc.agent(&r, &prompt, supports, offer, move |rpc| {
-        let turn = rpc.call("turn/start", params)?;
+    let thread = s.id.clone();
+    s.run(&r, &prompt, hears, options, move |rpc| {
+        let turn = rpc.call("turn/start", params)?["turn"]["id"].take();
+        lock(&rpc.shared.steering).begin(&thread, turn.as_str().unwrap_or_default());
         loop {
             let m = rpc.receive()?;
-            if m["method"] == "turn/completed" && m["params"]["turn"]["id"] == turn["turn"]["id"] {
+            if m["method"] == "turn/completed" && m["params"]["turn"]["id"] == turn {
                 ensure!(
                     m["params"]["turn"]["status"] == "completed",
                     "Codex could not finish. Check your plan and the model's audio support."

@@ -1,4 +1,4 @@
-//! Each live thread owns its transport, team, drafts and one proposal. Only the
+//! Each live thread owns its transport, drafts and one proposal. Only the
 //! foreground thread holds the preferences writer. Switching never drops a job.
 use super::*;
 use crate::model::{History, Selection};
@@ -160,8 +160,6 @@ impl Producer {
     }
     pub(super) fn revoke_session(&mut self) {
         self.job = None;
-        self.team = Team::default();
-        self.waiting_team = None;
         self.review = None;
         self.audio = false;
         self.chain = None;
@@ -270,7 +268,7 @@ impl Producer {
         }
     }
     pub(crate) fn can_delete(&self) -> bool {
-        !self.pinned() && !self.logout && self.waiting_team.is_none() && self.library_idle()
+        !self.pinned() && !self.logout && self.library_idle()
     }
     pub(crate) fn list_threads(&self, archived: bool) -> impl Iterator<Item = &Self> {
         [true, false].into_iter().flat_map(move |pin| {
@@ -358,6 +356,19 @@ impl Producer {
     pub(super) fn can_chain(&self) -> bool {
         self.sending && self.chain.is_some()
     }
+    pub(super) fn can_steer(&self) -> bool {
+        self.job.as_ref().is_some_and(Job::can_steer)
+    }
+    /// Gives the draft to the reply in progress.
+    pub(super) fn steer(&mut self) {
+        let Some(job) = &self.job else { return };
+        let text = self.prompt.trim();
+        if !text.is_empty() && job.steer(text) {
+            self.sent.push_str("\n\n");
+            self.sent.push_str(text);
+            self.prompt.clear();
+        }
+    }
     pub(super) fn enqueue_followup(&mut self) {
         if self.can_chain() && !self.prompt.trim().is_empty() && self.followups.len() < MAX_DRAFTS {
             self.remaining = 0;
@@ -412,6 +423,7 @@ impl Producer {
             ask: self.mode != Mode::Edit,
             prompt: self.prompt.clone(),
             history: vec![],
+            conversation: None,
         });
         self.remaining = remaining;
         self.followups = prompts;
@@ -421,7 +433,7 @@ impl Producer {
         self.poll_accounts(ctx);
         let was_sending = self.sending;
         let was_busy = self.busy();
-        if was_busy || self.waiting_team.is_some() {
+        if was_busy {
             self.poll(ctx);
         }
         let finished = was_busy && !self.busy();

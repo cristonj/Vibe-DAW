@@ -6,8 +6,10 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 mod context;
 mod inspect;
+mod measure;
 mod ops;
 use ops::{Ids, separate};
+mod script;
 mod workspace;
 pub(crate) use workspace::tools;
 pub use workspace::{Answer, Options};
@@ -19,7 +21,7 @@ mod sample_sources;
 mod sampling;
 #[cfg(test)]
 mod tests;
-pub use context::Prompt;
+pub use context::{INSTRUCTIONS, Prompt};
 pub mod skills;
 pub use skills::Skills;
 
@@ -629,4 +631,6 @@ pub struct Request {
     pub ask: bool,
     pub prompt: String,
     pub history: Vec<(String, String)>,
+    /// Lets the provider's client continue where this thread left off.
+    pub conversation: Option<crate::providers::Conversation>,
 }

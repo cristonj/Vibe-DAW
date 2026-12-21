@@ -100,6 +100,7 @@ impl Song {
             audio: false,
             prompt: prompt.into(),
             history: vec![],
+            conversation: None,
         });
         a.sent = prompt.into();
         a.sending = true;
@@ -379,6 +380,7 @@ fn autonomous(passes: u8) -> (Song, std::sync::mpsc::Receiver<(Request, Reply)>)
         ask: false,
         prompt: a.prompt.clone(),
         history: vec![],
+        conversation: None,
     });
     (s, rx)
 }

@@ -220,21 +220,7 @@ pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
                 "Shares song details, notes, lyrics, mix settings and {} recent turn(s).",
                 r.history.len()
             ));
-            let roles = team::roles(&a.prompt, r.ask, a.prefs.studio.disable_specialists);
-            let n = roles.len();
-            for role in roles {
-                ui.label(format!(
-                    "{} · read-only · same account and model",
-                    role.name
-                ));
-            }
-            send = ui
-                .ink_button(format!(
-                    "Send {} request{}",
-                    n + 1,
-                    if n == 0 { "" } else { "s" }
-                ))
-                .clicked();
+            send = ui.ink_button("Send request").clicked();
             if !r.history.is_empty() {
                 fresh = ui.ink_button("Send without chat history").clicked();
             }
@@ -498,8 +484,6 @@ fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
         } else if let Some(now) = live {
             freshness = activity::freshness(now);
             (freshness.as_str(), "Time since the last update. Stop cancels the request without sending it again.")
-        } else if busy {
-            ("Running specialists", "See each specialist’s activity above.")
         } else if a.connection.is_none() {
             ("Thread permissions", "Choose what this thread can do before signing in.")
         } else if a.needs_review() {
@@ -589,9 +573,7 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
     let drafting = a.sending && !a.prompt.trim().is_empty();
     let chain = drafting && a.can_chain();
     let live = activity::status(a);
-    let stage = if a.waiting_team.is_some() {
-        "Waiting for specialists"
-    } else if a.logout {
+    let stage = if a.logout {
         "Signing out"
     } else {
         live.map_or("Working", |v| v.stage)
@@ -636,14 +618,28 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool) {
         }
         if drafting {
             ui.spacing_mut().button_padding.x = 6.;
+            let steer = a.can_steer();
+            if steer
+                && (ui
+                    .add(InkButton::new(title("Add now", 12.).color(MINT)))
+                    .on_hover_text("Producer reads this while it works and adjusts the same reply.")
+                    .clicked()
+                    || submit)
+            {
+                a.steer();
+                return;
+            }
             if chain {
                 let room = a.followups.len() < MAX_DRAFTS;
                 let next = ui
-                    .add_enabled(room, InkButton::new(title("Send next", 12.).color(MINT)))
+                    .add_enabled(room, InkButton::new(title("Send next", 12.).color(if steer { DIM } else { MINT })))
                     .on_hover_text("Send automatically after this reply using the latest song and recent chat. Uses your provider plan.")
                     .on_disabled_hover_text("Eight automatic follow-ups queued");
                 if room && (next.clicked() || submit) {
                     a.enqueue_followup();
+                }
+                if steer {
+                    return;
                 }
             }
             let room = a.queue.len() < MAX_DRAFTS;
@@ -1092,6 +1088,9 @@ pub(super) fn composer(
                             .frame(false)
                             .char_limit(MAX_PROMPT_CHARS),
                     );
+                    if input.gained_focus() {
+                        a.ready_client();
+                    }
                     menu.show(ui, &input, a, new_thread, &mut open_model);
                     if *focus {
                         input.request_focus();
@@ -1121,6 +1120,7 @@ pub(super) fn composer(
             ask: a.mode != Mode::Edit,
             prompt: a.prompt.clone(),
             history: vec![],
+            conversation: None,
         });
     }
 }

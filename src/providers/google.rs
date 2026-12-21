@@ -110,15 +110,9 @@ fn all_efforts(
     found
 }
 
-/// `interactive` allows `authenticate`, which may open a browser, and only while connecting.
-/// Requests and resumes use the saved sign-in, and stop unless `saved` shows it is personal.
-pub(super) fn exchange(
-    rpc: &mut Rpc,
-    r: Option<Request>,
-    expected: Option<&Connected>,
-    interactive: bool,
-    saved: impl Fn() -> bool,
-) -> Result<Output> {
+/// Says hello and, only while connecting, may open a browser to sign in. Everything else uses
+/// the saved sign-in, and stops unless `saved` shows it is personal.
+fn initialize(rpc: &mut Rpc, interactive: bool, saved: impl Fn() -> bool) -> Result<Value> {
     let init = rpc.call(
         "initialize",
         json!({"protocolVersion":1,"clientInfo":client(),"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}),
@@ -129,93 +123,127 @@ pub(super) fn exchange(
             .is_some_and(|a| a.iter().any(|m| m["id"] == "oauth-personal")),
         "Update Antigravity to use Google sign-in"
     );
-    if interactive && r.is_none() {
+    if interactive {
         rpc.stage("Finish signing in in your browser if it opens");
         rpc.call("authenticate", json!({"methodId":"oauth-personal"}))?;
     }
     rpc.stage("Checking sign-in");
     // Checked after connecting too, so a client that keeps no record fails here, not on send.
+    check_login(saved)?;
+    Ok(init)
+}
+fn check_login(saved: impl Fn() -> bool) -> Result<()> {
     ensure!(
         saved(),
         SignInRequired(
             "Cannot confirm a personal Google sign-in. Update Antigravity and reconnect."
         )
     );
+    Ok(())
+}
+/// Starts a session. The result also says whether its models can hear.
+fn start(rpc: &mut Rpc, init: &Value, mut params: Value) -> Result<(String, Value)> {
     rpc.stage("Opening session");
-    let offer = r
-        .as_ref()
-        .map(|r| Offer::new(r, &rpc.options))
-        .transpose()?;
-    let mut open = json!({"cwd":rpc.dir.path(),"mcpServers":[]});
-    if let Some(offer) = &offer {
-        open["mcpServers"] = offer.server.acp()?;
-        if names_eager_servers(&init) {
-            open["_meta"] = json!({"antigravity":{"eagerMcpServers":[tools::NAME]}});
-        }
-    }
-    let mut session = rpc.call("session/new", open)?;
+    params["cwd"] = json!(rpc.dir.path());
+    let mut session = rpc.call("session/new", params)?;
     let id = session["sessionId"]
         .as_str()
         .context("Missing Antigravity session ID")?
         .to_owned();
-    let supports = init["agentCapabilities"]["promptCapabilities"]["audio"] == true;
+    session["hears"] = json!(init["agentCapabilities"]["promptCapabilities"]["audio"] == true);
+    Ok((id, session))
+}
+pub(super) fn connect(
+    rpc: &mut Rpc,
+    interactive: bool,
+    saved: impl Fn() -> bool,
+) -> Result<Connected> {
+    let init = initialize(rpc, interactive, saved)?;
+    let (id, mut session) = start(rpc, &init, json!({"mcpServers":[]}))?;
+    let hears = session["hears"] == true;
     let current = current_model(&session).to_owned();
-    let (Some(r), Some(offer)) = (r, offer) else {
-        rpc.stage("Checking available models");
-        // Without a model option the client cannot switch, so offer only what is active.
-        let mut models = option(&session, "model")
-            .map(values)
-            .unwrap_or_else(|| vec![current.clone()]);
-        models.retain(|m| m.starts_with("gemini-"));
-        let model = models
-            .iter()
-            .find(|m| **m == current)
-            .or(models.first())
-            .context("Choose a Gemini model in Antigravity and reconnect")?
-            .clone();
-        let efforts = all_efforts(rpc, &mut session, &id, &models);
-        rpc.check()?;
-        return Ok(Output::Connected(Connected {
-            model,
-            effort: None,
-            efforts,
-            audio: supports,
-            models: models.into_iter().map(|m| (m, supports)).collect(),
-            identity: "Google · Antigravity CLI".into(),
-        }));
-    };
+    rpc.stage("Checking available models");
+    // Without a model option the client cannot switch, so offer only what is active.
+    let mut models = option(&session, "model")
+        .map(values)
+        .unwrap_or_else(|| vec![current.clone()]);
+    models.retain(|m| m.starts_with("gemini-"));
+    let model = models
+        .iter()
+        .find(|m| **m == current)
+        .or(models.first())
+        .context("Choose a Gemini model in Antigravity and reconnect")?
+        .clone();
+    let efforts = all_efforts(rpc, &mut session, &id, &models);
+    rpc.check()?;
+    Ok(Connected {
+        model,
+        effort: None,
+        efforts,
+        audio: hears,
+        models: models.into_iter().map(|m| (m, hears)).collect(),
+        identity: "Google · Antigravity CLI".into(),
+    })
+}
+pub(super) fn open(mut rpc: Rpc, web: bool, saved: impl Fn() -> bool) -> Result<Session> {
+    let init = initialize(&mut rpc, false, saved)?;
+    let server = tools::Server::open()?;
+    let mut params = json!({"mcpServers":server.acp()?});
+    if names_eager_servers(&init) {
+        params["_meta"] = json!({"antigravity":{"eagerMcpServers":[tools::NAME]}});
+    }
+    let (id, session) = start(&mut rpc, &init, params)?;
+    let kind = (Provider::Google, web);
+    Ok(Session::new(rpc, kind, &id, server, session))
+}
+pub(super) fn turn(
+    s: &mut Session,
+    r: Request,
+    expected: Option<&Connected>,
+    mut options: Options,
+    saved: impl Fn() -> bool,
+) -> Result<Output> {
+    check_login(saved)?;
+    let hears = s.catalog["hears"] == true;
     ensure!(
-        !r.audio || supports,
+        !r.audio || hears,
         "Antigravity does not advertise audio. Uncheck Mix and try again."
     );
+    let current = current_model(&s.catalog).to_owned();
     let model = expected.map_or(current.as_str(), |c| c.model.as_str());
     ensure!(
         model.starts_with("gemini-"),
         "Choose a Gemini model in Antigravity and reconnect"
     );
     if model != current {
-        rpc.stage("Selecting model");
-        choose(rpc, &mut session, &id, "model", model)
+        s.rpc.stage("Selecting model");
+        choose(&mut s.rpc, &mut s.catalog, &s.id, "model", model)
             .context("The active Gemini model changed. Reconnect before sending your project.")?;
     }
     if let Some(effort) = expected.and_then(|c| c.effort.as_deref()) {
-        rpc.stage("Applying reasoning level");
-        choose(rpc, &mut session, &id, "thought_level", effort)
+        s.rpc.stage("Applying reasoning level");
+        choose(&mut s.rpc, &mut s.catalog, &s.id, "thought_level", effort)
             .context("Selected reasoning effort is unavailable. Reconnect to refresh the list.")?;
         ensure!(
-            current_model(&session) == model,
+            current_model(&s.catalog) == model,
             "The active Gemini model changed. Reconnect before sending your project."
         );
     }
-    let (mut prepared, audio) = rpc.prepare(&r)?;
-    rpc.options.web = false;
-    prepared.configure(&rpc.options, supports)?;
-    let mut prompt = vec![json!({"type":"text","text":prepared.combined()})];
+    // Antigravity has no switch for web research yet.
+    options.web = false;
+    let first = s.is_new();
+    let (message, audio) = s.message(&r, &options, hears)?;
+    let mut text = format!("Musician and session data (JSON)\n{}", message.data);
+    if first {
+        text = format!("{}\n\n{text}", *crate::producer::INSTRUCTIONS);
+    }
+    let mut prompt = vec![json!({"type":"text","text":text})];
     if let Some(wav) = audio {
         prompt.push(json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)}));
     }
-    rpc.agent(&r, &prepared, supports, offer, move |rpc| {
-        let result = rpc.call("session/prompt", json!({"sessionId":id,"prompt":prompt}))?;
+    let params = json!({"sessionId":s.id,"prompt":prompt});
+    s.run(&r, &message, hears, options, move |rpc| {
+        let result = rpc.call("session/prompt", params)?;
         ensure!(
             result["stopReason"] == "end_turn",
             "Antigravity stopped before completing the turn"

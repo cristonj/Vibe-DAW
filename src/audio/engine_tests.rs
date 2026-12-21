@@ -11,6 +11,35 @@ fn song() -> Project {
     }
 }
 #[test]
+fn rendering_tracks_side_by_side_changes_nothing() {
+    let mut p = Project::demo();
+    let mut bus = Track::new("Bus", Sound::Pad);
+    bus.bus = true;
+    bus.space = 0.4;
+    p.tracks.push(bus);
+    let last = p.tracks.len() - 1;
+    p.tracks[0].routing.output = Some(last);
+    p.tracks[1].routing.sends[0] = (Some(last), 0.3);
+    p.tracks[2].routing.duck = Some(0);
+    p.tracks[2].routing.amount = 0.7;
+    p.tracks[1].mute = true;
+    p.tempo.push(TempoChange {
+        beat: 1.,
+        bpm: 90.,
+        ramp: true,
+    });
+    let engine = || {
+        let mut r = Renderer::new(&p, 48000, false);
+        r.seek(0.5);
+        r
+    };
+    let (mut alone, mut together) = (engine(), engine());
+    for i in 0..40_000 {
+        assert_eq!(alone.next(), together.next_offline(), "frame {i}");
+    }
+    assert!(alone.peaks[2] > 0. && alone.peaks[last] > 0.);
+}
+#[test]
 fn ramp_swing_and_disabled() {
     let mut p = song();
     p.tempo.push(TempoChange {

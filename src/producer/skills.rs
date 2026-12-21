@@ -196,7 +196,7 @@ pub struct Skills {
 impl Skills {
     /// Guidance that is always included: the musician's pinned focus and style,
     /// plus skills implied by facts of the request rather than its wording.
-    pub fn guides(self, _request: &str, note_selected: bool, audio: bool) -> Vec<Guide> {
+    pub fn guides(self, note_selected: bool, audio: bool) -> Vec<Guide> {
         let mut guides = vec![];
         if note_selected || self.clip_only {
             guides.push(SELECTION)
@@ -216,18 +216,13 @@ impl Skills {
     }
 }
 
-/// The whole library, minus what is already included. Producer chooses.
-pub fn library(included: &[Guide], sampling: bool) -> String {
+/// The whole library. Producer chooses.
+pub fn library() -> String {
     let mut out = String::from(
-        "\n\nSKILL LIBRARY. Short procedures you may draw on. Decide yourself which, if any, fit this request; most requests need one or two, many need none. A genre word in the request is context, not an order to apply that style's recipe: blend, borrow from several, or ignore them when the musician's own material points elsewhere. Style notes are starting points, never templates.\n",
+        "SKILL LIBRARY. Short procedures you may draw on. Decide yourself which, if any, fit this request; most requests need one or two, many need none. A genre word in the request is context, not an order to apply that style's recipe: blend, borrow from several, or ignore them when the musician's own material points elsewhere. Style notes are starting points, never templates. A message's guidance field holds the ones the musician chose.\n",
     );
     for (kind, list) in [("Task", TASKS), ("Style", STYLES)] {
         for g in list {
-            if included.iter().any(|i| i.title == g.title)
-                || (!sampling && g.title == SAMPLES.title)
-            {
-                continue;
-            }
             out.push_str(&format!(
                 "- {kind} · {} — use when {}. {}\n",
                 g.title, g.when, g.advice
