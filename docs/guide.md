@@ -13,20 +13,20 @@ Everything about using Vibe, from installing it to working with Producer. For bu
 
 ## Install
 
-Get [Vibe 0.6.0](https://github.com/cristonj/Vibe-DAW/releases/tag/v0.6.0) from GitHub Releases. For a file integrity check, compare the SHA-256 of your download with [SHA256SUMS.txt](https://github.com/cristonj/Vibe-DAW/releases/download/v0.6.0/SHA256SUMS.txt).
+Get [Vibe 0.7.1](https://github.com/cristonj/Vibe-DAW/releases/tag/v0.7.1) from GitHub Releases. For a file integrity check, compare the SHA-256 of your download with [SHA256SUMS.txt](https://github.com/cristonj/Vibe-DAW/releases/download/v0.7.1/SHA256SUMS.txt).
 
-**Windows x64** · The [MSI installer](https://github.com/cristonj/Vibe-DAW/releases/download/v0.6.0/Vibe-Windows-x64.msi) adds Start menu and desktop shortcuts for your account. The [portable EXE](https://github.com/cristonj/Vibe-DAW/releases/download/v0.6.0/Vibe-Windows-x64.exe) runs without installation. Both files are unsigned. In PowerShell, use `Get-FileHash .\Vibe-Windows-x64.msi` to check the installer.
+**Windows x64** · The [MSI installer](https://github.com/cristonj/Vibe-DAW/releases/download/v0.7.1/Vibe-Windows-x64.msi) adds Start menu and desktop shortcuts for your account. The [portable EXE](https://github.com/cristonj/Vibe-DAW/releases/download/v0.7.1/Vibe-Windows-x64.exe) runs without installation. Both files are unsigned. In PowerShell, use `Get-FileHash .\Vibe-Windows-x64.msi` to check the installer.
 
 To pin Vibe, choose **File → Pin to taskbar…** and confirm with Windows. The prompt appears only if Windows allows it. Otherwise, right-click the running app on the taskbar and select **Pin to taskbar**.
 
-**Mac** · [Universal DMG](https://github.com/cristonj/Vibe-DAW/releases/download/v0.6.0/Vibe-macOS-universal.dmg) for Apple silicon and Intel, macOS 12 or later. Open the disk image and drag Vibe to Applications. This build has an ad hoc signature and has not been notarized by Apple. macOS may block it on first launch. Review [Apple’s guidance on app security](https://support.apple.com/en-us/102445) before deciding whether to open it.
+**Mac** · [Universal DMG](https://github.com/cristonj/Vibe-DAW/releases/download/v0.7.1/Vibe-macOS-universal.dmg) for Apple silicon and Intel, macOS 12 or later. Open the disk image and drag Vibe to Applications. This build has an ad hoc signature and has not been notarized by Apple. macOS may block it on first launch. Review [Apple’s guidance on app security](https://support.apple.com/en-us/102445) before deciding whether to open it.
 
 **Linux** · Use `uname -m` if you’re unsure which build to choose.
 
 | Processor | Debian or Ubuntu | Other glibc desktops |
 | --- | --- | --- |
-| Intel or AMD (`x86_64`) | [x64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.6.0/Vibe-Linux-x64.deb) | [x64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.6.0/Vibe-Linux-x64.tar.gz) |
-| ARM (`aarch64`) | [ARM64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.6.0/Vibe-Linux-arm64.deb) | [ARM64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.6.0/Vibe-Linux-arm64.tar.gz) |
+| Intel or AMD (`x86_64`) | [x64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.7.1/Vibe-Linux-x64.deb) | [x64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.7.1/Vibe-Linux-x64.tar.gz) |
+| ARM (`aarch64`) | [ARM64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.7.1/Vibe-Linux-arm64.deb) | [ARM64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.7.1/Vibe-Linux-arm64.tar.gz) |
 
 Open the DEB with your software installer. For a portable copy, extract the archive and run `./Vibe/vibe` from the directory where you extracted it. Linux requires glibc 2.35 or newer, ALSA, OpenGL, an X11 or Wayland desktop and a desktop portal for file pickers.
 
@@ -161,7 +161,7 @@ Select a track and open **Mixer → + VST 3**. **Scan installed** lists bundles 
 - Load only trusted plug-ins. They run inside Vibe and a faulty plug-in can interrupt the app. Wait for the saved check before trying a new plug-in. This release provides a stereo host and a generic parameter editor. Vendor windows and proprietary preset state are outside its current scope.
 - Vibe remembers your module locations locally in `~/.vibe/vst3.json`. A project carries the class IDs, rack order, bypass settings and normalized parameter edits. On a different computer, install and locate the same plug-ins or bypass missing ones. An unavailable insert silences its track during playback and blocks an affected WAV render.
 
-Vibe 0.6.0 opens earlier projects directly. Songs with tempo maps, timed words, sampler instruments, frozen tracks or other new editing features save in format 4 and need 0.6.0 or newer. Use **File → Save as** before editing if you need to keep a copy for an older installation. Songs that only use earlier features still save in the corresponding older format.
+Vibe 0.7.1 opens earlier projects directly. Songs with tempo maps, timed words, sampler instruments, frozen tracks or other new editing features save in format 4 and need 0.6.0 or newer. Use **File → Save as** before editing if you need to keep a copy for an older installation. Songs that only use earlier features still save in the corresponding older format.
 
 ### Notes & lyrics
 
