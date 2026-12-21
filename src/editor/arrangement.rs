@@ -1,8 +1,32 @@
 //! Track headers, timeline layout and clip interactions.
 
+pub(super) mod commands;
+mod folders;
+mod header;
+mod lanes;
 use super::clip::draw_clip;
 use super::*;
 
+impl Studio {
+    pub(super) fn arrange_edit(
+        &mut self,
+        f: impl FnOnce(&mut Project) -> anyhow::Result<String>,
+    ) -> bool {
+        let mut draft = self.project.clone();
+        match f(&mut draft) {
+            Ok(msg) => {
+                self.project = draft;
+                self.status = msg;
+                self.repair_selection();
+                true
+            }
+            Err(e) => {
+                self.status = e.to_string();
+                false
+            }
+        }
+    }
+}
 const RESIZE_WIDTH: f32 = 7.;
 
 impl Studio {
@@ -38,153 +62,32 @@ impl Studio {
         (left, ppb, (left + quarters * ppb).max(width))
     }
 
-    fn arrangement_header(&mut self, ui: &mut Ui, meter: &MeterMap) {
-        ui.horizontal(|ui| {
-            let mut first = meter.bar_at(self.project.loop_start);
-            let mut last = meter.bar_before(self.project.loop_end);
-            let bars = format!("Bars {first} – {last}");
-            let zoom = format!("{:.0}%", self.zoom * 100.);
-            let width = ui.available_width();
-            if width < 540. {
-                ui.spacing_mut().item_spacing.x = 4.;
-                ui.spacing_mut().button_padding.x = 7.;
-            }
-            // Reserve all eight controls before adding labels. The time range
-            // can grow by several digits and the Producer can resize independently.
-            let text_width = |s: &str, size| {
-                ui.painter()
-                    .layout_no_wrap(s.into(), bold(size), FG)
-                    .size()
-                    .x
-            };
-            let gap = ui.spacing().item_spacing.x;
-            let button_width = |s: &str| text_width(s, 13.) + 2. * ui.spacing().button_padding.x;
-            let mut spare = width - (6. * 30. + 76. + button_width(&zoom) + 7. * gap + 9.);
-            let mut fits = |extra: f32| {
-                if spare < extra {
-                    return false;
-                }
-                spare -= extra;
-                true
-            };
-            let show_range = fits(button_width(&bars) - 30.);
-            let show_add = fits(button_width("+  Add track") - 30.);
-            let show_import = fits(text_width("Import", 13.) + 42. - 30.);
-            let show_heading = fits(text_width("Arrangement", 16.) + gap + 7.);
-            let hidden = self.panes.tracks_hidden;
-            let hint = if hidden {
-                "Show track headers"
-            } else {
-                "Hide track headers"
-            };
-            if tool(ui, Icon::Tracks, hint).clicked() {
-                self.panes.tracks_hidden = !hidden;
-                toggle_sound(ui.ctx(), hidden);
-                ui.ctx().request_repaint();
-            }
-            if show_heading {
-                ui.label(title("Arrangement", 16.));
-                ui.add_space(7.);
-            }
-            ui.add_enabled_ui(self.project.tracks.len() < MAX_TRACKS, |ui| {
-                let add = if show_add {
-                    ui.ink_button("+  Add track")
-                } else {
-                    control(ui, Icon::Plus, "", "Add track", RAISED, FG)
-                };
-                Popup::menu(&add).show(|ui| {
-                    for sound in Sound::SYNTHS {
-                        if ui.ink_button(sound.name()).clicked() {
-                            self.add_track(sound);
-                            ui.close()
-                        }
-                    }
-                    if ui.ink_button("Import recording…").clicked() {
-                        self.queue(Action::Import);
-                        ui.close()
-                    }
-                });
-            })
-            .response
-            .on_disabled_hover_text(format!("Maximum {MAX_TRACKS} tracks per project"));
-            if control(
-                ui,
-                Icon::Import,
-                if show_import { "Import" } else { "" },
-                shortcut!("Import audio or MIDI  ·  ", "I"),
-                Color32::TRANSPARENT,
-                DIM,
-            )
-            .clicked()
-            {
-                self.queue(Action::Import)
-            }
-            aligned_field(ui, &mut self.project.key, 62., 16, Align::Center)
-                .on_hover_text("Song key");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if tool(ui, Icon::Plus, "Zoom in").clicked() {
-                    self.zoom = (self.zoom * 1.4).min(10.)
-                }
-                if ui
-                    .ink_small_button(zoom)
-                    .on_hover_text("Reset zoom")
-                    .clicked()
-                {
-                    self.zoom = 1.
-                }
-                if tool(ui, Icon::Minus, "Zoom out").clicked() {
-                    self.zoom = (self.zoom / 1.4).max(0.5)
-                }
-                let range = if show_range {
-                    ui.ink_button(bars)
-                } else {
-                    tool(ui, Icon::Loop, &format!("{bars} · Loop and swing"))
-                };
-                Popup::menu(&range).show(|ui| {
-                    ui.add(switch(&mut self.project.repeat, "Loop playback", MINT));
-                    ui.horizontal(|ui| {
-                        label(ui, "Bars");
-                        let mut change =
-                            ui.add(DragValue::new(&mut first).range(1..=last)).changed();
-                        label(ui, "to");
-                        change |= ui
-                            .add(
-                                DragValue::new(&mut last)
-                                    .range(first..=meter.bar_before(MAX_BEATS)),
-                            )
-                            .changed();
-                        if change {
-                            self.project.loop_start = meter.bar_start(first);
-                            self.project.loop_end = meter.bar_end(last);
-                        }
-                    });
-                    if ui.ink_button("Fit whole song").clicked() {
-                        self.project.loop_start = 0.;
-                        self.project.loop_end =
-                            meter.bar_end(meter.bar_before(self.project.beats()));
-                        ui.close()
-                    }
-                    let mut swing = self.project.swing * 100.;
-                    inspector(ui, "Swing %", &mut swing, 0.0..=100., 0.3);
-                    if (swing / 100. - self.project.swing).abs() > 0.0001 {
-                        self.project.swing = swing / 100.
-                    }
-                });
-            });
-        });
-    }
-
     pub fn arrangement(&mut self, ui: &mut Ui) {
+        audio::jobs::poll(ui, self);
         let mut menu = context::Menus::default();
         let meter = self.project.meter.clone();
-        self.arrangement_header(ui, &meter);
+        lanes::windows(ui, self);
+        let state_id = ui.id().with("time selection");
+        let mut state = ui
+            .ctx()
+            .data(|d| d.get_temp::<lanes::Range>(state_id))
+            .unwrap_or_default();
+        self.arrangement_header(ui, &meter, &mut state);
+        let (left, ppb, _) = self.arrangement_scale(ui.available_width() - 10.);
+        if state.lane {
+            state.draw(ui, self, left, ppb);
+        }
+        let mut drop_track = None;
+        let mut drop_clip = None;
+        let mut move_cue = None;
         let width = ui.available_width() - 10.;
         let height = ui.available_height() - 4.;
         let (left, ppb, w) = self.arrangement_scale(width);
         let visible = self.producer.preview().unwrap_or(&self.project);
         let cue_h = if visible.cues.is_empty() { 0. } else { 24. };
         let row = ((height - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
-        let h = height.max(32. + cue_h + row * visible.tracks.len() as f32);
+        let rows = folders::Rows::new(ui.ctx(), visible, row);
+        let h = height.max(32. + cue_h + rows.height);
         let scroll = ScrollArea::both()
             .id_salt("lanes")
             .horizontal_scroll_offset(self.lane.offset)
@@ -321,10 +224,21 @@ impl Studio {
                         let cue_hit = ui.interact(
                             cue.intersect(view),
                             ui.id().with(("cue", k)),
-                            Sense::click(),
+                            Sense::click_and_drag(),
                         );
                         if !proposed {
                             menu.ruler(&cue_hit, self, x0, ppb, Some(index));
+                            if cue_hit.drag_stopped()
+                                && let Some(pos) = cue_hit.interact_pointer_pos()
+                            {
+                                let mut value = (*c).clone();
+                                value.start =
+                                    snap_at(&meter, 0., (pos.x - x0) / ppb, self.snap).max(0.);
+                                move_cue = Some((index, value));
+                            }
+                            if cue_hit.double_clicked() {
+                                move_cue = Some((index, (*c).clone()));
+                            }
                         }
                         if cue_hit.on_hover_text(&c.text).clicked() {
                             if proposed {
@@ -362,8 +276,21 @@ impl Studio {
                     )
                     .on_hover_cursor(CursorIcon::PointingHand);
                 menu.ruler(&hit, self, x0, ppb, None);
-                self.ruler_input(&hit, x0, ppb, 0.);
-                if hit.clicked() || hit.drag_stopped() {
+                let selecting = state.gesture(&hit, &meter, x0, ppb);
+                if !selecting {
+                    self.ruler_input(&hit, x0, ppb, 0.);
+                }
+                if let Some((a, b)) = state.span {
+                    p.rect_filled(
+                        Rect::from_min_max(
+                            pos2(x0 + a * ppb, ruler.top()),
+                            pos2(x0 + b * ppb, r.bottom()),
+                        ),
+                        0.,
+                        MINT.gamma_multiply(0.15),
+                    );
+                }
+                if !selecting && (hit.clicked() || hit.drag_stopped()) {
                     let b = self.cursor_beat();
                     self.ghost.arrange(b, None, true);
                 }
@@ -376,8 +303,12 @@ impl Studio {
                 let view = view.intersect(body);
                 let mut band = None;
                 let p = header.with_clip_rect(header.clip_rect().intersect(view));
+                rows.paint(ui, self, pinned.x, y0, prev_clip.width());
                 for i in 0..self.project.tracks.len() {
-                    let y = y0 + i as f32 * row;
+                    let Some(top) = rows.positions.get(i).copied().flatten() else {
+                        continue;
+                    };
+                    let y = y0 + top;
                     let head = Rect::from_min_size(pos2(pinned.x, y), vec2(left, row));
                     if !ui.is_rect_visible(Rect::from_min_size(head.min, vec2(w, row))) {
                         continue;
@@ -439,7 +370,13 @@ impl Studio {
                                 false,
                             );
                         }
-                        let name_hit = ui.interact(name_rect, id, Sense::click());
+                        let name_hit = ui.interact(name_rect, id, Sense::click_and_drag());
+                        if name_hit.drag_stopped()
+                            && let Some(pos) = name_hit.interact_pointer_pos()
+                            && let Some(to) = rows.target(pos.y - y0, row)
+                        {
+                            drop_track = Some((i, to));
+                        }
                         menu.track(&name_hit, self, i);
                         if name_hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                             self.select(i, (!t.clips.is_empty()).then_some(0))
@@ -524,21 +461,24 @@ impl Studio {
                             context::tint(c.tint, col),
                             (selected && self.clip == Some(j))
                                 || self.clips_selected.contains(&(i, j)),
-                            t.mute || c.muted,
+                            t.disabled || t.mute || c.muted,
                         );
-                        let original = (c.start, c.length, if resize { 1 } else { 0 });
+                        let left_edge =
+                            |pos: Pos2| pos.x < rect.left() + RESIZE_WIDTH.min(rect.width() / 3.);
+                        let edge = if resize {
+                            1
+                        } else if ui.input(|i| i.pointer.press_origin().is_some_and(left_edge)) {
+                            2
+                        } else {
+                            0
+                        };
+                        let original = (c.start, c.length, edge);
                         if response
                             .hover_pos()
-                            .is_some_and(|pos| on_edge(rect, pos, RESIZE_WIDTH))
-                            || response.dragged() && self.drag.is_some_and(|d| d.2 == 1)
+                            .is_some_and(|pos| left_edge(pos) || on_edge(rect, pos, RESIZE_WIDTH))
+                            || response.dragged() && edge != 0
                         {
                             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
-                        }
-                        if response.drag_stopped()
-                            && let Some((_, old_length, 1)) = self.drag
-                            && c.length > old_length
-                        {
-                            self.ghost.arrange(c.start + old_length, None, false);
                         }
                         if selection::starts_selection(&response) {
                             self.pick_clip(i, j, &response);
@@ -547,46 +487,36 @@ impl Studio {
                                 self.drag = Some(original)
                             }
                         }
-                        if response.dragged()
+                        if (response.dragged() || response.drag_stopped())
                             && let Some((start, len, edge)) = self.drag
+                            && let Some(pos) = response.interact_pointer_pos()
                         {
-                            let dx = ui.input(|i| {
-                                i.pointer
-                                    .interact_pos()
-                                    .zip(i.pointer.press_origin())
-                                    .map(|(a, b)| a - b)
-                                    .unwrap_or_default()
-                                    .x
+                            let press = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
+                            let origin = ui.ctx().data_mut(|d| {
+                                let v =
+                                    d.get_temp_mut_or_default::<Pos2>(response.id.with("press"));
+                                if response.drag_started() {
+                                    *v = press;
+                                }
+                                *v
                             });
-                            let t = &mut self.project.tracks[i];
-                            let (pos, size) = if edge == 0 {
-                                (
-                                    snap_at(&meter, 0., start + dx / ppb, self.snap)
-                                        .clamp(0., MAX_BEATS - len),
-                                    len,
-                                )
-                            } else {
-                                let min = t.clips[j]
-                                    .notes
-                                    .iter()
-                                    .map(|n| n.start + 0.01)
-                                    .fold(0.25, f32::max);
-                                (
-                                    start,
-                                    (snap_at(&meter, start, start + len + dx / ppb, self.snap)
-                                        - start)
-                                        .max(min)
-                                        .min(MAX_BEATS - start),
-                                )
-                            };
-                            if edge == 0 && self.clips_selected.len() > 1 {
-                                let delta = pos - t.clips[j].start;
-                                self.move_clips(delta);
-                            } else if t.fits(pos, size, Some(j)) {
-                                t.clips[j].start = pos;
-                                t.clips[j].length = size;
-                            } else {
-                                self.status = "Clips on one track need separate time ranges".into()
+                            let base = if edge == 1 { start + len } else { start };
+                            let at =
+                                snap_at(&meter, 0., base + (pos.x - origin.x) / ppb, self.snap)
+                                    .max(0.);
+                            let to = rows.target(pos.y - y0, row).unwrap_or(i);
+                            let xx = x0 + at * ppb;
+                            let yy = y0 + rows.positions[to].unwrap_or(top);
+                            p.vline(xx, yy..=yy + row, Stroke::new(2_f32, ACCENT));
+                            if response.drag_stopped() {
+                                drop_clip = Some((
+                                    (i, j),
+                                    to,
+                                    at,
+                                    edge,
+                                    at - base,
+                                    ui.input(|i| i.modifiers.alt),
+                                ));
                             }
                         }
                     }
@@ -594,9 +524,12 @@ impl Studio {
                 if let Some(b) = band {
                     let mut ids = std::collections::BTreeSet::new();
                     for (i, t) in self.project.tracks.iter().enumerate() {
+                        let Some(top) = rows.positions.get(i).copied().flatten() else {
+                            continue;
+                        };
                         for (j, c) in t.clips.iter().enumerate() {
                             if b.intersects(Rect::from_min_size(
-                                pos2(x0 + c.start * ppb + 1., y0 + i as f32 * row + 3.),
+                                pos2(x0 + c.start * ppb + 1., y0 + top + 3.),
                                 vec2((c.length * ppb - 2.).max(4.), row - 6.),
                             )) {
                                 ids.insert((i, j));
@@ -612,7 +545,10 @@ impl Studio {
                             if self.project.tracks.get(i).and_then(|t| t.clips.get(j)) == Some(c) {
                                 continue;
                             }
-                            let y = y0 + i as f32 * row;
+                            let Some(top) = rows.positions.get(i).copied().flatten() else {
+                                continue;
+                            };
+                            let y = y0 + top;
                             if i >= self.project.tracks.len() {
                                 text(
                                     &header,
@@ -701,5 +637,25 @@ impl Studio {
             }
         }
         menu.apply(self);
+        if let Some((i, to)) = drop_track {
+            commands::reorder(self, i, to)
+        }
+        if let Some((id, to, at, edge, delta, copy)) = drop_clip {
+            if edge == 0 {
+                commands::move_selection(self, id, to, at, copy)
+            } else {
+                let ids: Vec<_> = self.clip_ids(id.0, id.1).into_iter().collect();
+                self.arrange_edit(|p| crate::edit::resize_clips(p, &ids, true, edge == 2, delta));
+            }
+        }
+        if let Some((i, c)) = move_cue {
+            let at = c.start;
+            if at == self.project.cues[i].start {
+                self.seek(at)
+            } else {
+                self.arrange_edit(|p| crate::edit::edit_cue(p, Some(i), Some(c)));
+            }
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(state_id, state));
     }
 }

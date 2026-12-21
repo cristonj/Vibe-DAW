@@ -48,7 +48,7 @@ fn main() -> eframe::Result {
         .map(|_| tempfile::tempdir().expect("isolated screenshot layout"));
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../site/icon-192.png"))
         .expect("embedded icon");
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         persistence_path: scratch
             .as_ref()
             .map(|folder| folder.path().join("ui.ron"))
@@ -75,6 +75,9 @@ fn main() -> eframe::Result {
             .with_icon(icon),
         ..Default::default()
     };
+    if scratch.is_some() {
+        options.viewport = capture_window(options.viewport);
+    }
     let result = eframe::run_native(
         "Vibe",
         options,
@@ -82,4 +85,11 @@ fn main() -> eframe::Result {
     );
     versions::drain();
     result
+}
+
+/// Captures render beyond the desktop and never take focus from the musician.
+fn capture_window(v: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    v.with_active(false)
+        .with_taskbar(false)
+        .with_position([-20_000., -20_000.])
 }

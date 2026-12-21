@@ -92,6 +92,18 @@ impl Studio {
     }
 
     pub(crate) fn selection_keys(&mut self, ctx: &Context) -> bool {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            ctx.data_mut(|d| d.insert_temp(Id::new("find-song"), true));
+            return true;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::S))
+            && let Some(j) = self.clip
+        {
+            let ids: Vec<_> = self.clip_ids(self.track, j).into_iter().collect();
+            let at = self.beat;
+            self.arrange_edit(|p| crate::edit::split_clips(p, &ids, true, &[at]));
+            return true;
+        }
         if self.dock != Dock::Editor {
             return false;
         }
@@ -194,29 +206,21 @@ impl Studio {
                 }
             }
         });
-        self.set_clips(ids, Some(key));
-    }
-
-    pub(super) fn move_clips(&mut self, delta: f32) {
-        for &(i, j) in &self.clips_selected {
-            let t = &self.project.tracks[i];
-            let c = &t.clips[j];
-            let start = c.start + delta;
-            if start < 0.
-                || start + c.length > MAX_BEATS
-                || t.clips.iter().enumerate().any(|(k, other)| {
-                    !self.clips_selected.contains(&(i, k))
-                        && other.end() > start
-                        && other.start < start + c.length
-                })
-            {
-                self.status = "Clips need separate time ranges within the timeline".into();
-                return;
+        if let Some(group) = self.project.tracks[i].clips[j].group {
+            let add = ids.contains(&key);
+            for (a, t) in self.project.tracks.iter().enumerate() {
+                for (b, c) in t.clips.iter().enumerate() {
+                    if c.group == Some(group) {
+                        if add {
+                            ids.insert((a, b));
+                        } else {
+                            ids.remove(&(a, b));
+                        }
+                    }
+                }
             }
         }
-        for &(i, j) in &self.clips_selected {
-            self.project.tracks[i].clips[j].start += delta;
-        }
+        self.set_clips(ids, Some(key));
     }
 
     pub(super) fn duplicate_clips(&mut self) {

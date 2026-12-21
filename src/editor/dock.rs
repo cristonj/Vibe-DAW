@@ -92,18 +92,39 @@ impl Studio {
                                 );
                                 ui.add(switch(&mut c.muted, "Mute clip", AMBER));
                                 if *original != draft {
-                                    if (original.start, original.length)
-                                        == (draft.start, draft.length)
-                                        || self.project.tracks[self.track].fits(
+                                    let ids: Vec<_> =
+                                        self.clip_ids(self.track, j).into_iter().collect();
+                                    let original = original.clone();
+                                    let anchor = (self.track, j);
+                                    if draft.start != original.start {
+                                        super::arrangement::commands::move_selection(
+                                            self,
+                                            anchor,
+                                            anchor.0,
                                             draft.start,
-                                            draft.length,
-                                            Some(j),
-                                        )
-                                    {
-                                        self.project.tracks[self.track].clips[j] = draft;
+                                            false,
+                                        );
                                     } else {
-                                        self.status =
-                                            "Clips on one track need separate time ranges".into();
+                                        self.arrange_edit(|p| {
+                                            if draft.name != original.name {
+                                                crate::edit::rename_clips(
+                                                    p,
+                                                    &ids,
+                                                    true,
+                                                    &draft.name,
+                                                )
+                                            } else if draft.muted != original.muted {
+                                                crate::edit::mute_clips(p, &ids, true, draft.muted)
+                                            } else {
+                                                crate::edit::resize_clips(
+                                                    p,
+                                                    &ids,
+                                                    true,
+                                                    false,
+                                                    draft.length - original.length,
+                                                )
+                                            }
+                                        });
                                     }
                                 }
                             }
@@ -119,40 +140,44 @@ impl Studio {
                         if t.name.chars().count() > 14 {
                             title.push('…')
                         }
-                        ui.ink_menu_button(RichText::new(title).color(color(self.track)), |ui| {
-                            let t = &mut self.project.tracks[self.track];
-                            field(ui, &mut t.name, 165., 60);
-                            if t.sound != Sound::Audio {
-                                for sound in Sound::SYNTHS {
-                                    if ui.ink_selectable(t.sound == sound, sound.name()).clicked() {
-                                        t.sound = sound;
+                        ui.ink_menu_button(
+                            RichText::new(title).color(context::tint(t.tint, color(self.track))),
+                            |ui| {
+                                let t = &mut self.project.tracks[self.track];
+                                field(ui, &mut t.name, 165., 60);
+                                if t.sound != Sound::Audio {
+                                    for sound in Sound::SYNTHS {
+                                        if ui
+                                            .ink_selectable(t.sound == sound, sound.name())
+                                            .clicked()
+                                        {
+                                            t.sound = sound;
+                                            ui.close()
+                                        }
+                                    }
+                                    if ui.ink_button("Add clip in this bar").clicked() {
+                                        let clip = pattern(&self.project.meter, self.beat);
+                                        if !t.fits(clip.start, clip.length, None) {
+                                            self.status =
+                                                "Move the playhead to an empty bar".into();
+                                            ui.close();
+                                            return;
+                                        }
+                                        t.clips.push(clip);
+                                        let n = t.clips.len() - 1;
+                                        self.select(self.track, Some(n));
+                                        self.dock = Dock::Editor;
                                         ui.close()
                                     }
                                 }
-                                if ui.ink_button("Add clip in this bar").clicked() {
-                                    let clip = pattern(&self.project.meter, self.beat);
-                                    if !t.fits(clip.start, clip.length, None) {
-                                        self.status = "Move the playhead to an empty bar".into();
-                                        ui.close();
-                                        return;
-                                    }
-                                    t.clips.push(clip);
-                                    let n = t.clips.len() - 1;
-                                    self.select(self.track, Some(n));
-                                    self.dock = Dock::Editor;
+                                if ui.ink_button("Remove track").clicked() {
+                                    let ids = context::track_ids(self, self.track);
+                                    self.arrange_edit(|p| crate::edit::delete_tracks(p, &ids));
+                                    self.select(self.track, None);
                                     ui.close()
                                 }
-                            }
-                            if ui.ink_button("Remove track").clicked() {
-                                let removed = self.track;
-                                self.project.tracks.remove(removed);
-                                self.project.remap(|k| {
-                                    (k != removed).then(|| k - usize::from(k > removed))
-                                });
-                                self.select(self.track, None);
-                                ui.close()
-                            }
-                        });
+                            },
+                        );
                     }
                 });
             },
@@ -177,44 +202,5 @@ impl Studio {
                 _ => self.roll(ui, sound == Some(Sound::Drums)),
             },
         }
-    }
-
-    fn audio_controls(&mut self, ui: &mut Ui) {
-        self.take_lane(ui);
-        let Some(original) = self.selected() else {
-            return;
-        };
-        let mut draft = original.clone();
-        let c = &mut draft;
-        ui.horizontal(|ui| {
-            ui.add(switch(&mut c.reverse, "Reverse", ACCENT));
-            ui.add(switch(&mut c.repeat, "Loop sample", MINT));
-        });
-        ui.columns(2, |cols| {
-            inspector(&mut cols[0], "Offset (s)", &mut c.offset, 0.0..=8192., 0.01);
-            inspector(
-                &mut cols[0],
-                "Pitch (st)",
-                &mut c.semitones,
-                -36.0..=36.,
-                0.1,
-            );
-            inspector(&mut cols[0], "Gain (dB)", &mut c.gain_db, -60.0..=12., 0.1);
-            inspector(&mut cols[1], "Fade in (s)", &mut c.fade_in, 0.0..=60., 0.01);
-            inspector(
-                &mut cols[1],
-                "Fade out (s)",
-                &mut c.fade_out,
-                0.0..=60.,
-                0.01,
-            );
-        });
-        if original != &draft {
-            *self.selected_mut().unwrap() = draft;
-        }
-        label(
-            ui,
-            "Drag the clip to move it. Drag its right edge to trim or extend it.",
-        );
     }
 }

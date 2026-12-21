@@ -1,17 +1,27 @@
 //! Arrangement menus queue edits until the track and clip drawing pass ends.
 
+use super::arrangement::commands;
 use super::menu::clicked;
 pub(crate) use super::menu::item;
 use super::*;
+use crate::edit;
 use std::sync::Arc;
 
+pub(super) fn submenu(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
+    let hit = ui.add(
+        InkButton::new(name)
+            .min_size(vec2(202., 24.))
+            .right_text(">"),
+    );
+    eframe::egui::containers::menu::SubMenu::new().show(ui, &hit, content);
+}
 type Edit = Box<dyn FnOnce(&mut Studio)>;
 #[derive(Default)]
 pub(super) struct Menus(Option<Edit>);
 #[derive(Clone)]
 struct Clipboard(Vec<CopiedClip>);
 #[derive(Clone)]
-struct CopiedClip(usize, Clip, Option<Arc<crate::files::Sample>>);
+struct CopiedClip(usize, Clip, Vec<Arc<crate::files::Sample>>);
 pub(super) fn tint(value: Option<[u8; 3]>, fallback: Color32) -> Color32 {
     value.map_or(fallback, |[r, g, b]| Color32::from_rgb(r, g, b))
 }
@@ -27,128 +37,36 @@ fn position(hit: &Response, x: f32, scale: f32, m: &MeterMap, snap: f32) -> f32 
     })
 }
 
-fn split(c: &mut Clip, at: f32, offset: Option<f32>) -> Clip {
-    let mut right = c.clone();
-    right.id = crate::model::ObjectId::new();
-    let cut = at - c.start;
-    right.length = c.end() - at;
-    right.start = at;
-    c.length = cut;
-    if let Some(offset) = offset {
-        right.offset = offset;
-        right.fade_in = 0.;
-        c.fade_out = 0.;
-        return right;
-    }
-    right.notes.retain(|n| n.start + n.duration > cut);
-    for n in right.notes.iter_mut() {
-        n.duration = (n.duration - (cut - n.start).max(0.)).max(MIN_NOTE_BEATS);
-        n.start = (n.start - cut).max(0.)
-    }
-    c.notes.retain(|n| n.start < cut);
-    for n in c.notes.iter_mut() {
-        n.duration = n.duration.min(cut - n.start).max(MIN_NOTE_BEATS)
-    }
-    right
+fn slice(s: &mut Studio) {
+    let ids: Vec<_> = s
+        .project
+        .tracks
+        .iter()
+        .enumerate()
+        .flat_map(|(i, t)| (0..t.clips.len()).map(move |j| (i, j)))
+        .collect();
+    let at = s.beat;
+    s.arrange_edit(|p| edit::split_clips(p, &ids, false, &[at]));
 }
-
-fn slice(p: &mut Project, at: f32) {
-    let clock = p.clock();
-    for t in &mut p.tracks {
-        for j in 0..t.clips.len() {
-            let c = &t.clips[j];
-            if at - c.start < 0.01 || c.end() - at < 0.01 {
-                continue;
-            }
-            let offset = c.sample.map(|k| {
-                let pos = c.offset
-                    + clock.span(c.start as f64, at as f64) as f32 * 2f32.powf(c.semitones / 12.);
-                if c.repeat {
-                    pos % p.samples[k].seconds()
-                } else {
-                    pos
-                }
-            });
-            if offset.is_some_and(|v| v > 8192.) {
-                continue;
-            }
-            let right = split(&mut t.clips[j], at, offset);
-            t.clips.push(right);
-        }
-    }
-}
-
-fn group(t: &Track, j: usize) -> Result<Vec<usize>, &'static str> {
-    let c = &t.clips[j];
-    if c.sample.is_some() {
-        return Err("Audio consolidation requires a bounce");
-    }
-    let mut indices: Vec<_> = (0..t.clips.len()).collect();
-    indices.sort_by(|&a, &b| t.clips[a].start.total_cmp(&t.clips[b].start));
-    let mut run = Vec::new();
-    let mut end = -1.;
-    for i in indices {
-        let other = &t.clips[i];
-        if other.start > end {
-            if run.contains(&j) {
-                break;
-            }
-            run.clear();
-        }
-        run.push(i);
-        end = other.end().max(end);
-    }
-    if run.len() < 2 {
-        return Err("Select adjacent or overlapping MIDI clips");
-    }
-    if run.iter().any(|&i| t.clips[i].muted != c.muted) {
-        return Err("Match clip mute settings first");
-    }
-    Ok(run)
-}
-
-fn consolidate(t: &mut Track, run: Vec<usize>) -> usize {
-    let mut merged = t.clips[run[0]].clone();
-    merged.notes.clear();
-    for &i in &run {
-        let c = &t.clips[i];
-        merged.length = merged.length.max(c.end() - merged.start);
-        for mut n in c.notes.iter().copied() {
-            n.start += c.start - merged.start;
-            merged.notes.push(n)
-        }
-    }
-    let mut k = 0;
-    t.clips.retain(|_| {
-        k += 1;
-        !run.contains(&(k - 1))
-    });
-    t.clips.push(merged);
-    t.clips.len() - 1
-}
-
 pub(crate) fn actions(ui: &mut Ui, s: &mut Studio) {
     if clicked(ui, "Slice all at playhead") {
-        slice(&mut s.project, s.beat)
+        slice(s)
     }
-    let run = s
-        .clip
-        .and_then(|j| {
-            s.project
-                .tracks
-                .get(s.track)
-                .filter(|t| j < t.clips.len())
-                .map(|t| group(t, j))
-        })
-        .unwrap_or(Err("Select a MIDI clip"));
-    if item(ui, "Consolidate", "", run.as_ref().err().copied())
-        && let Ok(run) = run
-    {
-        let j = consolidate(&mut s.project.tracks[s.track], run);
-        open(s, s.track, j)
+    if let Some(j) = s.clip {
+        let ids: Vec<_> = s.clip_ids(s.track, j).into_iter().collect();
+        if item(ui, "Split at playhead", "S", None) {
+            let at = s.beat;
+            s.arrange_edit(|p| edit::split_clips(p, &ids, true, &[at]));
+        }
+        if clicked(ui, "Consolidate") {
+            audio::jobs::render(ui.ctx(), s, ids, false)
+        }
+    }
+    if item(ui, "Find and replace", shortcut!("", "F"), None) {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(Id::new("find-song"), true));
     }
 }
-
 impl Menus {
     pub(super) fn apply(self, s: &mut Studio) {
         if let Some(f) = self.0 {
@@ -161,18 +79,18 @@ impl Menus {
     }
 
     fn properties(&mut self, ui: &mut Ui, t: &Track, i: usize, j: Option<usize>) {
-        ui.ink_menu_button("Rename…", |ui| {
+        submenu(ui, "Rename…", |ui| {
             let mut name = j.map_or(&t.name, |k| &t.clips[k].name).clone();
             let r = field(ui, &mut name, 180., 60);
             if r.changed() {
                 self.edit(move |s| {
-                    let t = &mut s.project.tracks[i];
                     if let Some(k) = j {
-                        for (a, b) in s.clip_ids(i, k) {
-                            s.project.tracks[a].clips[b].name = name.clone();
-                        }
+                        let ids: Vec<_> = s.clip_ids(i, k).into_iter().collect();
+                        s.arrange_edit(|p| edit::rename_clips(p, &ids, true, &name));
                     } else {
-                        t.name = name
+                        for k in track_ids(s, i) {
+                            s.project.tracks[k].name = name.clone();
+                        }
                     }
                 })
             }
@@ -180,7 +98,7 @@ impl Menus {
                 ui.close()
             }
         });
-        ui.ink_menu_button("Color", |ui| {
+        submenu(ui, "Color", |ui| {
             for (name, value) in [
                 ("Default", None),
                 ("Mint", Some(MINT)),
@@ -193,14 +111,14 @@ impl Menus {
                     .clicked()
                 {
                     self.edit(move |s| {
-                        let t = &mut s.project.tracks[i];
                         let rgb = value.map(|c| [c.r(), c.g(), c.b()]);
                         if let Some(k) = j {
-                            for (a, b) in s.clip_ids(i, k) {
-                                s.project.tracks[a].clips[b].tint = rgb;
-                            }
+                            let ids: Vec<_> = s.clip_ids(i, k).into_iter().collect();
+                            s.arrange_edit(|p| edit::colour_clips(p, &ids, true, rgb));
                         } else {
-                            t.tint = rgb
+                            for k in track_ids(s, i) {
+                                s.project.tracks[k].tint = rgb;
+                            }
                         }
                     });
                     ui.close()
@@ -243,17 +161,20 @@ impl Menus {
                 for CopiedClip(row, mut c, sample) in items {
                     let i = i + row;
                     c.start += at;
-                    if let Some(a) = sample {
+                    for (index, a) in c
+                        .sample
+                        .iter_mut()
+                        .chain(c.takes.iter_mut().map(|t| &mut t.sample))
+                        .zip(sample)
+                    {
                         let samples = &mut s.project.samples;
-                        c.sample = Some(
-                            samples
-                                .iter()
-                                .position(|x| Arc::ptr_eq(x, &a))
-                                .unwrap_or_else(|| {
-                                    samples.push(a);
-                                    samples.len() - 1
-                                }),
-                        )
+                        *index = samples
+                            .iter()
+                            .position(|x| Arc::ptr_eq(x, &a))
+                            .unwrap_or_else(|| {
+                                samples.push(a);
+                                samples.len() - 1
+                            });
                     }
                     let t = &mut s.project.tracks[i];
                     ids.insert((i, t.clips.len()));
@@ -283,7 +204,12 @@ impl Menus {
                         .map(|(a, b)| {
                             let mut c = s.project.tracks[a].clips[b].clone();
                             c.start -= left;
-                            let sample = c.sample.map(|k| s.project.samples[k].clone());
+                            let sample = c
+                                .sample
+                                .into_iter()
+                                .chain(c.takes.iter().map(|t| t.sample))
+                                .map(|k| s.project.samples[k].clone())
+                                .collect();
                             CopiedClip(a - top, c, sample)
                         })
                         .collect(),
@@ -311,55 +237,72 @@ impl Menus {
                 })
             }
             ui.separator();
-            if clicked(ui, "Slice all at playhead") {
-                self.edit(|s| slice(&mut s.project, s.beat))
-            }
-            let run = group(t, j);
-            if item(ui, "Consolidate", "", run.as_ref().err().copied())
-                && let Ok(run) = run
-            {
+            let ids: Vec<_> = s.clip_ids(i, j).into_iter().collect();
+            let at = s.beat;
+            if item(ui, "Split at playhead", "S", None) {
+                let ids = ids.clone();
                 self.edit(move |s| {
-                    let k = consolidate(&mut s.project.tracks[i], run);
-                    open(s, i, k)
+                    s.arrange_edit(|p| edit::split_clips(p, &ids, true, &[at]));
                 })
             }
-            let at = s.beat;
-            let mut cuts = Vec::new();
-            let mut reason = None;
-            for (a, b) in s.clip_ids(i, j) {
-                let clip = &s.project.tracks[a].clips[b];
-                if at - clip.start < 0.01 || clip.end() - at < 0.01 {
-                    continue;
+            submenu(ui, "Arrange", |ui| {
+                for (name, op) in [
+                    ("Glue", 0),
+                    ("Crossfade", 1),
+                    ("Group", 2),
+                    ("Ungroup", 3),
+                    ("Duplicate as linked", 4),
+                    ("Make unique", 5),
+                ] {
+                    if clicked(ui, name) {
+                        let ids = ids.clone();
+                        self.edit(move |s| {
+                            s.arrange_edit(|p| match op {
+                                0 => edit::glue(p, &ids, None),
+                                1 => commands::fade(p, &ids, false),
+                                2 | 3 => edit::group(p, &ids, op == 2),
+                                4 => commands::linked(p, &ids),
+                                _ => edit::make_unique(p, &ids),
+                            });
+                        })
+                    }
                 }
-                let offset = clip.sample.map(|k| {
-                    let seconds = s.project.clock().span(clip.start as f64, at as f64) as f32;
-                    let pos = clip.offset + seconds * 2f32.powf(clip.semitones / 12.);
-                    if clip.repeat {
-                        pos % s.project.samples[k].seconds()
-                    } else {
-                        pos
+                for (name, bounce) in [("Consolidate", false), ("Bounce selection", true)] {
+                    if clicked(ui, name) {
+                        audio::jobs::render(ui.ctx(), s, ids.clone(), bounce)
+                    }
+                }
+            });
+            if c.sample.is_some() {
+                submenu(ui, "Takes", |ui| {
+                    for (name, collect) in [("Collect takes", true), ("Flatten", false)] {
+                        if clicked(ui, name) {
+                            let ids = ids.clone();
+                            self.edit(move |s| {
+                                s.arrange_edit(|p| {
+                                    if collect {
+                                        edit::collect_takes(p, &ids)
+                                    } else {
+                                        edit::flatten(p, &ids)
+                                    }
+                                });
+                            })
+                        }
+                    }
+                    for (n, take) in c.takes.iter().enumerate() {
+                        if clicked(ui, &format!("Use {}", take.name)) {
+                            let ids = ids.clone();
+                            self.edit(move |s| {
+                                s.arrange_edit(|p| {
+                                    for &id in &ids {
+                                        edit::choose_take(p, id, n)?;
+                                    }
+                                    Ok("Changed takes".into())
+                                });
+                            })
+                        }
                     }
                 });
-                if offset.is_some_and(|pos| pos > 8192.) {
-                    reason = Some("Source offset exceeds the supported range");
-                }
-                cuts.push((a, b, offset));
-            }
-            if cuts.is_empty() {
-                reason = Some("Place the playhead inside a selected clip");
-            }
-            if item(ui, "Split at playhead", "", reason) {
-                self.edit(move |s| {
-                    let mut ids = std::collections::BTreeSet::new();
-                    for (a, b, offset) in cuts {
-                        let t = &mut s.project.tracks[a];
-                        let right = split(&mut t.clips[b], at, offset);
-                        ids.insert((a, t.clips.len()));
-                        t.clips.push(right);
-                    }
-                    s.set_clips(ids, None);
-                    s.panes.collapsed = false;
-                })
             }
             let start = snap_at(&s.project.meter, 0., c.start, s.snap);
             if item(
@@ -388,9 +331,8 @@ impl Menus {
             if clicked(ui, if c.muted { "Unmute clip" } else { "Mute clip" }) {
                 self.edit(move |s| {
                     let muted = !s.project.tracks[i].clips[j].muted;
-                    for (a, b) in s.clip_ids(i, j) {
-                        s.project.tracks[a].clips[b].muted = muted;
-                    }
+                    let ids: Vec<_> = s.clip_ids(i, j).into_iter().collect();
+                    s.arrange_edit(|p| edit::mute_clips(p, &ids, true, muted));
                 })
             }
             if clicked(
@@ -419,7 +361,7 @@ impl Menus {
             let at = position(hit, x, scale, &p.meter, snap);
             let t = &p.tracks[i];
             if clicked(ui, "Slice all at playhead") {
-                self.edit(|s| slice(&mut s.project, s.beat))
+                self.edit(slice)
             }
             self.paste(ui, t, i, at, "Paste here");
             let mut c = pattern(&p.meter, at);
@@ -451,12 +393,57 @@ impl Menus {
         hit.context_menu(|ui| {
             let tracks = &s.project.tracks;
             let t = &tracks[i];
+            let selected = track_ids(s, i);
+            submenu(ui, "Track settings", |ui| {
+                let mut folder = t.folder.clone();
+                label(ui, "Folder");
+                if field(ui, &mut folder, 170., 48).changed() {
+                    let ids = selected.clone();
+                    self.edit(move |s| {
+                        s.arrange_edit(|p| {
+                            for &i in &ids {
+                                edit::track_style(p, &[i], &folder, p.tracks[i].tint)?;
+                            }
+                            Ok("Changed folder".into())
+                        });
+                    })
+                }
+                if clicked(ui, if t.disabled { "Enable" } else { "Disable" }) {
+                    let ids = selected.clone();
+                    let on = !t.disabled;
+                    self.edit(move |s| {
+                        s.arrange_edit(|p| {
+                            for &k in &ids {
+                                p.tracks[k].disabled = on;
+                            }
+                            Ok("Changed track playback".into())
+                        });
+                    })
+                }
+                for (name, clips) in [
+                    ("Duplicate with clips", true),
+                    ("Duplicate without clips", false),
+                ] {
+                    if clicked(ui, name) {
+                        let ids = selected.clone();
+                        self.edit(move |s| {
+                            s.arrange_edit(|p| edit::duplicate_tracks(p, &ids, clips));
+                        })
+                    }
+                }
+            });
             self.properties(ui, t, i, None);
             if t.sound != Sound::Audio {
-                ui.ink_menu_button("Change instrument", |ui| {
+                submenu(ui, "Change instrument", |ui| {
                     for sound in Sound::SYNTHS {
                         if ui.ink_selectable(t.sound == sound, sound.name()).clicked() {
-                            self.edit(move |s| s.project.tracks[i].sound = sound);
+                            self.edit(move |s| {
+                                for k in track_ids(s, i) {
+                                    if s.project.tracks[k].sound != Sound::Audio {
+                                        s.project.tracks[k].sound = sound
+                                    }
+                                }
+                            });
                             ui.close()
                         }
                     }
@@ -464,14 +451,18 @@ impl Menus {
             }
             if clicked(ui, if t.mute { "Unmute" } else { "Mute" }) {
                 self.edit(move |s| {
-                    let t = &mut s.project.tracks[i];
-                    t.mute = !t.mute
+                    let on = !s.project.tracks[i].mute;
+                    for k in track_ids(s, i) {
+                        s.project.tracks[k].mute = on;
+                    }
                 })
             }
             if clicked(ui, if t.solo { "Unsolo" } else { "Solo" }) {
                 self.edit(move |s| {
-                    let t = &mut s.project.tracks[i];
-                    t.solo = !t.solo
+                    let on = !s.project.tracks[i].solo;
+                    for k in track_ids(s, i) {
+                        s.project.tracks[k].solo = on;
+                    }
                 })
             }
             ui.separator();
@@ -483,25 +474,11 @@ impl Menus {
                     (dest >= tracks.len()).then_some("Already at the edge"),
                 ) {
                     self.edit(move |s| {
-                        s.project.tracks.swap(i, dest);
-                        s.project.remap(|k| {
-                            if k == i {
-                                Some(dest)
-                            } else if k == dest {
-                                Some(i)
-                            } else {
-                                Some(k)
-                            }
-                        });
-                        s.select(dest, None)
+                        commands::reorder(s, i, dest);
                     })
                 }
             }
-            for (name, dest, copy) in [
-                ("Insert track above", i, false),
-                ("Insert track below", i + 1, false),
-                ("Duplicate track", i + 1, true),
-            ] {
+            for (name, dest) in [("Insert track above", i), ("Insert track below", i + 1)] {
                 if item(
                     ui,
                     name,
@@ -510,11 +487,7 @@ impl Menus {
                 ) {
                     self.edit(move |s| {
                         let t = &s.project.tracks[i];
-                        let new = if copy {
-                            t.duplicate_channel()
-                        } else {
-                            Track::new(t.sound.name(), t.sound)
-                        };
+                        let new = Track::new(t.sound.name(), t.sound);
                         s.project.tracks.insert(dest, new);
                         s.project.remap(|k| Some(k + usize::from(k >= dest)));
                         s.select(dest, None)
@@ -523,9 +496,8 @@ impl Menus {
             }
             if clicked(ui, "Delete track") {
                 self.edit(move |s| {
-                    s.project.tracks.remove(i);
-                    s.project
-                        .remap(|k| (k != i).then(|| k - usize::from(k > i)));
+                    let ids = track_ids(s, i);
+                    s.arrange_edit(|p| edit::delete_tracks(p, &ids));
                     s.select(i, None)
                 })
             }
@@ -607,42 +579,22 @@ fn insert(s: &mut Studio, i: usize, c: Clip) {
     open(s, i, j)
 }
 
+pub(super) fn track_ids(s: &Studio, i: usize) -> Vec<usize> {
+    let mut ids: Vec<_> = s.clips_selected.iter().map(|id| id.0).collect();
+    ids.dedup();
+    if ids.contains(&i) { ids } else { vec![i] }
+}
 #[test]
-fn arrangement_edits() {
+fn split_and_glue_preserve_note_tails() {
     let mut p = Project::default();
     let mut t = Track::new("Keys", Sound::Keys);
-    let mut c = Clip::new("A", 1., 4.);
-    c.notes.push(crate::model::Note::new(60, 3., 0.5, 1.));
+    let mut c = Clip::new("A", 0., 4.);
+    c.notes.push(Note::new(60, 1., 2., 1.));
     t.clips.push(c);
-    p.tracks = vec![t.clone(), t];
-    slice(&mut p, 3.);
-    for t in &mut p.tracks {
-        assert_eq!(t.clips.len(), 2);
-        let run = group(t, 1).unwrap();
-        let i = consolidate(t, run);
-        assert_eq!(t.clips[i].notes[0].start, 3.);
-        assert_eq!(t.clips[i].length, 4.);
-    }
-}
-
-#[test]
-fn split_preserves_note_tails_and_outer_audio_fades() {
-    let mut midi = Clip::new("test", 4., 4.);
-    midi.notes.push(Note::new(60, 1., 2., 1.));
-    midi.notes.push(Note::new(62, 3., 1., 1.));
-    let original = midi.id.0;
-    let right = split(&mut midi, 6., None);
-    assert_eq!(midi.id.0, original);
-    assert_ne!(right.id.0, original);
-    assert_eq!(midi.notes.len(), 1);
-    assert_eq!(midi.notes[0].duration, 1.);
-    assert_eq!(right.notes[0], Note::new(60, 0., 1., 1.));
-    assert_eq!(right.notes[1].start, 1.);
-    let mut audio = Clip::new("test", 0., 4.);
-    audio.sample = Some(0);
-    audio.fade_in = 0.1;
-    audio.fade_out = 0.2;
-    let right = split(&mut audio, 2., Some(1.));
-    assert_eq!((audio.fade_in, audio.fade_out), (0.1, 0.));
-    assert_eq!((right.offset, right.fade_in, right.fade_out), (1., 0., 0.2));
+    p.tracks = vec![t];
+    edit::split_clips(&mut p, &[(0, 0)], false, &[2.]).unwrap();
+    assert_eq!(p.tracks[0].clips.len(), 2);
+    assert_eq!(p.tracks[0].clips[1].notes[0].duration, 1.);
+    edit::glue(&mut p, &[(0, 0), (0, 1)], None).unwrap();
+    assert_eq!(p.tracks[0].clips[0].length, 4.);
 }

@@ -47,7 +47,7 @@ impl Studio {
             .clips
             .get_mut(self.clip?)
     }
-    pub(super) fn repair_selection(&mut self) {
+    pub(crate) fn repair_selection(&mut self) {
         let len = self.selected().map_or(0, |c| c.notes.len());
         self.notes_selected.retain(|&i| i < len);
         if self.note.is_none_or(|i| !self.notes_selected.contains(&i)) {

@@ -1,0 +1,146 @@
+use super::*;
+impl Studio {
+    pub(super) fn arrangement_header(
+        &mut self,
+        ui: &mut Ui,
+        meter: &MeterMap,
+        range_state: &mut lanes::Range,
+    ) {
+        ui.horizontal(|ui| {
+            let mut first = meter.bar_at(self.project.loop_start);
+            let mut last = meter.bar_before(self.project.loop_end);
+            let bars = format!("Bars {first} – {last}");
+            let zoom = format!("{:.0}%", self.zoom * 100.);
+            let width = ui.available_width();
+            if width < 540. {
+                ui.spacing_mut().item_spacing.x = 4.;
+                ui.spacing_mut().button_padding.x = 7.;
+            }
+            // Reserve all eight controls before adding labels. The time range
+            // can grow by several digits and the Producer can resize independently.
+            let text_width = |s: &str, size| {
+                ui.painter()
+                    .layout_no_wrap(s.into(), bold(size), FG)
+                    .size()
+                    .x
+            };
+            let gap = ui.spacing().item_spacing.x;
+            let button_width = |s: &str| text_width(s, 13.) + 2. * ui.spacing().button_padding.x;
+            let mut spare = width - (6. * 30. + 76. + button_width(&zoom) + 7. * gap + 9.);
+            let mut fits = |extra: f32| {
+                if spare < extra {
+                    return false;
+                }
+                spare -= extra;
+                true
+            };
+            let show_range = fits(button_width(&bars) - 30.);
+            let show_add = fits(button_width("+  Add track") - 30.);
+            let show_import = fits(text_width("Import", 13.) + 42. - 30.);
+            let show_heading = fits(text_width("Arrangement", 16.) + gap + 7.);
+            let hidden = self.panes.tracks_hidden;
+            let hint = if hidden {
+                "Show track headers"
+            } else {
+                "Hide track headers"
+            };
+            if tool(ui, Icon::Tracks, hint).clicked() {
+                self.panes.tracks_hidden = !hidden;
+                toggle_sound(ui.ctx(), hidden);
+                ui.ctx().request_repaint();
+            }
+            if show_heading {
+                ui.label(title("Arrangement", 16.));
+                ui.add_space(7.);
+            }
+            ui.add_enabled_ui(self.project.tracks.len() < MAX_TRACKS, |ui| {
+                let add = if show_add {
+                    ui.ink_button("+  Add track")
+                } else {
+                    control(ui, Icon::Plus, "", "Add track", RAISED, FG)
+                };
+                Popup::menu(&add).show(|ui| {
+                    for sound in Sound::SYNTHS {
+                        if ui.ink_button(sound.name()).clicked() {
+                            self.add_track(sound);
+                            ui.close()
+                        }
+                    }
+                    if ui.ink_button("Import recording…").clicked() {
+                        self.queue(Action::Import);
+                        ui.close()
+                    }
+                });
+            })
+            .response
+            .on_disabled_hover_text(format!("Maximum {MAX_TRACKS} tracks per project"));
+            if control(
+                ui,
+                Icon::Import,
+                if show_import { "Import" } else { "" },
+                shortcut!("Import audio or MIDI  ·  ", "I"),
+                Color32::TRANSPARENT,
+                DIM,
+            )
+            .clicked()
+            {
+                self.queue(Action::Import)
+            }
+            aligned_field(ui, &mut self.project.key, 62., 16, Align::Center)
+                .on_hover_text("Song key");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if tool(ui, Icon::Plus, "Zoom in").clicked() {
+                    self.zoom = (self.zoom * 1.4).min(10.)
+                }
+                if ui
+                    .ink_small_button(zoom)
+                    .on_hover_text("Reset zoom")
+                    .clicked()
+                {
+                    self.zoom = 1.
+                }
+                if tool(ui, Icon::Minus, "Zoom out").clicked() {
+                    self.zoom = (self.zoom / 1.4).max(0.5)
+                }
+                let range = if show_range {
+                    ui.ink_button(bars)
+                } else {
+                    tool(ui, Icon::Loop, &format!("{bars} · Loop and swing"))
+                };
+                Popup::menu(&range).show(|ui| {
+                    context::submenu(ui, "Time selection and song tools", |ui| {
+                        range_state.menu(ui, self)
+                    });
+                    ui.add(switch(&mut self.project.repeat, "Loop playback", MINT));
+                    ui.horizontal(|ui| {
+                        label(ui, "Bars");
+                        let mut change =
+                            ui.add(DragValue::new(&mut first).range(1..=last)).changed();
+                        label(ui, "to");
+                        change |= ui
+                            .add(
+                                DragValue::new(&mut last)
+                                    .range(first..=meter.bar_before(MAX_BEATS)),
+                            )
+                            .changed();
+                        if change {
+                            self.project.loop_start = meter.bar_start(first);
+                            self.project.loop_end = meter.bar_end(last);
+                        }
+                    });
+                    if ui.ink_button("Fit whole song").clicked() {
+                        self.project.loop_start = 0.;
+                        self.project.loop_end =
+                            meter.bar_end(meter.bar_before(self.project.beats()));
+                        ui.close()
+                    }
+                    let mut swing = self.project.swing * 100.;
+                    inspector(ui, "Swing %", &mut swing, 0.0..=100., 0.3);
+                    if (swing / 100. - self.project.swing).abs() > 0.0001 {
+                        self.project.swing = swing / 100.
+                    }
+                });
+            });
+        });
+    }
+}

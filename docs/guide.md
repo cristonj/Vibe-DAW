@@ -175,6 +175,10 @@ As you write drums, notes, lyrics or arrange clips, Vibe can suggest what comes 
 | **Ctrl+S** / **Ctrl+Shift+S** | Save immediately / choose a new local file |
 | **Ctrl+I** / **Ctrl+E** | Import / export WAV |
 | **Ctrl+Z** / **Ctrl+Y** | Undo / redo |
+| **S** | Split selected clips at the playhead |
+| **Ctrl+F** | Find and replace names, lyrics or pitches |
+| **Shift+drag** on the ruler | Select whole bars across tracks |
+| **Alt+drag** a clip | Copy the selection to a compatible track |
 | **Ctrl+D** / **Delete** | Duplicate clip / delete selection |
 | **Ctrl+K** / **Ctrl+Enter** | Focus the Producer prompt / send |
 | **Ctrl+B** | Show or hide the Producer thread list |
@@ -182,6 +186,24 @@ As you write drums, notes, lyrics or arrange clips, Vibe can suggest what comes 
 | **Ctrl+A** / **Esc** | Select all notes in the clip / clear the selection |
 | **Arrows** | Nudge selected notes by a semitone or snap step (**Shift** for an octave) |
 | **Tab** / **Ctrl+Right** / **Esc** | Accept / partly accept / dismiss an autocomplete suggestion |
+
+### Arrange a section
+
+Drag a marquee across clips, then drag their bodies to move them together or either edge to trim them. Hold **Alt** while moving to copy. Press **S** to split at the playhead. Right-click a clip and open **Arrange** to glue compatible clips, group them, crossfade adjacent audio, or render a bounce. Moving audio into an overlap creates a crossfade. **Duplicate as linked** shares content across copies. Look for the chain mark. **Make unique** detaches a copy. **Takes** collects alternative performances and lets you choose or flatten them.
+
+Shift-drag the ruler, then open **Bars > Time selection and song tools**. Cut, copy, duplicate, delete, insert empty bars, loop or export the range as a WAV. Paste starts at the playhead. Enable **Ripple** to move later material with the edit. Without a time selection these commands use the loop bounds.
+
+In the same menu, enable **Tempo and key lane**. Double-click to add tempo, drag a point to change time and BPM, or right-click for a ramp or deletion. Right-click the lane to set a key. Drag a cue to move it, double-click to jump, or right-click to rename or delete it. **Check song** lists possible problems. Click a result to jump to its track and bar.
+
+Drag a track name to reorder. Right-click it for color, playback and duplication controls. Give consecutive tracks the same folder in **Track settings**. Click the folder header to fold it or use its mute and solo buttons.
+
+### Edit a recording
+
+Select an audio clip and open **Audio**. Drag the zoom number for detail. Short amber ticks mark attacks and taller light ticks mark estimated beats. Double-click the waveform to pin a warp marker, drag it to retime the sound, or right-click to remove it. The upper handles set fades and the lower handles trim the clip. Enable **Loop region** to adjust the source boundaries and crossfade. Scroll down or expand the dock for more controls.
+
+**Match song tempo** lets you correct detected BPM, halve or double it, follow tempo changes, or fit a bar count. Stretch preserves pitch. Varispeed changes pitch and speed together. Enable **Keep voice character** to adjust formants independently. While processing, the raw waveform remains visible.
+
+**Audio tools** includes repair, tuning, alignment, estimated stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal. Repair and tuning use the original recording and preserve timing edits. Undo restores the previous recording. Alignment needs recordings with the same sample rate. A background result is discarded if the song changes while it runs.
 
 ### Formats and limits
 

@@ -188,6 +188,28 @@ impl Studio {
             // Save menus in their settled state even on high-refresh displays.
             cc.egui_ctx.style_mut(|style| style.animation_time = 0.);
             match std::env::var("VIBE_VIEW").as_deref() {
+                Ok("audio") => {
+                    let sample = crate::files::Sample::decode(
+                        include_bytes!("../producer/sample_catalog/guitar-e3.wav").to_vec(),
+                        usize::MAX,
+                    )
+                    .unwrap();
+                    let mut t = Track::new("Guitar", Sound::Audio);
+                    t.tint = Some([68, 197, 178]);
+                    let mut c = Clip::new(
+                        "Acoustic guitar",
+                        0.,
+                        sample.seconds() * s.project.bpm / 60.,
+                    );
+                    c.sample = Some(s.project.samples.len());
+                    c.fade_out = 0.16;
+                    s.project.samples.push(sample);
+                    t.clips.push(c);
+                    s.project.tracks.insert(0, t);
+                    s.select(0, Some(0));
+                    s.dock = Dock::Editor;
+                    s.baseline = Some(s.project.clone());
+                }
                 Ok("producer") => s.producer.example(),
                 Ok("auto") => s.producer.example_auto(),
                 Ok("busy") => s.producer.example_busy(),
@@ -271,7 +293,9 @@ impl Studio {
             }
         }
         s.apply_prefs();
-        if s.capture.is_some() && std::env::var("VIBE_VIEW").as_deref() == Ok("words") {
+        if s.capture.is_some()
+            && matches!(std::env::var("VIBE_VIEW").as_deref(), Ok("words" | "audio"))
+        {
             s.show_producer = false;
         }
         let reopen = (s.capture.is_none() && s.producer.studio_prefs().reopen_last)

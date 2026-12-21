@@ -86,6 +86,25 @@ fn splice(
                 if c.start < s.b && c.end() > s.a {
                     let mut x = clips::piece(&s.song, c, c.start.max(s.a), c.end().min(s.b))?;
                     x.start = a + (x.start - s.a);
+                    // A cut may have been followed by sample-pool compaction.
+                    // Resolve the original recordings by identity before validating the paste.
+                    let mut remap = |index: &mut usize| {
+                        let sample = &s.song.samples[*index];
+                        *index = p
+                            .samples
+                            .iter()
+                            .position(|other| std::sync::Arc::ptr_eq(other, sample))
+                            .unwrap_or_else(|| {
+                                p.samples.push(sample.clone());
+                                p.samples.len() - 1
+                            });
+                    };
+                    if let Some(index) = &mut x.sample {
+                        remap(index)
+                    }
+                    for take in &mut x.takes {
+                        remap(&mut take.sample)
+                    }
                     x.id = ObjectId::new();
                     out.push(x)
                 }
@@ -276,4 +295,22 @@ pub fn ripple_bars(p: &mut Project, bar: u32, count: i32) -> Result<String> {
         range(a, a + width)?;
         splice(p, &[], a, a, width, None)
     }
+}
+
+#[test]
+fn cut_audio_survives_pool_compaction() -> Result<()> {
+    let mut p = Project::default();
+    let sample = Sample::from_frames(vec![[0.1; 2]; 4800], 48000)?;
+    p.samples.push(sample.clone());
+    let mut t = Track::new("Take", Sound::Audio);
+    let mut c = Clip::new("Take", 0., 1.);
+    c.sample = Some(0);
+    t.clips.push(c);
+    p.tracks.push(t);
+    let data = cut_section(&mut p, &[], 0., 4., false)?;
+    crate::files::compact(&mut p);
+    assert!(p.samples.is_empty());
+    paste_section(&mut p, &[], 4., &data, false)?;
+    assert!(std::sync::Arc::ptr_eq(&p.samples[0], &sample));
+    p.validate()
 }
