@@ -9,7 +9,9 @@ This compares the desktop editing paths in Vibe with the [FL piano roll menu](ht
 | Channel rack and patterns | Drum tracks have a step grid. The arrangement holds track-local clips with duplicate and repeat controls. | No single rack sequencing multiple channels or shared pattern pool where editing a pattern updates all instances. |
 | Piano roll | Draw, resize, audition and set velocity. Tools adds partial quantization, seeded timing and velocity variation, strum, directional arpeggiation, chop, glue, reverse, pitch inversion and scale snap. Major and natural minor rows follow the project key. | Single-note or whole-clip scope. No marquee subset, groove templates, independent note pan, color groups, slide or portamento events. |
 | Playlist | Move and resize clips, edit sample offsets and reverse, add timed cues and change time signatures by bar. Tap tempo changes the global BPM. | No dedicated razor, selection bounce, named navigation marker strip or tempo automation. |
-| Mixer | Track and master meters, pan, level, low pass, drive, echo and space. Reorder and bypass up to eight VST3 slots per track. Six built-in automation lanes. | No arbitrary bus routing, configurable send destinations, sidechain inputs or plug-in parameter lanes. |
+| Mixer | Bus outputs, two post-fader sends, sidechain ducking, channel and master effects, spectrum, integrated LUFS and true peak, freezing and bounce. | Two sends per strip. The spectrum and loudness readings use offline renders. |
+| Automation | Searchable parameter lanes including VST3 and EQ bands, five segment shapes, bypass, copy and paste, range moves and thinning. | No controller learn or live gesture recording. |
+| Instruments | Pitch-mapped sample and velocity zones, slice and loop editing, ADSR, key audition, grid and transient slicing, VST3 keyswitches. | Root detection works best on single notes. Slicing supports up to 92 slices. |
 | Recording | Input selection, level check and single-pass recording from the playhead with optional backing. Each kept take becomes a track. | No loop take lanes, comping or bounded punch-in and punch-out range. |
 | Browser | Project picker, sample import and VST3 scan and selection. | No unified docked sample and preset tree with synchronized preview. |
 | Delivery | WAV mix and MIDI export. | No batch stem export, selectable compressed audio formats, normalize switch or tail handling selector. |
@@ -24,7 +26,7 @@ Impact estimates reflect how many everyday workflows are affected. Effort includ
 | 1 | Multi-note selection | High | Medium | Marquee and additive selection feeding the existing note-index API |
 | 2 | Playlist splitting and consolidation | High | Medium | Split at playhead while preserving sample offsets and note tails |
 | 3 | Stem export | High | Medium | Render aligned per-track WAVs with explicit tail policy |
-| 4 | Mixer routing and sidechain | High | Large | Add bus destinations and reject cycles before playback |
+| 4 | Expanded send routing | Medium | Large | Allow more than two sends per channel |
 | 5 | Linked patterns | High | Large | Add linked duplication and make-unique commands |
 | 6 | Recording takes and punch | High | Large | Capture a loop into separate passes |
 | 7 | Browser and preview | Medium | Medium | Audition files before importing |

@@ -100,15 +100,29 @@ Select a clip to open its editor. Click a grid cell to write a note and drag it 
 
 ### Mixer
 
-Each channel has level, pan, mute and solo, plus low pass, drive, echo and space. Right-click a channel to send its **Output** to a bus track instead of the master, add up to two post-fader **Sends**, or **Duck by** another track for sidechain-style pumping. Vibe refuses routings that would loop back on themselves. Grab a fader by its cap to move it from its current level, or click the slot to jump. Drag an effects dial up or down, and hold **Shift** for finer adjustments. Double-click to return a fader to 0 dB, center a pan slider or reset a dial. Right-click any knob, fader or slider to reset it, type a value, copy or paste a value, or open its automation lane.
+Each channel has level, pan, mute and solo, plus low pass, drive, echo and space. Right-click the strip name and choose **Routing and sends**. Pick a bus for **Output**, route **Send A** and **Send B** to buses and turn their level dials, or choose a **Sidechain** source and adjust the ducking amount and release. Vibe refuses routings that would loop back on themselves. Grab a fader by its cap to move it from its current level, or click the slot to jump. Drag an effects dial up or down, and hold **Shift** for finer adjustments. Double-click to return a fader to 0 dB, center a pan slider or reset a dial. Right-click any knob, fader or slider to reset it, type a value, copy or paste a value, or open its automation lane.
 
 Choose **File → Control sounds…** to adjust the clicks for switches and keys and the ticks as a dial or fader moves. Use **Test click** to hear the level. They start at 42% and stay quiet during playback and auditions unless you enable **Also during playback**. Control sounds go only to your speakers or headphones. They stay out of exports and the audio you attach to a Producer message.
 
+Open **Effects** on a track, bus or master. Start with a preset or double-click the EQ to add a band. Drag a node to change frequency and gain, scroll over it to change Q, or right-click for filter type, reset and removal. **Refresh spectrum** renders up to the first 16 beats. The response line shows the EQ and high pass at the 48 kHz export rate.
+
+Switch the compressor, gate, echo, reverb or limiter on to reveal its settings. Drag a number or click to type. On tracks, set **Wet** above zero for audible echo or reverb. **Copy** and **Paste** transfer the channel effects. Track wet levels and routing stay local. On the master, choose **Measure loudness** to render the song and compare integrated LUFS against -14 or -9. The peak reading is in dBTP. Measure again after changing the mix.
+
+Right-click a strip name for **Channel** to disable it, label its folder or override swing. **Freeze** renders a track in the background and keeps the original clips for **Unfreeze**. **Bounce to audio** creates an audio track. Wait for the render to finish before editing the song. Vibe discards a render if the source project changes.
+
+### Build a sampler
+
+Right-click a MIDI strip name and choose **Instrument**. Pick a built-in voice or load recordings with **Add files** or **Project samples**. To use a clip, select it in the arrangement and right-click the destination MIDI strip without changing the selection. Choose **Selected clip**. For a VST3 instrument, expand **VST3 keyswitches** to map articulations to MIDI pitches. Bypass the plug-in to hear the sampler.
+
+Vibe estimates each root from the first two seconds of audio and falls back to middle C for unpitched material. **Map by root** splits the keyboard between roots and assigns velocity layers to repeated roots. Choose a zone, drag its white key limits and amber root, then click a key to audition while stopped. Adjust velocity, gain, pan, tuning and the envelope. Drag the top waveform handles to trim the slice. Enable **Loop** for the lower loop boundaries and drag the white handle near the loop end to set crossfade.
+
+On an audio strip choose **Slice clip to sampler**, select a recording and choose transients or a beat division. This creates a one-shot sampler and matching MIDI pattern starting at note 36. Render repeated clips before slicing.
+
 ### Give a track some movement
 
-Select a track and open **Automation**. Draw a volume swell into the chorus, sweep the low-pass filter or send the last word of a verse into an echo. Each track has lanes for volume, pan, low pass, drive, echo and space.
+Select a track and open **Automation**. Draw a volume swell into the chorus, sweep the low-pass filter or send the last word of a verse into an echo. Use **More** or the current parameter name to search basic controls, sends, channel effects, existing EQ bands and available VST3 parameters. Enable the corresponding effect or connect a send to hear its lane.
 
-Click to add a point. Drag it to change the value or timing, holding **Shift** for free timing. Right-click or press **Delete** to erase it. Turn the dial to edit the selected point or write at the playhead. The first and last values hold outside the drawn section. **Bypass** lets you compare the curve with the static mix. Clicking an automated mixer control opens its lane.
+Click to add a point. Drag it to change the value or timing, holding **Shift** for free timing. Right-click a point to delete it or set the curve to the next point to linear, hold, ease in, ease out or smooth. **Lane tools** copies or pastes a whole envelope, moves points from the first beat up to but excluding the end beat, and thins straight segments within the selected value tolerance. Pasting into another parameter scales the envelope to its range. Turn the dial to edit the selected point or write at the playhead. The first and last values hold outside the drawn section. **Bypass** lets you compare the curve with the static mix. Clicking an automated mixer control opens its lane.
 
 ![A low-pass filter sweep with editable cutoff points](../site/automation.webp)
 
@@ -118,7 +132,7 @@ Select a track and open **Mixer → + VST3**. **Scan installed** lists bundles i
 
 - A MIDI track can start with one instrument in place of its built-in sound. MIDI and audio tracks can both host effects. The rack holds up to eight inserts in total and feeds the built-in mixer.
 - Pick a slot to search its controls, drag a slider, or double-click to restore its starting value. Use the switch to bypass it. **Earlier** changes the order of the effects.
-- Load only trusted plug-ins. They run inside Vibe and a faulty plug-in can interrupt the app. Wait for the saved check before trying a new plug-in. This release provides a stereo host and a generic parameter editor. Vendor windows, proprietary preset state and plug-in parameter automation are outside its current scope.
+- Load only trusted plug-ins. They run inside Vibe and a faulty plug-in can interrupt the app. Wait for the saved check before trying a new plug-in. This release provides a stereo host and a generic parameter editor. Vendor windows and proprietary preset state are outside its current scope.
 - Vibe remembers your module locations locally in `~/.vibe/vst3.json`. A project carries the class IDs, rack order, bypass settings and normalized parameter edits. On a different computer, install and locate the same plug-ins or bypass missing ones. An unavailable insert silences its track during playback and blocks an affected WAV render.
 
 Projects using VST3, automation or a non-default meter need Vibe 0.2.0 or newer. Existing projects open directly. Ordinary 4/4 projects without plug-ins or automation remain compatible with 0.1.x.

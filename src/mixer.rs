@@ -3,7 +3,11 @@
 use crate::{model::AutomationTarget as Target, skin::*, studio::*};
 use eframe::egui::*;
 
+mod effects;
+mod graph;
+mod panel;
 mod strip_menu;
+pub(crate) use panel::Panel;
 fn toggle(ui: &mut Ui, id: Id, at: Pos2, caption: &str, active: &mut bool, accent: Color32) {
     let r = Rect::from_center_size(at, vec2(27., 21.));
     if latch(ui, id, r, caption, *active, accent).clicked() {
@@ -399,30 +403,60 @@ impl Studio {
                         c,
                     );
                     let header = Rect::from_min_size(r.left_top(), vec2(r.width(), 33.));
+                    let caption;
                     let name = if master {
                         "Master"
                     } else {
-                        &self.project.tracks[i].name
+                        let t = &self.project.tracks[i];
+                        caption = format!(
+                            "{}{}{}",
+                            if t.disabled { "OFF " } else { "" },
+                            if t.frozen.is_some() { "Frozen " } else { "" },
+                            t.name
+                        );
+                        &caption
                     };
                     let hit = ui
                         .interact(header, id, Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(name);
-                    centered_text(
-                        &p.with_clip_rect(p.clip_rect().intersect(header.shrink(3.))),
-                        pos2(center, top + 18.),
-                        name,
+                    let ink = if i == self.track || hit.hovered() {
+                        c
+                    } else {
+                        FG
+                    };
+                    let mut title = text::LayoutJob::simple_singleline(
+                        name.to_owned(),
                         bold(if width < 95. { 11.5 } else { 13. }),
-                        if i == self.track || hit.hovered() {
-                            c
-                        } else {
-                            FG
-                        },
+                        ink,
+                    );
+                    title.wrap = text::TextWrapping::truncate_at_width(header.width() - 6.);
+                    let galley = p.layout_job(title);
+                    p.galley(
+                        ink_origin(&galley, pos2(center, top + 18.), Align::Center),
+                        galley,
+                        ink,
                     );
                     if hit.clicked() && !master {
                         self.select(i, Some(0))
                     }
                     self.strip_menu(&hit, i, master);
+                    let idx = (!master).then_some(i);
+                    if latch(
+                        ui,
+                        id.with("effects"),
+                        Rect::from_center_size(pos2(center, top + 63.), vec2(r.width() - 10., 17.)),
+                        "Effects",
+                        idx.map_or(!self.project.master_fx.is_default(), |j| {
+                            !self.project.tracks[j].fx.is_default()
+                        }),
+                        c,
+                    )
+                    .clicked()
+                    {
+                        self.show_effects(idx);
+                    }
+
                     let mut automation = None;
                     let (value, peak) = if master {
                         text(
@@ -468,13 +502,30 @@ impl Studio {
                         );
                         (&mut t.volume_db, self.levels[i])
                     };
+                    let clip_id = id.with("overload");
+                    let now = ui.input(|i| i.time);
+                    if peak >= 1. {
+                        ui.data_mut(|d| d.insert_temp(clip_id, now + 1.5));
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(1500));
+                    }
+                    if ui
+                        .data(|d| d.get_temp::<f64>(clip_id))
+                        .is_some_and(|until| until > now)
+                    {
+                        ui.painter().rect_filled(
+                            Rect::from_min_size(r.min + vec2(4., 3.), vec2(r.width() - 8., 3.)),
+                            1.,
+                            Color32::LIGHT_RED,
+                        );
+                    }
                     let end = bot - if master { 38. } else { 60. };
                     let automated = automation.is_some();
                     let value = automation.as_mut().unwrap_or(value);
                     if fader(
                         ui,
                         id.with("fader"),
-                        Rect::from_min_max(pos2(r.left(), top + 63.), pos2(r.right(), end)),
+                        Rect::from_min_max(pos2(r.left(), top + 77.), pos2(r.right(), end)),
                         value,
                         peak,
                         c,
@@ -503,6 +554,28 @@ impl Studio {
         });
         if let Some((track, target)) = edit {
             self.open_automation(track, target);
+        }
+    }
+}
+
+// Keep the trigger compact while giving parameter names room in the popup.
+pub(crate) fn chooser(ui: &mut Ui, caption: &str, width: f32, show: impl FnOnce(&mut Ui)) {
+    let button = ui
+        .add_sized([width, 27.], InkButton::new(caption).dropdown().truncate())
+        .on_hover_text(caption);
+    Popup::menu(&button).width(228.).show(|ui| {
+        ScrollArea::vertical().max_height(270.).show(ui, show);
+    });
+}
+impl crate::model::BandKind {
+    pub(crate) fn display_name(self) -> &'static str {
+        match self {
+            Self::Peak => "Peak",
+            Self::LowShelf => "Low shelf",
+            Self::HighShelf => "High shelf",
+            Self::HighPass => "High pass",
+            Self::LowPass => "Low pass",
+            Self::Notch => "Notch",
         }
     }
 }

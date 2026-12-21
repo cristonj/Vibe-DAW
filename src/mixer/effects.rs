@@ -1,0 +1,305 @@
+use super::*;
+use crate::model::*;
+
+fn section<T: Clone + Send + Sync + 'static>(
+    ui: &mut Ui,
+    name: &str,
+    v: &mut Option<T>,
+    default: T,
+) {
+    let id = ui.id().with(name);
+    let mut on = v.is_some();
+    if ui.add(switch(&mut on, name, MINT)).changed() {
+        if let Some(old) = v.take() {
+            ui.data_mut(|d| d.insert_temp(id, old));
+        } else {
+            *v = Some(ui.data(|d| d.get_temp(id)).unwrap_or(default));
+        }
+    }
+}
+fn parameters(ui: &mut Ui, fields: &mut [(&str, &mut f32, f32, f32)]) {
+    ui.horizontal_wrapped(|ui| {
+        for (name, v, min, max) in fields {
+            ui.vertical(|ui| {
+                ui.label(*name);
+                ui.add(
+                    DragValue::new(*v)
+                        .range(*min..=*max)
+                        .speed(((*max - *min) / 500.).min(10.))
+                        .max_decimals(3),
+                );
+            });
+        }
+    });
+}
+pub(super) fn preset(name: &str) -> ChannelFx {
+    let mut f = ChannelFx::default();
+    let peak = |freq, gain_db| Band {
+        kind: BandKind::Peak,
+        freq,
+        gain_db,
+        q: 0.85,
+    };
+    match name {
+        "Vocal" => {
+            f.high_pass = Some(85.);
+            f.eq = vec![peak(270., -2.), peak(3600., 2.5)];
+            f.compressor = Some(Compressor::default());
+        }
+        "Drum bus" => {
+            f.eq = vec![peak(80., 2.), peak(400., -2.)];
+            f.compressor = Some(Compressor {
+                attack_ms: 24.,
+                release_ms: 90.,
+                mix: 0.65,
+                ..Default::default()
+            });
+        }
+        "Bass" => {
+            f.high_pass = Some(30.);
+            f.eq = vec![peak(95., 2.), peak(750., 1.5)];
+            f.width = 0.25;
+        }
+        "Master glue" => {
+            f.compressor = Some(Compressor {
+                ratio: 1.5,
+                attack_ms: 30.,
+                threshold_db: -12.,
+                ..Default::default()
+            });
+            f.limiter_db = Some(-1.);
+        }
+        "Telephone" => {
+            f.high_pass = Some(380.);
+            f.eq = vec![
+                peak(1500., 3.),
+                Band {
+                    kind: BandKind::LowPass,
+                    ..peak(3200., 0.)
+                },
+            ];
+            f.width = 0.;
+        }
+        _ => {}
+    }
+    f
+}
+impl Studio {
+    pub(super) fn effects_window(&mut self, ctx: &Context) {
+        let bar = self.project.meter.signature_at(self.cursor_beat()).length();
+        let panel = &mut self.inserts.panel;
+        let Some(id) = panel.effects else { return };
+        let index = id.and_then(|id| {
+            self.project
+                .tracks
+                .iter()
+                .position(|t| t.channel_id() == id)
+        });
+        if id.is_some() && index.is_none() {
+            panel.effects = None;
+            return;
+        }
+        let (fx, name, mut wet) = if let Some(i) = index {
+            let t = &mut self.project.tracks[i];
+            (
+                &mut t.fx,
+                t.name.as_str(),
+                Some((&mut t.delay, &mut t.space)),
+            )
+        } else {
+            (&mut self.project.master_fx, "MASTER", None)
+        };
+        let mut open = true;
+        let mut analyze = false;
+        let mut measure = false;
+        let title = format!(
+            "Effects   /   {}",
+            name.chars().take(30).collect::<String>()
+        );
+        let window = Window::new(title)
+            .id(Id::new(("channel effects", id)))
+            .open(&mut open)
+            .default_width(554.)
+            .default_height(458.)
+            .vscroll(true);
+        let content = |ui: &mut Ui| {
+            ui.spacing_mut().item_spacing = vec2(10., 6.);
+            ui.horizontal(|ui| {
+                ui.ink_menu_button("Presets", |ui| {
+                    for n in [
+                        "Vocal",
+                        "Drum bus",
+                        "Bass",
+                        "Master glue",
+                        "Telephone",
+                        "Reset",
+                    ] {
+                        if menu_item(ui, n, None) {
+                            *fx = preset(n);
+                        }
+                    }
+                });
+                if ui.add(InkButton::new("Copy")).clicked() {
+                    panel.clipboard = Some(fx.clone());
+                }
+                if ui
+                    .add_enabled(panel.clipboard.is_some(), InkButton::new("Paste"))
+                    .clicked()
+                {
+                    *fx = panel.clipboard.clone().unwrap();
+                }
+                analyze = ui.add(InkButton::new("Refresh spectrum")).clicked();
+            });
+            if index.is_none() {
+                ui.horizontal_wrapped(|ui| {
+                    measure = ui.add(InkButton::new("Measure loudness")).clicked();
+                    ui.label("Target");
+                    ui.selectable_value(&mut panel.target, false, "-14");
+                    ui.selectable_value(&mut panel.target, true, "-9");
+                    if let Some((l, integrated)) = &panel.levels {
+                        ui.colored_label(MINT, l);
+                        if let Some(v) = integrated {
+                            let target = if panel.target { -9. } else { -14. };
+                            ui.label(format!("{:+.1} dB to target", target - v));
+                        }
+                    }
+                });
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                let mut eq = (!fx.eq.is_empty()).then(|| fx.eq.clone());
+                section(
+                    ui,
+                    "Equalizer",
+                    &mut eq,
+                    vec![Band {
+                        kind: BandKind::Peak,
+                        freq: 1000.,
+                        gain_db: 0.,
+                        q: 0.71,
+                    }],
+                );
+                fx.eq = eq.unwrap_or_default();
+                section(ui, "High pass", &mut fx.high_pass, 80.);
+                if let Some(h) = &mut fx.high_pass {
+                    ui.add(DragValue::new(h).range(20.0..=20000.).suffix(" Hz"));
+                }
+            });
+            graph::eq(ui, fx, panel.spectrum);
+            ui.colored_label(DIM,"Double-click to add a band     Drag to shape     Scroll for Q     Right-click for type");
+            ui.separator();
+            section(ui, "Compressor", &mut fx.compressor, Compressor::default());
+            if let Some(c) = &mut fx.compressor {
+                ui.horizontal(|ui| {
+                    graph::transfer(ui, c);
+                    ui.vertical(|ui| {
+                        parameters(
+                            ui,
+                            &mut [
+                                ("Threshold", &mut c.threshold_db, -80., 0.),
+                                ("Ratio", &mut c.ratio, 1., 50.),
+                                ("Attack ms", &mut c.attack_ms, 0.05, 500.),
+                                ("Release ms", &mut c.release_ms, 1., 5000.),
+                                ("Knee dB", &mut c.knee_db, 0., 24.),
+                                ("Makeup dB", &mut c.makeup_db, -24., 24.),
+                                ("Mix", &mut c.mix, 0., 1.),
+                            ],
+                        );
+                    });
+                });
+            }
+            ui.separator();
+            section(ui, "Gate", &mut fx.gate, Gate::default());
+            if let Some(g) = &mut fx.gate {
+                parameters(
+                    ui,
+                    &mut [
+                        ("Threshold", &mut g.threshold_db, -80., 0.),
+                        ("Attack ms", &mut g.attack_ms, 0.05, 500.),
+                        ("Hold ms", &mut g.hold_ms, 0., 2000.),
+                        ("Release ms", &mut g.release_ms, 1., 5000.),
+                        ("Floor dB", &mut g.floor_db, -80., 0.),
+                    ],
+                );
+            }
+            ui.separator();
+            section(ui, "Echo", &mut fx.echo, Echo::default());
+            if let Some(e) = &mut fx.echo {
+                ui.horizontal(|ui| {
+                    chooser(ui, &format!("{:.3} beats", e.beats), 124., |ui| {
+                        for (n, b) in [
+                            ("1/16", 0.25),
+                            ("1/8", 0.5),
+                            ("1/4", 1.),
+                            ("1/2", 2.),
+                            ("1 bar", bar),
+                        ] {
+                            for (suffix, f) in [("", 1.), (" dotted", 1.5), (" triplet", 2. / 3.)] {
+                                if b * f <= 8. {
+                                    ui.selectable_value(
+                                        &mut e.beats,
+                                        b * f,
+                                        format!("{n}{suffix}"),
+                                    );
+                                }
+                            }
+                        }
+                    });
+                    ui.checkbox(&mut e.ping_pong, "Ping-pong");
+                    if let Some((v, _)) = &mut wet {
+                        ui.add(Slider::new(*v, 0.0..=1.).text("Wet"));
+                    }
+                });
+                parameters(
+                    ui,
+                    &mut [
+                        ("Feedback", &mut e.feedback, 0., 0.95),
+                        ("Low cut Hz", &mut e.low_cut, 20., 20000.),
+                        ("High cut Hz", &mut e.high_cut, 20., 20000.),
+                    ],
+                );
+            }
+            ui.separator();
+            section(ui, "Reverb", &mut fx.reverb, Reverb::default());
+            if let Some(r) = &mut fx.reverb {
+                if let Some((_, v)) = &mut wet {
+                    ui.add(Slider::new(*v, 0.0..=1.).text("Wet"));
+                }
+                parameters(
+                    ui,
+                    &mut [
+                        ("Decay s", &mut r.decay, 0.1, 20.),
+                        ("Predelay ms", &mut r.predelay_ms, 0., 250.),
+                        ("Size", &mut r.size, 0., 1.),
+                        ("Damping", &mut r.damping, 0., 1.),
+                        ("Low cut Hz", &mut r.low_cut, 20., 20000.),
+                    ],
+                );
+            }
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.add(Slider::new(&mut fx.width, 0.0..=2.).text("Width"));
+                ui.checkbox(&mut fx.invert_left, "Invert L");
+                ui.checkbox(&mut fx.invert_right, "Invert R");
+            });
+            section(ui, "Limiter", &mut fx.limiter_db, -1.);
+            if let Some(v) = &mut fx.limiter_db {
+                ui.add(Slider::new(v, -24.0..=0.).text("Ceiling dB"));
+            }
+        };
+        window.show(ctx, content);
+        if !open {
+            panel.effects = None;
+        } else if analyze || measure {
+            self.analyze(index, measure);
+        }
+    }
+}
+#[test]
+fn presets_validate() {
+    for n in ["Vocal", "Drum bus", "Bass", "Master glue", "Telephone"] {
+        let fx = preset(n);
+        assert!(!fx.is_default());
+        fx.validate().unwrap();
+    }
+}

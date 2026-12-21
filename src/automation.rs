@@ -5,6 +5,7 @@ use AutomationPoint as Point;
 use AutomationTarget as Target;
 use eframe::egui::*;
 
+mod controls;
 mod lane_menu;
 impl Target {
     fn format(self, value: f32) -> String {
@@ -17,8 +18,10 @@ impl Target {
                 if value < 0. { "L" } else { "R" },
                 value.abs() * 100.
             ),
-            Self::Cutoff if value >= 1000. => format!("{:.1} kHz", value / 1000.),
-            Self::Cutoff => format!("{value:.0} Hz"),
+            Self::CompThreshold | Self::EqGain(_) => format!("{value:.1} dB"),
+            Self::ReverbDecay => format!("{value:.2} s"),
+            Self::HighPass | Self::Cutoff if value >= 1000. => format!("{:.1} kHz", value / 1000.),
+            Self::HighPass | Self::Cutoff => format!("{value:.0} Hz"),
             _ => format!("{:.0}%", value * 100.),
         }
     }
@@ -27,6 +30,12 @@ impl Target {
         match self {
             Self::Volume => &[12., 0., -12., -24., -36., -48., -60.],
             Self::Pan => &[1., 0.5, 0., -0.5, -1.],
+            Self::EqGain(_) => &[24., 12., 0., -12., -24.],
+            Self::CompThreshold => &[0., -20., -40., -60., -80.],
+            Self::Width => &[2., 1.5, 1., 0.5, 0.],
+            Self::ReverbDecay => &[20., 5., 1., 0.5, 0.1],
+            Self::EchoFeedback => &[0.95, 0.75, 0.5, 0.25, 0.],
+            Self::HighPass => &[20_000., 5000., 1000., 200., 20.],
             Self::Cutoff => &[20_000., 5000., 1000., 200., 40.],
             _ => &[1., 0.75, 0.5, 0.25, 0.],
         }
@@ -236,11 +245,25 @@ impl Plot {
         if from == 0 {
             path.push(pos2(area.left(), self.y(lane.points[0].value)));
         }
-        path.extend(
-            lane.points[from..(last + 1).min(lane.points.len())]
-                .iter()
-                .map(|k| self.pos(*k)),
-        );
+        let visible = &lane.points[from..(last + 1).min(lane.points.len())];
+        path.push(self.pos(visible[0]));
+        for pair in visible.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let end = self.pos(b);
+            if a.curve == Curve::Hold {
+                path.push(pos2(end.x, self.y(a.value)));
+            } else if a.curve != Curve::Linear {
+                let start = self.pos(a);
+                let left = start.x.max(p.clip_rect().left() - 1.);
+                let right = end.x.min(p.clip_rect().right() + 1.);
+                for n in 0..=(right - left).max(0.).ceil() as usize {
+                    let x = (left + n as f32).min(right);
+                    let beat = remap_clamp(x, start.x..=end.x, a.beat..=b.beat);
+                    path.push(pos2(x, self.y(lane.at(beat))));
+                }
+            }
+            path.push(end);
+        }
         if last == lane.points.len() {
             path.push(pos2(area.right(), path.last().unwrap().y));
         }
@@ -317,117 +340,6 @@ impl Studio {
             offset: self.lane.offset,
             ..Default::default()
         };
-    }
-
-    fn automation_controls(&mut self, ui: &mut Ui) {
-        let accent = color(self.track);
-        let capture_grid = self.capture_target("automation-grid");
-        let proposed = self
-            .producer
-            .preview()
-            .and_then(|p| p.tracks.get(self.track));
-        let t = &mut self.project.tracks[self.track];
-        if self.lane.selected(t).is_none() {
-            self.lane.selection = None;
-        }
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), 30.),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 4.;
-                ui.spacing_mut().button_padding.x = 8.;
-                for target in Target::ALL {
-                    let selected = target == self.lane.target;
-                    let hit = ui.add(
-                        InkButton::new(title(target.label(), 13.).color(if selected {
-                            FG
-                        } else {
-                            DIM
-                        }))
-                        .fill(if selected {
-                            PANEL.lerp_to_gamma(accent, 0.22)
-                        } else {
-                            Color32::TRANSPARENT
-                        })
-                        .stroke(Stroke::NONE),
-                    );
-                    let lane = t.automation.lane(target);
-                    let changed = proposed.is_some_and(|t| t.automation.lane(target) != lane);
-                    if lane.is_some() || changed {
-                        let y = hit.rect.bottom() - 1.;
-                        let tint = if changed {
-                            PINK
-                        } else if lane.is_some_and(|l| l.bypass) {
-                            DIM
-                        } else {
-                            accent
-                        };
-                        ui.painter().line_segment(
-                            [
-                                pos2(hit.rect.left() + 7., y),
-                                pos2(hit.rect.right() - 7., y),
-                            ],
-                            Stroke::new(1.5_f32, tint),
-                        );
-                    }
-                    if hit.clicked() {
-                        self.lane.target = target;
-                        self.lane.selection = None;
-                    }
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let target = self.lane.target;
-                    let lane = t.automation.lane(target);
-                    let mut bypass = lane.is_some_and(|l| l.bypass);
-                    let enabled = lane.is_some();
-                    ui.add_enabled_ui(enabled, |ui| {
-                        if tool(ui, Icon::Trash, "Clear this lane").clicked() {
-                            t.automation.clear(target);
-                            self.lane.selection = None;
-                        }
-                        if ui
-                            .add(switch(&mut bypass, "Bypass", AMBER))
-                            .on_hover_text(
-                                "Hear the static mixer setting without removing the points",
-                            )
-                            .changed()
-                        {
-                            t.automation.lane_mut(target).bypass = bypass;
-                        }
-                    });
-                    ui.add_space(5.);
-                    crate::editor::menu::snap_spacing(
-                        ui,
-                        &mut self.snap,
-                        Some("Grid spacing"),
-                        capture_grid,
-                    );
-                    if ui.available_width() > 172.
-                        && let Some(i) = self.lane.selected(t)
-                    {
-                        let mut point = t.automation.lane(target).unwrap().points[i];
-                        let speed = match target {
-                            Target::Volume => 0.1,
-                            Target::Cutoff => 10.,
-                            _ => 0.01,
-                        };
-                        if ui
-                            .add(
-                                DragValue::new(&mut point.value)
-                                    .range(target.range())
-                                    .speed(speed)
-                                    .clamp_existing_to_range(false)
-                                    .max_decimals(3),
-                            )
-                            .changed()
-                        {
-                            self.lane.move_point(t, point);
-                        }
-                        label(ui, "Point value");
-                    }
-                });
-            },
-        );
     }
 
     fn automation_dial(&mut self, ui: &Ui, r: Rect) {
@@ -541,8 +453,11 @@ impl Studio {
         if hit.dragged_by(PointerButton::Primary)
             && let Some(pointer) = hit.interact_pointer_pos()
         {
-            self.lane
-                .move_point(t, plot.point(pointer + self.lane.grab, snap, meter));
+            let mut next = plot.point(pointer + self.lane.grab, snap, meter);
+            if let Some(i) = self.lane.selected(t) {
+                next.curve = t.automation.lane(self.lane.target).unwrap().points[i].curve;
+            }
+            self.lane.move_point(t, next);
         }
         if hit.has_focus()
             && let Some(i) = self.lane.selected(t)
@@ -687,7 +602,9 @@ impl Studio {
             bold(12.),
             accent,
         );
-        let hint = if proposed {
+        let hint = if footer.width() < 580. {
+            "Drag to move    Right-click for options"
+        } else if proposed {
             "Producer proposal in pink   ·   Audition before keeping it"
         } else if t.automation.lane(target).is_some_and(|l| l.bypass) {
             "Bypassed   ·   The mixer controls this parameter"
