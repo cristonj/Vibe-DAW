@@ -1,6 +1,8 @@
 //! Piano roll and drum step grid with shared note gestures and auditioning.
 
 use super::*;
+pub(super) mod expression;
+mod lane;
 
 // MIDI pitches stop at 127, leaving this drag marker unambiguous.
 const RESIZE_PITCH: u8 = 255;
@@ -14,6 +16,7 @@ impl Studio {
             .note
             .and_then(|i| self.selected()?.notes.get(i))
             .map_or((self.length, self.velocity), |n| (n.duration, n.velocity));
+        let mut lane = lane::Lane::load(ui);
         ui.horizontal(|ui| {
             menu::snap_spacing(ui, &mut self.snap, None, false);
             if !drums {
@@ -36,7 +39,21 @@ impl Studio {
             }
             label(ui, "Vel");
             velocity_slider(ui, &mut vel, accent);
-            if self.note.is_some() {
+            if !drums
+                && ui
+                    .ink_small_button(if lane.open { "Hide lane" } else { "Show lane" })
+                    .clicked()
+            {
+                lane.open = !lane.open;
+            }
+            if !drums && !lane.open && self.note.is_some() {
+                if ui.available_width() > 525. {
+                    expression::inspector(ui, self);
+                } else {
+                    ui.menu_button("Note", |ui| expression::inspector(ui, self));
+                }
+            }
+            if self.note.is_some() && ui.available_width() > 90. {
                 if ui.ink_small_button("Delete note").clicked() {
                     self.delete_selection()
                 }
@@ -73,6 +90,18 @@ impl Studio {
             self.length = dur;
             self.velocity = vel
         }
+        if !drums && lane.open {
+            ui.horizontal_wrapped(|ui| {
+                lane.header(ui);
+                if self.note.is_some() {
+                    if ui.available_width() < 510. {
+                        ui.menu_button("Note", |ui| expression::inspector(ui, self));
+                    } else {
+                        expression::inspector(ui, self);
+                    }
+                }
+            });
+        }
         let lanes = if drums {
             // Keep an imported lane editable even after its last hit is toggled off.
             for lane in drum_rows(self.selected().unwrap()) {
@@ -93,7 +122,12 @@ impl Studio {
             7. / self.snap
         });
         let w = key + ppb * length;
-        let h = ui.available_height() - if w > width + 1. { 12. } else { 1. };
+        let reserve = if !drums && lane.open {
+            lane.height.min((ui.available_height() - 68.).max(0.))
+        } else {
+            0.
+        };
+        let h = ui.available_height() - reserve - if w > width + 1. { 12. } else { 1. };
         let row = if drums {
             ((h - 19.) / rows as f32).max(15.)
         } else {
@@ -111,7 +145,24 @@ impl Studio {
         let mut audition = None;
         let origin = self.selected().unwrap().start;
         let meter = self.transport_meter().clone();
-        let scale = tools::scale(&self.project.key);
+        if reserve > 0. {
+            scroll = scroll.max_height(h.max(40.)).auto_shrink([false, false]);
+        }
+        let mut segments = Vec::new();
+        let mut from = origin;
+        for to in self
+            .project
+            .keys
+            .iter()
+            .map(|k| k.beat)
+            .filter(|&b| b > origin && b < origin + length)
+            .chain([origin + length])
+        {
+            if let Some(mask) = tools::scale(self.project.key_at(from)) {
+                segments.push((from, to, mask));
+            }
+            from = to;
+        }
         let result = scroll.show_viewport(ui, |ui, viewport| {
             let (outer, _) =
                 ui.allocate_exact_size(vec2(w, row * rows as f32 + 19.), Sense::hover());
@@ -181,14 +232,26 @@ impl Studio {
                 p.rect_filled(
                     Rect::from_min_size(pos2(x0, y), vec2(w - key, row - 0.7)),
                     0.,
-                    if !drums && scale.is_some_and(|s| s[n as usize % 12]) {
-                        ACCENT.gamma_multiply(0.12)
-                    } else if dark {
+                    if dark {
                         BASE
                     } else {
                         Color32::from_rgb(33, 35, 45)
                     },
                 );
+                if !drums {
+                    for &(a, b, mask) in &segments {
+                        if mask[n as usize % 12] {
+                            p.rect_filled(
+                                Rect::from_min_size(
+                                    pos2(x0 + (a - origin) * ppb, y),
+                                    vec2((b - a) * ppb, row - 0.7),
+                                ),
+                                0.,
+                                ACCENT.gamma_multiply(0.12),
+                            );
+                        }
+                    }
+                }
             }
             let left = origin + ((p.clip_rect().left() - x0) / ppb).max(0.);
             let right = origin + ((p.clip_rect().right() - x0) / ppb).min(length);
@@ -233,7 +296,13 @@ impl Studio {
                     }
                 }
             }
-            let c = self.selected().unwrap();
+            let preview = tools_ui::preview(ui.ctx());
+            let c = preview
+                .as_ref()
+                .and_then(|p| p.tracks.get(self.track)?.clips.get(self.clip?))
+                .unwrap_or_else(|| self.selected().unwrap());
+            let mut bend = None;
+            let index = expression::Index::get(ui, c);
             let head = self.cursor_beat() - c.start;
             let mut remove = None;
             let mut edit = None;
@@ -258,18 +327,37 @@ impl Studio {
             let visible = p.clip_rect();
             let start_beat = (visible.left() - x0 - 4.) / ppb;
             let end_beat = (visible.right() - x0) / ppb;
-            if !drums && tools_ui::ghost_notes(ui.ctx()) {
-                for (index, track) in self.project.tracks.iter().enumerate() {
-                    if index == self.track || matches!(track.sound, Sound::Audio | Sound::Drums) {
+            let multi = self.clips_selected.len() > 1;
+            if !drums && (multi || tools_ui::ghost_notes(ui.ctx())) {
+                for (index, track) in preview
+                    .as_ref()
+                    .unwrap_or(&self.project)
+                    .tracks
+                    .iter()
+                    .enumerate()
+                {
+                    if (!multi && (index == self.track || track.sound == Sound::Drums))
+                        || track.sound == Sound::Audio
+                    {
                         continue;
                     }
-                    for other in &track.clips {
-                        if other.end() <= left || other.start >= right || other.muted {
+                    for (j, other) in track.clips.iter().enumerate() {
+                        if multi
+                            && (!self.clips_selected.contains(&(index, j))
+                                || (index == self.track && Some(j) == self.clip))
+                        {
+                            continue;
+                        }
+                        let offset = if multi { origin - other.start } else { 0. };
+                        if other.end() + offset <= left
+                            || other.start + offset >= right
+                            || (!multi && other.muted)
+                        {
                             continue;
                         }
                         for note in &other.notes {
-                            let start = other.start + note.start;
-                            let end = (start + note.duration).min(other.end()).min(right);
+                            let start = other.start + offset + note.start;
+                            let end = (start + note.duration).min(other.end() + offset).min(right);
                             let start = start.max(left);
                             if start < end {
                                 let y = r.top() + row * f32::from(127 - note.pitch);
@@ -298,7 +386,13 @@ impl Studio {
                 },
                 drums.then_some(self.snap),
             );
-            for (i, n) in c.notes.iter().enumerate() {
+            let range = if drag.is_some() {
+                0..c.notes.len()
+            } else {
+                index.visible(start_beat, end_beat, self.snap)
+            };
+            for i in range {
+                let n = &c.notes[i];
                 let dragged = selected == Some(i) && drag.is_some();
                 let duration = if drums { self.snap } else { n.duration };
                 if !dragged && (n.start > end_beat || n.start + duration < start_beat) {
@@ -378,15 +472,28 @@ impl Studio {
                 } else {
                     p.rect_filled(rect, 0., col);
                 }
-                if !drums && rect.width() > 28. && row > 10. {
+                if !drums
+                    && n.expression.bend_from == 0.
+                    && n.expression.bend_to == 0.
+                    && n.expression.articulation != Articulation::Slide
+                    && rect.width() > (if ids.contains(&i) { 44. } else { 28. })
+                    && row > 10.
+                {
                     text(
                         &p,
-                        rect.left_center() + vec2(4., 0.),
+                        rect.left_center() + vec2(if ids.contains(&i) { 10. } else { 4. }, 0.),
                         Align2::LEFT_CENTER,
                         pitch_name(n.pitch),
                         10.,
                         BASE,
                     )
+                }
+                if !drums
+                    && let Some(expr) =
+                        expression::paint(ui, &p, rect, n, ids.contains(&i), hit.id, &index.slides)
+                {
+                    bend = Some((i, expr));
+                    continue;
                 }
                 note_menu::show(&hit, Some(n), &mut command, self);
                 let m = ui.input(|i| i.modifiers);
@@ -460,7 +567,9 @@ impl Studio {
             self.notes_selected = ids;
             let cell_at = |x: f32| grid_cell(&meter, origin, origin + (x - x0) / ppb, self.snap);
             note_menu::show(&response, None, &mut command, self);
-            if let Some(cmd) = command {
+            if let Some((i, e)) = bend {
+                self.selected_mut().unwrap().notes[i].expression = e;
+            } else if let Some(cmd) = command {
                 let pos = response
                     .ctx
                     .data(|d| d.get_temp::<Pos2>(response.id.with("here")))
@@ -565,6 +674,17 @@ impl Studio {
             }
         });
         if !drums {
+            if reserve > 12. {
+                lane.draw(
+                    ui,
+                    self,
+                    result.inner_rect.left() + key - result.state.offset.x,
+                    ppb,
+                    key,
+                    reserve,
+                );
+            }
+            lane.save(ui);
             self.pitch_top = (127 - (result.state.offset.y / row).round() as i32).clamp(0, 127)
         }
         if let Some((n, v)) = audition {

@@ -27,10 +27,8 @@ impl Studio {
         self.projects.edited();
         self.repair_selection();
         self.dirty = self.baseline.as_ref() != Some(&self.project);
-        if self.producer.invalidate() {
-            if self.auditioning {
-                self.preview_changes(false)
-            }
+        if self.producer.invalidate() && self.auditioning {
+            self.preview_changes(false)
         }
         if self.playing
             && let Some(player) = &self.player
@@ -117,9 +115,21 @@ impl Studio {
                     });
                 }
             }
-            Action::Midi => {
+            scope @ (Action::Midi | Action::MidiTrack | Action::MidiClip) => {
                 if let Some(path) = dialog("MIDI", "mid", &self.project.name) {
-                    midi::export(&self.project, &path)?;
+                    let mut song = self.project.clone();
+                    if !matches!(scope, Action::Midi) {
+                        let mut t = song.tracks[self.track].clone();
+                        if matches!(scope, Action::MidiClip) {
+                            let c = self
+                                .selected()
+                                .ok_or_else(|| anyhow::anyhow!("Select a MIDI clip"))?
+                                .clone();
+                            t.clips = vec![c].into();
+                        }
+                        song.tracks = vec![t];
+                    }
+                    midi::export(&song, &path)?;
                     self.status = format!("Exported · {}", path.display())
                 }
             }

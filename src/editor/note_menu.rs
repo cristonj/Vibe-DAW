@@ -7,6 +7,8 @@ pub(super) enum Command {
     Action(&'static str),
     Transpose(i16),
     Velocity(f32),
+    SetExpression(Expression, Expression),
+    Advanced(tools_ui::Operation),
     Clear,
     Tempo(f32),
     Tool(tools::Edit),
@@ -58,8 +60,15 @@ pub(super) fn show(
                 *out = Some(Action(name));
             }
         }
-        ui.menu_button("Tools", |ui| tools_ui::controls(ui, studio, out));
+        tools_ui::submenu(ui, "Tools", |ui| tools_ui::controls(ui, studio, out));
         if let Some(n) = note {
+            tools_ui::submenu(ui, "Expression", |ui| {
+                let mut e = n.expression;
+                super::roll::expression::fields(ui, &mut e);
+                if e != n.expression {
+                    *out = Some(Command::SetExpression(n.expression, e));
+                }
+            });
             ui.separator();
             for (name, delta) in [
                 ("Transpose +1 semitone", 1),
@@ -133,6 +142,14 @@ impl Studio {
             return;
         }
         match cmd {
+            SetExpression(old, new) => {
+                super::roll::expression::apply(self, old, new);
+                return;
+            }
+            Advanced(op) => {
+                self.advanced(op);
+                return;
+            }
             Clear => {
                 self.note = None;
                 self.notes_selected.clear();
