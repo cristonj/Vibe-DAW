@@ -36,6 +36,9 @@ roxmltree = "0.21"
 flate2 = "1"
 zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 sha1 = "0.10"
+iroh = { version = "1.7.0", default-features = false, features = ["tls-ring", "portmapper"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+qrcode = { version = "0.14", default-features = false }
 
 [profile.dev]
 debug = 0

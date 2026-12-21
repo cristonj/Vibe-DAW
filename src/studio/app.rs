@@ -270,6 +270,7 @@ impl Studio {
                         s.projects.recent.remember(&path);
                     }
                 }
+                Ok("connect") => s.projects.open_cloud().expect("offline capture"),
                 Ok("cloud") => s.projects.example(),
                 Ok("sounds") => s.sounds.open = true,
                 Ok("keys") => {

@@ -1,5 +1,5 @@
-//! Local history and opt-in Vibe cloud sessions. The account and all credentials
-//! stay in the user's normal browser. A project has one save destination at a time.
+//! Each project has one save destination. Direct links and legacy browser
+//! sessions use separate device credentials and project identities.
 use super::*;
 use super::{link::Link, recent::Recent};
 use anyhow::{bail, ensure};
@@ -9,6 +9,7 @@ use std::time::Instant;
 
 mod autosave;
 mod cloud;
+mod connect;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -77,6 +78,7 @@ enum Request {
     List,
     Open(Song),
     Save(Box<Project>, Option<Action>),
+    Invite,
     End,
 }
 type Download = Result<(Project, bool)>;
@@ -87,6 +89,7 @@ pub(super) struct Projects {
     pub(super) recent: Recent,
     source: Source,
     link: Option<Link>,
+    pc: connect::Panel,
     account: String,
     local_only: bool,
     items: Vec<Song>,

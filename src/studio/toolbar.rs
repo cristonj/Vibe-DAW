@@ -869,11 +869,11 @@ impl Studio {
                     }
                     hit.on_hover_ui(|ui| {
                         if disconnected {
-                            ui.label("Sync paused. Open Projects to check the cloud copy.");
+                            ui.label("Sync paused. Open Projects to check the shared copy.");
                         } else if let Some(path) = &self.path {
                             ui.label(format!("Automatic saves · {}", path.display()));
                         } else if self.projects.linked() {
-                            ui.label("Automatic saves · Vibe cloud");
+                            ui.label("Automatic saves · Linked project");
                         } else {
                             ui.label("Changes save automatically on this device");
                         }

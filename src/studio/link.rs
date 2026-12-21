@@ -1,6 +1,7 @@
-//! A single browser tab exchanges project data with the studio over loopback.
-//! Only the browser talks to Firebase. A one-time URL is used for initial pairing.
+//! Connect uses a computer link by default. The separate legacy browser bridge
+//! handles old Firebase accounts and recovery over authenticated loopback.
 mod pairing;
+mod pc;
 use anyhow::{Result, bail, ensure};
 use pairing::Pairing;
 use serde_json::{Value, json};
@@ -35,6 +36,7 @@ pub(super) struct Link {
     pub(super) url: String,
     pub(super) code: String,
     pub(super) restoring: bool,
+    pub(super) desktop: bool,
     commands: Arc<Commands>,
     events: Receiver<Value>,
     busy: Cell<bool>,
@@ -45,6 +47,9 @@ impl Link {
         Self::listen(pairing::path(), None)
     }
     pub(super) fn restore() -> Option<Result<Self>> {
+        if let Some(link) = Self::restore_pc() {
+            return Some(link);
+        }
         let path = pairing::path()?;
         if !path.exists() {
             return None;
@@ -97,6 +102,7 @@ impl Link {
                 format!("{ORIGIN}/connect/#{}.{secret}", addr.port())
             },
             restoring,
+            desktop: false,
             code: secret[..6].to_ascii_uppercase(),
             commands: tx,
             events: rx,

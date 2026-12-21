@@ -202,7 +202,7 @@ Every surface has a context menu with the actions you would expect from a full D
 
 ### Autocomplete
 
-Vibe suggests music only in the part you’re editing. A phrase can run for several bars. Click **Play** in the suggestion or press **Alt+P** to hear it in the mix. Cycle through alternatives while listening. Playback returns to the original playhead and leaves your loop intact. Lyric suggestions play the backing track without singing the words. Use the arrows in the suggestion to explore alternatives, **Tab** to accept, **Ctrl+Right** to take a step or **Esc** to dismiss. Drums, melodies, lyrics and arrangement suggestions run locally. Turn Tab suggestions off in **Settings → Editing → Suggestions**.
+Vibe suggests music only in the part you’re editing. A phrase can run for several bars. Click **Play** in the suggestion or press **Alt+P** to hear it in the mix. Playback returns to the original playhead and leaves your loop intact. Lyric suggestions play the backing track without singing the words. Use **Tab** to accept, **Ctrl+Right** to take a step or **Esc** to dismiss. Drums, melodies, lyrics and arrangement suggestions run locally. Turn Tab suggestions off in **Settings → Editing → Suggestions**.
 
 ### Shortcuts
 
@@ -379,7 +379,7 @@ If you or another thread change the song while a request is running, Vibe stops 
 
 ## Privacy and provider terms
 
-**Project sync is optional.** Vibe starts locally. When you choose a cloud destination, that song and its audio sync automatically through the signed-in browser. Firebase sign-in stays in the browser. Producer chats, preferences and provider credentials stay out of cloud projects. Recent file paths live in `~/.vibe/recent.json`. See the [cloud terms](https://vibedaw.org/connect/terms.html) and [privacy policy](https://vibedaw.org/connect/privacy.html).
+**Project sync is optional.** Vibe starts locally. Vibe Connect stores shared projects on the computer you choose. Paired devices use encrypted connections and retain local copies of open sessions. Discovery and relay services can see connection metadata such as IP addresses and device IDs. When you choose a cloud destination, that song and its audio sync automatically through the signed-in browser. Firebase sign-in stays in the browser. Producer chats, preferences and provider credentials stay out of cloud projects. Recent file paths live in `~/.vibe/recent.json`. See the [cloud terms](https://vibedaw.org/connect/terms.html) and [privacy policy](https://vibedaw.org/connect/privacy.html).
 
 **Sample downloads.** One electric guitar recording ships with Vibe. Other catalog sounds download in the background from pinned files on GitHub when a proposal needs them, including during Review. Vibe checks the starter set against SHA-256 digests and the extended collection against pinned Git blob IDs and caches them in `~/.vibe/samples/`. The request to GitHub identifies the recording. It carries no song, chat, or provider credentials. Producer can choose a catalog ID or audio already in the project. It cannot run a shell, open arbitrary URLs or browse local folders.
 
@@ -413,9 +413,23 @@ Vibe is an independent project. OpenAI, Google, Anthropic and Steinberg do not m
 
 Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. Search by song title, filename or folder. Drag project tabs to reorder them without switching songs. **Remove from recents** removes a shortcut and leaves the file alone.
 
+### Vibe Connect
+
+1. On the computer that should keep the songs, choose **Projects → Connect → Host on this computer**. Leave Vibe running.
+2. Choose **Copy code** and paste it into **Projects → Connect** on your other computer. Click **Link**. A code works once and expires after five minutes. Use **Pair a device** to generate another.
+3. Choose **Share this project** for each song you want available. On the other computer, use **Refresh** and open the shared copy. Edits to that copy sync back to the host. **Save as** makes an independent local copy.
+
+The host keeps the shared songs and audio in `~/Music/Vibe Connect`. Other songs stay private. Nothing in this flow uploads to Firebase. Each paired device can read and edit every song in that folder. Share the invitation privately. **Disconnect → Unlink** on the host revokes all pairings and leaves the files in place. Device identities are saved in `~/.vibe/connect.link` using the same file protections as browser pairing.
+
+Vibe remembers the link across restarts. The host must be online to open or sync a shared song. When you lose contact, save your edits locally before leaving. If another device saved first, keep a separate copy and reopen the latest revision to compare. The host does not combine simultaneous edits automatically.
+
+This feature is experimental. It uses [iroh](https://docs.iroh.computer/add-a-relay) for discovery, direct connections and encrypted relay fallback. Default public relays are intended for development and testing. For a dedicated relay, set `VIBE_RELAY_URL` to your iroh relay URL on both computers before launching. Network transfers include the full project and audio.
+
+### Existing browser cloud accounts
+
 ![A demo account with desktop songs and original web projects](../site/projects.webp)
 
-1. Choose **Vibe cloud → Sign in with browser**. Match the code on `vibedaw.org`, sign in and approve the connection. On a personal device, leave **Remember this computer** checked. Approve once after upgrading from a version before 0.4.0.
+1. Choose **Connect → Use existing Vibe cloud**. Match the code on `vibedaw.org`, sign in and approve the connection. On a personal device, leave **Remember this computer** checked. Approve once after upgrading from a version before 0.4.0.
 2. Open a song or choose **Save to cloud** to link the current project and its audio. Your original local file stays where it was. Edits to the linked copy sync after a short pause.
 3. Keep the connection tab open in the background. Vibe reconnects on launch. If you closed the tab, choose **Resume in browser** in the same browser profile. Vibe keeps your open projects locally while sync is paused.
 4. On a second computer, open **Projects → Refresh** to see the latest version. If someone edited the song first, sync pauses. Keep your version with **Save as** or create a separate cloud copy before reopening theirs.

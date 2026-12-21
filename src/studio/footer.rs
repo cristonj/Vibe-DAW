@@ -77,7 +77,11 @@ impl Studio {
             ui.spacing_mut().item_spacing.x = 10.;
             ui.separator();
             let state = if self.projects.saving() {
-                "Saving to cloud…"
+                if self.projects.direct() {
+                    "Syncing to PC…"
+                } else {
+                    "Saving to cloud…"
+                }
             } else if self.projects.awaiting_link() || self.projects.blocked() {
                 "Local · Sync paused"
             } else if self.dirty && self.autosaving() {
@@ -85,7 +89,11 @@ impl Studio {
             } else if self.dirty {
                 "Unsaved changes"
             } else if self.projects.linked() {
-                "Saved to cloud"
+                if self.projects.direct() {
+                    "Synced to PC"
+                } else {
+                    "Saved to cloud"
+                }
             } else if self.path.is_some() {
                 "Saved"
             } else if self.autosaving() || self.capture.is_some() {

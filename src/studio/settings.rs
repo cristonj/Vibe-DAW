@@ -312,7 +312,7 @@ impl Studio {
                                 {
                                     menu = Some(ProducerSettings::Account);
                                 }
-                                cloud = ui.ink_button("Vibe cloud…").clicked();
+                                cloud = ui.ink_button("Vibe Connect…").clicked();
                                 if ui.ink_button("GitHub…").clicked() {
                                     self.history.versions.github_open = true;
                                 }

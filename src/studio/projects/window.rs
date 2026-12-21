@@ -28,11 +28,12 @@ impl Studio {
             ui.add_enabled_ui(available, |ui| {
                 ui.horizontal(|ui| {
                     ui.ink_selectable_value(&mut source, Source::Recent, "Recent");
-                    ui.ink_selectable_value(&mut source, Source::Cloud, "Cloud");
+                    ui.ink_selectable_value(&mut source, Source::Cloud, "Connect");
                     ui.ink_selectable_value(&mut source, Source::Browser, "Recover");
                     if source != Source::Recent
                         && !state.account.is_empty()
                         && (source == Source::Browser || !state.local_only)
+                        && !(source == Source::Browser && state.direct())
                     {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui.ink_button("Refresh").clicked()
@@ -55,7 +56,7 @@ impl Studio {
                     ui.spinner();
                     ui.label(match &state.request {
                         Some(Request::List) => "Loading projects…",
-                        Some(Request::Save(..)) => "Saving to Vibe cloud…",
+                        Some(Request::Save(..)) => "Syncing project…",
                         Some(Request::End) => "Disconnecting…",
                         _ => "Opening project…",
                     });
@@ -95,6 +96,9 @@ impl Studio {
                         state.recent.forget(&path);
                     }
                 }
+                return;
+            }
+            if state.connect_ui(ui, available) {
                 return;
             }
             if state.account.is_empty() {
@@ -184,38 +188,40 @@ impl Studio {
                 }
                 return;
             }
-            ui.horizontal(|ui| {
-                let (slot, identity) = ui.allocate_exact_size(vec2(290., 27.), Sense::hover());
-                let mut job =
-                    text::LayoutJob::simple_singleline(state.account.clone(), bold(14.), MINT);
-                job.wrap = text::TextWrapping::truncate_at_width(slot.width());
-                let g = ui.painter().layout_job(job);
-                ui.painter()
-                    .galley(ink_origin(&g, slot.left_center(), Align::Min), g, MINT);
-                identity.on_hover_text(&state.account);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add_enabled(
-                            available,
-                            InkButton::new(if state.local_only {
-                                "Disconnect"
+            if !state.direct() {
+                ui.horizontal(|ui| {
+                    let (slot, identity) = ui.allocate_exact_size(vec2(290., 27.), Sense::hover());
+                    let mut job =
+                        text::LayoutJob::simple_singleline(state.account.clone(), bold(14.), MINT);
+                    job.wrap = text::TextWrapping::truncate_at_width(slot.width());
+                    let g = ui.painter().layout_job(job);
+                    ui.painter()
+                        .galley(ink_origin(&g, slot.left_center(), Align::Min), g, MINT);
+                    identity.on_hover_text(&state.account);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                available,
+                                InkButton::new(if state.local_only {
+                                    "Disconnect"
+                                } else {
+                                    "Sign out"
+                                }),
+                            )
+                            .clicked()
+                        {
+                            let cmd = if state.local_only {
+                                "disconnect"
                             } else {
-                                "Sign out"
-                            }),
-                        )
-                        .clicked()
-                    {
-                        let cmd = if state.local_only {
-                            "disconnect"
-                        } else {
-                            "signout"
-                        };
-                        if let Err(e) = state.send(json!({"type":cmd}), Request::End) {
-                            self.error = Some(e.to_string());
+                                "signout"
+                            };
+                            if let Err(e) = state.send(json!({"type":cmd}), Request::End) {
+                                self.error = Some(e.to_string());
+                            }
                         }
-                    }
+                    });
                 });
-            });
+            }
             if source == Source::Cloud && state.local_only {
                 label(ui, "Disconnect and sign in to use cloud projects.");
                 return;
@@ -224,7 +230,7 @@ impl Studio {
                 if state.blocked() {
                     label(
                         ui,
-                        "Sync paused. Check the cloud version before saving, or save a new copy.",
+                        "Sync paused. Check the shared version before saving, or save a new copy.",
                     );
                 }
                 ui.add_enabled_ui(available, |ui| {
@@ -234,6 +240,8 @@ impl Studio {
                             ui,
                             if linked {
                                 "Sync changes"
+                            } else if state.direct() {
+                                "Share this project"
                             } else {
                                 "Save to cloud"
                             },
@@ -250,7 +258,11 @@ impl Studio {
                 });
                 label(
                     ui,
-                    "Linked projects sync automatically, including audio. Use Save as for a local copy.",
+                    if state.direct() {
+                        "Only shared copies sync, including audio. Use Save as for a local copy."
+                    } else {
+                        "Linked projects sync automatically, including audio. Use Save as for a local copy."
+                    },
                 );
             } else {
                 label(
@@ -267,7 +279,7 @@ impl Studio {
                     label(
                         ui,
                         if source == Source::Cloud {
-                            "No projects in this account yet."
+                            "No shared projects yet."
                         } else {
                             "No matching projects in this browser profile."
                         },

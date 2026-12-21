@@ -31,7 +31,8 @@ impl Projects {
         self.query.clear();
         self.notice.clear();
         self.items.clear();
-        if source != Source::Recent
+        if !(self.direct() && source == Source::Browser)
+            && source != Source::Recent
             && !self.account.is_empty()
             && (source != Source::Cloud || !self.local_only)
         {
@@ -49,6 +50,7 @@ impl Projects {
         self.auto_saving = false;
         self.auto_wait = None;
         self.link = None;
+        self.pc = Default::default();
         self.account.clear();
         self.items.clear();
         self.query.clear();
@@ -76,8 +78,8 @@ impl Studio {
         self.status.clear();
         if saving {
             self.error = Some(
-                "Stopped waiting for Vibe cloud. The upload may still finish. \
-                 Check the cloud copy before retrying. Your current song is still here."
+                "Stopped waiting for project sync. The upload may still finish. \
+                 Check the shared copy before retrying. Your current song is still here."
                     .into(),
             );
         }
@@ -89,7 +91,7 @@ impl Studio {
         let result = (|| -> Result<()> {
             ensure!(
                 !state.busy() && !state.local_only && !state.account.is_empty(),
-                "Wait for your Vibe account to connect."
+                "Wait for the connection to finish."
             );
             let target = if copy { None } else { state.linked.clone() };
             // Compare the acknowledgment with exactly what was in the editor.
@@ -119,14 +121,14 @@ impl Studio {
             state.request = Some(Request::Save(Box::new(snapshot), then));
             state.notice.clear();
             self.pending = None;
-            self.status = "Saving to Vibe cloud…".into();
+            self.status = "Syncing project…".into();
             Ok(())
         })();
         if let Err(e) = result {
             if self.projects.auto_saving {
                 self.projects.pause_autosave();
                 self.projects.notice = e.to_string();
-                self.status = "Cloud sync paused · See Projects".into();
+                self.status = "Sync paused · See Projects".into();
                 return;
             }
             self.error = Some(e.to_string());
@@ -153,7 +155,7 @@ impl Studio {
         } else {
             self.bind_threads(key, true);
             self.projects.linked = Some(song);
-            self.status = "Cloud project · Automatic sync".into();
+            self.status = "Linked project · Automatic sync".into();
         }
         Ok(())
     }
@@ -161,7 +163,24 @@ impl Studio {
     pub(super) fn received(&mut self, mut event: Value) -> Result<()> {
         let state = &mut self.projects;
         match event["type"].as_str() {
+            Some("linkFailed") => {
+                let reason = event["message"]
+                    .as_str()
+                    .unwrap_or("Connection failed")
+                    .to_string();
+                state.disconnected();
+                state.link_problem = Link::pc_saved();
+                state.notice = reason;
+            }
+            Some("paired") => {
+                state.pc.invite = None;
+                state.pc.count = event["count"].as_u64().unwrap_or_default();
+                state.notice = "Device paired. It can now open and edit shared songs.".into();
+            }
             Some("hello") => {
+                state.pc.host = event["host"] == true;
+                state.pc.count = event["count"].as_u64().unwrap_or_default();
+                state.pc.join.clear();
                 state.account = event["account"]
                     .as_str()
                     .unwrap_or("")
@@ -176,6 +195,10 @@ impl Studio {
                     && (!state.open || state.source == Source::Recent)
                 {
                     return Ok(());
+                }
+                if state.pc.host && state.link.as_ref().is_some_and(|l| !l.restoring) {
+                    state.open = true;
+                    return state.send(json!({"type":"invite"}), Request::Invite);
                 }
                 let source = if state.local_only || state.source == Source::Browser {
                     Source::Browser
@@ -203,6 +226,11 @@ impl Studio {
                     .collect::<String>()
             ),
             Some("result") => match state.request.take() {
+                Some(Request::Invite) => {
+                    state.pc.invite = event["code"]
+                        .as_str()
+                        .map(|code| (code.into(), Instant::now()));
+                }
                 Some(Request::List) => {
                     let entries: Vec<Song> = serde_json::from_value(event["items"].take())?;
                     ensure!(entries.len() <= 1000, "Project list too large.");
@@ -258,7 +286,7 @@ impl Studio {
                     self.baseline = Some(*snapshot);
                     self.path = None;
                     self.dirty = self.baseline.as_ref() != Some(&self.project);
-                    self.status = "Saved to Vibe cloud".into();
+                    self.status = "Project synced".into();
                     state.notice = if self.dirty {
                         "Saved the earlier edit. New changes are unsaved."
                     } else {
@@ -307,18 +335,19 @@ impl Studio {
                 self.projects.restore_link();
                 if saving {
                     Err(anyhow::anyhow!(
-                        "The browser disconnected or timed out during save. Verify the cloud copy before retrying."
+                        "Disconnected during save. Check the destination before retrying."
                     ))
                 } else {
-                    self.status = "Vibe cloud disconnected · Reconnect in Projects".into();
+                    self.status = "Sync disconnected · Reconnect in Projects".into();
                     Ok(())
                 }
             }
             Err(mpsc::TryRecvError::Empty)
-                if self
-                    .projects
-                    .auto_wait
-                    .is_some_and(|start| start.elapsed() >= SAVE_WAIT) =>
+                if !link.desktop
+                    && self
+                        .projects
+                        .auto_wait
+                        .is_some_and(|start| start.elapsed() >= SAVE_WAIT) =>
             {
                 // A missing browser must not trap a user in the current tab.
                 // The remote write may have happened. Leave this binding paused
@@ -340,7 +369,7 @@ impl Studio {
             self.projects.decode = None;
             if automatic {
                 self.projects.notice = format!("Sync paused. {e}");
-                self.status = "Cloud sync paused · See Projects".into();
+                self.status = "Sync paused · See Projects".into();
                 if let Some(action) = deferred
                     && !matches!(action, Action::Save | Action::OpenCloud)
                 {

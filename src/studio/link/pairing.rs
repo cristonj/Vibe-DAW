@@ -39,31 +39,12 @@ impl Pairing {
             uid: uid.into(),
             key: random()?,
         };
-        let dir = path.parent().context("Missing pairing folder")?;
-        fs::create_dir_all(dir)?;
-        let bytes = serde_json::to_vec(&saved)?;
-        #[cfg(windows)]
-        let bytes = protect(bytes, true)?;
-        // NamedTempFile creates a 0600 file on Unix. Refuse a looser mode
-        // when reading so the local key can't silently become shared.
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        file.write_all(&bytes)?;
-        file.as_file().sync_all()?;
-        file.persist(path)?;
+        save_secret(path, serde_json::to_vec(&saved)?)?;
         Ok(STANDARD.encode(saved.key))
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let meta = fs::symlink_metadata(path)?;
-        ensure!(meta.is_file() && meta.len() <= 8192);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            ensure!(meta.permissions().mode() & 0o077 == 0);
-        }
-        let bytes = fs::read(path)?;
-        #[cfg(windows)]
-        let bytes = protect(bytes, false)?;
+        let bytes = read_secret(path)?;
         let pair: Self = serde_json::from_slice(&bytes)?;
         ensure!(pair.port >= 1024 && !pair.uid.is_empty() && pair.uid.len() <= 512);
         Ok(pair)
@@ -142,6 +123,34 @@ fn protect(mut bytes: Vec<u8>, lock: bool) -> Result<Vec<u8>> {
         LocalFree(out.pbData.cast());
         Ok(result)
     }
+}
+
+pub(super) fn save_secret(path: &Path, bytes: Vec<u8>) -> Result<()> {
+    let dir = path.parent().context("Missing pairing folder")?;
+    fs::create_dir_all(dir)?;
+    #[cfg(windows)]
+    let bytes = protect(bytes, true)?;
+    // NamedTempFile creates a 0600 file on Unix. Refuse a looser mode
+    // when reading so the local key can't silently become shared.
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(&bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+pub(super) fn read_secret(path: &Path) -> Result<Vec<u8>> {
+    let meta = fs::symlink_metadata(path)?;
+    ensure!(meta.is_file() && meta.len() <= 8192);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        ensure!(meta.permissions().mode() & 0o077 == 0);
+    }
+    let bytes = fs::read(path)?;
+    #[cfg(windows)]
+    let bytes = protect(bytes, false)?;
+    Ok(bytes)
 }
 
 #[cfg(test)]

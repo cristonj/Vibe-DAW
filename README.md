@@ -30,7 +30,7 @@ This page describes the latest work on `main`. See the [release notes](https://g
 
 **Producer, your second pair of ears.** Ask, plan or let it edit. It reads the whole arrangement, measures and listens to what it is working on, writes scripts for the fiddly parts, and makes changes you can undo in one step. Connect through the official Codex, Antigravity or Claude Code client. Listening is disabled for Claude, which can still use local measurements.
 
-**Tab to complete music.** Write a couple of bars and hear possible continuations in the mix with **Alt+P**. Read every proposed lyric line, cycle through variations, then keep a word, a bar or the whole idea. Suggestions run locally in the part you’re editing.
+**Tab to complete music.** Write a couple of bars and press **Alt+P** to hear the suggested continuation in your mix. Vibe shows one idea at a time, including every proposed lyric line. Keep a word, a bar or the whole phrase. Suggestions run locally in the part you’re editing.
 
 **Read the parts.** Open Sheet music for the full MIDI arrangement or choose the tracks and bars you need. Set a clef and instrument for each part, switch between concert and written pitch, then export MusicXML for printing or editing.
 
@@ -41,6 +41,8 @@ This page describes the latest work on `main`. See the [release notes](https://g
 **Keep your tools close.** Pin Master effects, collapse it by clicking the title and choose **Open pinned on new projects** from its menu. Vibe remembers floating panels for each saved project.
 
 **Deep audio editing.** Listen to selected clips once or loop them while you edit. Remap playback and editing keys in **Settings → Shortcuts**. Audio tools include warp markers, time-stretching, pitch and formant shifts, beat and key detection, vocal tuning, noise repair and estimated stem separation, all on your computer.
+
+**Vibe Connect.** Keep shared songs on your own computer. Pair another computer once with a private code, then open and edit shared copies over the internet while the host is running. This experimental mode needs no account, browser tab or Firebase storage. [Pair your devices](docs/guide.md#vibe-connect).
 
 **Lyrics that sing.** A word lane with timing, "say it like" pronunciation, tap-along sync, a customizable teleprompter with syllable cues and rest markers, and quick retakes.
 
