@@ -54,12 +54,19 @@ This page describes the latest work on `main`. See the [release notes](https://g
 
 <table>
 <tr>
-<td><img src="site/piano.webp" alt="Piano roll with a broken F minor chord"></td>
-<td><img src="site/threads.webp" alt="Producer threads across three projects"></td>
+<td width="50%"><img src="site/threads.webp" alt="Producer threads grouped by project"></td>
+<td width="50%"><img src="site/score.webp" alt="Last Light in sheet music view with track selection and MusicXML export"></td>
 </tr>
+</table>
+
+<table>
 <tr>
-<td><img src="site/automation.webp" alt="A low-pass filter sweep"></td>
-<td><img src="site/activity.webp" alt="A Producer reply with its work log"></td>
+<td width="54%">
+<img src="site/piano.webp" alt="Piano roll with note velocities">
+<img src="site/automation.webp" alt="A low-pass filter sweep">
+<img src="site/lyrics.webp" alt="Word timing for the first line of a verse">
+</td>
+<td width="46%"><img src="site/activity.webp" alt="Producer explains the timing of the verse and where to breathe"></td>
 </tr>
 </table>
 

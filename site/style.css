@@ -298,7 +298,7 @@ h1 {
 @keyframes blink {50% {opacity:0}}
 .pitch .prompt + .studio {margin-top:28px}
 
-/* Feature cards. Screenshots bleed off the card edge like windows on a desk. */
+/* Keep the full demo windows visible, including the bottom controls. */
 .features {max-width:calc(1240px + 2 * var(--gutter))}
 .bento {
   display:grid;
@@ -322,26 +322,19 @@ h1 {
 .card .copy {padding:clamp(24px,2.6vw,36px) clamp(24px,2.6vw,36px) 28px}
 .card h3 {font-size:clamp(21px,1.9vw,26px);font-weight:650;letter-spacing:-.025em;line-height:1.2;margin:0}
 .card p {margin-top:12px;font-size:16px;line-height:1.55;color:var(--muted);text-wrap:pretty;max-width:44ch}
+.card.wide {grid-column:span 7}
+.card.tall {grid-column:span 5}
 .card > img {
-  display:block;
-  margin:auto 0 0 clamp(24px,2.6vw,36px);
-  width:calc(100% - clamp(24px,2.6vw,36px));
-  height:auto;
-  border-radius:10px 0 0 0;
-  outline:1px solid #ffffff1f;
-  box-shadow:0 -10px 40px #0007;
-}
-.card.wide {grid-column:span 8}
-.card.tall {grid-column:span 4}
-.card.tall > img {width:auto;max-width:calc(100% - clamp(24px,2.6vw,36px));height:330px;object-fit:cover;object-position:top left}
-.card.wide > img {width:calc(100% - clamp(24px,2.6vw,36px));aspect-ratio:1250/560;object-fit:cover;object-position:top right}
-.card.history > img {
   width:calc(100% - 2 * clamp(24px,2.6vw,36px));
   margin:auto auto clamp(24px,2.6vw,36px);
   height:auto;
   border-radius:10px;
+  outline:1px solid #ffffff1f;
+  box-shadow:0 12px 34px #0006;
 }
-.card.half > img {object-fit:cover;object-position:top left;aspect-ratio:16/9}
+.card.tall > img {max-width:340px}
+.card.wide > img,.card.tall > img {margin-block:auto}
+.card.wide,.card.tall {padding-bottom:clamp(24px,2.6vw,36px)}
 kbd {
   display:inline-block;
   min-width:1.7em;
@@ -465,7 +458,6 @@ footer {
 
 @media(max-width:1020px) {
   .card,.card.wide,.card.tall {grid-column:span 6}
-  .card.wide > img {aspect-ratio:1250/700}
   .specs {grid-template-columns:repeat(2,1fr)}
   .wallets {grid-template-columns:1fr}
 }
@@ -474,7 +466,6 @@ footer {
   .pitch {padding-top:88px}
   .bento {grid-template-columns:1fr}
   .card,.card.wide,.card.tall {grid-column:auto;min-height:0}
-  .card.tall > img {height:300px}
 }
 @media(max-width:840px) {
   .studio img {border-radius:5px}

@@ -1,4 +1,4 @@
-"""Refresh the guide and landing page with WebP crops of Vibe's demo views."""
+"""Refresh the README, guide and landing page from native Vibe demo views."""
 import argparse
 import os
 from pathlib import Path
@@ -22,9 +22,11 @@ VIEWS = (
     ("accepted", "accepted", False, "accepted", (0, 548, 1344, 1084)),
     ("roll", "roll", False, "piano", (1, 690, 1356, 1087)),
     ("lyric", "song", True, "lyrics", (1, 506, 890, 812)),
-    ("drums", "song", True, "drums", (1, 506, 890, 812)),
+    ("drums", "drums", True, "drums", (1, 506, 890, 812)),
+    ("score", "song", False, "score", None),
     ("history", "song", True, "history", (219, 47, 1031, 803)),
-    ("cloud", "cloud", True, "projects", (331, 213, 919, 637)),
+    ("connect", "connect", True, "projects", (331, 176, 919, 674)),
+    ("cloud", "cloud", True, "cloud", (331, 213, 919, 637)),
 )
 
 
@@ -32,13 +34,14 @@ def capture(exe, folder):
     for name, view, compact in dict.fromkeys(row[:3] for row in VIEWS):
         env = {key: value for key, value in os.environ.items() if not key.startswith("VIBE_")}
         env.update(VIBE_SCREENSHOT=str(folder / f"{name}.png"), VIBE_VIEW=view)
-        env["VIBE_SONG"] = str(ROOT / "examples/last-light/last-light.vibe")
-        if name == "drums":
-            env.update(VIBE_DOCK="editor", VIBE_TRACK="4", VIBE_CLIP="0")
-        elif name == "lyric":
+        # Afterglow's Turnaround clip keeps the entire kit on one step grid.
+        # The threads demo adds Last Light as its second project.
+        if name not in ("drums", "threads"):
+            env["VIBE_SONG"] = str(ROOT / "examples/last-light/last-light.vibe")
+        if name == "lyric":
             env["VIBE_DOCK"] = "cues"
-        elif name == "history":
-            env["VIBE_MENU"] = "history"
+        elif name in ("history", "score"):
+            env["VIBE_MENU"] = name
         if compact:
             env["VIBE_COMPACT"] = "1"
         config = subprocess.STARTUPINFO()

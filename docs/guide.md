@@ -329,7 +329,7 @@ Hover a reply to see the model and elapsed time. Open the reply's work log to se
 
 After a minute without an update, **Quiet for** shows how long it has been. You can keep waiting or press **Stop**. If a follow-up is already in the composer, choose **Restore stopped request** to recover the original prompt. Vibe has no time limit on a submitted turn. The provider can still reject or disconnect a request.
 
-![A sample Producer reply with time-stamped activity and a follow-up draft](../site/activity.webp)
+![Producer explains how it fitted a verse to the guitar part](../site/activity.webp)
 
 Use the chat bubble in the toolbar to toggle Producer. Select the layers icon or press **Ctrl+B** for the thread list beside the chat. It groups threads by song with pinned ones on top, searches titles and messages as you type, and lets you rename, pin, archive or delete from the right-click menu. **Working** shows only active requests. Producer suggests a short title with its first reply. Renaming the thread takes precedence. **Threads** opens the larger browser across projects. The three dots next to a thread title lets you rename, pin, export, import or delete it. Use the branch icon below a reply to continue from there or its pencil to start just before that turn with the question ready to edit. The paperclip opens file, microphone, song context and prompt shortcuts.
 
@@ -415,6 +415,8 @@ Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcu
 
 ### Vibe Connect
 
+![Host a library or pair with another computer](../site/projects.webp)
+
 1. On the computer that should keep the songs, choose **Projects → Connect → Host on this computer**. Leave Vibe running.
 2. Choose **Copy code** and paste it into **Projects → Connect** on your other computer. Click **Link**. A code works once and expires after five minutes. Use **Pair a device** to generate another.
 3. Choose **Share this project** for each song you want available. On the other computer, use **Refresh** and open the shared copy. Edits to that copy sync back to the host. **Save as** makes an independent local copy.
@@ -427,7 +429,7 @@ This feature is experimental. It uses [iroh](https://docs.iroh.computer/add-a-re
 
 ### Existing browser cloud accounts
 
-![A demo account with desktop songs and original web projects](../site/projects.webp)
+![A demo account with desktop songs and original web projects](../site/cloud.webp)
 
 1. Choose **Connect → Use existing Vibe cloud**. Match the code on `vibedaw.org`, sign in and approve the connection. On a personal device, leave **Remember this computer** checked. Approve once after upgrading from a version before 0.4.0.
 2. Open a song or choose **Save to cloud** to link the current project and its audio. Your original local file stays where it was. Edits to the linked copy sync after a short pause.
