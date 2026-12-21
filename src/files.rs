@@ -174,7 +174,13 @@ pub fn add_audio(p: &mut Project, path: &Path, start: f32) -> Result<()> {
         MAX_FRAMES.saturating_sub(p.samples.iter().map(|s| s.frames.len()).sum()),
     )?;
     let mut t = Track::new(&name, Sound::Audio);
-    let mut clip = Clip::new(&name, start, (sample.seconds() * p.bpm / 60.).max(0.01));
+    let clock = p.clock();
+    let mut clip = Clip::new(
+        &name,
+        start,
+        (clock.beat(clock.seconds(start as f64) + sample.seconds() as f64) as f32 - start)
+            .max(0.01),
+    );
     clip.sample = Some(p.samples.len());
     t.clips.push(clip);
     p.samples.push(sample);

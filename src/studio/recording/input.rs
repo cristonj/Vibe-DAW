@@ -87,7 +87,7 @@ impl Room {
         let bytes = (left / 4 * 3)
             .min(files::MAX_FILE as usize / 2)
             .saturating_sub(68);
-        let seconds = (MAX_BEATS - start) as f64 * 60. / p.bpm as f64;
+        let seconds = p.clock().span(start as f64, MAX_BEATS as f64);
         ensure!(
             frames > 0 && bytes >= 3,
             "Project audio is full. Remove unused clips or start another project."

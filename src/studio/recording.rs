@@ -510,8 +510,10 @@ impl Studio {
                 r.notice = Some("Playback skipped. Check the timing of this take.".into());
             }
         }
-        self.beat =
-            (r.start + c.frames() as f32 / c.rate as f32 * self.project.bpm / 60.).min(MAX_BEATS);
+        let clock = self.project.clock();
+        self.beat = (clock.beat(clock.seconds(r.start as f64) + c.frames() as f64 / c.rate as f64)
+            as f32)
+            .min(MAX_BEATS);
         let completed = match c.result.try_recv() {
             // Discard wins even when the input stopped at its limit and the
             // worker was already decoding a large take when the click arrived.
@@ -552,7 +554,10 @@ impl Studio {
             index += 1;
         };
         let duration = take.sample.seconds();
-        let beats = (duration * p.bpm / 60.).max(0.01).min(MAX_BEATS - start);
+        let clock = p.clock();
+        let beats = (clock.beat(clock.seconds(start as f64) + duration as f64) as f32 - start)
+            .max(0.01)
+            .min(MAX_BEATS - start);
         let mut clip = Clip::new(&name, start, beats);
         // A single-pass overdub can cross the current loop. Leave the markers
         // in place and let the first replay reach the end of the take.

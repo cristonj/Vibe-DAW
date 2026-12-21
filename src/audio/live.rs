@@ -4,14 +4,43 @@
 use super::*;
 
 pub(super) struct Mix {
+    pub(super) strip: Option<Box<strip::Strip>>,
+    pub(super) frozen: bool,
+    pub(super) sound: Sound,
     pub(super) audible: bool,
     pub(super) levels: automation::Levels,
     pub(super) motion: Option<Box<automation::Motion>>,
     pub(super) buffer: Vec<Frame>,
 }
 
-pub(super) fn needs_tail(t: &Track) -> bool {
-    wet(t) || t.inserts.iter().any(|slot| !slot.bypass)
+// Keep legacy ambience at two seconds and include long custom returns.
+pub(super) fn tail(p: &Project, rate: u32) -> u64 {
+    let delay = |fx: &ChannelFx| {
+        let room = fx.reverb.map_or(0., |r| r.decay + r.predelay_ms / 1000.);
+        let echo = fx.echo.map_or(0., |e| {
+            let repeats = (-3. / e.feedback.clamp(0.001, 0.999).log10()).ceil();
+            (e.beats * 60. / p.tempo.last().map_or(p.bpm, |m| m.bpm) * repeats).min(60.)
+        });
+        room.max(echo) + if fx.limiter_db.is_some() { 0.001 } else { 0. }
+    };
+    let mut seconds = delay(&p.master_fx);
+    for t in p
+        .tracks
+        .iter()
+        .filter(|t| !t.disabled && t.frozen.is_none())
+    {
+        let wet = wet(t);
+        if wet || t.inserts.iter().any(|s| !s.bypass) {
+            seconds = seconds.max(2.)
+        }
+        if wet {
+            seconds = seconds.max(delay(&t.fx))
+        }
+        if t.fx.limiter_db.is_some() {
+            seconds = seconds.max(0.001)
+        }
+    }
+    (seconds * rate as f32).ceil() as u64
 }
 
 pub(super) fn wet(t: &Track) -> bool {
@@ -29,7 +58,13 @@ pub(super) fn wet(t: &Track) -> bool {
 }
 
 impl Mix {
-    pub(super) fn prepare(t: &Track, rate: u32, spb: f64, audible: bool, was_wet: bool) -> Self {
+    pub(super) fn prepare(
+        t: &Track,
+        rate: u32,
+        clock: Clock,
+        audible: bool,
+        was_wet: bool,
+    ) -> Self {
         let base = AutomationTarget::ALL.map(|target| target.base(t));
         // The maximum tap is three quarters of a beat at 30 BPM. Reserve
         // once when an effect is enabled. No resizing during tempo drags.
@@ -39,9 +74,20 @@ impl Mix {
             Vec::new()
         };
         Self {
+            strip: if t.disabled || t.frozen.is_some() {
+                None
+            } else {
+                strip::prepare(
+                    &t.fx,
+                    rate,
+                    t.automation.active().any(|l| l.target.basic().is_none()),
+                )
+            },
+            frozen: t.frozen.is_some(),
+            sound: t.sound,
             audible,
             levels: automation::levels(base, rate, audible),
-            motion: automation::Motion::prepare(t, base, spb, audible),
+            motion: automation::Motion::prepare(t, base, clock, audible),
             buffer,
         }
     }
@@ -215,7 +261,8 @@ struct TrackEdit {
     mix: Mix,
 }
 pub(super) struct Edit {
-    spb: f64,
+    strip: Option<Box<strip::Strip>>,
+    clock: Clock,
     end: u64,
     cycle: Option<(u64, u64)>,
     graph: Vec<(usize, Routing, f32)>,
@@ -265,8 +312,8 @@ impl Default for Compiler {
 }
 impl Compiler {
     pub(super) fn prepare(&mut self, before: &Project, after: &Project, rate: u32) -> Edit {
-        let spb = rate as f64 * 60. / after.bpm as f64;
-        let frame = |beat: f32| (beat as f64 * spb).round() as u64;
+        let clock = after.clock();
+        let frame = |beat: f32| (clock.seconds(beat as f64) * rate as f64).round() as u64;
         let active = audibility(after);
         let previous = audibility(before);
         let mut changes = Vec::with_capacity(after.tracks.len());
@@ -277,7 +324,7 @@ impl Compiler {
         for (index, t) in after.tracks.iter().enumerate() {
             let audible = active[index];
             let Some(old) = from[index].map(|i| &before.tracks[i]) else {
-                channels.push((index, Channel::new(t, after, rate, spb, audible)));
+                channels.push((index, Channel::new(t, after, rate, clock.clone(), audible)));
                 continue;
             };
             let changed_clips = old.clips != t.clips;
@@ -285,16 +332,27 @@ impl Compiler {
                 self.swing[index] = None;
             }
             let score_changed = changed_clips
+                || old.inserts.iter().any(|s| s.instrument && !s.bypass)
+                    != t.inserts.iter().any(|s| s.instrument && !s.bypass)
+                || old.sampler != t.sampler
+                || old.frozen != t.frozen
+                || old.disabled != t.disabled
+                || old.sound != t.sound
+                || old.keyswitches != t.keyswitches
                 || before.bpm != after.bpm
-                || (samples_changed && t.sound == Sound::Audio)
-                || (before.swing != after.swing
+                || before.tempo != after.tempo
+                || (samples_changed
+                    && (t.sound == Sound::Audio || t.frozen.is_some() || t.sampler.is_some()))
+                || (old.swing.unwrap_or(before.swing) != t.swing.unwrap_or(after.swing)
                     && *self.swing[index].get_or_insert_with(|| {
                         t.clips
                             .iter()
                             .any(|c| !c.muted && c.notes.iter().any(|note| swung(note.start)))
                     }));
-            let plugin_clock_changed =
-                !t.inserts.is_empty() && (before.bpm != after.bpm || before.meter != after.meter);
+            let plugin_clock_changed = !t.inserts.is_empty()
+                && (before.bpm != after.bpm
+                    || before.tempo != after.tempo
+                    || before.meter != after.meter);
             if score_changed
                 || old != t
                 || previous[from[index].unwrap()] != audible
@@ -302,9 +360,16 @@ impl Compiler {
             {
                 changes.push(TrackEdit {
                     index,
-                    rack: rack::Update::prepare(old, t, after, rate, spb, plugin_clock_changed),
-                    score: score_changed.then(|| Channel::score(t, after, rate, spb)),
-                    mix: Mix::prepare(t, rate, spb, audible, wet(old)),
+                    rack: rack::Update::prepare(
+                        old,
+                        t,
+                        after,
+                        rate,
+                        clock.clone(),
+                        plugin_clock_changed,
+                    ),
+                    score: score_changed.then(|| Channel::score(t, after, rate, clock.clone())),
+                    mix: Mix::prepare(t, rate, clock.clone(), audible, wet(old)),
                 });
             }
         }
@@ -327,13 +392,10 @@ impl Compiler {
                 })
                 .collect()
         });
-        let tail = if after.tracks.iter().any(needs_tail) {
-            2 * rate as u64
-        } else {
-            0
-        };
+        let tail = tail(after, rate);
         Edit {
-            spb,
+            strip: strip::prepare(&after.master_fx, rate, false),
+            clock: clock.clone(),
             end: frame(after.beats()) + tail,
             cycle: after
                 .repeat
@@ -351,13 +413,18 @@ impl Edit {
     // can be released by the compiler even when removing a huge sample.
     pub(super) fn apply(&mut self, engine: &mut Renderer) {
         let rate = engine.rate as u32;
-        if engine.spb != self.spb {
-            engine.position = (engine.position as f64 * self.spb / engine.spb).round() as u64;
-            engine.spb = self.spb;
+        if engine.clock != self.clock {
+            engine.position = (self
+                .clock
+                .seconds(engine.clock.beat(engine.position as f64 / engine.rate))
+                * engine.rate)
+                .round() as u64;
+            std::mem::swap(&mut engine.clock, &mut self.clock);
         }
         engine.cycle = self.cycle;
         engine.end = self.end;
         std::mem::swap(&mut engine.graph, &mut self.graph);
+        strip::install(&mut engine.strip, &mut self.strip);
         engine.master.set([self.master], rate);
         // Put channels in their new order first. Changes use the new indices.
         // Both lists already have the capacity, so this only moves memory.
@@ -377,7 +444,15 @@ impl Edit {
         for e in &mut self.changes {
             let ch = &mut engine.tracks[e.index].1;
             let waking = e.mix.audible && !ch.audible && ch.gain.left == 0;
-            ch.echo = (self.spb * 0.75) as usize;
+            ch.bpm = engine
+                .clock
+                .bpm_at(engine.clock.beat(engine.position as f64 / engine.rate))
+                as f32;
+            ch.echo = (engine.rate * 45.
+                / engine
+                    .clock
+                    .bpm_at(engine.clock.beat(engine.position as f64 / engine.rate)))
+                as usize;
             if let Some(events) = &mut e.score {
                 ch.install_score(events, engine.position, waking);
             } else if waking {
@@ -386,6 +461,7 @@ impl Edit {
             e.rack.install(ch, engine.position);
             ch.mix(&mut e.mix, rate);
         }
+        engine.include_releases();
     }
 }
 
@@ -539,201 +615,8 @@ impl SeekBlend {
     }
 }
 
-/// A delayed device can ask for the entire backlog in one burst. Keep
-/// rendering at the sample rate during that gap, bounded by the preallocated
-/// ring. Infer consumption on the producer side without clock reads or
-/// additional atomic operations in the device callback.
-#[derive(Default)]
-struct DevicePace {
-    expected: usize,
-    last_drain: Option<std::time::Instant>,
-}
-impl DevicePace {
-    /// Several device periods can arrive between two renderer wakeups. The
-    /// first drained block resets the running backlog, so remember the size
-    /// of that catch-up burst before resetting it. Tolerate one extra block
-    /// across ordinary callback boundaries without increasing latency.
-    fn observe_drain(
-        &self,
-        queued: usize,
-        period: u32,
-        lead: &mut RenderLead,
-        base: usize,
-        limit: usize,
-    ) {
-        let drained = self.expected.saturating_sub(queued);
-        let normal = (period as usize).div_ceil(BLOCK).max(1);
-        if drained > normal + 1 {
-            lead.reserve(2 * drained, base, limit);
-        }
-    }
-
-    fn backlog(
-        &mut self,
-        now: std::time::Instant,
-        queued: usize,
-        period: u32,
-        block: Duration,
-    ) -> usize {
-        if queued < self.expected || queued == 0 {
-            self.last_drain = Some(now);
-        }
-        self.expected = queued;
-        let since = now.duration_since(*self.last_drain.get_or_insert(now));
-        let normal = (period as usize).div_ceil(BLOCK).max(1);
-        if since <= block * normal as u32 {
-            return 0;
-        }
-        let elapsed = (since.as_nanos() / block.as_nanos()) as usize;
-        elapsed.saturating_sub(normal)
-    }
-}
-#[test]
-fn delayed_device_can_drain_missed_periods_without_a_permanent_latency_cost() {
-    let mut clock = DevicePace::default();
-    let start = std::time::Instant::now();
-    let block = RenderLead::new(48_000).block;
-    let mut queued = queue_target(48_000, 480);
-    // A 158 ms callback delay was observed on a Mac under load. Exercise
-    // a 160 ms stall without sleeping or depending on the host scheduler.
-    let capacity = queue_capacity(48_000);
-    let base = queued;
-    assert_eq!(base, 7);
-    for n in 0..=30 {
-        let more = clock.backlog(start + block * n, queued, 480, block);
-        assert_eq!(more, (n as usize).saturating_sub(2));
-        if more > 0 {
-            queued = (base + more).min(capacity);
-            clock.expected += 1;
-        }
-    }
-    assert!(queued * BLOCK >= 48 * 160 + 480);
-    assert!(queued > max_render_lead(48_000));
-    assert_eq!(queue_target(48_000, 480), base);
-    assert_eq!(
-        clock.backlog(start + block * 31, queued - 30, 480, block),
-        0
-    );
-}
-
-/// Track scheduling and synthesis time on the renderer only. Keep a short lead
-/// when the system is healthy. If one block consumes most of its deadline, or
-/// the OS wakes us late, replenish an extra margin before the next burst.
-struct RenderLead {
-    last: Option<std::time::Instant>,
-    block: Duration,
-    threshold: Duration,
-    primed: bool,
-    extra: usize,
-    stable: u32,
-    decay: u32,
-}
-impl RenderLead {
-    fn new(rate: u32) -> Self {
-        let block = Duration::from_secs_f64(BLOCK as f64 / rate as f64);
-        Self {
-            last: None,
-            block,
-            threshold: block.mul_f32(0.65),
-            primed: false,
-            extra: 0,
-            stable: 0,
-            decay: (rate / BLOCK as u32).max(1),
-        }
-    }
-    fn reserve(&mut self, margin: usize, base: usize, limit: usize) {
-        self.extra = self.extra.max(margin).min(limit.saturating_sub(base));
-        self.stable = 0;
-    }
-    fn observe(&mut self, elapsed: Duration, queued: usize, base: usize, limit: usize) {
-        let deficit = base.saturating_sub(queued);
-        let late = elapsed > self.threshold;
-        if late || (self.primed && deficit > base.div_ceil(2)) {
-            let cost = elapsed
-                .as_nanos()
-                .div_ceil(self.block.as_nanos())
-                .min(limit as u128) as usize;
-            let margin = if late {
-                cost + 1
-            } else {
-                deficit.saturating_sub(1)
-            };
-            self.reserve(margin, base, limit);
-        } else if self.extra > 0 {
-            self.stable += 1;
-            if self.stable >= self.decay {
-                self.extra -= 1;
-                self.stable = 0;
-            }
-        }
-    }
-    fn target(&mut self, base: usize, queued: usize, limit: usize) -> usize {
-        self.primed |= queued >= base;
-        if let Some(start) = self.last.take() {
-            self.observe(start.elapsed(), queued, base, limit);
-        }
-        (base + self.extra).min(limit)
-    }
-    // Coalesced timers can drain the ring even if every render was fast.
-    // Reserve for one late renderer wake and a catch-up burst from the device.
-    fn observe_wait(&mut self, elapsed: Duration, base: usize, limit: usize) {
-        if elapsed > self.block.max(Duration::from_millis(6)) {
-            let blocks = (2 * elapsed.as_nanos()).div_ceil(self.block.as_nanos());
-            self.reserve(blocks.min(limit as u128) as usize, base, limit);
-        }
-    }
-}
-#[test]
-fn renderer_remembers_back_to_back_device_bursts() {
-    let mut lead = RenderLead::new(48_000);
-    let mut pace = DevicePace {
-        expected: 7,
-        ..Default::default()
-    };
-    for consumed in 0..=3 {
-        pace.observe_drain(7 - consumed, 480, &mut lead, 7, 24);
-        assert_eq!(lead.target(7, 7 - consumed, 24), 7);
-    }
-    // A 5-block burst must be remembered even when the synthesizer is fast.
-    pace.observe_drain(2, 480, &mut lead, 7, 24);
-    assert_eq!(lead.target(7, 2, 24), 17);
-    pace.expected = 17;
-    pace.observe_drain(5, 480, &mut lead, 7, 24);
-    assert_eq!(lead.target(7, 5, 24), 24);
-    for _ in 0..17 * lead.decay {
-        lead.observe(Duration::from_millis(1), 7, 7, 24);
-    }
-    assert_eq!(lead.target(7, 7, 24), 7);
-}
-#[test]
-fn renderer_reserves_for_late_wakeups_only_while_needed() {
-    let mut lead = RenderLead::new(48000);
-    lead.observe_wait(Duration::from_millis(2), 7, 24);
-    assert_eq!(lead.target(7, 7, 24), 7);
-    lead.observe_wait(Duration::from_millis(32), 7, 24);
-    assert!((19..=20).contains(&lead.target(7, 7, 24)));
-    lead.observe_wait(Duration::from_millis(85), 7, 24);
-    assert_eq!(lead.target(7, 7, 24), 24);
-    for _ in 0..17 * lead.decay {
-        lead.observe(Duration::from_millis(1), 7, 7, 24);
-    }
-    assert_eq!(lead.target(7, 7, 24), 7);
-}
-#[test]
-fn renderer_recovers_margin_then_returns_to_normal_latency() {
-    let mut lead = RenderLead::new(48000);
-    lead.observe(Duration::from_millis(1), 4, 5, 12);
-    assert_eq!(lead.extra, 0);
-    lead.observe(Duration::from_millis(4), 3, 5, 12);
-    assert_eq!(lead.extra, 2);
-    lead.observe(Duration::from_millis(100), 1, 5, 12);
-    assert_eq!(lead.extra, 7);
-    for _ in 0..7 * lead.decay {
-        lead.observe(Duration::from_millis(1), 6, 5, 12);
-    }
-    assert_eq!(lead.extra, 0);
-}
-
+mod pace;
+use pace::*;
 fn render(
     mut output: rtrb::Producer<Block>,
     mut ready: rtrb::Consumer<Ready>,

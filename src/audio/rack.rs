@@ -7,6 +7,48 @@ use vst3_host::{
     AudioBuffers, MidiChannel, MidiEvent, RealtimePluginRunner, RtControl, TransportPosition,
 };
 
+pub(super) fn controls(events: &mut Vec<Event>, c: &Clip, frame: &impl Fn(f32) -> u64) {
+    use crate::model::Control::*;
+    for p in &c.controls {
+        let channel = MidiChannel::Ch1;
+        let value = (p.value * 127.).round() as u8;
+        let midi = match p.control {
+            PitchBend => MidiEvent::PitchBend {
+                channel,
+                value: (8192. + 8192. * p.value / 48.).clamp(0., 16383.) as u16,
+            },
+            Pressure => MidiEvent::ChannelAftertouch {
+                channel,
+                pressure: value,
+            },
+            kind => MidiEvent::ControlChange {
+                channel,
+                controller: match kind {
+                    Modulation => 1,
+                    Expression => 11,
+                    Sustain => 64,
+                    Cc(n) => n,
+                    _ => unreachable!(),
+                },
+                value,
+            },
+        };
+        let beat = c.start + p.beat;
+        let start = frame(beat);
+        events.push(Event {
+            start,
+            end: start + 1,
+            beat,
+            midi: Some(midi),
+            performance: None,
+            velocity: 0.,
+            pitch: 0,
+            hz: 0.,
+            through: 0,
+            recording: None,
+        });
+    }
+}
 struct Stage {
     runner: Option<RealtimePluginRunner>,
     control: RtControl,
@@ -82,6 +124,10 @@ impl Notes {
             .filter(|e| e.end > start)
         {
             let at = event.start.max(start);
+            if let Some(midi) = &event.midi {
+                control.send_midi_at(*midi, (at - start) as i32);
+                continue;
+            }
             self.held.retain(|&(pitch, until)| {
                 if until <= at {
                     off(control, pitch, until.saturating_sub(start) as i32);
@@ -124,14 +170,14 @@ pub(super) struct Rack {
     cursor: usize,
     latency: usize,
     discard: usize,
-    spb: f64,
+    clock: Clock,
     meter: MeterMap,
     failure: Option<String>,
 }
 
 impl Rack {
-    pub(super) fn prepare(t: &Track, p: &Project, rate: u32, spb: f64) -> Option<Box<Self>> {
-        if !t.inserts.iter().any(|s| !s.bypass) {
+    pub(super) fn prepare(t: &Track, p: &Project, rate: u32, clock: Clock) -> Option<Box<Self>> {
+        if t.disabled || t.frozen.is_some() || !t.inserts.iter().any(|s| !s.bypass) {
             return None;
         }
         let mut stages = Vec::new();
@@ -172,7 +218,7 @@ impl Rack {
             cursor: if t.bus { 0 } else { QUANTUM },
             latency,
             discard: latency,
-            spb,
+            clock,
             meter: p.meter.clone(),
             failure,
         }))
@@ -191,7 +237,7 @@ impl Rack {
     fn fill(&mut self, channel: &mut Channel, start: u64, rate: f64) {
         let position = TransportPosition {
             samples: start as i64,
-            quarter_notes: start as f64 / self.spb,
+            quarter_notes: self.clock.beat(start as f64 / rate),
         };
         let sig = self.meter.signature_at(position.quarter_notes as f32);
         if self.bus {
@@ -206,6 +252,18 @@ impl Rack {
         }
         for stage in &mut self.stages {
             let control = &mut stage.control;
+            if !self.clock.constant() {
+                control.set_tempo(self.clock.bpm_at(position.quarter_notes));
+            }
+            if let Some(m) = &channel.motion {
+                for lane in m.lanes.active() {
+                    if let AutomationTarget::Plugin(slot, id) = lane.target
+                        && slot.0 == stage.slot.id.0
+                    {
+                        control.set_parameter(id, lane.at(position.quarter_notes as f32) as f64);
+                    }
+                }
+            }
             control.set_transport_position(position);
             control.set_time_signature(sig.numerator.into(), sig.denominator.into());
             let audio = &mut stage.buffers;
@@ -248,7 +306,7 @@ pub(super) enum Update {
     Replace(Option<Box<Rack>>),
     Parameters {
         edits: Vec<(usize, u32, f64)>,
-        clock: Option<(MeterMap, f64, f64)>,
+        clock: Option<(MeterMap, Clock, f64)>,
     },
 }
 impl Update {
@@ -257,13 +315,16 @@ impl Update {
         new: &Track,
         p: &Project,
         rate: u32,
-        spb: f64,
+        clock: Clock,
         clock_changed: bool,
     ) -> Self {
-        if !clock_changed && old.inserts == new.inserts {
+        if old.disabled != new.disabled || old.frozen != new.frozen {
+            return Self::Replace(Rack::prepare(new, p, rate, clock));
+        }
+        if !clock_changed && old.inserts == new.inserts && old.automation == new.automation {
             return Self::Keep;
         }
-        let replace = || Self::Replace(Rack::prepare(new, p, rate, spb));
+        let replace = || Self::Replace(Rack::prepare(new, p, rate, clock.clone()));
         if old.inserts.len() != new.inserts.len() {
             return replace();
         }
@@ -272,6 +333,21 @@ impl Update {
             if a.uid != b.uid || a.bypass != b.bypass || a.instrument != b.instrument || a.failed()
             {
                 return replace();
+            }
+            // Removing or bypassing a lane must restore the saved knob value.
+            for lane in old.automation.active() {
+                if let AutomationTarget::Plugin(slot, id) = lane.target
+                    && slot.0 == b.id.0
+                    && !new.automation.active().any(|l| l.target == lane.target)
+                {
+                    let Some(value) = b.value(id).or_else(|| {
+                        plugins::lookup(&b.uid)
+                            .and_then(|e| e.controls.iter().find(|p| p.id == id).map(|p| p.initial))
+                    }) else {
+                        return replace();
+                    };
+                    edits.push((i, id, value));
+                }
             }
             if a.settings == b.settings || b.bypass {
                 continue;
@@ -297,7 +373,7 @@ impl Update {
         }
         Self::Parameters {
             edits,
-            clock: clock_changed.then(|| (p.meter.clone(), spb, p.bpm as f64)),
+            clock: clock_changed.then(|| (p.meter.clone(), clock, p.bpm as f64)),
         }
     }
     pub(super) fn install(&mut self, ch: &mut Channel, position: u64) {
@@ -309,9 +385,9 @@ impl Update {
             }
             Self::Parameters { edits, clock } => {
                 if let Some(rack) = &mut ch.rack {
-                    if let Some((meter, spb, bpm)) = clock {
+                    if let Some((meter, clock, bpm)) = clock {
                         std::mem::swap(&mut rack.meter, meter);
-                        rack.spb = *spb;
+                        std::mem::swap(&mut rack.clock, clock);
                         for stage in &mut rack.stages {
                             stage.control.set_tempo(*bpm);
                         }
