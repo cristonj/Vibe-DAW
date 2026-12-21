@@ -315,13 +315,34 @@ pub fn number_key(value: DragValue<'_>) -> impl Widget + '_ {
         let layer = p.add(Shape::Noop);
         let hit = ui
             .scope(|ui| {
-                ui.visuals_mut().button_frame = false;
+                // Keep the native hit padding but let the key paint its own surface.
+                ui.visuals_mut().button_frame = true;
+                let widgets = &mut ui.visuals_mut().widgets;
+                for state in [
+                    &mut widgets.inactive,
+                    &mut widgets.hovered,
+                    &mut widgets.active,
+                ] {
+                    state.weak_bg_fill = Color32::TRANSPARENT;
+                    state.bg_stroke = Stroke::NONE;
+                }
                 ui.add(value)
             })
             .inner;
         if !hit.has_focus() && ui.is_rect_visible(hit.rect) {
             let pressed = hit.is_pointer_button_down_on();
             let face = hit.rect.shrink2(vec2(0., 1.));
+            // Align visible ink without moving the text editor or its caret.
+            ui.ctx().graphics_mut(|g| {
+                let list = g.entry(ui.layer_id());
+                for i in layer.0 + 1..list.next_idx().0 {
+                    list.mutate_shape(eframe::egui::layers::ShapeIdx(i), |entry| {
+                        if let Shape::Text(t) = &mut entry.shape {
+                            t.pos = ink_origin(&t.galley, face.center(), Align::Center);
+                        }
+                    });
+                }
+            });
             let base = face.translate(vec2(0., if pressed { 0.5 } else { 2. }));
             let glass = super::in_popup(ui);
             let fill = if glass {
@@ -347,7 +368,11 @@ pub fn number_key(value: DragValue<'_>) -> impl Widget + '_ {
                 ]),
             );
         }
-        hit
+        if hit.has_focus() {
+            hit
+        } else {
+            hit.on_hover_cursor(CursorIcon::ResizeHorizontal)
+        }
     }
 }
 

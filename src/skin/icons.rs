@@ -23,6 +23,7 @@ pub enum Icon {
     Start,
     Next,
     Import,
+    Update,
     Producer,
     ThreadColumn,
     Tracks,
@@ -62,6 +63,16 @@ impl Icon {
             Self::Pause => Glyph::Pause,
             Self::Loop => Glyph::Repeat,
             Self::Start | Self::Next => Glyph::SkipBack,
+            Self::Update => {
+                let stroke = Stroke::new(1.65_f32, c);
+                p.circle_stroke(at, 7.45, stroke);
+                p.line_segment([at + vec2(0., 4.), at - vec2(0., 3.)], stroke);
+                p.add(Shape::line(
+                    vec![at + vec2(-3.5, 0.), at - vec2(0., 3.5), at + vec2(3.5, 0.)],
+                    stroke,
+                ));
+                return None;
+            }
             Self::Import => Glyph::Download,
             Self::Producer => {
                 // A conversation bubble for the panel, distinct from the new-chat plus.

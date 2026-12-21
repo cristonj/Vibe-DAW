@@ -185,7 +185,9 @@ impl Studio {
                     if ui.ink_small_button("Half").clicked() {
                         value *= 0.5
                     }
-                    ui.add(DragValue::new(&mut value).range(30.0..=300.).suffix(" BPM"));
+                    ui.add(number_key(
+                        DragValue::new(&mut value).range(30.0..=300.).suffix(" BPM"),
+                    ));
                     if ui.ink_small_button("Double").clicked() {
                         value *= 2.
                     }
@@ -227,7 +229,9 @@ impl Studio {
                     };
                 }
                 ui.horizontal(|ui| {
-                    ui.add(DragValue::new(&mut v.bars).range(1..=1024).suffix(" bars"));
+                    ui.add(number_key(
+                        DragValue::new(&mut v.bars).range(1..=1024).suffix(" bars"),
+                    ));
                     if menu::clicked(ui, "Fit") {
                         self.arrange_edit(|p| edit::fit_bars(p, &ids, v.bars));
                     }
@@ -247,13 +251,14 @@ impl Studio {
             });
             ui.add(switch(&mut draft.reverse, "Reverse", ACCENT));
             ui.add(switch(&mut draft.repeat, "Repeat", MINT));
-            if ui.ink_small_button("Clear treatment").clicked() {
+            if ui.ink_button("Clear treatment").clicked() {
                 draft.time = Treatment::default()
             }
             number(ui, "Zoom \u{d7}", &mut v.zoom, 1.0..=64., 0.05, 1., "");
         });
         wave::show(ui, self, &c, &v, id, &sample);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().button_padding.x = 5.;
             let mut stretch = draft.time.stretch * 100.;
             if number(ui, "Stretch ", &mut stretch, 12.5..=800., 1., 100., "%") {
                 draft.time.stretch = stretch / 100.;
@@ -346,8 +351,6 @@ impl Studio {
     }
 }
 
-// DragValue uses font line height. Match InkButton's optical centre while keeping
-// native text selection and caret coordinates untouched during keyboard input.
 fn number(
     ui: &mut Ui,
     name: &str,
@@ -358,29 +361,13 @@ fn number(
     suffix: &str,
 ) -> bool {
     let old = *value;
-    let layer = ui.layer_id();
-    let first = ui
-        .ctx()
-        .graphics(|g| g.get(layer).map_or(0, |list| list.next_idx().0));
-    let hit = ui.add(
+    let hit = ui.add(number_key(
         DragValue::new(value)
             .speed(speed)
             .range(range.clone())
             .prefix(name)
             .suffix(suffix),
-    );
-    if !hit.has_focus() {
-        ui.ctx().graphics_mut(|g| {
-            let list = g.entry(layer);
-            for i in first..list.next_idx().0 {
-                list.mutate_shape(eframe::egui::layers::ShapeIdx(i), |entry| {
-                    if let Shape::Text(t) = &mut entry.shape {
-                        t.pos = ink_origin(&t.galley, hit.rect.center(), Align::Center);
-                    }
-                });
-            }
-        });
-    }
+    ));
     value_menu(&hit, value, range, default, None);
     old != *value
 }

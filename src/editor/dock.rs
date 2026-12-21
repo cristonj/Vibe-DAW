@@ -6,7 +6,19 @@ impl Studio {
     pub(super) fn listen_buttons(&mut self, ui: &mut Ui) {
         for (looping, label) in [(false, "Listen"), (true, "Loop selection")] {
             let active = self.section.as_ref().is_some_and(|s| s.looping == looping);
-            if ui.add(InkButton::selectable(active,if active{"Stop"}else{label})).on_hover_text("Hear selected clips in isolation while editing. The song loop stays unchanged.").clicked(){self.listen_selection(looping)}
+            let glyph = if active {
+                Icon::Stop
+            } else if looping {
+                Icon::Loop
+            } else {
+                Icon::Play
+            };
+            let key = InkButton::selectable(active, if active { "Stop" } else { label })
+                .frame_when_inactive(true)
+                .leading(glyph, if active { FG } else { MINT });
+            if ui.add(key).on_hover_text("Hear selected clips in isolation while editing. The song loop stays unchanged.").clicked() {
+                self.listen_selection(looping);
+            }
         }
     }
     pub fn dock_ui(&mut self, ui: &mut Ui) {

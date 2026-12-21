@@ -291,7 +291,7 @@ impl Widget for InkButton {
                 ));
             }
         }
-        layout.response
+        layout.response.on_hover_cursor(CursorIcon::PointingHand)
     }
 }
 

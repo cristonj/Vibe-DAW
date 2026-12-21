@@ -53,7 +53,13 @@ impl Studio {
                     status(ui, "Up to date", MINT);
                 }
                 AppUpdate::Available(version) => {
-                    if ui.ink_button(format!("Update to {version}")).clicked() {
+                    if ui
+                        .add(
+                            InkButton::new(format!("Update to {version}"))
+                                .leading(Icon::Update, MINT),
+                        )
+                        .clicked()
+                    {
                         self.updates.download(&ctx);
                     }
                 }
@@ -70,7 +76,7 @@ impl Studio {
                     restart = ui
                         .add(
                             InkButton::new(title("Restart to update", 13.))
-                                .fill(ACCENT.gamma_multiply(0.18)),
+                                .leading(Icon::Update, MINT),
                         )
                         .on_hover_text(format!(
                             "Saves your work, installs {version} and reopens Vibe."
@@ -197,14 +203,19 @@ impl Studio {
     /// A compact footer button shown only while an update needs attention.
     pub(super) fn update_badge(&mut self, ui: &mut Ui) {
         let text = match self.updates.app() {
-            AppUpdate::Available(version) => format!("Update to Vibe {version}"),
+            AppUpdate::Available(version) => format!("Update to {version}"),
             AppUpdate::Downloading(_, progress) => {
-                format!("Downloading update · {:.0}%", progress * 100.)
+                format!("Downloading · {:.0}%", progress * 100.)
             }
             AppUpdate::Ready(_) => "Restart to update".to_owned(),
             _ => return,
         };
-        let hit = ui.add(InkButton::new(RichText::new(text).size(12.).color(FG)).small());
+        let hit = ui.add(
+            InkButton::new(title(text, 12.))
+                .leading(Icon::Update, MINT)
+                .small()
+                .min_size(vec2(0., 23.)),
+        );
         if hit.clicked() {
             match self.updates.app() {
                 AppUpdate::Available(_) => self.updates.download(ui.ctx()),
