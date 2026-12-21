@@ -153,7 +153,7 @@ Select a track and open **Mixer → + VST 3**. **Scan installed** lists bundles 
 - Load only trusted plug-ins. They run inside Vibe and a faulty plug-in can interrupt the app. Wait for the saved check before trying a new plug-in. This release provides a stereo host and a generic parameter editor. Vendor windows and proprietary preset state are outside its current scope.
 - Vibe remembers your module locations locally in `~/.vibe/vst3.json`. A project carries the class IDs, rack order, bypass settings and normalized parameter edits. On a different computer, install and locate the same plug-ins or bypass missing ones. An unavailable insert silences its track during playback and blocks an affected WAV render.
 
-Projects using VST 3, automation or a non-default meter need Vibe 0.2.0 or newer. Existing projects open directly. Ordinary 4/4 projects without plug-ins or automation remain compatible with 0.1.x.
+Vibe 0.6.0 opens earlier projects directly. Songs with tempo maps, timed words, sampler instruments, frozen tracks or other new editing features save in format 4 and need 0.6.0 or newer. Use **File → Save as** before editing if you need to keep a copy for an older installation. Songs that only use earlier features still save in the corresponding older format.
 
 ### Notes & lyrics
 
@@ -309,6 +309,8 @@ In the composer, type **@** to mention a track, clip or marker, and **/** for co
 
 **Scripts.** For repetitive or measured work Producer can write a short script: change every clip that matches, balance a track until it reaches a level, or build a sound from raw audio such as a plucked string, a room's echo or a riser. Scripts run inside Vibe in a closed engine with no files, network or other programs. They can only read and change the private draft, and a script that fails changes nothing. Open the step in the thread to read the script.
 
+**Measurements and scripts.** Try ?Match the level of each backing vocal to the first one? or ?Make a glass bell and put it on beat four.? Producer can measure several passages in parallel and run JavaScript locally to process samples and edit a draft in one step. The script runs without file or network access. Use Review to audition the result before applying it.
+
 **Skills.** Producer has a library of short procedures for composition, groove, harmony, arrangement, transitions, development, mix, sound design, samples, tempo and meter, lyrics, selection and listening, plus 18 styles. It decides which ones a request needs. Mentioning a genre is treated as context, not an instruction to apply that genre's recipe. Open **Skills** to pin a focus or style so it is always included. Both clients use the same [musical instructions](../src/producer/instructions.md), [sample instructions](../src/producer/sampling.md), [editing contract](../src/producer/edits.md) and [skills](../src/producer/skills.rs).
 
 - **Cut a sample.** Try “Chop the last two seconds of my recording, pitch it down an octave and reverse it into the chorus.” Or ask for a sampled guitar riff over a live kit. Producer can use audio already in the song and [64 CC0 recordings](samples.md). It can layer hits, change pitch and velocity, reverse slices and repeat clips. Results are embedded as audio, so they still play offline.
@@ -357,7 +359,7 @@ Your provider decides your limits, charges and data policy. A work or school pla
 
 Reopening a song restores read-only permissions and resets Auto edit to Review. Vibe asks before sharing restored history. An interrupted request can be recovered as a draft. Unapplied previews and permission to send again are never restored. Disconnecting keeps your local history. Official clients and providers may retain logs or conversations. Stopping a request cannot recall information already sent.
 
-**How clients run.** Vibe starts the client in a temporary work directory with a read-only Codex session or the Antigravity sandbox. It approves only its own song tools and declines every other permission request. Tools you set up for coding in Codex are left out of song sessions. The song tools listen on this computer only, need a random key made for that one request and close when it ends. The clients are local programs with their own permissions, so install them only from a trusted source.
+**How clients run.** Vibe starts the client in a temporary work directory with a read-only Codex session or the Antigravity sandbox. It approves only its own song tools and declines every other permission request. Tools you set up for coding in Codex are left out of song sessions. Vibe can keep a client open between messages to speed up follow-ups. The song tools listen only on this computer, use a random key per session and reject calls while idle. Signing out or quitting Vibe closes idle clients. The clients are local programs with their own permissions, so install them only from a trusted source.
 
 **OpenAI.** Vibe is a local, open-source app that signs in through the [Codex App Server](https://learn.chatgpt.com/docs/app-server). OpenAI says such apps can continue using it and that it is not for commercial or hosted services, so Vibe is neither. Use falls under [OpenAI's terms](https://openai.com/policies/terms-of-use/). See [your usage](https://chatgpt.com/codex/settings/usage).
 
