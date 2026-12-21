@@ -68,16 +68,24 @@ impl Studio {
                 );
                 Popup::menu(&add).show(|ui| {
                     for sound in Sound::SYNTHS {
-                        if ui.ink_button(sound.name()).clicked() {
+                        let row =
+                            InkButton::new(sound.name()).leading(Icon::Instrument(sound), DIM);
+                        if ui.add(row).clicked() {
                             self.add_track(sound);
                             ui.close()
                         }
                     }
-                    if ui.ink_button("Sample library…").clicked() {
+                    if ui
+                        .add(InkButton::new("Sample library…").leading(Icon::AudioFile, DIM))
+                        .clicked()
+                    {
                         self.library.open = true;
                         ui.close();
                     }
-                    if ui.ink_button("Import recording…").clicked() {
+                    if ui
+                        .add(InkButton::new("Import recording…").leading(Icon::Import, DIM))
+                        .clicked()
+                    {
                         self.queue(Action::Import);
                         ui.close()
                     }

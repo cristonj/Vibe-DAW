@@ -53,16 +53,17 @@ impl Rows {
             let name = &s.project.tracks[first].folder;
             let id = key(first, name);
             ui.painter().rect_filled(r, 3., RAISED);
+            icon(
+                ui.painter(),
+                r.left_center() + vec2(14., 0.),
+                if folded { Icon::Unfold } else { Icon::Collapse },
+                DIM,
+            );
             text(
                 ui.painter(),
-                r.left_center() + vec2(10., 0.),
+                r.left_center() + vec2(28., 0.),
                 Align2::LEFT_CENTER,
-                format!(
-                    "{}   {}   ({})",
-                    if folded { "+" } else { "–" },
-                    name,
-                    end - first
-                ),
+                format!("{name}   ({})", end - first),
                 12.,
                 FG,
             );

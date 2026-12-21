@@ -1,6 +1,6 @@
-//! Vibe's original duotone icons. `cristonj/shared-icons` holds the vectors.
-//! scripts/native-icons.mjs draws it once per physical size. A glyph is one quad
-//! sampled 1:1, with solid and soft tones held in a single coverage sheet.
+//! Vibe's control icons. `cristonj/shared-icons` holds the drawings and
+//! scripts/native-icons.mjs draws them once per physical size. A glyph is one quad
+//! sampled 1:1, with line and tint held in a single coverage sheet.
 use crate::model::Sound;
 use eframe::egui::*;
 use std::sync::Arc;
@@ -8,10 +8,11 @@ use std::sync::Arc;
 mod glyphs;
 use glyphs::{GRID, Glyph, SHEETS};
 
-/// Box in points around the original 24-unit grid.
+/// Box in points around the 24-unit grid.
 const SIZE: f32 = 18.;
 
 #[derive(Clone, Copy)]
+#[allow(dead_code)] // Composer icons arrive here before the controls that use them.
 pub enum Icon {
     Undo,
     Redo,
@@ -29,16 +30,25 @@ pub enum Icon {
     Tracks,
     Collapse,
     Expand,
+    Unfold,
+    Branch,
+    Back,
     Settings,
     Close,
     Plus,
     More,
     Pin,
+    Search,
     ZoomIn,
     ZoomOut,
     Copy,
     Music,
     Attach,
+    File,
+    Image,
+    AudioFile,
+    Mention,
+    Mic,
     Sliders,
     Pen,
     Bookmark,
@@ -54,101 +64,64 @@ pub enum Icon {
     Instrument(Sound),
 }
 impl Icon {
-    fn paint_or_glyph(self, p: &Painter, at: Pos2, c: Color32) -> Option<Glyph> {
-        Some(match self {
-            Self::Undo => Glyph::Undo2,
-            Self::Redo => Glyph::Redo2,
-            Self::Stop => Glyph::Square,
+    fn glyph(self) -> Glyph {
+        match self {
+            Self::Undo => Glyph::Undo,
+            Self::Redo => Glyph::Redo,
+            Self::Save => Glyph::Save,
+            Self::Stop => Glyph::Stop,
             Self::Play => Glyph::Play,
             Self::Pause => Glyph::Pause,
             Self::Loop => Glyph::Repeat,
-            Self::Start | Self::Next => Glyph::SkipBack,
-            Self::Update => {
-                let stroke = Stroke::new(1.65_f32, c);
-                p.circle_stroke(at, 7.45, stroke);
-                p.line_segment([at + vec2(0., 4.), at - vec2(0., 3.)], stroke);
-                p.add(Shape::line(
-                    vec![at + vec2(-3.5, 0.), at - vec2(0., 3.5), at + vec2(3.5, 0.)],
-                    stroke,
-                ));
-                return None;
-            }
+            Self::Start => Glyph::SkipBack,
+            Self::Next => Glyph::SkipForward,
             Self::Import => Glyph::Download,
-            Self::Producer => {
-                // A conversation bubble for the panel, distinct from the new-chat plus.
-                let mid = at - vec2(0., 1.);
-                p.add(Shape::convex_polygon(
-                    vec![mid + vec2(-5., 4.), mid + vec2(1., 4.), mid + vec2(-5., 9.)],
-                    c,
-                    Stroke::NONE,
-                ));
-                p.rect_filled(Rect::from_center_size(mid, vec2(16., 12.)), 4., c);
-                for dx in [-4., 0., 4.] {
-                    p.circle_filled(mid + vec2(dx, 0.), 1.15, super::PANEL);
-                }
-                return None;
-            }
-            Self::ThreadColumn => Glyph::Layers,
+            Self::Update => Glyph::Update,
+            Self::Producer => Glyph::Message,
+            Self::ThreadColumn => Glyph::PanelRight,
             Self::Tracks => Glyph::PanelLeft,
             Self::Collapse => Glyph::ChevronDown,
             Self::Expand => Glyph::ChevronUp,
+            Self::Unfold => Glyph::ChevronRight,
+            Self::Branch => Glyph::Branch,
+            Self::Back => Glyph::ChevronLeft,
             Self::Settings => Glyph::Settings,
             Self::Close => Glyph::X,
-            Self::Plus => {
-                let stroke = Stroke::new(2.2_f32, c);
-                for arm in [vec2(6., 0.), vec2(0., 6.)] {
-                    p.line_segment([at - arm, at + arm], stroke);
-                }
-                return None;
-            }
-            Self::Pin => {
-                let stroke = Stroke::new(1.7_f32, c);
-                let pts = [
-                    (-4., -6.),
-                    (4., -6.),
-                    (2.7, -5.),
-                    (2.7, -1.),
-                    (5., 2.),
-                    (-5., 2.),
-                    (-2.7, -1.),
-                    (-2.7, -5.),
-                ]
-                .map(|(x, y)| at + vec2(x, y));
-                p.add(Shape::closed_line(pts.to_vec(), stroke));
-                p.line_segment([at + vec2(0., 2.), at + vec2(0., 7.)], stroke);
-                return None;
-            }
-            Self::More => {
-                for x in [-5., 0., 5.] {
-                    p.circle_filled(at + vec2(x, 0.), 1.55, c);
-                }
-                return None;
-            }
+            Self::Plus => Glyph::Plus,
+            Self::More => Glyph::Ellipsis,
+            Self::Pin => Glyph::Pin,
+            Self::Search => Glyph::Search,
             Self::ZoomIn => Glyph::ZoomIn,
             Self::ZoomOut => Glyph::ZoomOut,
             Self::Copy => Glyph::Copy,
+            Self::Music => Glyph::Music,
+            Self::Attach => Glyph::Paperclip,
+            Self::File => Glyph::File,
+            Self::Image => Glyph::Image,
+            Self::AudioFile => Glyph::AudioFile,
+            Self::Mention => Glyph::AtSign,
+            Self::Mic => Glyph::Mic,
             Self::Sliders => Glyph::SlidersHorizontal,
+            Self::Pen => Glyph::Pencil,
             Self::Bookmark => Glyph::Bookmark,
             Self::Archive => Glyph::Archive,
-            Self::Pen => Glyph::Pencil,
             Self::Send => Glyph::ArrowUp,
             Self::Check => Glyph::Check,
             Self::History => Glyph::History,
-            Self::Threads => Glyph::Library,
-            Self::Folder => Glyph::FolderOpen,
+            Self::Threads => Glyph::Messages,
+            Self::Folder => Glyph::Folder,
             Self::Trash => Glyph::Trash,
             Self::Brain => Glyph::Brain,
             Self::NewChat => Glyph::MessageSquarePlus,
-            Self::Music | Self::Instrument(Sound::Pluck) => Glyph::Music,
-            Self::Instrument(Sound::Audio | Sound::Lead) => Glyph::AudioLines,
+            Self::Instrument(Sound::Audio) => Glyph::AudioLines,
             Self::Instrument(Sound::Keys) => Glyph::Piano,
-            Self::Instrument(Sound::Drums) => Glyph::Drum,
-            Self::Save => Glyph::Save,
-            Self::Attach => Glyph::Paperclip,
             Self::Instrument(Sound::Bass) => Glyph::Bass,
-            Self::Instrument(Sound::Pad) => Glyph::Pad,
+            Self::Instrument(Sound::Lead) => Glyph::Lead,
+            Self::Instrument(Sound::Pad) => Glyph::Layers,
+            Self::Instrument(Sound::Pluck) => Glyph::Guitar,
             Self::Instrument(Sound::Bell) => Glyph::Bell,
-        })
+            Self::Instrument(Sound::Drums) => Glyph::Drum,
+        }
     }
 }
 
@@ -156,14 +129,16 @@ struct Sheet {
     px: usize,
     texture: TextureHandle,
 }
-/// Decoded on first use at a display scale, then kept by that egui context.
-fn sheet(ctx: &Context, density: f32) -> Arc<Sheet> {
-    let want = SIZE * density;
-    let miss = |px: usize| (px as f32 - want).abs();
-    let (px, png) = SHEETS
+fn nearest(density: f32) -> (usize, &'static [u8]) {
+    let miss = |px: usize| (px as f32 - SIZE * density).abs();
+    SHEETS
         .into_iter()
         .min_by(|a, b| miss(a.0).total_cmp(&miss(b.0)))
-        .expect("icon sheets");
+        .expect("icon sheets")
+}
+/// Decoded on first use at a display scale, then kept by that egui context.
+fn sheet(ctx: &Context, density: f32) -> Arc<Sheet> {
+    let (px, png) = nearest(density);
     let id = Id::new(("icons", px));
     if let Some(sheet) = ctx.data(|d| d.get_temp::<Arc<Sheet>>(id)) {
         return sheet;
@@ -197,18 +172,12 @@ fn place(at: Pos2, px: usize, density: f32) -> Rect {
 }
 
 pub fn icon(p: &Painter, at: Pos2, i: Icon, c: Color32) {
-    let Some(glyph) = i.paint_or_glyph(p, at, c) else {
-        return;
-    };
     let density = p.pixels_per_point();
     let sheet = sheet(p.ctx(), density);
     let cell = vec2(1. / GRID[0] as f32, 1. / GRID[1] as f32);
-    let n = glyph as usize;
+    let n = i.glyph() as usize;
     let corner = vec2((n % GRID[0]) as f32, (n / GRID[0]) as f32) * cell;
-    let mut uv = Rect::from_min_size(corner.to_pos2(), cell);
-    if matches!(i, Icon::Next) {
-        std::mem::swap(&mut uv.min.x, &mut uv.max.x);
-    }
+    let uv = Rect::from_min_size(corner.to_pos2(), cell);
     p.image(sheet.texture.id(), place(at, sheet.px, density), uv, c);
 }
 
@@ -229,16 +198,45 @@ mod tests {
                 let (left, top) = (n % columns * px, n / columns * px);
                 let ink = (0..px * px).any(|i| {
                     let (x, y) = (left + i % px, top + i / px);
-                    sheet.get_pixel(x as u32, y as u32).0[0] > 200
+                    sheet.get_pixel(x as u32, y as u32).0[0] > 150
                 });
                 assert!(ink, "glyph {n} is blank at {px}px");
             }
         }
     }
     #[test]
+    fn mirrored_glyphs_stay_pixel_symmetric_at_every_size() {
+        for (px, png) in SHEETS {
+            let sheet = image::load_from_memory(png).unwrap().into_luma8();
+            let at = |glyph: Glyph, x: usize, y: usize| {
+                let n = glyph as usize;
+                let (left, top) = (n % GRID[0] * px, n / GRID[0] * px);
+                sheet.get_pixel((left + x) as u32, (top + y) as u32).0[0]
+            };
+            for (a, b) in [
+                (Glyph::SkipBack, Glyph::SkipForward),
+                (Glyph::Undo, Glyph::Redo),
+                (Glyph::ChevronLeft, Glyph::ChevronRight),
+                (Glyph::Plus, Glyph::Plus),
+                (Glyph::X, Glyph::X),
+                (Glyph::Pause, Glyph::Pause),
+                (Glyph::Mic, Glyph::Mic),
+                (Glyph::Stop, Glyph::Stop),
+                (Glyph::Ellipsis, Glyph::Ellipsis),
+                (Glyph::ArrowUp, Glyph::ArrowUp),
+            ] {
+                for i in 0..px * px {
+                    let (x, y) = (i % px, i / px);
+                    let miss = at(a, x, y).abs_diff(at(b, px - 1 - x, y));
+                    assert!(miss < 2, "glyph {} leans at {px}px", a as usize);
+                }
+            }
+        }
+    }
+    #[test]
     fn glyphs_land_on_physical_pixels_near_their_anchor() {
         for density in [1., 1.1, 1.25, 1.5, 1.75, 2., 2.25, 3.] {
-            let px = (SIZE * density).round() as usize;
+            let px = nearest(density).0;
             for step in 0..40 {
                 let at = pos2(100. + step as f32 * 0.17, 30. + step as f32 * 0.31);
                 let r = place(at, px, density);

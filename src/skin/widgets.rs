@@ -142,10 +142,7 @@ pub fn field_surface(p: &Painter, r: Rect, hit: &Response) {
 }
 
 pub fn search_icon(p: &Painter, r: Rect) {
-    let c = r.left_center() + vec2(15., -1.);
-    let stroke = Stroke::new(1.5_f32, DIM);
-    p.circle_stroke(c, 4.7, stroke);
-    p.line_segment([c + vec2(3.5, 3.5), c + vec2(7.5, 7.5)], stroke);
+    super::icon(p, r.left_center() + vec2(17., 0.), super::Icon::Search, DIM);
 }
 
 pub fn field(ui: &mut Ui, value: &mut String, width: f32, limit: usize) -> Response {

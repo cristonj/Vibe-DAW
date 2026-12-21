@@ -8,10 +8,7 @@ fn heading(ui: &mut Ui) -> bool {
     let p = ui.painter();
     let face = quiet_face(p, r, &hit, false);
     let c = face.left_center() + vec2(11., 0.);
-    p.add(Shape::line(
-        vec![c + vec2(2.5, -5.), c - vec2(2.5, 0.), c + vec2(2.5, 5.)],
-        Stroke::new(1.7_f32, DIM),
-    ));
+    icon(p, c, Icon::Back, DIM);
     anchored_text(
         p,
         face.left_center() + vec2(26., 0.),
