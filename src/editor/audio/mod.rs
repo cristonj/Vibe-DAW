@@ -16,7 +16,9 @@ struct Detection {
 }
 #[derive(Clone)]
 struct Controls {
+    group: usize,
     zoom: f32,
+    offset: f32,
     bars: u32,
     bpm: Option<f32>,
     grid: f32,
@@ -44,7 +46,9 @@ impl Controls {
             ctx.request_repaint();
         });
         Self {
+            group: 0,
             zoom: 1.,
+            offset: 0.,
             bars: 4,
             bpm: None,
             grid: 0.25,
@@ -169,8 +173,11 @@ impl Studio {
             .data(|d| d.get_temp::<Controls>(key))
             .unwrap_or_else(|| Controls::new(sample.clone(), ui.ctx().clone()));
         let mut draft = c.clone();
+        let old_zoom = v.zoom;
         ui.horizontal_wrapped(|ui| {
             self.listen_buttons(ui);
+            zoom::clip_zoom(ui, &mut v.zoom, 1.);
+            ui.separator();
             let tools = ui.add(InkButton::new("Audio tools").dropdown());
             Popup::menu(&tools).show(|ui| tools_menu(ui, self, &ids, &mut v));
             let tempo = ui.add(InkButton::new("Match song tempo").dropdown());
@@ -249,79 +256,120 @@ impl Studio {
                     }
                 }
             });
+            ui.separator();
             ui.add(switch(&mut draft.reverse, "Reverse", ACCENT));
             ui.add(switch(&mut draft.repeat, "Repeat", MINT));
-            if ui.ink_button("Clear treatment").clicked() {
-                draft.time = Treatment::default()
-            }
-            number(ui, "Zoom \u{d7}", &mut v.zoom, 1.0..=64., 0.05, 1., "");
         });
-        wave::show(ui, self, &c, &v, id, &sample);
+        if old_zoom != v.zoom {
+            let w = ui.available_width();
+            v.offset = zoom::anchored(
+                v.offset,
+                w,
+                (self.beat - c.start) / c.length * (w * old_zoom - 14.),
+                (w * v.zoom - 14.) / (w * old_zoom - 14.).max(1.),
+            );
+        }
+        wave::show(ui, self, &c, &mut v, id, &sample);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().button_padding.x = 5.;
-            let mut stretch = draft.time.stretch * 100.;
-            if number(ui, "Stretch ", &mut stretch, 12.5..=800., 1., 100., "%") {
-                draft.time.stretch = stretch / 100.;
-                draft.time.source_bpm = None;
-                draft.time.markers.clear()
-            }
-            number(
-                ui,
-                "Pitch ",
-                &mut draft.time.pitch,
-                -24.0..=24.,
-                0.1,
-                0.,
-                " st",
-            );
-            let mut keep = draft.time.formant.is_some();
-            if ui
-                .add(switch(&mut keep, "Keep voice character", MINT))
-                .changed()
-            {
-                draft.time.formant = keep.then_some(0.)
-            }
-            if let Some(x) = &mut draft.time.formant {
-                number(ui, "Formant ", x, -12.0..=12., 0.1, 0., "");
-            }
-            number(
-                ui,
-                "Varispeed ",
-                &mut draft.semitones,
-                -36.0..=36.,
-                0.1,
-                0.,
-                " st",
-            );
-            number(ui, "Gain ", &mut draft.gain_db, -60.0..=12., 0.1, 0., " dB");
-            for (name, x) in [
-                ("Offset ", &mut draft.offset),
-                ("Fade in ", &mut draft.fade_in),
-                ("Fade out ", &mut draft.fade_out),
-            ] {
-                number(ui, name, x, 0.0..=8192., 0.005, 0., " s");
-            }
-            let mut region = draft.loop_region.is_some();
-            if ui.add(switch(&mut region, "Loop region", MINT)).changed() {
-                draft.loop_region = region.then_some(LoopRegion {
-                    start: 0.,
-                    end: sample.seconds(),
-                    crossfade: 0.,
-                });
-                if region {
-                    draft.repeat = true
+            let roomy = ui.available_width()
+                > if draft.time.formant.is_some() || draft.loop_region.is_some() {
+                    1650.
+                } else {
+                    1360.
+                };
+            if !roomy {
+                let groups = ["Pitch & time", "Level & fades", "Loop"];
+                if ui.available_width() < 890. {
+                    ui.ink_menu_button(groups[v.group], |ui| {
+                        for (i, g) in groups.into_iter().enumerate() {
+                            if ui.ink_selectable_value(&mut v.group, i, g).clicked() {
+                                ui.close()
+                            }
+                        }
+                    });
+                } else {
+                    for (i, g) in groups.into_iter().enumerate() {
+                        ui.ink_selectable_value(&mut v.group, i, g);
+                    }
                 }
+                ui.separator();
             }
-            if let Some(l) = &mut draft.loop_region {
+            if roomy || v.group == 0 {
+                let mut stretch = draft.time.stretch * 100.;
+                if number(ui, "Stretch ", &mut stretch, 12.5..=800., 1., 100., "%") {
+                    draft.time.stretch = stretch / 100.;
+                    draft.time.source_bpm = None;
+                    draft.time.markers.clear()
+                }
                 number(
                     ui,
-                    "Crossfade ",
-                    &mut l.crossfade,
-                    0.0..=(l.end - l.start) / 2.,
-                    0.001,
+                    "Pitch ",
+                    &mut draft.time.pitch,
+                    -24.0..=24.,
+                    0.1,
                     0.,
-                    " s",
+                    " st",
                 );
+                let mut keep = draft.time.formant.is_some();
+                if ui
+                    .add(switch(&mut keep, "Keep voice character", MINT))
+                    .changed()
+                {
+                    draft.time.formant = keep.then_some(0.)
+                }
+                if let Some(x) = &mut draft.time.formant {
+                    number(ui, "Formant ", x, -12.0..=12., 0.1, 0., "");
+                }
+                number(
+                    ui,
+                    "Varispeed ",
+                    &mut draft.semitones,
+                    -36.0..=36.,
+                    0.1,
+                    0.,
+                    " st",
+                );
+            }
+            if roomy {
+                ui.separator();
+            }
+            if roomy || v.group == 1 {
+                number(ui, "Gain ", &mut draft.gain_db, -60.0..=12., 0.1, 0., " dB");
+                for (name, x) in [
+                    ("Offset ", &mut draft.offset),
+                    ("Fade in ", &mut draft.fade_in),
+                    ("Fade out ", &mut draft.fade_out),
+                ] {
+                    number(ui, name, x, 0.0..=8192., 0.005, 0., " s");
+                }
+            }
+            if roomy {
+                ui.separator();
+            }
+            if roomy || v.group == 2 {
+                let mut region = draft.loop_region.is_some();
+                if ui.add(switch(&mut region, "Loop region", MINT)).changed() {
+                    draft.loop_region = region.then_some(LoopRegion {
+                        start: 0.,
+                        end: sample.seconds(),
+                        crossfade: 0.,
+                    });
+                    if region {
+                        draft.repeat = true
+                    }
+                }
+                if let Some(l) = &mut draft.loop_region {
+                    number(
+                        ui,
+                        "Crossfade ",
+                        &mut l.crossfade,
+                        0.0..=(l.end - l.start) / 2.,
+                        0.001,
+                        0.,
+                        " s",
+                    );
+                }
             }
         });
         if draft != c {
@@ -361,13 +409,19 @@ fn number(
     suffix: &str,
 ) -> bool {
     let old = *value;
-    let hit = ui.add(number_key(
-        DragValue::new(value)
+    if ui.available_size_before_wrap().x < 145. && ui.available_width() > 155. {
+        ui.end_row();
+    }
+    let hit = ui.add(stepped_key(
+        DragValue::new(&mut *value)
             .speed(speed)
             .range(range.clone())
             .prefix(name)
             .suffix(suffix),
     ));
+    if !hit.has_focus() {
+        nudge(ui, &hit, value, *range.start(), *range.end(), speed);
+    }
     value_menu(&hit, value, range, default, None);
     old != *value
 }

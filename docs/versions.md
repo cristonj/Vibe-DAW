@@ -5,9 +5,13 @@ combined, whether a musician or an agent made it. Agents can work in parallel
 without stepping on each other or on the musician.
 
 Vibe stores history in **Music Version Control (MVC)**, a draft open standard
-that any tool can implement. Its specification, JSON Schemas, checker and
+that any tool can implement. Its specification, JSON Schemas, Rust CLI and
 conformance suite live in the separate `mvc` repository. This document covers
 what Vibe adds: when it records, how it combines and how agents use it.
+
+Close the project in Vibe before modifying it with the CLI. Reopen it to
+load the new history. Keep linked `mvc work` copies in the CLI for now.
+Vibe opens those as separate projects with independent histories.
 
 ## Goals
 

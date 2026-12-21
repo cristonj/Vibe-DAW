@@ -22,10 +22,11 @@ pub(crate) mod prompter;
 mod recent;
 mod recording;
 pub(crate) use recording::dictate;
+mod score;
 mod selection;
 mod settings;
-pub(crate) const ZOOM_MIN: f32 = 0.25;
-pub(crate) const ZOOM_MAX: f32 = 10.;
+pub(crate) const ZOOM_MIN: f32 = 0.01;
+pub(crate) const ZOOM_MAX: f32 = 64.;
 pub(crate) mod shortcuts;
 mod showcase;
 mod storage;
@@ -38,7 +39,7 @@ mod toolbar;
 mod update;
 mod updater;
 #[cfg(windows)]
-mod windows_frame;
+pub(crate) mod windows_frame;
 mod workspace;
 
 use crate::skin::*;

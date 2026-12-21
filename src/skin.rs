@@ -75,6 +75,12 @@ pub fn install_fonts(ctx: &Context) {
     f.families
         .insert(FontFamily::Name("stage-bold".into()), stage);
     f.families.insert(FontFamily::Name("semibold".into()), bold);
+    f.font_data.insert(
+        "notation".into(),
+        FontData::from_static(include_bytes!("studio/score/notation.ttf")).into(),
+    );
+    f.families
+        .insert(FontFamily::Name("notation".into()), vec!["notation".into()]);
     ctx.set_fonts(f);
 }
 pub fn bold(size: f32) -> FontId {

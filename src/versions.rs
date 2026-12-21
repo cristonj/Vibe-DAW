@@ -253,6 +253,33 @@ impl Timeline {
         }
         self.write(p.clone(), Author::Musician, "Saved to cloud".into())
     }
+    /// A library placeholder becomes a named song. Queue its history copy
+    /// after prior edits, then retire the placeholder only on success.
+    pub fn promote(
+        &mut self,
+        old: &Path,
+        path: &Path,
+        p: &Project,
+        retire: impl FnOnce() + Send + 'static,
+    ) {
+        if self.writer.is_none() {
+            self.writer = Some(sidecar(old));
+            self.path = Some(old.to_owned());
+        }
+        self.flush();
+        let previous = self.writer.replace(sidecar(path)).unwrap();
+        self.path = Some(path.to_owned());
+        self.relocate_handle();
+        let project = p.clone();
+        self.run(move |store| {
+            relocate(&previous, &store.0, false)?;
+            let event = store.loaded()?;
+            store.record(&project, Author::Musician, "Saved project".into())?;
+            retire();
+            Ok(event)
+        });
+        self.load();
+    }
     pub fn saved(&mut self, path: &Path, p: &Project) {
         self.flush();
         let new = sidecar(path);

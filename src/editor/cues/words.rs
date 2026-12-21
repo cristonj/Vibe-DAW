@@ -212,13 +212,9 @@ impl Studio {
                     )
                 };
                 let p = ui.painter().with_clip_rect(block.intersect(ui.clip_rect()));
-                centered_text(
-                    &p,
-                    face.center(),
-                    &w.text,
-                    bold(13.),
-                    if active { BASE } else { FG },
-                );
+                let ink = if active { BASE } else { FG };
+                let word = p.layout_no_wrap(w.text.clone(), bold(13.), ink);
+                p.galley(row_origin(&p, &word, face.center()), word, ink);
                 if hit.drag_started() {
                     let o = ui.input(|s| s.pointer.press_origin()).unwrap_or(pointer);
                     ui.data_mut(|d| d.insert_temp(id, (edge(o), o.x, w.start, w.duration, scale)));

@@ -376,6 +376,7 @@ impl eframe::App for Studio {
         }
         self.history.versions.github_window(ctx, &self.project);
         self.sample_window(ctx);
+        self.score_window(ctx);
         self.mix_window(ctx);
         self.store_prefs();
         self.dialogs(ctx);

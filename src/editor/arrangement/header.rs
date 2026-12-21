@@ -28,7 +28,7 @@ impl Studio {
             };
             let gap = ui.spacing().item_spacing.x;
             let button_width = |s: &str| text_width(s, 13.) + 2. * ui.spacing().button_padding.x;
-            let mut spare = width - (4. * 30. + 76. + ZOOM_WIDTH + 5. * gap + 9.);
+            let mut spare = width - (4. * 30. + 76. + zoom::ZOOM_WIDTH + 5. * gap + 9.);
             let mut fits = |extra: f32| {
                 if spare < extra {
                     return false;
@@ -115,7 +115,7 @@ impl Studio {
             aligned_field(ui, &mut self.project.key, 62., 16, Align::Center)
                 .on_hover_text("Song key");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                zoom_controls(ui, &mut self.zoom);
+                self.timeline_zoom(ui, width - 10.);
                 let range = if show_range {
                     ui.ink_button(bars)
                 } else {
@@ -169,40 +169,4 @@ impl Studio {
             });
         });
     }
-}
-
-// Fixed footprint keeps the timeline controls still from 25% through 1000%.
-const ZOOM_READOUT: f32 = 54.;
-const ZOOM_GAP: f32 = 2.;
-const ZOOM_WIDTH: f32 = 2. * (30. + ZOOM_GAP) + ZOOM_READOUT;
-
-fn zoom_controls(ui: &mut Ui, zoom: &mut f32) {
-    let gap = ui.spacing().item_spacing.x;
-    ui.spacing_mut().item_spacing.x = ZOOM_GAP;
-    let more = control(ui, Icon::ZoomIn, "", "Zoom in", RAISED, FG);
-    let (r, hit) = ui.allocate_exact_size(vec2(ZOOM_READOUT, 30.), Sense::click_and_drag());
-    ui.spacing_mut().item_spacing.x = gap;
-    let less = control(ui, Icon::ZoomOut, "", "Zoom out", RAISED, FG);
-    if more.clicked() || less.clicked() {
-        *zoom = (*zoom * if more.clicked() { 1.4 } else { 1. / 1.4 }).clamp(ZOOM_MIN, ZOOM_MAX);
-    } else if hit.clicked() {
-        *zoom = 1.;
-    } else if hit.dragged() {
-        let speed = if ui.input(|i| i.modifiers.shift) {
-            480.
-        } else {
-            96.
-        };
-        *zoom = (*zoom * (hit.drag_delta().x / speed).exp2()).clamp(ZOOM_MIN, ZOOM_MAX);
-    }
-    let p = ui.painter();
-    let face = key_face(p, r, &hit, RAISED, false);
-    let text = format!("{:.0}%", *zoom * 100.);
-    hit.widget_info(|| {
-        WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), format!("Zoom {text}"))
-    });
-    let g = p.layout_no_wrap(text, bold(13.), FG);
-    p.galley(ink_origin(&g, face.center(), Align::Center), g, FG);
-    hit.on_hover_cursor(CursorIcon::ResizeHorizontal)
-        .on_hover_text("Drag to zoom · Shift for fine control · Click to reset");
 }

@@ -97,7 +97,7 @@
         <p>You can record and mix an entire song without AI. When you want help, ask Producer for feedback, a change to one note or a new arrangement of the whole song.</p>
         <p>Producer edits the same tracks, clips and effects you see. You can change any part by hand, compare versions by ear or undo one edit while keeping the rest.</p>
       </div>
-      <p class="plan">Work offline without an account. For Producer, connect a supported plan through Codex or Antigravity. You choose whether to share audio clips with your provider.</p>
+      <p class="plan">Work offline without an account. For Producer, connect Codex, Antigravity or Claude Code. You choose whether to share audio with supported models. Listening is disabled for Claude.</p>
     </section>
 
     <section class="features" aria-labelledby="made">
@@ -113,18 +113,18 @@
         <article class="card tall">
           <div class="copy">
             <h3>Steer the session.</h3>
-            <p>Ask Producer to fit a verse to your track. With Codex, send a correction while it works or queue the next idea. Expand the steps to review its edits.</p>
+            <p>Ask Producer to fit a verse to your track. Steer Codex or Gemini while it works, or queue the next idea. Expand the steps to review its edits.</p>
           </div>
           <img src="activity.webp" width="444" height="505" loading="lazy" alt="Producer fits a lyric to the downbeat and summarizes five edits.">
         </article>
         <article class="card complete">
           <div class="copy">
-            <h3>Tab to complete a chord.</h3>
-            <p>Play F and C. Vibe suggests G♯ to make it F minor. Press <kbd>Tab</kbd> in the piano roll to keep it. Autocomplete also suggests drum patterns, melodies and lyrics, all offline.</p>
+            <h3>Tab to finish the phrase.</h3>
+            <p>Write two bars and preview how the next six could sound. Cycle through variations, take one step or press <kbd>Tab</kbd> to keep the whole phrase. It runs locally while you edit.</p>
           </div>
           <div class="chord">
-            <img src="autocomplete.webp" width="332" height="198" loading="lazy" alt="Vibe’s piano roll with a suggested note between F3 and C4 and the Tab to accept hint.">
-            <img src="accepted.webp" width="332" height="198" loading="lazy" hidden alt="The accepted G sharp fills out the F minor chord.">
+            <img src="autocomplete.webp" width="1344" height="536" loading="lazy" alt="Two bars in the piano roll followed by a proposed six-bar continuation with play, accept and variation controls.">
+            <img src="accepted.webp" width="1344" height="536" loading="lazy" hidden alt="The same eight bars with the continuation accepted as editable notes.">
             <button type="button" hidden>Accept suggestion</button>
           </div>
         </article>
@@ -168,7 +168,7 @@
           <span>Start with a kick. Sneak in three claps at the end of bar eight. Try the whole groove in 7/8.</span>
           <span hidden>Move a chord up an octave or nudge a single note. Try the same part on your favorite VST3 synth.</span>
           <span hidden>Draw a filter sweep into the chorus. Let the last word of the verse trail off in an echo.</span>
-          <span hidden>Give each line a place on the timeline. Click a lyric to jump there, then record a take.</span>
+          <span hidden>Time each word, rehearse with the prompter or open the MIDI parts as sheet music and export MusicXML.</span>
         </figcaption>
         <button type="button" class="cycle" hidden>Pause slideshow</button>
       </figure>

@@ -3,7 +3,7 @@ pub(super) fn show(
     ui: &mut Ui,
     s: &mut Studio,
     c: &Clip,
-    v: &Controls,
+    v: &mut Controls,
     id: edit::ClipId,
     sample: &Arc<crate::files::Sample>,
 ) {
@@ -22,8 +22,9 @@ pub(super) fn show(
     );
     let width = ui.available_width() * v.zoom;
     let height = (ui.available_height() - 65.).clamp(80., 330.);
-    ScrollArea::horizontal()
-        .id_salt("wave-scroll")
+    let view = ScrollArea::horizontal()
+        .horizontal_scroll_offset(v.offset)
+        .id_salt(("wave-scroll", c.id.0))
         .show(ui, |ui| {
             let (r, hit) = ui.allocate_exact_size(vec2(width, height), Sense::click());
             let p = ui.painter_at(r);
@@ -192,4 +193,5 @@ pub(super) fn show(
                 );
             }
         });
+    v.offset = view.state.offset.x;
 }

@@ -24,19 +24,15 @@ impl Panes {
 impl Studio {
     pub(super) fn editor_panel(&mut self, ui: &mut Ui) {
         let available = ui.available_height();
-        let key = Id::new(("dock", self.workspace.id, self.dock, self.panes.collapsed));
+        let key = Id::new(("dock", self.workspace.id, self.panes.collapsed));
         let panel = TopBottomPanel::bottom(key).frame(frame(PANEL, 12, 8));
         let panel = if self.panes.collapsed {
             panel.exact_height(46.)
         } else {
-            // Each editor keeps its own expanded height. Reserve enough room for
-            // the pinned ruler and at least one track when the editor is tall.
-            let (initial, min) = match self.dock {
-                Dock::Cues => ((available * 0.46).clamp(270., 520.), 148.),
-                Dock::Mixer => ((available * 0.41).clamp(244., 390.), 244.),
-                Dock::Automation => ((available * 0.41).clamp(244., 390.), 209.),
-                Dock::Editor => ((available * 0.41).clamp(244., 390.), 157.),
-            };
+            // One splitter for the entire tray. The mixer is the tallest
+            // minimum, and the arrangement still needs its ruler and one track.
+            let min = 244.;
+            let initial = (available * 0.41).clamp(min, 390.);
             panel
                 .default_height(initial)
                 .height_range(min..=(available - 180.).max(min))

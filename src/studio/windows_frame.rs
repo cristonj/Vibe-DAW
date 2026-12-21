@@ -8,11 +8,14 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
     Graphics::{
         Dwm::DwmExtendFrameIntoClientArea,
-        Gdi::{InvalidateRect, ScreenToClient},
+        Gdi::{
+            GetMonitorInfoW, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+            MonitorFromPoint, ScreenToClient,
+        },
     },
     UI::{
         Controls::MARGINS,
-        HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi},
+        HiDpi::{GetDpiForMonitor, GetDpiForWindow, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{
             GetCapture, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
             TrackMouseEvent,
@@ -34,9 +37,95 @@ struct Header {
 // The root viewport and its subclass run on the same thread. Keep only
 // geometry here, never a pointer to the Rust application or a borrowed UI.
 thread_local! {
+    static LAUNCH: std::cell::Cell<Option<Launch>> = const { std::cell::Cell::new(None) };
+    static MAXIMIZE_ON_SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static HEADER: RefCell<Header> = const { RefCell::new(Header {
         scale: 1., drag: Vec::new(), maximize: Rect::NOTHING, hovered: false, pressed: false, anchor: None,
     }) };
+}
+
+#[derive(Clone, Copy)]
+struct Launch {
+    pointer: Option<POINT>,
+    size: eframe::egui::Vec2,
+}
+
+/// Sample before graphics initialization. The pointer can move to another
+/// display while the driver is starting and eframe restores its saved layout.
+pub(crate) fn launch_hook() -> eframe::WindowBuilderHook {
+    let mut pt = POINT::default();
+    // SAFETY: the API writes a physical desktop position into our local POINT.
+    let pointer = (unsafe { GetPhysicalCursorPos(&mut pt) } != 0).then_some(pt);
+    Box::new(move |mut viewport| {
+        // winit calls ShowWindow(SW_MAXIMIZE) even on a hidden window. Defer
+        // this until eframe has actually rendered its first frame.
+        let maximized = viewport.maximized.take().unwrap_or(false);
+        MAXIMIZE_ON_SHOW.set(maximized);
+        let size = if maximized {
+            eframe::egui::vec2(1440., 900.)
+        } else {
+            viewport
+                .inner_size
+                .unwrap_or(eframe::egui::vec2(1440., 900.))
+        };
+        LAUNCH.set(Some(Launch { pointer, size }));
+        viewport.with_inner_size(size).with_maximized(false)
+    })
+}
+
+fn centered(work: RECT, size: eframe::egui::Vec2, scale: f32) -> RECT {
+    let width = work.right - work.left;
+    let height = work.bottom - work.top;
+    let w = ((size.x * scale).round() as i32).min(width);
+    let h = ((size.y * scale).round() as i32).min(height);
+    let left = work.left + (width - w) / 2;
+    let top = work.top + (height - h) / 2;
+    RECT {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+
+fn place_at_launch(hwnd: HWND, zoom: f32) {
+    let Some(Launch {
+        pointer: Some(point),
+        size,
+    }) = LAUNCH.take()
+    else {
+        return;
+    };
+    // SAFETY: the root HWND is still hidden and owned by this thread. The
+    // monitor and work area use physical coordinates, including negative origins.
+    unsafe {
+        let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
+            return;
+        }
+        let (mut x, mut y) = (0, 0);
+        if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) != 0 || x == 0 {
+            x = GetDpiForWindow(hwnd).max(USER_DEFAULT_SCREEN_DPI);
+        }
+        let rect = centered(
+            info.rcWork,
+            size,
+            zoom * x as f32 / USER_DEFAULT_SCREEN_DPI as f32,
+        );
+        SetWindowPos(
+            hwnd,
+            ptr::null_mut(),
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+    }
 }
 
 pub(super) fn install(cc: &eframe::CreationContext<'_>) -> bool {
@@ -44,6 +133,7 @@ pub(super) fn install(cc: &eframe::CreationContext<'_>) -> bool {
         && let RawWindowHandle::Win32(window) = handle.as_raw()
     {
         let hwnd = window.hwnd.get() as HWND;
+        place_at_launch(hwnd, cc.egui_ctx.zoom_factor());
         // SAFETY: eframe lends the live root HWND on its owning thread. No
         // state is passed through dwRefData. The hook detaches on destruction.
         unsafe {
@@ -250,6 +340,12 @@ unsafe extern "system" fn frame_proc(
     _: usize,
 ) -> LRESULT {
     match msg {
+        WM_SHOWWINDOW if wparam != 0 && MAXIMIZE_ON_SHOW.take() => {
+            // SAFETY: post to the same live window after this show completes.
+            unsafe {
+                PostMessageW(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE as usize, 0);
+            }
+        }
         WM_NCHITTEST => return hit_test(hwnd, lparam) as LRESULT,
         WM_GETMINMAXINFO if lparam != 0 => {
             // egui-winit sets a physical minimum at startup. After a monitor
@@ -462,6 +558,20 @@ mod tests {
                 (1440, 900)
             );
         }
+    }
+
+    #[test]
+    fn launch_respects_work_area_and_display_scale() {
+        let work = RECT {
+            left: -1920,
+            top: -120,
+            right: 0,
+            bottom: 920,
+        };
+        let r = centered(work, eframe::egui::vec2(1200., 720.), 1.25);
+        assert_eq!((r.left, r.top, r.right, r.bottom), (-1710, -50, -210, 850));
+        let r = centered(work, eframe::egui::vec2(2000., 1300.), 1.5);
+        assert_eq!((r.left, r.top, r.right, r.bottom), (-1920, -120, 0, 920));
     }
 
     #[test]

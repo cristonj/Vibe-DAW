@@ -18,12 +18,12 @@ VIEWS = (
     ("settings", "settings", True, "settings", (269, 154, 981, 696)),
     ("record", "record", True, "recording", (344, 212, 906, 638)),
     ("automation", "automation", True, "automation", (1, 506, 890, 812)),
-    ("autocomplete", "autocomplete", False, "autocomplete", (550, 826, 882, 1024)),
-    ("accepted", "accepted", False, "accepted", (550, 826, 882, 1024)),
+    ("autocomplete", "autocomplete", False, "autocomplete", (0, 548, 1344, 1084)),
+    ("accepted", "accepted", False, "accepted", (0, 548, 1344, 1084)),
     ("roll", "roll", False, "piano", (1, 690, 1356, 1087)),
-    ("lyric", "song", True, "lyrics", (1, 474, 890, 812)),
+    ("lyric", "song", True, "lyrics", (1, 506, 890, 812)),
     ("drums", "song", True, "drums", (1, 506, 890, 812)),
-    ("history", "song", True, "history", (250, 108, 1000, 742)),
+    ("history", "song", True, "history", (219, 47, 1031, 803)),
     ("cloud", "cloud", True, "projects", (331, 213, 919, 637)),
 )
 

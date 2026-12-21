@@ -21,6 +21,7 @@ mod tests;
 mod timeline;
 pub(crate) mod tools;
 mod tools_ui;
+mod zoom;
 
 use timeline::{grid_cell, pattern, playhead};
 pub(crate) use timeline::{snap_at, timeline_grid};

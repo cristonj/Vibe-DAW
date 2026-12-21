@@ -55,9 +55,13 @@ fn main() -> eframe::Result {
     // Test captures never read or update the musician's window and panel layout.
     let scratch = std::env::var_os("VIBE_SCREENSHOT")
         .map(|_| tempfile::tempdir().expect("isolated screenshot layout"));
+    #[cfg(windows)]
+    let launch = scratch.is_none().then(studio::windows_frame::launch_hook);
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../site/icon-192.png"))
         .expect("embedded icon");
     let mut options = eframe::NativeOptions {
+        #[cfg(windows)]
+        window_builder: launch,
         persistence_path: scratch
             .as_ref()
             .map(|folder| folder.path().join("ui.ron"))

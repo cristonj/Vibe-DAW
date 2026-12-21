@@ -28,9 +28,11 @@ This page describes the latest work on `main`. See the [release notes](https://g
 
 **A real studio, locally, for free.** A Rust audio engine with MIDI and audio tracks, a piano roll and drum grid, automation, VST® 3 instruments and effects, bus routing with sends and sidechain ducking, mixed meters, punch and loop recording, DAWproject exchange, stems and MIDI. Export native WAV or use an installed FFmpeg for FLAC, AIFF, MP3, AAC, Opus and Vorbis. No account needed.
 
-**Producer, your second pair of ears.** Ask, plan or let it edit. It reads the whole arrangement, measures and listens to what it is working on, writes scripts for the fiddly parts, and makes changes you can undo in one step. It works with supported ChatGPT or Google AI plans through the official Codex or Antigravity client.
+**Producer, your second pair of ears.** Ask, plan or let it edit. It reads the whole arrangement, measures and listens to what it is working on, writes scripts for the fiddly parts, and makes changes you can undo in one step. Connect through the official Codex, Antigravity or Claude Code client. Listening is disabled for Claude, which can still use local measurements.
 
-**Tab to complete music.** Autocomplete suggests the rest of a drum bar, the next phrase of a melody, the next lyric line or the next section of the arrangement, built from your song's own material. It runs on your computer.
+**Tab to complete music.** Write a couple of bars and hear possible continuations in the mix with **Alt+P**. Read every proposed lyric line, cycle through variations, then keep a word, a bar or the whole idea. Suggestions run locally in the part you’re editing.
+
+**Read the parts.** Open Sheet music for the full MIDI arrangement or choose the tracks and bars you need. Set a clef and instrument for each part, switch between concert and written pitch, then export MusicXML for printing or editing.
 
 **Pro editing.** Multi-note and multi-clip selection, right-click menus on everything, and FL-style tools: quantize, humanize, strum, arpeggiate, chop, glue, flip and snap to key.
 
@@ -63,7 +65,7 @@ This page describes the latest work on `main`. See the [release notes](https://g
 
 1. **[Download Vibe](docs/guide.md#install)** for Windows, macOS or Linux.
 2. Press **Space** to play the *Afterglow* demo, then **File → New project** to start your own.
-3. Optionally [connect Producer](docs/guide.md#producer-setup) with the Codex or Antigravity CLI.
+3. Optionally [connect Producer](docs/guide.md#producer-setup) with Codex, Antigravity or Claude Code.
 
 Take apart a finished song: compare the [two-track sketch](examples/last-light/sketch.mp3) with the [full mix of *Last Light*](examples/last-light/last-light.mp3), then [open the editable project](examples/last-light/last-light.vibe).
 
@@ -96,4 +98,4 @@ Vibe is [MIT licensed](LICENSE). The bundled [Inter typefaces](https://github.co
 
 <img src="site/vst-compatible.svg" alt="VST Compatible" width="96" />
 
-VST is a registered trademark of Steinberg Media Technologies GmbH. Vibe is an independent project. OpenAI, Google and Steinberg do not make, sponsor or endorse it.
+VST is a registered trademark of Steinberg Media Technologies GmbH. Vibe is an independent project. OpenAI, Google, Anthropic and Steinberg do not make, sponsor or endorse it.

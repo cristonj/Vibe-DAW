@@ -31,6 +31,8 @@ struct Tab {
     history_id: String,
     #[serde(skip)]
     written: bool,
+    #[serde(skip)]
+    promoted: bool,
     id: u64,
     copy: u64,
     path: Option<PathBuf>,
@@ -73,6 +75,7 @@ impl Window {
                 Tab {
                     history_id: s.history.versions.uuid.clone(),
                     written: false,
+                    promoted: false,
                     id: $id,
                     copy: 0,
                     path: s.path.clone(),
@@ -326,8 +329,7 @@ impl Disk {
         Ok(Some(w))
     }
 
-    fn new_path(&self, song: &Project) -> Result<PathBuf> {
-        private(&self.library)?;
+    fn stem(song: &Project) -> String {
         let name: String = song
             .name
             .chars()
@@ -339,6 +341,42 @@ impl Disk {
         } else {
             name.trim()
         };
+        name.to_owned()
+    }
+
+    // Only promote placeholders minted by autosave. Never rewrite a named file,
+    // a user-selected folder, or a project that changed on disk.
+    fn titled_path(&self, t: &Tab) -> Option<PathBuf> {
+        let path = t.path.as_ref()?;
+        if path.parent()? != self.library || t.stamp.is_none() {
+            return None;
+        }
+        let (old, id) = path.file_stem()?.to_str()?.rsplit_once(" - ")?;
+        let placeholder = |s: &str| {
+            s == "Untitled"
+                || s.strip_prefix("Untitled ")
+                    .is_some_and(|n| n.parse::<u32>().is_ok())
+        };
+        if id.len() != 8 || !id.bytes().all(|b| b.is_ascii_hexdigit()) || !placeholder(old) {
+            return None;
+        }
+        let title = Self::stem(&t.song);
+        if placeholder(&title) {
+            return None;
+        }
+        let new = self.library.join(format!("{title} - {id}.vibe"));
+        if new.try_exists().ok()?
+            || new.with_extension("vibe-versions").try_exists().ok()?
+            || !fs::symlink_metadata(path).ok()?.is_file()
+            || stamp(path) != t.stamp
+        {
+            return None;
+        }
+        Some(new)
+    }
+    fn new_path(&self, song: &Project) -> Result<PathBuf> {
+        private(&self.library)?;
+        let name = Self::stem(song);
         let path = self
             .library
             .join(format!("{name} - {:08x}.vibe", token()? as u32));
@@ -351,7 +389,8 @@ impl Disk {
         for t in &mut w.tabs {
             let prev = self.last.get(&t.id);
             let local = !matches!(t.key, Some(ProjectKey::Cloud { .. }));
-            let write = local && (t.dirty || (t.path.is_none() && t.has_chat));
+            let title = if local { self.titled_path(t) } else { None };
+            let write = local && (title.is_some() || t.dirty || (t.path.is_none() && t.has_chat));
             if write {
                 t.conflict = t
                     .path
@@ -361,11 +400,19 @@ impl Disk {
                     t.path = Some(self.new_path(&t.song)?);
                     t.stamp = None;
                 }
+                if let Some(next) = title.filter(|_| !t.conflict) {
+                    t.path = Some(next);
+                    t.promoted = true;
+                }
                 let p = t.path.as_deref().unwrap();
                 ensure!(valid_file(p), "Invalid save path");
                 files::save_checked(&t.song, p, || {
                     ensure!(
-                        stamp(p) == t.stamp,
+                        if t.promoted {
+                            !p.try_exists()? && t.previous.as_deref().and_then(stamp) == t.stamp
+                        } else {
+                            stamp(p) == t.stamp
+                        },
                         "File changed during save. Keeping both versions"
                     );
                     Ok(())
@@ -564,7 +611,29 @@ impl Studio {
                 continue;
             }
             if t.written {
-                history.versions.saved(&path, &t.song)
+                if t.promoted
+                    && let Some(old) = &t.previous
+                {
+                    self.projects.recent.forget(old);
+                    let expected = memory.stamp.clone();
+                    let original = old;
+                    let old = old.clone();
+                    history.versions.promote(original, &path, &t.song, move || {
+                        if stamp(&old) == expected
+                            && let Some(home) = std::env::home_dir()
+                        {
+                            let backup = home.join(".vibe/workspace/originals");
+                            if let Some(name) = old.file_name()
+                                && private(&backup).is_ok()
+                                && !backup.join(name).exists()
+                            {
+                                let _ = fs::rename(&old, backup.join(name));
+                            }
+                        }
+                    });
+                } else {
+                    history.versions.saved(&path, &t.song)
+                }
             }
             if dest.as_ref() != Some(&path) {
                 self.projects.recent.remember(&path);
@@ -701,6 +770,37 @@ mod tests {
     fn disk(tmp: &tempfile::TempDir) -> Result<Disk> {
         Disk::open(tmp.path().join("workspace"), tmp.path().join("music"))
     }
+    #[test]
+    fn only_autosaved_placeholders_follow_a_title() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut disk = disk(&tmp)?;
+        let mut app = studio();
+        app.project.name = "Untitled 2".into();
+        app.changed();
+        app.accept_saved(disk.write(Window::snapshot(&app))?);
+        let old = app.path.clone().unwrap();
+        let mut snap = Window::snapshot(&app);
+        let t = &mut snap.tabs[0];
+        t.song.name = "Leave / the Dent".into();
+        let next = disk.titled_path(t).unwrap();
+        assert!(next.starts_with(&disk.library));
+        assert!(
+            next.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("Leave  the Dent - ")
+        );
+        fs::write(&next, "other")?;
+        assert!(disk.titled_path(t).is_none());
+        fs::remove_file(&next)?;
+        let state = disk.write(snap)?;
+        assert_eq!(state.tabs[0].path.as_ref(), Some(&next));
+        assert_eq!(files::load(&next)?.0.name, "Leave / the Dent");
+        assert!(old.exists()); // retired only after history and manifest succeed
+        assert!(disk.titled_path(&state.tabs[0]).is_none());
+        Ok(())
+    }
+
     #[test]
     fn opening_a_closed_song_restores_its_panels_after_restart() -> Result<()> {
         let tmp = tempfile::tempdir()?;

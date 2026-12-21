@@ -205,13 +205,13 @@ fn producer_keeps_the_width_set_by_the_divider() {
 }
 
 #[test]
-fn editor_divider_and_collapse_keep_each_views_height() {
+fn editor_divider_and_collapse_keep_one_height_across_tabs() {
     for scale in [1., 1.25, 1.5, 2.] {
         let mut h = Harness::new(1440., scale);
         h.size.y = 910.;
         let dock = |h: &Harness| {
             let s = &h.studio;
-            let key = Id::new(("dock", s.workspace.id, s.dock, s.panes.collapsed));
+            let key = Id::new(("dock", s.workspace.id, s.panes.collapsed));
             containers::panel::PanelState::load(&h.ctx, key)
                 .unwrap()
                 .rect
@@ -220,11 +220,11 @@ fn editor_divider_and_collapse_keep_each_views_height() {
         let initial = dock(&h);
         h.drag(
             initial.center_top(),
-            pos2(initial.center().x, initial.bottom() - 177.),
+            pos2(initial.center().x, initial.bottom() - 288.),
         );
         h.tick(vec![]);
         let resized = dock(&h);
-        assert!((resized.height() - 177.).abs() < 1., "{resized:?}");
+        assert!((resized.height() - 288.).abs() < 1., "{resized:?}");
         let out = h.click_at(resized.right_top() + vec2(-27., 23.));
         assert!(h.studio.panes.collapsed && dock(&h).height() == 46.);
         assert!(
@@ -232,10 +232,11 @@ fn editor_divider_and_collapse_keep_each_views_height() {
                 .iter()
                 .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Go to"))
         );
-        h.click("Mixer");
-        assert!(!h.studio.panes.collapsed && dock(&h).height() >= 244.);
-        h.click("Notes & lyrics");
-        assert_eq!(dock(&h), resized);
+        for name in ["Mixer", "Automation", "Piano roll", "Notes & lyrics"] {
+            h.click(name);
+            assert!(!h.studio.panes.collapsed);
+            assert_eq!(dock(&h), resized, "{name} moved the divider at {scale}x");
+        }
         h.drag(resized.center_top(), pos2(resized.center().x, 0.));
         let out = h.tick(vec![]);
         assert!(dock(&h).top() >= Harness::ink(&out, "Arrangement").bottom() + 100.);
@@ -638,6 +639,76 @@ fn status_clock_and_editable_key_share_their_visible_centers_at_each_scale() {
     }
 }
 
+#[test]
+fn lyric_words_and_adjacent_editor_actions_share_baselines() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let mut h = Harness::new(1100., scale);
+        h.studio.dock = Dock::Cues;
+        h.studio.showcase_lyrics();
+        h.tick(vec![]);
+        let out = h.tick(vec![]);
+        let baseline = |word: &str| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == word => {
+                        let row = &t.galley.rows[0];
+                        Some(t.pos.y + row.pos.y + row.glyphs[0].pos.y)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {word} at {scale}x"))
+        };
+        for word in ["window", "knows", "this", "song"] {
+            assert!(
+                (baseline(word) - baseline("Every")).abs() * scale < 0.51,
+                "{word} at {scale}x"
+            );
+        }
+        assert!((baseline("Prompter") - baseline("Sheet music")).abs() * scale < 0.51);
+    }
+}
+
+#[test]
+fn sheet_music_keeps_notation_inside_the_page() {
+    for (width, scale) in [(860., 1.), (1000., 1.25), (1440., 1.5)] {
+        let mut h = Harness::new(width, scale);
+        h.studio.project = Project::demo();
+        h.studio.open_score(&h.ctx);
+        for _ in 0..3 {
+            h.tick(vec![]);
+        }
+        for _ in 0..3 {
+            let out = h.tick(vec![]);
+            let glyphs:Vec<_>=out.shapes.iter().filter(|s| {
+                matches!(&s.shape, Shape::Text(t) if t.galley.text().starts_with('\u{e050}'))
+            }).collect();
+            assert!(!glyphs.is_empty(), "missing staff at {width}");
+            let clip = glyphs[0].clip_rect;
+            let sheet = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Rect(r)
+                        if r.corner_radius.nw == 8
+                            && r.rect.contains_rect(clip)
+                            && r.rect.width() < width - 100. =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .expect("sheet background");
+            assert!(
+                glyphs
+                    .iter()
+                    .all(|g| g.clip_rect.right() <= sheet.right() - 8.),
+                "notation exceeds right inset at {width}"
+            );
+            h.click("+");
+        }
+    }
+}
 #[test]
 fn zoom_buttons_stay_centered_while_scrubbing_and_reset_on_click() {
     let mut h = Harness::new(1000., 1.25);

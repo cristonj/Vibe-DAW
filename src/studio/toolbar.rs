@@ -240,6 +240,11 @@ impl Studio {
                         }
                         ui.separator();
                     }
+                    let nested_score = height < 580. && export && history;
+                    if !nested_score && action_item(ui, "Sheet music…", "") {
+                        self.open_score(ui.ctx());
+                        ui.close();
+                    }
                     let hit = self.midi_menu_row(ui, "Arrangement", export);
                     eframe::egui::containers::menu::SubMenu::new().show(ui, &hit, |ui| {
                         ui.set_width(238.);
@@ -253,6 +258,12 @@ impl Studio {
                                 ui.close();
                             }
                             self.midi_scope(ui);
+                        }
+                        if nested_score
+                            && crate::editor::context::item(ui, "Sheet music…", "", None)
+                        {
+                            self.open_score(ui.ctx());
+                            ui.close();
                         }
                         if crate::editor::context::item(ui, "Teleprompter", "L", None) {
                             self.prompt.open = true;

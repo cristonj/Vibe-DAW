@@ -16,6 +16,13 @@ impl Studio {
             .note
             .and_then(|i| self.selected()?.notes.get(i))
             .map_or((self.length, self.velocity), |n| (n.duration, n.velocity));
+        let zoom_id = ui
+            .id()
+            .with(("note scale", self.track, self.selected().unwrap().id.0));
+        let (old, offset) = ui
+            .data(|d| d.get_temp::<(f32, f32)>(zoom_id))
+            .unwrap_or((1., 0.));
+        let mut scale = old;
         let mut lane = lane::Lane::load(ui);
         ui.horizontal_wrapped(|ui| {
             if ui.available_width() < 580. {
@@ -58,6 +65,7 @@ impl Studio {
             {
                 lane.open = !lane.open;
             }
+            zoom::clip_zoom(ui, &mut scale, ZOOM_MIN);
             if !drums && !lane.open && self.note.is_some() {
                 if ui.available_size_before_wrap().x > 525. {
                     expression::inspector(ui, self);
@@ -141,11 +149,14 @@ impl Studio {
         let rows = if drums { lanes.len() } else { 128 };
         let key = if drums { 78. } else { 55. };
         let width = ui.available_width() - 10.;
-        let ppb = ((width - key) / length).max(if drums {
+        let fit = ((width - key) / length).max(0.01);
+        let base = fit.max(if drums {
             18. / self.snap
         } else {
             7. / self.snap
         });
+        let ppb = (base * scale).max(fit);
+        scale = ppb / base;
         let w = key + ppb * length;
         let reserve = if !drums && lane.open {
             lane.height.min((ui.available_height() - 68.).max(0.))
@@ -159,6 +170,15 @@ impl Studio {
             ((h - 19.) / 14.).clamp(15., 23.)
         };
         let mut scroll = ScrollArea::both().id_salt(("roll", self.track, self.clip, drums));
+        if scale != old {
+            let before = base * old;
+            scroll = scroll.horizontal_scroll_offset(zoom::anchored(
+                offset,
+                width - key,
+                (self.beat - self.selected().unwrap().start) * before,
+                ppb / before,
+            ));
+        }
         if self.roll_focus {
             scroll = scroll.vertical_scroll_offset(if drums {
                 0.
@@ -690,6 +710,7 @@ impl Studio {
                 .on_hover_cursor(CursorIcon::PointingHand);
             self.ruler_input(&hit, x0, ppb, origin);
         });
+        ui.data_mut(|d| d.insert_temp(zoom_id, (scale, result.state.offset.x)));
         if !drums {
             if reserve > 12. {
                 lane.draw(

@@ -29,10 +29,11 @@ pub fn vst_notice(ui: &mut Ui) {
 
 fn licenses() -> String {
     format!(
-        "{}\n\n{}\n\nInter typeface\n\n{}",
+        "{}\n\n{}\n\nInter typeface\n\n{}\n\n{}",
         include_str!("../../LICENSE").trim(),
         include_str!("../../legal/third-party.txt").trim(),
-        include_str!("inter/LICENSE.txt").trim()
+        include_str!("inter/LICENSE.txt").trim(),
+        include_str!("../studio/score/OFL.txt").trim()
     )
 }
 

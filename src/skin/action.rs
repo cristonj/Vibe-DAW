@@ -35,6 +35,19 @@ pub fn ink_origin(g: &Galley, at: Pos2, align: Align) -> Pos2 {
         .to_vec2()
 }
 
+/// Center the same cap-height and descender sample for every label in a row.
+/// Individual words keep their horizontal ink bounds and share one baseline.
+pub(crate) fn row_origin(p: &Painter, g: &Galley, at: Pos2) -> Pos2 {
+    let mut pos = ink_origin(g, at, Align::Center);
+    if let Some(section) = g.job.sections.first()
+        && g.rows.len() == 1
+    {
+        let sample = p.layout_no_wrap("Ag".into(), section.format.font_id.clone(), Color32::WHITE);
+        pos.y = ink_origin(&sample, at, Align::Center).y;
+    }
+    pos
+}
+
 /// Keep egui's button layout and interaction, but paint the ink instead of
 /// aligning the font's line box (which includes leading and side bearings).
 pub struct InkButton {
@@ -50,6 +63,7 @@ pub struct InkButton {
     selected: Option<bool>,
     small: bool,
     dropdown: bool,
+    baseline: bool,
 }
 
 impl InkButton {
@@ -70,6 +84,7 @@ impl InkButton {
             selected: None,
             small: false,
             dropdown: false,
+            baseline: false,
         }
     }
     pub fn selectable(selected: bool, text: impl Into<WidgetText>) -> Self {
@@ -88,6 +103,10 @@ impl InkButton {
     }
     pub fn leading(mut self, icon: super::Icon, color: Color32) -> Self {
         self.leading = Some((icon, color));
+        self
+    }
+    pub fn on_baseline(mut self) -> Self {
+        self.baseline = true;
         self
     }
     pub fn branded(mut self) -> Self {
@@ -283,6 +302,8 @@ impl Widget for InkButton {
                 ink_origin(label, at, Align::Min)
             } else if row {
                 ink_origin(label, content.left_center(), Align::Min)
+            } else if self.baseline {
+                row_origin(p, label, content.center())
             } else {
                 let offset = if self.dropdown {
                     (GAP + CHEVRON) * 0.5

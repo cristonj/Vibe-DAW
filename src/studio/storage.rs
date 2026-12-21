@@ -5,6 +5,7 @@ use super::*;
 use anyhow::ensure;
 
 enum Finished {
+    Exported(PathBuf),
     Opened(Project, PathBuf, bool, Option<Stamp>, Option<String>),
     Imported(Project, usize, bool),
     Saved(PathBuf, Option<Action>, Option<Stamp>),
@@ -35,6 +36,12 @@ impl Studio {
         std::thread::spawn(move || {
             let _ = tx.send(work(project));
         });
+    }
+    pub(super) fn export_score(&mut self, path: PathBuf, options: score::Score) {
+        self.file_job("Exporting sheet music…", false, move |p| {
+            score::save(&path, &p, &options)?;
+            Ok(Finished::Exported(path))
+        })
     }
     pub(super) fn legacy_notice(&mut self) {
         self.baseline = None;
@@ -195,6 +202,7 @@ impl Studio {
                 self.dropped = None;
                 self.error = Some(format!("{} {e:#}", job.label))
             }
+            Ok(Finished::Exported(path)) => self.status = format!("Exported · {}", path.display()),
             Ok(Finished::Saved(path, then, stamp_at_save)) => {
                 self.status = format!("Saved · {}", path.display());
                 self.projects.unlink();

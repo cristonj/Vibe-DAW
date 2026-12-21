@@ -45,7 +45,7 @@ impl Studio {
                     (Dock::Automation, "Automation"),
                     (Dock::Cues, "Notes & lyrics"),
                 ];
-                let single = width < 445. || (width < 550. && self.dock == Dock::Editor);
+                let single = width < 550.;
                 if single {
                     let current = tabs.iter().find(|(d, _)| *d == self.dock).unwrap().1;
                     let hit = ui.add(InkButton::new(current).dropdown());
@@ -80,9 +80,23 @@ impl Studio {
                         toggle_sound(ui.ctx(), folded);
                         ui.ctx().request_repaint();
                     }
+                    if self.dock == Dock::Automation
+                        && !folded
+                        && ui.available_width() > zoom::ZOOM_WIDTH
+                    {
+                        self.timeline_zoom(ui, width - 6.);
+                    }
+                    if self.dock == Dock::Cues
+                        && ui.available_width() > 177.
+                        && ui
+                            .add(InkButton::new("Sheet music").on_baseline())
+                            .clicked()
+                    {
+                        self.open_score(ui.ctx());
+                    }
                     if self.dock == Dock::Cues
                         && ui
-                            .ink_button("Prompter")
+                            .add(InkButton::new("Prompter").on_baseline())
                             .on_hover_text("Teleprompter L")
                             .clicked()
                     {

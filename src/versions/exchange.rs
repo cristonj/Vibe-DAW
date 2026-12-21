@@ -212,6 +212,12 @@ mod tests {
                 .retain(|k, _| !k.starts_with("x-"));
             assert_eq!(fresh.get(&copy.root)?, root);
         }
+        for case in serde_json::from_slice::<Vec<Value>>(&fs::read(suite.join("songs.json"))?)? {
+            let path = suite.join(case["file"].as_str().unwrap());
+            let (song, _) = crate::files::load(&path)?;
+            let (_, copy) = fresh.record(&song, Author::Musician, String::new())?;
+            assert_eq!(copy.root, case["root"].as_str().unwrap(), "{case}");
+        }
         fresh.write_log(&log)?;
         for path in [&fresh.0, &log] {
             let run = std::process::Command::new(
@@ -235,10 +241,20 @@ mod tests {
         let store = Store(dir.path().join("history"));
         let (tip, _) = store.record(&Project::default(), Author::Musician, "One".into())?;
         let mut refs = store.refs()?;
-        refs.insert("future/Pinned".into(), tip);
+        let hidden = [
+            "request/1",
+            "stash/2",
+            "remote/origin/Main",
+            "undo/3",
+            "future/Pinned",
+        ];
+        for name in hidden {
+            refs.insert(name.into(), tip.clone());
+        }
         store.publish(&refs)?;
         store.change("tag", "Start", "Main")?;
-        assert!(store.refs()?.contains_key("future/Pinned"));
+        let saved = store.refs()?;
+        assert!(hidden.iter().all(|name| saved.get(*name) == Some(&tip)));
         assert_eq!(store.status()?.branches.len(), 1);
         Ok(())
     }

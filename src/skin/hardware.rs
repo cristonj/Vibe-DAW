@@ -224,6 +224,10 @@ pub fn step_arrows(ui: &Ui, key: &Response, value: &mut f32, min: f32, max: f32)
     } else {
         1.
     };
+    nudge(ui, key, value, min, max, step);
+}
+
+pub fn nudge(ui: &Ui, key: &Response, value: &mut f32, min: f32, max: f32, step: f32) {
     for up in [true, false] {
         let dir = if up { 1. } else { -1. };
         let center = key.rect.right_center() - vec2(10., dir * key.rect.height() / 4.);
@@ -310,11 +314,20 @@ pub fn parameter_grid(
 }
 /// Keep native drag, text entry and keyboard behavior on a recessed numeric key.
 pub fn number_key(value: DragValue<'_>) -> impl Widget + '_ {
+    numeric_face(value, 0.)
+}
+
+pub fn stepped_key(value: DragValue<'_>) -> impl Widget + '_ {
+    numeric_face(value, 20.)
+}
+
+fn numeric_face(value: DragValue<'_>, end: f32) -> impl Widget + '_ {
     move |ui: &mut Ui| {
         let p = ui.painter().clone();
         let layer = p.add(Shape::Noop);
         let hit = ui
             .scope(|ui| {
+                ui.spacing_mut().button_padding.x += end / 2.;
                 // Keep the native hit padding but let the key paint its own surface.
                 ui.visuals_mut().button_frame = true;
                 let widgets = &mut ui.visuals_mut().widgets;
@@ -338,7 +351,11 @@ pub fn number_key(value: DragValue<'_>) -> impl Widget + '_ {
                 for i in layer.0 + 1..list.next_idx().0 {
                     list.mutate_shape(eframe::egui::layers::ShapeIdx(i), |entry| {
                         if let Shape::Text(t) = &mut entry.shape {
-                            t.pos = ink_origin(&t.galley, face.center(), Align::Center);
+                            t.pos = ink_origin(
+                                &t.galley,
+                                face.center() - vec2(end / 2., 0.),
+                                Align::Center,
+                            );
                         }
                     });
                 }
