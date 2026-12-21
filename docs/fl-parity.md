@@ -6,9 +6,10 @@ This compares the desktop editing paths in Vibe with the [FL piano roll menu](ht
 
 | Workflow | Vibe | Remaining differences |
 | --- | --- | --- |
-| Channel rack and patterns | Drum tracks have a step grid. The arrangement holds track-local clips with duplicate and repeat controls. | No single rack sequencing multiple channels or shared pattern pool where editing a pattern updates all instances. |
+| Channel rack and patterns | Drum tracks have a step grid. The arrangement holds track-local clips with duplicate and repeat controls. | Linked copies share edits. There is no single rack sequencing multiple channels. |
 | Piano roll | Draw, resize, audition and set velocity. Tools adds partial quantization, seeded timing and velocity variation, strum, directional arpeggiation, chop, glue, reverse, pitch inversion and scale snap. Major and natural minor rows follow the project key. | Single-note or whole-clip scope. No marquee subset, groove templates, independent note pan, color groups, slide or portamento events. |
-| Playlist | Move and resize clips, edit sample offsets and reverse, add timed cues and change time signatures by bar. Tap tempo changes the global BPM. | No dedicated razor, selection bounce, named navigation marker strip or tempo automation. |
+| Playlist | Split, glue, group, link, crossfade, bounce and move clips between tracks. Select bars for ripple edits. Edit cues, tempo ramps, key changes and track folders. | Split uses the playhead. Consolidate works on one track at a time. |
+| Audio editor | Warp and trim recordings, match tempo, tune, repair, normalize, align, quantize attacks or separate four estimated stems. | Separation is approximate. Vocal tuning works best on one voice. |
 | Mixer | Track and master meters, pan, level, low pass, drive, echo and space. Reorder and bypass up to eight VST3 slots per track. Six built-in automation lanes. | No arbitrary bus routing, configurable send destinations, sidechain inputs or plug-in parameter lanes. |
 | Recording | Input selection, level check and single-pass recording from the playhead with optional backing. Each kept take becomes a track. | No loop take lanes, comping or bounded punch-in and punch-out range. |
 | Browser | Project picker, sample import and VST3 scan and selection. | No unified docked sample and preset tree with synchronized preview. |

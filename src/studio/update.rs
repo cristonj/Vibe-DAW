@@ -247,6 +247,7 @@ impl eframe::App for Studio {
         }
         let changed = before != self.project;
         if changed {
+            crate::edit::sync_links(&before, &mut self.project);
             match self.project.validate() {
                 Ok(()) => {
                     files::compact(&mut self.project);

@@ -52,7 +52,20 @@ pub(super) fn draw_clip(
         },
         col,
     );
-    let label = p.layout_no_wrap(c.name.clone(), bold(11.8), BASE);
+    let name = if c.link.is_some() {
+        for dx in [6., 12.] {
+            p.rect_stroke(
+                Rect::from_center_size(head.left_center() + vec2(dx + 3., 0.), vec2(9., 6.)),
+                3.,
+                Stroke::new(1.3_f32, BASE),
+                StrokeKind::Inside,
+            );
+        }
+        format!("      {}", c.name)
+    } else {
+        c.name.clone()
+    };
+    let label = p.layout_no_wrap(name, bold(11.8), BASE);
     p.galley(
         ink_origin(&label, head.left_center() + vec2(6., 0.), Align::Min),
         label,
@@ -62,9 +75,14 @@ pub(super) fn draw_clip(
     let col = col.lerp_to_gamma(FG, if selected { 0.65 } else { 0.32 });
     if let Some(s) = c.sample.and_then(|i| project.samples.get(i)) {
         let clock = project.clock();
-        let Some(data) = crate::dsp::stretch::ready(s, c, &clock) else {
-            return;
-        };
+        let data = crate::dsp::stretch::ready(s, c, &clock).unwrap_or_else(|| {
+            crate::dsp::stretch::Prepared {
+                sample: s.clone(),
+                offset: c.offset.into(),
+                reversed: false,
+                looped: None,
+            }
+        });
         let recording = crate::audio::Recording::prepared(data, c);
         let pixels = area.width().ceil() as usize;
         let first = (p.clip_rect().left() - area.left()).max(0.) as usize;

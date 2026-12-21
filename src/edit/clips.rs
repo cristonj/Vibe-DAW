@@ -25,7 +25,7 @@ pub(crate) fn source(k: &Clock, c: &Clip, b: f32) -> f32 {
     };
     c.offset + s * 2f32.powf(c.semitones / 12.)
 }
-pub(super) fn beat(k: &Clock, c: &Clip, s: f32) -> f32 {
+pub(crate) fn beat(k: &Clock, c: &Clip, s: f32) -> f32 {
     if c.time.markers.len() >= 2 {
         return c.start + interpolate(&c.time.markers, s, true);
     }
