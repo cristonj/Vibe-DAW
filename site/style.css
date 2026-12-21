@@ -79,9 +79,12 @@ h2 {
   flex-direction:column;
   align-items:center;
   justify-content:center;
-  height:100vh;
-  height:100svh;
-  padding:clamp(48px,7svh,96px) 16px clamp(72px,11svh,128px);
+  min-height:100vh;
+  min-height:100svh;
+  padding:calc(var(--hero-top,clamp(48px,7svh,96px)) + env(safe-area-inset-top,0px))
+          calc(16px + env(safe-area-inset-right,0px))
+          calc(var(--hero-bottom,clamp(72px,11svh,128px)) + env(safe-area-inset-bottom,0px))
+          calc(16px + env(safe-area-inset-left,0px));
   text-align:center;
 }
 .symbols {position:absolute}
@@ -131,12 +134,12 @@ h1 {
 .download .primary:active,.download summary:active,.get:active {box-shadow:inset 0 2px 5px #2c13343d}
 .download details[open] summary > svg {transform:rotate(180deg)}
 .formats {
-  scroll-margin-block:16px;
+  scroll-margin-block:calc(16px + env(safe-area-inset-top,0px)) calc(16px + env(safe-area-inset-bottom,0px));
   position:absolute;
   top:calc(100% + 14px);
   left:50%;
   translate:-50% 0;
-  width:min(376px,calc(100vw - 24px));
+  width:min(376px,calc(100vw - 24px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)));
   padding:4px 18px;
   color:#faf9ff;
   background:#171522;
@@ -185,7 +188,7 @@ h1 {
   .formats {padding-inline:14px}
 }
 @media(max-height:570px) {
-  .hero {padding-block:34px 82px;--button-gap:26px}
+  .hero {--hero-top:22px;--hero-bottom:26px;--button-gap:26px}
   .vibe-layered {width:min(67vw,43svh)}
   h1 {font-size:clamp(25px,4vw,32px);margin-block:24px 26px}
   .formats {max-height:55svh;overflow-y:auto;overscroll-behavior:contain}
@@ -412,8 +415,6 @@ kbd {
 .star svg {color:#ffc163}
 .star .count {margin-left:4px;padding:4px 10px;border-radius:9px;background:#00000040;font-size:14px;font-variant-numeric:tabular-nums}
 .star:not(:has(.count:not([hidden]))) {padding-right:20px}
-.lede {max-width:36em;margin:-14px auto 30px;font-size:clamp(16px,1.6vw,19px);line-height:1.5;color:var(--muted);text-align:center}
-.lede strong {color:var(--fg,#fff);font-weight:650}
 .donate {
   max-width:980px;
   margin:clamp(64px,7vw,96px) auto 0;
