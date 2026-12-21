@@ -46,8 +46,8 @@ impl<'a> Sampler<'a> {
             "Sample clips need empty space on an audio track"
         );
         ensure!(
-            self.rendered < 24 && !(self.cancel)(),
-            "Sample pass cancelled or over 24 clips"
+            self.rendered < 96 && !(self.cancel)(),
+            "Sample pass cancelled or over 96 clips"
         );
         if hits.is_empty() {
             hits.push(Hit {
@@ -73,8 +73,8 @@ impl<'a> Sampler<'a> {
                 .context("Choose a recording from the sample library")?;
             if !self.cache.contains_key(item.id) {
                 ensure!(
-                    self.cache.len() < 12,
-                    "Use at most 12 source recordings in one pass"
+                    self.cache.len() < 32,
+                    "Use at most 32 source recordings in one pass"
                 );
                 (self.progress)("Finding a recording");
                 self.cache

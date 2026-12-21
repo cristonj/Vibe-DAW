@@ -22,6 +22,7 @@ mod team;
 #[cfg(test)]
 mod thread_tests;
 mod threads;
+mod work;
 use conversations::{Conversation, Library, Turn};
 use serde::{Deserialize, Serialize};
 pub(crate) use settings::StudioPrefs;
@@ -52,6 +53,9 @@ impl Mode {
 }
 #[derive(Default)]
 pub struct Producer {
+    producer_notes: String,
+    commands: Vec<crate::producer::actions::Action>,
+    pub(crate) audition_end: Option<f32>,
     provider: Provider,
     connection: Option<Connected>,
     other: Option<Connected>,
@@ -153,6 +157,8 @@ impl Producer {
     pub(crate) fn example_auto(&mut self) {
         self.example();
         self.history.clear();
+        self.producer_notes.clear();
+        self.commands.clear();
         self.chat_name = "Open up the chorus".into();
         self.permission = Permission::AutoEdit;
         self.passes = 3;
@@ -163,6 +169,8 @@ impl Producer {
     pub fn example_busy(&mut self) {
         self.example();
         self.history.clear();
+        self.producer_notes.clear();
+        self.commands.clear();
         self.demo_reply = true;
         self.chat_name = "Second verse groove".into();
         self.sent = "Bring the drums in later.".into();
@@ -250,6 +258,8 @@ impl Producer {
         self.waiting_team = None;
         self.review = None;
         self.history.clear();
+        self.producer_notes.clear();
+        self.commands.clear();
         self.pending = None;
         self.prompt.clear();
         self.chat_name.clear();
@@ -289,10 +299,17 @@ impl Producer {
             self.job = Some(job);
             return;
         }
-        self.job = Some(Job::start(
+        self.job = Some(Job::with_options(
             self.provider,
             Some(request),
             self.connection.clone(),
+            crate::producer::Options {
+                listen: self.prefs.studio.producer_listen,
+                web: self.prefs.studio.web_research,
+                notes: self.producer_notes.clone(),
+                specialist: false,
+                ..Default::default()
+            },
         ));
     }
     fn submit(&mut self, request: Request) {
@@ -470,6 +487,7 @@ impl Producer {
             Ok(Ok(Output::Reply(reply))) => {
                 self.history.push(Turn {
                     work: conversations::Work {
+                        rows: job.rows(true),
                         steps: job
                             .milestones()
                             .into_iter()
@@ -479,18 +497,27 @@ impl Producer {
                         ..Default::default()
                     },
                     question: std::mem::take(&mut self.sent),
-                    answer: reply.message.clone(),
+                    answer: std::iter::once(reply.message.as_str())
+                        .chain(reply.checks.iter().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join("\n\n"),
                     worked_secs: self.started.take().map(|t| job.worked_since(t).as_secs()),
                     origin: std::mem::take(&mut self.current_origin),
                     mode: self.mode,
                     google: self.provider == Provider::Google,
                     shared: self.shared,
                 });
-                if !reply.changes.is_empty()
+                if let Some(notes) = reply.notes.clone() {
+                    self.producer_notes = notes;
+                }
+                if (!reply.changes.is_empty() || !reply.actions.is_empty())
                     && self.permission != Permission::ReadOnly
                     && self.mode == Mode::Edit
                 {
                     self.pending = Some(reply);
+                } else if !self.outdated {
+                    self.commands
+                        .extend(reply.actions.into_iter().filter(|a| a.read_only()));
                 }
                 self.ready = true;
                 self.advance_queue();
@@ -767,7 +794,8 @@ fn proposal_controls(ui: &mut Ui, a: &Producer, auditioning: bool) -> ProposalAc
             if a.outdated {
                 label(ui, "The song changed during this request. Open the result as a separate project to keep both versions.");
             }
-            for change in &p.changes {
+            for action in &p.actions {label(ui,&format!("After Keep: {}",action.description()));}
+ for change in p.changes.iter().chain(&p.checks) {
                 ui.label(RichText::new(change).size(13.));
             }
             ui.separator();
@@ -983,8 +1011,13 @@ impl Studio {
             {
                 // Producer edits music. A cloud copy may have acquired its
                 // new title while this request was running or under review.
+                if p.changes.is_empty() {
+                    self.producer.commands.extend(p.actions);
+                    return;
+                }
                 self.producer
                     .checkpoint_turn(&self.project, &p, &mut self.history);
+                self.producer.commands.extend(p.actions);
                 self.project = Project {
                     name: std::mem::take(&mut self.project.name),
                     ..p.project

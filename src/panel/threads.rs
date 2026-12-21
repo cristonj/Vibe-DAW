@@ -120,6 +120,13 @@ impl Producer {
             }
         }
     }
+    pub(crate) fn take_commands(&mut self) -> Vec<crate::producer::actions::Action> {
+        let mut out = std::mem::take(&mut self.commands);
+        for a in &mut self.chats {
+            out.append(&mut a.commands)
+        }
+        out
+    }
     pub(crate) fn all(&self) -> impl Iterator<Item = &Self> {
         std::iter::once(self).chain(self.chats.iter())
     }
@@ -175,7 +182,10 @@ impl Producer {
     }
     pub(crate) fn tag(&self) -> Option<(&'static str, Color32)> {
         if self.sending {
-            Some(("Working", MINT))
+            Some((
+                self.job.as_ref().map_or("Working", |j| j.activity().stage),
+                MINT,
+            ))
         } else if self.pending.is_some() && self.outdated {
             Some(("Earlier take", AMBER))
         } else if self.review.is_some() || self.pending.is_some() {
@@ -473,6 +483,7 @@ impl Producer {
                     return;
                 }
                 crate::files::compact(&mut proposal.project);
+                a.commands.append(&mut proposal.actions);
                 if proposal.project != *project {
                     a.checkpoint_turn(project, &proposal, history);
                     history.versions.edit(project, &proposal.project, None);
@@ -483,7 +494,9 @@ impl Producer {
                     );
                     *author = Some(a.chat_id);
                 }
-                if let Some(turn) = a.history.last_mut() {
+                if let Some(turn) = a.history.last_mut()
+                    && !proposal.changes.is_empty()
+                {
                     turn.answer
                         .push_str("\n\nApplied automatically · one undo step");
                 }
@@ -519,6 +532,8 @@ pub(crate) struct Archive {
 }
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    #[serde(default)]
+    producer_notes: String,
     #[serde(default)]
     history_thread: Option<u64>,
     chat: Conversation,
@@ -591,6 +606,7 @@ impl Producer {
                         );
                     }
                     Saved {
+                        producer_notes: a.producer_notes.clone(),
                         history_thread: a.history_thread,
                         chat,
                         read_only: a.permission == Permission::ReadOnly,
@@ -640,6 +656,11 @@ impl Producer {
                 "Invalid saved draft"
             );
             let mut a = self.fresh();
+            anyhow::ensure!(
+                record.producer_notes.len() <= 2048,
+                "Invalid Producer notes"
+            );
+            a.producer_notes = record.producer_notes;
             if record.google != (a.provider == Provider::Google) {
                 std::mem::swap(&mut a.connection, &mut a.other);
                 a.provider = if record.google {

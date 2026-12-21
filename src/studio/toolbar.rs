@@ -296,21 +296,25 @@ impl Studio {
                 .clicked()
                 && let Some(folder) = rfd::FileDialog::new().pick_folder()
             {
-                let job = audio::Stems {
-                    master: o.master,
-                    normalize: o.normalize,
-                    tail: o.tail,
-                    ..Default::default()
-                };
-                self.stems = Some(job.clone());
-                let p = self.project.clone();
-                let (tx, rx) = mpsc::channel();
-                self.exporting = Some(rx);
-                std::thread::spawn(move || {
-                    let _ = tx.send(job.export(&p, &folder));
-                });
+                self.export_stem_folder(folder);
                 ui.close();
             }
+        });
+    }
+    pub(super) fn export_stem_folder(&mut self, folder: std::path::PathBuf) {
+        let o = &self.stem_options;
+        let job = audio::Stems {
+            master: o.master,
+            normalize: o.normalize,
+            tail: o.tail,
+            ..Default::default()
+        };
+        self.stems = Some(job.clone());
+        let p = self.project.clone();
+        let (tx, rx) = mpsc::channel();
+        self.exporting = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(job.export(&p, &folder));
         });
     }
     fn export_menu(&mut self, ui: &mut Ui) {

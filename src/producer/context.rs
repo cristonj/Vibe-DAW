@@ -10,21 +10,45 @@ const ASK: &str = "ASK MODE. Read only. Always return an empty edits array. Give
 const LOCKED: &str = "CLIP LOCK. Only patch or notes operations on the selected MIDI clip are permitted. Do not change anything else.";
 // Reserve room for the brief, IDs and chat. Never truncate a clip halfway through
 // its note list: partial reads could make an all-notes replacement destructive.
-const NOTE_BUDGET: usize = 4000;
+const NOTE_BUDGET: usize = 12000;
 
 pub struct Prompt {
     pub instructions: String,
     pub data: String,
-    omitted: HashSet<(usize, usize)>,
-    omitted_lanes: HashSet<(usize, AutomationTarget)>,
-    target: Option<(usize, usize)>,
+    pub(super) omitted: HashSet<(usize, usize)>,
+    pub(super) omitted_lanes: HashSet<(usize, AutomationTarget)>,
+    pub(super) target: Option<(usize, usize)>,
 }
 
 impl Prompt {
+    pub(crate) fn configure(&mut self, options: &Options, audio: bool) -> Result<()> {
+        if options.specialist {
+            return Ok(());
+        }
+        self.instructions.push_str(include_str!("inspect.md"));
+        self.instructions.push_str(include_str!("actions.md"));
+        self.instructions.push_str(if options.listen && audio {
+            " Draft audio enabled."
+        } else {
+            " Draft audio disabled."
+        });
+        self.instructions.push_str(if options.web {
+            " Web research enabled."
+        } else {
+            " Web research disabled."
+        });
+        let mut data: Value = serde_json::from_str(&self.data)?;
+        data["producer_notes"] = json!(options.notes);
+        self.data = data.to_string();
+        ensure!(self.data.len() <= 600000, "Session text too large");
+        Ok(())
+    }
+
     #[cfg(test)]
     pub fn parse(&self, raw: &str, request: &Request) -> Result<Proposal> {
         self.resolve(raw, request, &|| false, &|_| {})
     }
+    #[cfg(test)]
     pub(crate) fn resolve(
         &self,
         raw: &str,
@@ -39,7 +63,7 @@ impl Prompt {
             self.target,
             &self.omitted,
             &self.omitted_lanes,
-            sampling::Sampler::new(cancel, progress),
+            &mut sampling::Sampler::new(cancel, progress),
         )
     }
     pub fn combined(&self) -> String {
@@ -88,14 +112,15 @@ impl Request {
             None
         };
         let mut instructions = format!("{BASE}\n{}", if self.ask { ASK } else { EDIT });
+
         if target.is_some() {
             instructions.push('\n');
             instructions.push_str(LOCKED)
         }
         instructions.push_str(if wav.is_some() {
-            "\nThe attached mono WAV is the current mix only within the excerpt bounds. Peak and RMS measure that mono render in dBFS. Use audio only when actually available. Never claim to hear a proposed edit."
+            "\nThe attached mono WAV is the current mix only within the excerpt bounds. Peak and RMS measure that mono render in dBFS. Use audio only when actually available. Only claim to hear a draft if a later listen request returns audio."
         } else {
-            "\nNo audio is attached. Never claim you listened. Reason from the score and settings."
+            "\nNo audio is attached. Use measurements or ask for a listen excerpt before claiming to have heard anything."
         });
         let pinned = self.skills.guides(&self.prompt, note.is_some(), self.audio);
         for guide in &pinned {
@@ -136,7 +161,7 @@ impl Request {
         }
         ensure!(
             target.is_none_or(|id| !omitted.contains(&id)),
-            "Locked clip exceeds the 4,000-note Producer limit"
+            "Locked clip exceeds the 12,000-note Producer limit"
         );
         if !omitted.is_empty() {
             instructions.push_str("\nSome dense clips have notes_omitted. Never infer their pitches or rewrite them. Ask for a smaller passage when necessary.")
@@ -198,7 +223,7 @@ impl Request {
                 }).collect());
             }
             if !t.inserts.is_empty() {
-                // Never serialize native identifiers or plug-in settings into a prompt.
+                // The initial context omits native identifiers and parameter values.
                 row["vst3"] = Value::Array(t.inserts.iter().map(|s| {
                     json!({"name":s.name,"instrument":s.instrument,"bypass":s.bypass})
                 }).collect());
@@ -219,7 +244,7 @@ impl Request {
             "recent_chat":self.history,"musician_request":self.prompt
         }))?;
         ensure!(
-            data.len() <= 200_000,
+            data.len() <= 600_000,
             "Session text is too large to share. Clear chat or work on a smaller arrangement."
         );
         Ok(Prompt {

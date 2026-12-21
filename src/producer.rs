@@ -5,6 +5,11 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 mod context;
+mod inspect;
+mod workspace;
+pub use workspace::Options;
+pub mod actions;
+use actions::Action;
 mod sample_catalog;
 mod sample_render;
 mod sample_sources;
@@ -15,15 +20,21 @@ pub use context::Prompt;
 pub mod skills;
 pub use skills::Skills;
 
-const AUTOMATION_BUDGET: usize = 512;
-const POINTS_PER_EDIT: usize = 128;
+const AUTOMATION_BUDGET: usize = 4096;
+const POINTS_PER_EDIT: usize = 1024;
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Reply {
     message: String,
     #[serde(default)]
-    edits: Vec<Edit>,
+    notes: Option<String>,
+    #[serde(default)]
+    edits: Vec<serde_json::Value>,
+    #[serde(default)]
+    inspect: Vec<serde_json::Value>,
+    #[serde(default)]
+    actions: Vec<Action>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -151,6 +162,9 @@ fn grid(name: &str, start: f32, lanes: BTreeMap<String, String>, meter: &MeterMa
 pub struct Proposal {
     pub message: String,
     pub changes: Vec<String>,
+    pub notes: Option<String>,
+    pub checks: Vec<String>,
+    pub actions: Vec<Action>,
     pub project: Project,
 }
 impl Proposal {
@@ -163,7 +177,7 @@ impl Proposal {
             None,
             &HashSet::new(),
             &HashSet::new(),
-            sampling::Sampler::new(&|| false, &|_| {}),
+            &mut sampling::Sampler::new(&|| false, &|_| {}),
         )
     }
     fn parse_scoped(
@@ -173,7 +187,7 @@ impl Proposal {
         target: Option<(usize, usize)>,
         omitted: &HashSet<(usize, usize)>,
         omitted_lanes: &HashSet<(usize, AutomationTarget)>,
-        mut sampler: sampling::Sampler<'_>,
+        sampler: &mut sampling::Sampler<'_>,
     ) -> Result<Self> {
         let raw = raw.trim().trim_start_matches("\u{feff}");
         let raw = raw
@@ -186,12 +200,15 @@ impl Proposal {
             Ok(r) => r,
             Err(_) if !raw.starts_with('{') && !raw.is_empty() => Reply {
                 message: raw.chars().take(8192).collect(),
+                notes: None,
                 edits: vec![],
+                inspect: vec![],
+                actions: vec![],
             },
             Err(e) => bail!("Producer returned an invalid proposal ({e}). No edits applied."),
         };
         ensure!(
-            reply.edits.len() <= 128 && reply.message.len() <= 16384,
+            reply.edits.len() <= 2048 && reply.message.len() <= 16384,
             "Response too large"
         );
         ensure!(
@@ -203,7 +220,9 @@ impl Proposal {
         let mut touched = HashSet::new();
         let mut written_lanes = HashSet::new();
         let mut points_left = AUTOMATION_BUDGET;
-        for edit in reply.edits {
+        let mut new_tracks = vec![];
+        let mut apply = |index: usize, value: serde_json::Value| -> Result<()> {
+            let edit: Edit = serde_json::from_value(value)?;
             if let Edit::Patch { track, clip, .. } | Edit::Notes { track, clip, .. } = &edit {
                 let id = (*track, *clip);
                 ensure!(
@@ -228,6 +247,7 @@ impl Proposal {
                 Edit::Sample(part) => sampler.clip(source, &mut p, part)?,
                 Edit::Track { name, sound } => {
                     let label = format!("New track · {name} ({})", sound.name());
+                    new_tracks.push(index);
                     p.tracks.push(Track::new(&name, sound));
                     label
                 }
@@ -475,14 +495,21 @@ impl Proposal {
             // Validate before any later operation can reuse values from an untrusted edit.
             p.validate()?;
             changes.push(detail);
+            Ok(())
+        };
+        for (index, value) in reply.edits.into_iter().enumerate() {
+            apply(index, value).map_err(|e| anyhow::anyhow!("edit[{index}]: {e:#}"))?;
         }
-        for track in p.tracks.iter().skip(source.tracks.len()) {
+        for (index, track) in new_tracks
+            .into_iter()
+            .zip(p.tracks.iter().skip(source.tracks.len()))
+        {
             ensure!(
                 track
                     .clips
                     .iter()
                     .any(|c| c.sample.is_some() || !c.notes.is_empty()),
-                "New tracks need a playable clip"
+                "edit[{index}]: New tracks need a playable clip"
             );
         }
         if source.tracks.is_empty() && !p.tracks.is_empty() {
@@ -493,6 +520,13 @@ impl Proposal {
             project: p,
             message: reply.message,
             changes,
+            notes: reply.notes,
+            checks: vec![],
+            actions: reply
+                .actions
+                .into_iter()
+                .filter(|a| !ask || a.read_only())
+                .collect(),
         })
     }
 }

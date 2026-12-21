@@ -22,7 +22,9 @@ use std::{
 use tempfile::TempDir;
 
 mod google;
+use crate::producer::Options;
 mod progress;
+pub mod work;
 pub use progress::Activity;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -240,6 +242,7 @@ struct Shared {
     // The setup watchdog ends only after the entire prompt reaches the CLI.
     submitted: AtomicBool,
     progress: Mutex<progress::Status>,
+    log: work::Log,
     finished: OnceLock<Instant>,
     process: Mutex<Option<Child>>,
 }
@@ -281,15 +284,28 @@ impl Job {
         request: Option<Request>,
         expected: Option<Connected>,
     ) -> Self {
-        Self::launch(provider, move |rpc| match provider {
-            Provider::OpenAI => codex(rpc, request, expected.as_ref(), true),
-            Provider::Google => google::exchange(
-                rpc,
-                request,
-                expected.as_ref(),
-                true,
-                google::saved_personal_login,
-            ),
+        Self::with_options(provider, request, expected, Options::default())
+    }
+    pub fn with_options(
+        provider: Provider,
+        request: Option<Request>,
+        expected: Option<Connected>,
+        options: Options,
+    ) -> Self {
+        Self::spawn(move |shared| {
+            let mut session = Rpc::configured(provider, shared, options.web)?;
+            let rpc = &mut session;
+            rpc.options = options;
+            match provider {
+                Provider::OpenAI => codex(rpc, request, expected.as_ref(), true),
+                Provider::Google => google::exchange(
+                    rpc,
+                    request,
+                    expected.as_ref(),
+                    true,
+                    google::saved_personal_login,
+                ),
+            }
         })
     }
     /// Restores a sign-in the official client already saved. Never opens a browser or starts a
@@ -307,6 +323,9 @@ impl Job {
         })
     }
     /// Latest visible assistant text, or a short activity label. Safe to call every frame.
+    pub fn rows(&self, archive: bool) -> Vec<work::Row> {
+        self.shared.log.snapshot(archive)
+    }
     pub fn progress(&self) -> String {
         let (stage, preview) = lock(&self.shared.progress).display();
         preview.map_or_else(|| format!("{stage}…"), |s| s.to_string())
@@ -352,106 +371,8 @@ impl Job {
     }
 }
 
-fn command(provider: Provider, exe: &Path, dir: &Path) -> Result<Command> {
-    let mut cmd = Command::new(exe);
-    #[cfg(unix)]
-    {
-        // npm clients can use /usr/bin/env node. Provide the selected tool's
-        // directory to its child process only, without sourcing shell profiles.
-        let paths = env::var_os("PATH").unwrap_or_default();
-        let mut bins: Vec<_> = env::split_paths(&paths)
-            .filter(|p| p.is_absolute())
-            .collect();
-        if let Some(parent) = exe.parent() {
-            bins.push(parent.to_owned());
-        }
-        bins.extend(desktop_bins());
-        cmd.env("PATH", env::join_paths(bins)?);
-    }
-    cmd.current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    for key in [
-        "OPENAI_API_KEY",
-        "CODEX_API_KEY",
-        "OPENAI_BASE_URL",
-        "OPENAI_API_BASE",
-        "OPENAI_ORG_ID",
-        "OPENAI_PROJECT_ID",
-        "OPENAI_ACCESS_TOKEN",
-        "CHATGPT_ACCESS_TOKEN",
-        "CODEX_ACCESS_TOKEN",
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-        "GOOGLE_CLOUD_PROJECT",
-        "GOOGLE_CLOUD_LOCATION",
-        "GOOGLE_GENAI_USE_VERTEXAI",
-        "GOOGLE_GENAI_USE_GCA",
-        "AGY_API_KEY",
-        "AGY_ADC_AUTH",
-        "AGY_API_KEY_AUTH",
-        "AGY_GEMINI_API_KEY",
-        "GEMINI_API_KEY_AUTH",
-        "GOOGLE_GENAI_USE_ENTERPRISE",
-        "ANTIGRAVITY_API_KEY",
-        "AGY_ACP_ENABLE_GATEWAY_AUTH",
-        // Keeps the profile where `google::saved_personal_login` checks it.
-        "GEMINI_HOME",
-    ] {
-        cmd.env_remove(key);
-    }
-    match provider {
-        Provider::OpenAI => {
-            // Use the official client's existing profile. Codex alone loads or refreshes
-            // credentials. Require a ChatGPT account before starting any project turn.
-            cmd.args([
-                "app-server",
-                "--stdio",
-                "-c",
-                "model_provider=\"openai\"",
-                "-c",
-                "features.hooks=false",
-                "-c",
-                "mcp_servers={}",
-                "-c",
-                "notify=[]",
-                "-c",
-                "features.shell_tool=false",
-                "-c",
-                "features.apps=false",
-                "-c",
-                "features.unified_exec=false",
-                "-c",
-                "features.browser_use=false",
-                "-c",
-                "features.computer_use=false",
-                "-c",
-                "features.image_generation=false",
-                "-c",
-                "features.plugins=false",
-                "-c",
-                "web_search=\"disabled\"",
-            ]);
-        }
-        Provider::Google => {
-            cmd.args([
-                "acp",
-                "--app-data-dir",
-                "vibe-desktop",
-                "--include-default-customizations=false",
-                "--sandbox",
-            ]);
-        }
-    }
-    Ok(cmd)
-}
+mod command;
+use command::command;
 /// A worker can lose the race with app exit and leave a mix behind. An active
 /// turn may be older than the cleanup threshold, even in a different Vibe process.
 const LEASE: &str = ".vibe-live";
@@ -495,6 +416,7 @@ struct Rpc {
     seq: u32,
     answer: String,
     stream: progress::Stream,
+    options: Options,
 }
 impl Drop for Rpc {
     fn drop(&mut self) {
@@ -508,12 +430,15 @@ impl Drop for Rpc {
 }
 impl Rpc {
     fn start(provider: Provider, shared: Arc<Shared>) -> Result<Self> {
+        Self::configured(provider, shared, false)
+    }
+    fn configured(provider: Provider, shared: Arc<Shared>, web: bool) -> Result<Self> {
         let exe = provider
             .executable()
             .ok_or(SignInRequired("Install the official CLI first. See Setup."))?;
         sweep_abandoned_sessions(&env::temp_dir());
         let dir = tempfile::Builder::new().prefix(SESSION).tempdir()?;
-        let cmd = command(provider, &exe, dir.path())?;
+        let cmd = command(provider, &exe, dir.path(), web)?;
         Self::launch(cmd, dir, shared)
     }
     fn launch(mut cmd: Command, dir: TempDir, shared: Arc<Shared>) -> Result<Self> {
@@ -549,8 +474,8 @@ impl Rpc {
             loop {
                 let mut line = vec![];
                 if !matches!(
-                    reader.by_ref().take(2_097_152).read_until(b'\n', &mut line),
-                    Ok(1..=2_097_151)
+                    reader.by_ref().take(8_388_608).read_until(b'\n', &mut line),
+                    Ok(1..=8_388_607)
                 ) {
                     break;
                 }
@@ -566,11 +491,12 @@ impl Rpc {
             lines,
             _lease: lease,
             dir,
-            deadline: Instant::now() + Duration::from_secs(240),
+            deadline: Instant::now() + Duration::from_secs(480),
             shared,
             seq: 0,
             answer: String::new(),
             stream: Default::default(),
+            options: Options::default(),
         };
         rpc.check()?;
         Ok(rpc)
@@ -631,8 +557,12 @@ impl Rpc {
                 self.answer.len() <= 524288,
                 "Producer response exceeded 512 KiB"
             );
+            self.shared.log.event(method, params);
             if let Some(event) = self.stream.update(method, params) {
                 lock(&self.shared.progress).event(event);
+                for (label, args) in self.stream.drafted() {
+                    self.shared.log.start(label, args)
+                }
             }
             return Ok(v);
         }
@@ -677,14 +607,39 @@ impl Rpc {
         self.stage("Preparing your project");
         Ok((r.prepare(audio.as_deref())?, audio))
     }
-    fn reply(&self, r: &Request, prompt: &Prompt) -> Result<Output> {
-        self.stage("Checking response");
-        let proposal =
-            prompt.resolve(&self.answer, r, &|| self.shared.cancel.load(SeqCst), &|s| {
-                self.stage(s)
-            })?;
-        ensure!(!self.shared.cancel.load(SeqCst), "Cancelled");
-        Ok(Output::Reply(proposal))
+    fn agent(
+        &mut self,
+        r: &Request,
+        prompt: &Prompt,
+        audio: bool,
+        mut send: impl FnMut(&mut Rpc, Option<(String, Option<Vec<u8>>)>) -> Result<()>,
+    ) -> Result<Output> {
+        let shared = self.shared.clone();
+        let mut options = std::mem::take(&mut self.options);
+        options.log = shared.log.clone();
+        let p = prompt.run(
+            r,
+            &options,
+            audio,
+            &|| shared.cancel.load(SeqCst),
+            &|s| lock(&shared.progress).stage(s),
+            |next| {
+                self.answer.clear();
+                lock(&self.shared.progress).begin_round();
+                self.stream = Default::default();
+                let attached = next.as_ref().is_some_and(|(_, wav)| wav.is_some());
+                send(self, next)?;
+                if attached {
+                    self.stage("Sent draft audio");
+                    self.shared.log.start("Sent draft audio", Value::Null);
+                    self.shared.log.finish(json!("Audio delivered"), false)
+                }
+                self.check()?;
+                Ok(std::mem::take(&mut self.answer))
+            },
+        )?;
+        self.check()?;
+        Ok(Output::Reply(p))
     }
 }
 fn is_prompt(message: &Value) -> bool {
@@ -693,227 +648,7 @@ fn is_prompt(message: &Value) -> bool {
         Some("turn/start" | "session/prompt")
     )
 }
-fn client() -> Value {
-    json!({"name":"vibe_desktop","title":"Vibe","version":env!("CARGO_PKG_VERSION")})
-}
-fn identity(account: &Value) -> Result<String> {
-    let a = &account["account"];
-    ensure!(a["type"] == "chatgpt", "Sign in with a ChatGPT account");
-    let labels = ["email", "workspaceName", "planType"]
-        .into_iter()
-        .filter_map(|k| a[k].as_str())
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>();
-    Ok(if labels.is_empty() {
-        "ChatGPT · identity unavailable".into()
-    } else {
-        labels.join(" · ")
-    })
-}
-fn logout(rpc: &mut Rpc) -> Result<Output> {
-    rpc.call("account/logout", Value::Null)?;
-    Ok(Output::SignedOut)
-}
-fn chatgpt(rpc: &mut Rpc, connect: bool, open: impl FnOnce(&str) -> Result<()>) -> Result<String> {
-    rpc.stage("Checking sign-in");
-    let read = |rpc: &mut Rpc| rpc.call("account/read", json!({"refreshToken":false}));
-    let account = read(rpc)?;
-    if account["account"]["type"] == "chatgpt" {
-        return identity(&account);
-    }
-    ensure!(
-        account["account"].is_null(),
-        SignInRequired(
-            "The Codex CLI is using a different login. Sign in with ChatGPT in Codex first."
-        )
-    );
-    ensure!(connect, SignInRequired("Reconnect to sign in with ChatGPT"));
-    let login = rpc.call("account/login/start", json!({"type":"chatgpt"}))?;
-    let url = login["authUrl"]
-        .as_str()
-        .context("Missing ChatGPT login link")?;
-    ensure!(
-        url.starts_with("https://auth.openai.com/") || url.starts_with("https://chatgpt.com/"),
-        "Unrecognized ChatGPT login host"
-    );
-    rpc.stage("Finish signing in in your browser");
-    open(url)?;
-    loop {
-        let m = rpc.receive()?;
-        if m["method"] == "account/login/completed" && m["params"]["loginId"] == login["loginId"] {
-            ensure!(
-                m["params"]["success"] == true,
-                "ChatGPT sign-in was not completed"
-            );
-            return identity(&read(rpc)?);
-        }
-    }
-}
-fn audio_model(rows: &[Value], id: &str) -> bool {
-    rows.iter().any(|m| {
-        m["model"] == id
-            && m["inputModalities"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|x| x == "audio"))
-    })
-}
-fn codex_models(rpc: &mut Rpc) -> Result<Vec<Value>> {
-    rpc.stage("Checking available models");
-    let mut rows = vec![];
-    let mut params = json!({"modelProvider":"openai"});
-    for _ in 0..10 {
-        let page = rpc.call("model/list", params.clone())?;
-        let data = page["data"]
-            .as_array()
-            .context("Missing Codex model catalog")?;
-        rows.extend(data.iter().cloned());
-        match page["nextCursor"].as_str() {
-            Some(cursor) if !cursor.is_empty() => params["cursor"] = cursor.into(),
-            _ => break,
-        }
-    }
-    Ok(rows)
-}
-fn codex_efforts(rows: &[Value]) -> Vec<(String, Vec<String>)> {
-    rows.iter()
-        .filter_map(|m| {
-            let efforts: Vec<String> = m["supportedReasoningEfforts"]
-                .as_array()?
-                .iter()
-                .filter_map(|e| e["reasoningEffort"].as_str())
-                .filter(|e| !e.is_empty())
-                .map(Into::into)
-                .collect();
-            (!efforts.is_empty()).then_some((m["model"].as_str()?.into(), efforts))
-        })
-        .collect()
-}
-fn initialize_codex(rpc: &mut Rpc) -> Result<()> {
-    rpc.call(
-        "initialize",
-        json!({"clientInfo":client(),"capabilities":null}),
-    )?;
-    rpc.send(json!({"jsonrpc":"2.0","method":"initialized"}))?;
-    Ok(())
-}
-/// `interactive` allows a browser sign-in, and only while connecting: a request never signs in.
-fn codex(
-    rpc: &mut Rpc,
-    r: Option<Request>,
-    expected: Option<&Connected>,
-    interactive: bool,
-) -> Result<Output> {
-    initialize_codex(rpc)?;
-    let identity = chatgpt(rpc, interactive && r.is_none(), |url| {
-        webbrowser::open(url)?;
-        Ok(())
-    })?;
-    ensure!(
-        expected.is_none_or(|x| x.identity == identity),
-        "ChatGPT account changed. Reconnect before sharing your project."
-    );
-    let rows = codex_models(rpc)?;
-    let model = rows
-        .iter()
-        .find(|m| expected.map_or(m["isDefault"] == true, |c| m["model"] == c.model))
-        .or_else(|| {
-            if expected.is_none() {
-                rows.first()
-            } else {
-                None
-            }
-        })
-        .and_then(|m| m["model"].as_str())
-        .context(if expected.is_some() {
-            "Selected model is unavailable. Reconnect to refresh the list."
-        } else {
-            "No available Codex model"
-        })?;
-    let efforts = codex_efforts(&rows);
-    // Check the choice against this catalog, not the one the picker was filled from.
-    let effort = expected
-        .map(|c| {
-            Connected {
-                efforts: efforts.clone(),
-                ..c.clone()
-            }
-            .checked_effort()
-            .map(|e| e.map(str::to_owned))
-        })
-        .transpose()?
-        .flatten();
-    let Some(r) = r else {
-        return Ok(Output::Connected(Connected {
-            model: model.into(),
-            models: rows
-                .iter()
-                .filter_map(|m| {
-                    m["model"]
-                        .as_str()
-                        .map(|id| (id.into(), audio_model(&rows, id)))
-                })
-                .collect(),
-            efforts,
-            effort,
-            audio: audio_model(&rows, model),
-            identity,
-        }));
-    };
-    if r.audio {
-        ensure!(
-            audio_model(&rows, model),
-            "Codex model has no audio input. Uncheck Mix and try again."
-        );
-    }
-    let (prompt, audio) = rpc.prepare(&r)?;
-    rpc.stage("Opening session");
-    let thread = rpc.call(
-        "thread/start",
-        json!({
-            "model":model,"modelProvider":"openai","sandbox":"read-only","approvalPolicy":"never",
-            "ephemeral":true,"cwd":rpc.dir.path(),"developerInstructions":prompt.instructions
-        }),
-    )?;
-    ensure!(
-        thread["modelProvider"] == "openai" && thread["sandbox"]["type"] == "readOnly",
-        "Codex could not start a read-only OpenAI session"
-    );
-    let id = thread["thread"]["id"]
-        .as_str()
-        .context("Missing Codex thread ID")?;
-    ensure!(
-        thread["model"] == model || r.audio,
-        "Selected model is unavailable. Reconnect to refresh the list."
-    );
-    let mut input = vec![json!({"type":"text","text":prompt.data,"text_elements":[]})];
-    if let Some(wav) = audio {
-        ensure!(
-            audio_model(&rows, thread["model"].as_str().unwrap_or_default()),
-            "Codex model has no audio input. Uncheck Mix and try again."
-        );
-        ensure!(
-            thread["model"] == model,
-            "Selected model changed. Reconnect to refresh the list."
-        );
-        let path = rpc.dir.path().join("mix.wav");
-        fs::write(&path, wav)?;
-        input.push(json!({"type":"localAudio","path":path}));
-    }
-    let mut params = json!({"threadId":id,"input":input});
-    if let Some(effort) = effort {
-        params["effort"] = effort.into();
-    }
-    let turn = rpc.call("turn/start", params)?;
-    loop {
-        let m = rpc.receive()?;
-        if m["method"] == "turn/completed" && m["params"]["turn"]["id"] == turn["turn"]["id"] {
-            ensure!(
-                m["params"]["turn"]["status"] == "completed",
-                "Codex could not finish. Check your plan and the model's audio support."
-            );
-            return rpc.reply(&r, &prompt);
-        }
-    }
-}
+mod codex;
+use codex::*;
 #[cfg(test)]
 mod tests;

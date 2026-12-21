@@ -21,11 +21,11 @@ static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
         .https_only(true)
         .max_redirects(0)
         .proxy(None)
-        .timeout_global(Some(Duration::from_secs(15)))
+        .timeout_global(Some(Duration::from_secs(45)))
         .timeout_resolve(Some(Duration::from_secs(3)))
         .timeout_connect(Some(Duration::from_secs(4)))
         .timeout_recv_response(Some(Duration::from_secs(5)))
-        .timeout_recv_body(Some(Duration::from_secs(10)))
+        .timeout_recv_body(Some(Duration::from_secs(30)))
         .build()
         .into()
 });

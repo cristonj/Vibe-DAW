@@ -196,15 +196,27 @@ pub(super) fn exchange(
             "The active Gemini model changed. Reconnect before sending your project."
         );
     }
-    let (prepared, audio) = rpc.prepare(&r)?;
+    let (mut prepared, audio) = rpc.prepare(&r)?;
+    rpc.options.web = false;
+    prepared.configure(&rpc.options, supports)?;
     let mut prompt = vec![json!({"type":"text","text":prepared.combined()})];
     if let Some(wav) = audio {
         prompt.push(json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)}));
     }
-    let result = rpc.call("session/prompt", json!({"sessionId":id,"prompt":prompt}))?;
-    ensure!(
-        result["stopReason"] == "end_turn",
-        "Antigravity stopped before completing the turn"
-    );
-    rpc.reply(&r, &prepared)
+    rpc.agent(&r, &prepared, supports, move |rpc, next| {
+        if let Some((text, wav)) = next {
+            prompt = vec![json!({"type":"text","text":text})];
+            if let Some(bytes) = wav {
+                prompt.push(
+                    json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(bytes)}),
+                );
+            }
+        }
+        let result = rpc.call("session/prompt", json!({"sessionId":id,"prompt":prompt}))?;
+        ensure!(
+            result["stopReason"] == "end_turn",
+            "Antigravity stopped before completing the turn"
+        );
+        Ok(())
+    })
 }

@@ -129,6 +129,21 @@ impl eframe::App for Studio {
             return;
         }
         self.poll(ctx);
+        if !self.playing {
+            self.producer.audition_end = None;
+        }
+        if self.producer.audition_end.is_some_and(|b| self.beat >= b) {
+            self.stop();
+            self.producer.audition_end = None;
+        }
+        if !self.recording.open && self.pending.is_none() && self.error.is_none() {
+            for command in self.producer.take_commands() {
+                if let Err(e) = self.producer_action(command) {
+                    self.error = Some(e.to_string());
+                    break;
+                }
+            }
+        }
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing {
             if self.recording.open {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);

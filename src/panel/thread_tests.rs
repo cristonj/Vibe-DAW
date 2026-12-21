@@ -406,6 +406,9 @@ fn no_edits_ends_passes_and_an_explicit_followup_replaces_the_remainder() {
         tx.send(Ok(Output::Reply(Proposal {
             message: "Done".into(),
             changes: vec![],
+            notes: None,
+            checks: vec![],
+            actions: vec![],
             project: request.project
         })))
         .is_ok()
@@ -443,6 +446,9 @@ fn read_only_followups_run_in_order_and_keep_the_unsent_draft() {
             tx.send(Ok(Output::Reply(Proposal {
                 message: "Answer".into(),
                 changes: vec![],
+                notes: None,
+                checks: vec![],
+                actions: vec![],
                 project: song.project.clone()
             })))
             .is_ok()
@@ -494,4 +500,31 @@ fn turn_checkpoint_survives_undo_eviction_and_serialization() {
             .bpm,
         144.
     );
+}
+
+#[test]
+fn notes_survive_restart_and_actions_wait_for_acceptance() {
+    for permission in [Permission::Review, Permission::AutoEdit] {
+        let mut song = Song::new("Session");
+        let tx = song.start(permission, "Select the bass");
+        let p=Proposal::parse(r#"{"message":"Ready","notes":"Check the bridge","actions":[{"action":"select","track":1}]}"#,&song.project,false).unwrap();
+        assert!(tx.send(Ok(Output::Reply(p))).is_ok());
+        song.tick(false, true);
+        assert_eq!(
+            song.producer.take_commands().len(),
+            usize::from(permission == Permission::AutoEdit)
+        );
+        assert_eq!(
+            song.producer.pending.is_some(),
+            permission == Permission::Review
+        );
+        let saved = serde_json::to_vec(&song.producer.archive().unwrap()).unwrap();
+        let mut restored = Producer::default();
+        restored
+            .load_threads(serde_json::from_slice(&saved).unwrap())
+            .unwrap();
+        assert_eq!(restored.producer_notes, "Check the bridge");
+        assert!(restored.take_commands().is_empty());
+        assert!(restored.fresh().producer_notes.is_empty());
+    }
 }

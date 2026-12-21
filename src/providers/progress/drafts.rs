@@ -20,6 +20,7 @@ pub(super) struct Scanner {
     escaped: bool,
     depth: usize,
     count: usize,
+    pub completed: Vec<(&'static str, serde_json::Value)>,
     pub stage: Option<&'static str>,
 }
 
@@ -60,6 +61,9 @@ impl Scanner {
                                 break;
                             };
                             steps.push(stage);
+                            if let Ok(args) = serde_json::from_slice(&self.bytes) {
+                                self.completed.push((stage, args))
+                            }
                             self.stage = Some(stage);
                             self.bytes.clear();
                             self.phase = Phase::Separator;
@@ -67,7 +71,7 @@ impl Scanner {
                     }
                 }
                 Phase::Next | Phase::Separator if b.is_ascii_whitespace() => {}
-                Phase::Next if b == b'{' && self.count < 128 => {
+                Phase::Next if b == b'{' && self.count < 2048 => {
                     if self.count == 0 {
                         self.stage = Some("Receiving edits");
                         steps.push("Receiving edits");

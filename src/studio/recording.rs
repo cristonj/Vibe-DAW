@@ -412,23 +412,26 @@ impl Studio {
             .on_hover_text("Record from a microphone or line input")
             .clicked()
         {
-            if self.file_job.is_some() || self.projects.open || self.pending.is_some() {
-                self.status = "Finish opening or saving your project first.".into();
-                return;
-            }
-            self.playing = false;
-            self.auditioning = false;
-            self.scrubbing = None;
-            self.sync();
-            let r = &mut self.recording;
-            r.start = self.beat;
-            r.backing = !self.project.tracks.is_empty() && r.start < self.project.beats();
-            r.open = true;
-            if cfg!(test) || self.capture.is_some() {
-                r.example();
-            } else {
-                r.scan(&self.project);
-            }
+            self.open_recorder();
+        }
+    }
+    pub(super) fn open_recorder(&mut self) {
+        if self.file_job.is_some() || self.projects.open || self.pending.is_some() {
+            self.status = "Finish opening or saving your project first.".into();
+            return;
+        }
+        self.playing = false;
+        self.auditioning = false;
+        self.scrubbing = None;
+        self.sync();
+        let r = &mut self.recording;
+        r.start = self.beat;
+        r.backing = !self.project.tracks.is_empty() && r.start < self.project.beats();
+        r.open = true;
+        if cfg!(test) || self.capture.is_some() {
+            r.example();
+        } else {
+            r.scan(&self.project);
         }
     }
     fn start_input(&mut self, check: bool) -> Result<()> {
