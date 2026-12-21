@@ -616,6 +616,33 @@ fn rest(c: &Cue, beat: f32, next: Option<f32>, bar: f32) -> Option<f32> {
     let target = target?;
     (beat >= release && target > beat && target - release >= 0.5).then_some(target)
 }
+// Count backwards from the entrance so a partial first pass still ends on time.
+fn rest_cycles(
+    start: f32,
+    target: f32,
+    beat: f32,
+    unit: f32,
+    capacity: usize,
+) -> (usize, usize, Option<usize>) {
+    let total = ((target - start) / unit).ceil().max(1.) as usize;
+    let steps = total.min(capacity);
+    let left = if (start..target).contains(&beat) {
+        ((target - beat) / unit).ceil().max(1.) as usize
+    } else {
+        total
+    };
+    (
+        steps,
+        steps - 1 - (left - 1) % steps,
+        (total > steps).then_some(left.div_ceil(steps)),
+    )
+}
+
+fn slide(now: f64, start: f64, end: f64) -> f32 {
+    let t = ((now - start) / (end - start).clamp(0.001, 0.32)).clamp(0., 1.) as f32;
+    1. - t * t * (3. - 2. * t)
+}
+
 pub(super) fn stage(
     ui: &Ui,
     r: Rect,
@@ -663,11 +690,11 @@ pub(super) fn stage(
         let start = clock.seconds(release as f64);
         let space = clock.seconds(next.start as f64) - start;
         if next.start - release >= 0.5 {
-            advance = Some(start + (space * 0.4).min(0.65));
+            advance = Some((start + (space * 0.4).min(0.65), start + space));
         }
     }
     let gap = lines.get(n).is_some_and(|l| pause == Some(l.start))
-        && advance.is_none_or(|time| now >= time);
+        && advance.is_none_or(|(time, _)| now >= time);
     if gap {
         i = n;
     }
@@ -700,15 +727,21 @@ pub(super) fn stage(
         );
     }
     let motion = o.lift && ui.style().animation_time > 0.;
-    let shift = if gap && motion && !small {
-        advance.map_or(0., |time| {
-            (1. - ((now - time) / 0.24) as f32).clamp(0., 1.).powi(3)
-        })
-    } else if i == 0 || small || !motion || c.start - release(lines[i - 1], p) >= 0.5 {
+    // Finish a short transition before the next onset, even at high tempos.
+    let shift = if small || !motion || o.lines == 1 {
+        0.
+    } else if gap {
+        advance.map_or(0., |(start, onset)| slide(now, start, onset))
+    } else if i == 0 || c.start - release(lines[i - 1], p) >= 0.5 {
         0.
     } else {
-        (1. - (beat - c.start) / 0.32).clamp(0., 1.).powi(3)
+        slide(
+            now,
+            clock.seconds(c.start as f64),
+            clock.seconds(end as f64),
+        )
     };
+    let mut previous_bottom = None;
     for k in -1i32..=2 {
         if k == -1 && (o.lines < 4 || small)
             || k > 0 && k as usize >= o.lines.clamp(1, 3)
@@ -726,47 +759,6 @@ pub(super) fn stage(
         };
         let color_at = |t: f32| o.color((t.clamp(0., 1.) - drift).abs());
         let y = focus.y + row * (k as f32 + shift);
-        // The same separator travels with the lyrics before and after a pause.
-        if o.count_rests {
-            let idx = (i as i32 + k) as usize;
-            let from = if idx == 0 {
-                0.
-            } else {
-                release(lines[idx - 1], p)
-            };
-            let internal = idx == i
-                && pause.is_some_and(|at| at > l.start && (at != end || o.lines == 1 || small));
-            let target = if internal { pause.unwrap() } else { l.start };
-            let active = pause == Some(target);
-            if (internal || target - from >= 0.5) && (!small || (active && k == 0)) {
-                let mid = if small {
-                    r.top() + 9.
-                } else {
-                    y - row * if k == 1 { 0.40 } else { 0.52 }
-                };
-                let meter = p.meter.signature_at(beat.max(0.));
-                let unit = meter.unit();
-                let steps = if internal {
-                    4
-                } else {
-                    ((target - from) / unit).ceil().clamp(1., 8.) as usize
-                };
-                let left = (target - beat) / unit;
-                let current = steps - 1 - (left.ceil().max(1.) as usize - 1) % steps;
-                for j in 0..steps {
-                    let x = focus.x + (j as f32 - (steps - 1) as f32 / 2.) * 23.;
-                    let col =
-                        if active {
-                            color_at((j as f32 + 0.5) / steps as f32)
-                                .gamma_multiply(if j == current { 1. } else { 0.45 })
-                        } else {
-                            DIM.gamma_multiply(0.34)
-                        };
-                    let h = if active && j == current { 4. } else { 2.5 };
-                    paint.rect_filled(Rect::from_center_size(pos2(x, mid), vec2(16., h)), 2., col);
-                }
-            }
-        }
         let big = k == 0;
         let size = o.size.clamp(26., 84.).min(row * 0.51) * if big { 1. } else { 0.60 };
         let base = if big {
@@ -822,13 +814,109 @@ pub(super) fn stage(
                 })
                 .collect::<Vec<_>>()
         };
+        let mut fitted = size;
         let mut glyphs = layout(size);
         let total = |gs: &[(std::sync::Arc<Galley>, std::sync::Arc<Galley>, f32, f32)]| {
             gs.iter().map(|g| g.2 + g.3).sum::<f32>()
         };
         if total(&glyphs) > r.width() {
-            glyphs = layout((size * r.width() / total(&glyphs)).max(8.));
+            fitted = (size * r.width() / total(&glyphs)).max(8.);
+            glyphs = layout(fitted);
         }
+        // Measure actual font metrics, including pronunciation and the timing dot.
+        // Keep the lower part of each row clear for the separator and next lyric.
+        let extents = |glyphs: &[(std::sync::Arc<Galley>, std::sync::Arc<Galley>, f32, f32)]| {
+            let height = glyphs.iter().map(|g| g.0.size().y).fold(0., f32::max);
+            let tip = glyphs
+                .iter()
+                .filter(|g| !g.1.is_empty())
+                .map(|g| g.1.size().y)
+                .fold(0., f32::max);
+            (height, tip)
+        };
+        let tip_gap = (row * 0.06).clamp(2., 8.);
+        let (height, tip) = extents(&glyphs);
+        let limit = row * 0.56 - tip_gap;
+        if big && tip > 0. && height * 0.55 + tip > limit {
+            glyphs = layout((fitted * limit / (height * 0.55 + tip)).max(8.));
+        }
+        let (lyric_height, tip) = extents(&glyphs);
+        // The same separator travels with the lyrics before and after a pause.
+        if o.count_rests {
+            let idx = (i as i32 + k) as usize;
+            let from = if idx == 0 {
+                0.
+            } else {
+                release(lines[idx - 1], p)
+            };
+            let internal = idx == i
+                && pause.is_some_and(|at| at > l.start && (at != end || o.lines == 1 || small));
+            let target = if internal { pause.unwrap() } else { l.start };
+            let active = pause == Some(target);
+            if (internal || target - from >= 0.5) && (!small || (active && k == 0)) {
+                let mid = if small {
+                    r.top() + 9.
+                } else {
+                    let top = y - lyric_height / 2.;
+                    let bottom = previous_bottom.unwrap_or(y - row + row * 0.18);
+                    let offset = if k == 1 { 0.36 } else { 0.50 - 0.14 * shift };
+                    let preferred = y - row * offset;
+                    let padding = ((top - bottom) * 0.5).clamp(0., 12.);
+                    preferred.max(bottom + padding).min(top - padding)
+                };
+                let meter = p.meter.signature_at(beat.max(0.));
+                let unit = meter.unit();
+                let start = if internal {
+                    l.words
+                        .iter()
+                        .filter(|w| l.start + w.start < target)
+                        .map(|w| l.start + w.start + w.duration)
+                        .fold(l.start, f32::max)
+                } else {
+                    from
+                };
+                let (steps, current, cycles) =
+                    rest_cycles(start, target, beat, unit, if internal { 4 } else { 8 });
+                let stride = ((r.width() - 54.) / steps as f32).clamp(5., 23.);
+                if let Some(count) = cycles {
+                    let label = format!("x{count}");
+                    let font = bold((row * 0.14).clamp(10., 16.));
+                    centered_text(
+                        &paint,
+                        pos2(focus.x + steps as f32 * stride / 2. + 20., mid),
+                        &label,
+                        font,
+                        if active { FG } else { DIM },
+                    );
+                }
+                for j in 0..steps {
+                    let x = focus.x + (j as f32 - (steps - 1) as f32 / 2.) * stride;
+                    let col =
+                        if active {
+                            color_at((j as f32 + 0.5) / steps as f32)
+                                .gamma_multiply(if j == current { 1. } else { 0.45 })
+                        } else {
+                            DIM.gamma_multiply(0.34)
+                        };
+                    let h = if active && j == current { 4. } else { 2.5 };
+                    paint.rect_filled(
+                        Rect::from_center_size(pos2(x, mid), vec2(stride * 0.7, h)),
+                        2.,
+                        col,
+                    );
+                }
+            }
+        }
+        previous_bottom = Some(
+            y + lyric_height * 0.55
+                + if tip > 0. {
+                    tip_gap + tip
+                } else if big && o.timing {
+                    4.
+                } else {
+                    0.
+                },
+        );
         let line_width = total(&glyphs).max(1.);
         let left = r.center().x - line_width * 0.5;
         let mut x = left;
@@ -951,10 +1039,7 @@ pub(super) fn stage(
             if !say.is_empty() {
                 draw(
                     &paint,
-                    pos2(
-                        center.x - say.size().x / 2.,
-                        baseline + if small { 2. } else { 8. },
-                    ),
+                    pos2(center.x - say.size().x / 2., baseline + tip_gap),
                     say,
                     if active {
                         accent.lerp_to_gamma(FG, 0.55)
@@ -968,6 +1053,15 @@ pub(super) fn stage(
         }
     }
     Some((prev, c.start, end))
+}
+
+#[test]
+fn long_rests_finish_on_the_last_pass() {
+    assert_eq!(rest_cycles(0., 17., 0., 1., 8), (8, 7, Some(3)));
+    assert_eq!(rest_cycles(0., 17., 1., 1., 8), (8, 0, Some(2)));
+    assert_eq!(rest_cycles(0., 17., 16.75, 1., 8), (8, 7, Some(1)));
+    assert_eq!(rest_cycles(0., 4., 3.5, 0.5, 8), (8, 7, None));
+    assert_eq!(slide(0.1, 0., 0.1), 0.);
 }
 
 #[test]
