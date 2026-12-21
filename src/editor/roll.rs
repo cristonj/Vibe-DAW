@@ -59,17 +59,30 @@ impl Studio {
                 lane.open = !lane.open;
             }
             if !drums && !lane.open && self.note.is_some() {
-                if ui.available_width() > 525. {
+                if ui.available_size_before_wrap().x > 525. {
                     expression::inspector(ui, self);
                 } else {
                     ui.menu_button("Note", |ui| expression::inspector(ui, self));
                 }
             }
-            if self.note.is_some() && ui.available_width() > 90. {
-                if ui.ink_button("Delete note").clicked() {
+            if self.note.is_some() && ui.available_size_before_wrap().x >= 32. {
+                // Selecting a note must not wrap the toolbar and move the grid under the pointer.
+                let label = "Delete note";
+                let width = ui
+                    .painter()
+                    .layout_no_wrap(label.into(), TextStyle::Button.resolve(ui.style()), FG)
+                    .size()
+                    .x
+                    + 2. * ui.spacing().button_padding.x.ceil();
+                let delete = if ui.available_size_before_wrap().x >= width.ceil() {
+                    ui.ink_button(label)
+                } else {
+                    tool(ui, Icon::Trash, label)
+                };
+                if delete.clicked() {
                     self.delete_selection()
                 }
-            } else if ui.available_width() > 195. {
+            } else if ui.available_size_before_wrap().x > 195. {
                 label(
                     ui,
                     if drums {
