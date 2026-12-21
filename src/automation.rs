@@ -393,7 +393,7 @@ impl Studio {
         let norm = target.normalize(point.value);
         dial_sound(&hit, previous, norm);
         let p = ui.painter();
-        let accent = color(self.track);
+        let accent = tint(self.project.tracks[self.track].tint, color(self.track));
         let center = r.center();
         let radius = (r.height() * 0.5 - 23.).clamp(12., 29.);
         rotary(
@@ -488,7 +488,7 @@ impl Studio {
         }
         self.automation_controls(ui);
         let target = self.lane.target;
-        let accent = color(self.track);
+        let accent = tint(self.project.tracks[self.track].tint, color(self.track));
         let (row, _) = ui.allocate_exact_size(
             vec2(ui.available_width(), (ui.available_height() - 24.).max(82.)),
             Sense::hover(),

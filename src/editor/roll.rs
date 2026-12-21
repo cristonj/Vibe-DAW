@@ -10,7 +10,7 @@ const RESIZE_WIDTH: f32 = 5.;
 
 impl Studio {
     pub(super) fn roll(&mut self, ui: &mut Ui, drums: bool) {
-        let accent = color(self.track);
+        let accent = tint(self.project.tracks[self.track].tint, color(self.track));
         let length = self.selected().unwrap().length;
         let (mut dur, mut vel) = self
             .note

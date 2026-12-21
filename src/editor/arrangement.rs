@@ -313,7 +313,7 @@ impl Studio {
                     if !ui.is_rect_visible(Rect::from_min_size(head.min, vec2(w, row))) {
                         continue;
                     }
-                    let col = context::tint(self.project.tracks[i].tint, color(i));
+                    let col = tint(self.project.tracks[i].tint, color(i));
                     let hp = &header;
                     let selected = i == self.track;
                     let id = ui.id().with(("track", i));
@@ -458,7 +458,7 @@ impl Studio {
                             rect,
                             c,
                             &self.project,
-                            context::tint(c.tint, col),
+                            tint(c.tint, col),
                             (selected && self.clip == Some(j))
                                 || self.clips_selected.contains(&(i, j)),
                             t.disabled || t.mute || c.muted,

@@ -388,7 +388,7 @@ fn actions(ui: &mut Ui, a: &mut Producer, selection: &ContextSelection<'_>, clip
                     Label::new(
                         RichText::new(&t.name)
                             .size(12.)
-                            .color(color(selection.track)),
+                            .color(tint(t.tint, color(selection.track))),
                     )
                     .truncate(),
                 )

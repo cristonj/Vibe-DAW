@@ -289,6 +289,8 @@ impl Studio {
                 let (r, _) = ui.allocate_exact_size(vec2(size.x, size.y - 88.), Sense::hover());
                 range = stage(ui, r, p, beat, *opts);
                 ui.horizontal(|ui| {
+                    let width = 5. * 94. + 4. * ui.spacing().item_spacing.x;
+                    ui.add_space(((ui.available_width() - width) * 0.5).max(0.));
                     for (i, name) in [
                         "Previous",
                         if self.playing { "Stop" } else { "Play" },

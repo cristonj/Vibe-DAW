@@ -1,7 +1,7 @@
 use super::*;
 impl Studio {
     pub(super) fn automation_controls(&mut self, ui: &mut Ui) {
-        let accent = color(self.track);
+        let accent = tint(self.project.tracks[self.track].tint, color(self.track));
         let capture_grid = self.capture_target("automation-grid");
         for (mode, key) in [
             ("parameters", "capture parameters"),

@@ -49,20 +49,21 @@ pub(super) fn show(
         .default_open(open)
         .show_unindented(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.;
+            ui.spacing_mut().interact_size.y = 20.;
             for (i, r) in rows.iter().enumerate() {
                 if r.text {
                     ui.label(RichText::new(&r.label).size(13.));
                     continue;
                 }
                 let (icon, color) = if r.failed {
-                    ("!", PINK)
+                    ("!  ", PINK)
                 } else if r.started.is_some() {
-                    ("…", ACCENT)
+                    ("…  ", ACCENT)
                 } else {
-                    ("•", MINT)
+                    ("", DIM)
                 };
                 let ms = r.started.map_or(r.ms, |s| s.elapsed().as_millis() as u64);
-                let title = format!("{icon}  {}  ·  {:.1}s", r.label, ms as f64 / 1000.);
+                let title = format!("{icon}{}  ·  {:.1}s", r.label, ms as f64 / 1000.);
                 egui::CollapsingHeader::new(RichText::new(title).size(12.).color(color))
                     .id_salt(i)
                     .show(ui, |ui| {

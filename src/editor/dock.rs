@@ -141,7 +141,7 @@ impl Studio {
                             title.push('…')
                         }
                         ui.ink_menu_button(
-                            RichText::new(title).color(context::tint(t.tint, color(self.track))),
+                            RichText::new(title).color(tint(t.tint, color(self.track))),
                             |ui| {
                                 let t = &mut self.project.tracks[self.track];
                                 field(ui, &mut t.name, 165., 60);

@@ -22,10 +22,6 @@ pub(super) struct Menus(Option<Edit>);
 struct Clipboard(Vec<CopiedClip>);
 #[derive(Clone)]
 struct CopiedClip(usize, Clip, Vec<Arc<crate::files::Sample>>);
-pub(super) fn tint(value: Option<[u8; 3]>, fallback: Color32) -> Color32 {
-    value.map_or(fallback, |[r, g, b]| Color32::from_rgb(r, g, b))
-}
-
 fn position(hit: &Response, x: f32, scale: f32, m: &MeterMap, snap: f32) -> f32 {
     let pointer = menu::opening_position(hit);
     hit.ctx.data_mut(|d| {

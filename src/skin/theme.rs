@@ -25,6 +25,10 @@ pub const AMBER: Color32 = Color32::from_rgb(255, 161, 25);
 /// Recording and destructive actions.
 pub const PINK: Color32 = Color32::from_rgb(255, 61, 147);
 
+pub fn tint(value: Option<[u8; 3]>, fallback: Color32) -> Color32 {
+    value.map_or(fallback, |[r, g, b]| Color32::from_rgb(r, g, b))
+}
+
 /// Cycle through track colors in project order.
 pub fn color(i: usize) -> Color32 {
     const TRACK_COLORS: [Color32; 6] = [
