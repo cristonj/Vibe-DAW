@@ -23,7 +23,11 @@ VIEWS = (
     ("roll", "roll", False, "piano", (1, 690, 1356, 1087)),
     ("lyric", "song", True, "lyrics", (1, 506, 890, 812)),
     ("drums", "drums", True, "drums", (1, 506, 890, 812)),
+    ("suggestion", "suggest-lyric", True, "lyric-suggestion", (323, 449, 875, 675)),
+    ("prompter", "prompter", False, "prompter", (360, 274, 1440, 814)),
     ("score", "song", False, "score", None),
+    # One complete bar of guitar and piano, with room for both clefs.
+    ("score", "song", False, "score-detail", (389, 171, 980, 619)),
     ("history", "song", True, "history", (219, 47, 1031, 803)),
     ("connect", "connect", True, "projects", (331, 176, 919, 674)),
     ("cloud", "cloud", True, "cloud", (331, 213, 919, 637)),
@@ -34,9 +38,8 @@ def capture(exe, folder):
     for name, view, compact in dict.fromkeys(row[:3] for row in VIEWS):
         env = {key: value for key, value in os.environ.items() if not key.startswith("VIBE_")}
         env.update(VIBE_SCREENSHOT=str(folder / f"{name}.png"), VIBE_VIEW=view)
-        # Afterglow's Turnaround clip keeps the entire kit on one step grid.
-        # The threads demo adds Last Light as its second project.
-        if name not in ("drums", "threads"):
+        # These views use Afterglow or their own timed lyric fixtures.
+        if name not in ("drums", "threads", "suggestion", "prompter"):
             env["VIBE_SONG"] = str(ROOT / "examples/last-light/last-light.vibe")
         if name == "lyric":
             env["VIBE_DOCK"] = "cues"

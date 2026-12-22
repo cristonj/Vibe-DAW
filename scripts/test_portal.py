@@ -40,7 +40,8 @@ class PublicPortal(TestCase):
             self.assertIn('class="release-info"', html.split('</details>')[0])
             self.assertNotIn('class="score"', html)
             self.assertIn('src="history.webp"', html)
-            self.assertEqual(re.findall(r'<a href="([a-z]+[.]webp)"', html),
+            views = html.split('<nav class="views"', 1)[1].split("</nav>", 1)[0]
+            self.assertEqual(re.findall(r'href="([^"]+)"', views),
                              ["drums.webp", "piano.webp", "automation.webp", "lyrics.webp"])
             self.assertIn('<h1>The open-source agentic DAW</h1>', html)
             self.assertIn('id="moving-from-web"', html)
@@ -87,15 +88,15 @@ class PortalTest(TestCase):
 
     def test_local_files_are_checked_and_images_keep_their_shape(self):
         html = (brand.SITE / "index.html").read_text(encoding="utf-8")
-        local = {url for url in re.findall(r'\s(?:href|src)="([^"]+)"', html)
+        local = {url for url in re.findall(r'\s(?:href|src|srcset)="([^"]+)"', html)
                  if not url.startswith(("https://", "mailto:", "/", "#"))}
         # The social preview is linked by absolute URL in the page metadata.
         self.assertEqual(local, set(portal.PUBLIC) - {"sw.js", "og.png"})
         self.assertIn('content="https://vibedaw.org/og.png"', html)
         with Image.open(brand.SITE / "og.png") as preview:
             self.assertEqual(preview.size, (1200, 630))
-        images = re.findall(r'<img [^>]*src="([^"]+)" width="(\d+)" height="(\d+)"', html)
-        self.assertEqual(len(images), html.count("<img "))
+        images = re.findall(r'<(?:img|source)\b[^>]*\ssrc(?:set)?="([^"]+)" width="(\d+)" height="(\d+)"', html)
+        self.assertEqual(len(images), html.count("<img ") + html.count("<source "))
         for name, width, height in images:
             with self.subTest(name=name), Image.open(brand.SITE / name) as image:
                 self.assertEqual(image.format, "WEBP")

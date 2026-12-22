@@ -16,6 +16,7 @@ PACKAGES = ("Vibe-Windows-x64.msi", "Vibe-Windows-x64.exe",
 CONNECT = ("index.html", "config.json", "connect.js", "connect.css", "terms.html", "privacy.html")
 PUBLIC = ("autocomplete.webp", "accepted.webp", "studio.webp", "drums.webp", "piano.webp", "automation.webp", "lyrics.webp",
           "history.webp", "threads.webp", "activity.webp", "recording.webp", "projects.webp",
+          "lyric-suggestion.webp", "prompter.webp", "score.webp", "score-detail.webp",
           "mark.svg", "icon-192.png", "og.png",
           "style.css", "sw.js", "downloads.js", "landing.js", "brand/wordmark.js", "brand/wordmark.css",
           "project-footer.css")

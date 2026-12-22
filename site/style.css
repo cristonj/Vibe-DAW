@@ -372,6 +372,26 @@ kbd {
 .card.complete,.card.history {justify-content:space-evenly}
 .card.history > img {margin-top:0;max-width:430px}
 
+/* Lyrics, prompter and score. Small screens get the widest possible crops. */
+.shot {display:block;margin:auto clamp(24px,2.6vw,36px) clamp(24px,2.6vw,36px);cursor:zoom-in}
+.shot img {width:100%;height:auto;border-radius:10px;outline:1px solid #ffffff1f;box-shadow:0 12px 34px #0006}
+.suggestion img {aspect-ratio:2/1;object-fit:cover;object-position:left}
+.words .sheet {grid-column:1 / -1}
+@media(min-width:1021px) {
+  .sheet .copy {display:grid;grid-template-columns:1fr 1fr;gap:0 clamp(38px,4.2vw,58px);align-items:start}
+  .sheet .copy p {margin-top:0}
+}
+@media(max-width:1020px) {
+  .words .card {grid-column:1 / -1;min-height:0}
+}
+@media(max-width:760px) {
+  .shot {margin:0}
+  .shot img {border-radius:0;box-shadow:none}
+  /* Keep all the words and remove the unused space around them. */
+  .suggestion img {aspect-ratio:410/226}
+  .prompter img {aspect-ratio:7/4;object-fit:cover}
+}
+
 /* Spec list under the editor views. */
 .specs {
   list-style:none;
@@ -507,6 +527,7 @@ footer {
   }
   .views [aria-current]:focus-visible {text-decoration:none;color:#e2caff}
   .views [aria-current]:focus-visible::after {height:4px;background:#e2caff}
+  main .shot:focus-visible img {outline:3px solid #bf9aff;outline-offset:-3px}
   main .studio:focus-visible img,main .editor:focus-visible img {outline:none;box-shadow:0 3px #bf9aff}
 }
 @media (forced-colors:active) {
