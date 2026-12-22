@@ -63,7 +63,6 @@ fn drag_note(start: f32, duration: f32, grip: f32, delta: Vec2) -> Note {
     s.select(0, Some(0));
     s.note = Some(0);
     s.snap = 0.25;
-    s.auditioning = true; // Do not open an output device while dragging.
     let mut tick = |events| {
         ctx.run(
             RawInput {

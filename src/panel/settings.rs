@@ -27,9 +27,38 @@ pub(super) struct Preferences {
     pub focus: Option<usize>,
     pub style: Option<usize>,
     pub studio: StudioPrefs,
+    pub devices: Devices,
+    /// Sent with every request, in the musician's own words.
+    pub wishes: String,
     /// Keys written by newer versions survive a round trip through this one.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+/// Sound devices by name. Nothing chosen follows the system.
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct Devices {
+    pub output: Option<String>,
+    pub input: Option<String>,
+}
+/// The most characters of standing wishes.
+pub(crate) const WISHES: usize = 1200;
+/// Where one provider stands, for Settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Standing {
+    Connected,
+    Checking,
+    SignedOut,
+    /// Signed in with the client, but not to be used by Vibe.
+    Disconnected,
+}
+pub(crate) struct Account {
+    pub current: bool,
+    pub standing: Standing,
+    /// The signed-in account, when its client tells.
+    pub identity: Option<String>,
+    pub model: Option<String>,
+    pub problem: Option<String>,
 }
 /// Studio-wide defaults. Every field is optional on disk, so older files load
 /// and newer fields are ignored rather than rejected.
@@ -45,6 +74,8 @@ pub(crate) struct StudioPrefs {
     pub length: f32,
     pub show_producer: bool,
     pub producer_left: bool,
+    /// The transport counts minutes and seconds instead of bars and beats.
+    pub count_time: bool,
     pub tracks_hidden: bool,
     pub editor_collapsed: bool,
     pub producer_listen: bool,
@@ -66,6 +97,7 @@ impl Default for StudioPrefs {
             length: 0.5,
             show_producer: true,
             producer_left: false,
+            count_time: false,
             tracks_hidden: false,
             editor_collapsed: false,
             producer_listen: true,
@@ -107,12 +139,13 @@ impl Preferences {
     fn read(path: &Path) -> Self {
         let mut value: Self = fs::metadata(path)
             .ok()
-            .filter(|m| m.len() <= 8192)
+            .filter(|m| m.len() <= 32768)
             .and_then(|_| fs::read(path).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         value.focus = value.focus.filter(|i| *i < TASKS.len());
         value.style = value.style.filter(|i| *i < STYLES.len());
+        value.wishes = value.wishes.chars().take(WISHES).collect();
         value
     }
     fn write(&self, path: &Path) -> anyhow::Result<()> {
@@ -145,6 +178,7 @@ pub(super) struct Settings {
     // Account checks follow the workspace, unlike a conversation's active
     // provider request. Loading or switching a thread cannot cancel a check.
     checks: [Option<Job>; 3],
+    problems: [Option<String>; 3],
     send: Option<mpsc::Sender<Preferences>>,
     failed: mpsc::Receiver<()>,
     worker: Option<thread::JoinHandle<()>>,
@@ -167,6 +201,7 @@ impl Settings {
         Self {
             saved,
             checks: [None, None, None],
+            problems: Default::default(),
             send: Some(tx),
             failed,
             worker: Some(worker),
@@ -231,6 +266,10 @@ impl Producer {
                 result => result,
             };
             settings.checks[i] = None;
+            settings.problems[i] = match &result {
+                Ok(Err(e)) => Some(format!("{e:#}")),
+                _ => None,
+            };
             if self.prefs.disconnected[i] {
                 continue;
             }
@@ -258,13 +297,105 @@ impl Producer {
             }
         }
     }
-    pub(crate) fn account_summary(&self) -> (&'static str, String, bool) {
-        let model = match &self.connection {
-            Some(c) => picker::model_name(&c.model),
-            None if self.job.is_some() || self.checking_account() => "Connecting…".into(),
-            None => "Signed out".into(),
+    /// Sample accounts for documentation captures and tests.
+    pub(crate) fn example_accounts(&mut self) {
+        let account = |model: &str, identity: &str| {
+            Some(Connected {
+                model: model.into(),
+                identity: identity.into(),
+                ..Default::default()
+            })
         };
-        (self.provider.title(), model, !self.pinned())
+        self.connection = account("gpt-5.6-sol", "you@example.com · Plus");
+        self.accounts[slot(Provider::Google)] = account("gemini-neon", "");
+        self.accounts[slot(Provider::Claude)] = account("claude-opus-5-6", "");
+    }
+    pub(crate) fn account(&self, p: Provider) -> Account {
+        let i = slot(p);
+        let current = p == self.provider;
+        let connection = if current {
+            self.connection.as_ref()
+        } else {
+            self.accounts[i].as_ref()
+        };
+        let checks = self.settings.as_ref();
+        let checking = checks.is_some_and(|s| s.checks[i].is_some())
+            || (current && connection.is_none() && self.job.is_some());
+        Account {
+            current,
+            standing: match connection {
+                Some(_) => Standing::Connected,
+                None if checking => Standing::Checking,
+                None if self.prefs.disconnected[i] => Standing::Disconnected,
+                None => Standing::SignedOut,
+            },
+            identity: connection
+                .filter(|_| p == Provider::OpenAI)
+                .map(|c| c.identity.clone()),
+            model: connection.map(|c| picker::model_name(&c.model)),
+            problem: checks.and_then(|s| s.problems[i].clone()),
+        }
+    }
+    /// True while a request could notice its account changing.
+    pub(crate) fn accounts_locked(&self) -> bool {
+        self.pinned() || self.chats.iter().any(Producer::is_running)
+    }
+    pub(crate) fn use_provider(&mut self, p: Provider) {
+        self.change_provider(p);
+    }
+    /// May open the provider's own sign-in page.
+    pub(crate) fn sign_in(&mut self, p: Provider) {
+        self.forget_account(p);
+        let i = slot(p);
+        self.prefs.disconnected[i] = false;
+        if let Some(s) = self.settings.as_mut() {
+            s.checks[i] = Some(Job::start(p, None, None));
+        }
+        self.remember();
+    }
+    /// Vibe stops using the account. Its client stays signed in.
+    pub(crate) fn leave(&mut self, p: Provider) {
+        self.forget_account(p);
+        self.prefs.disconnected[slot(p)] = true;
+        self.remember();
+    }
+    /// Signs the client itself out, for every app that uses it.
+    pub(crate) fn sign_out(&mut self, p: Provider) {
+        self.leave(p);
+        if let Some(s) = self.settings.as_mut() {
+            s.checks[slot(p)] = Some(Job::sign_out(p));
+        }
+    }
+    fn forget_account(&mut self, p: Provider) {
+        let i = slot(p);
+        if let Some(s) = self.settings.as_mut() {
+            s.checks[i] = None;
+            s.problems[i] = None;
+        }
+        self.accounts[i] = None;
+        if p == self.provider {
+            self.clear();
+            self.connection = None;
+            self.error = None;
+            self.audio = false;
+        }
+        crate::providers::close();
+    }
+    pub(crate) fn devices(&self) -> &Devices {
+        &self.prefs.devices
+    }
+    pub(crate) fn set_devices(&mut self, devices: Devices) {
+        if self.prefs.devices != devices {
+            self.prefs.devices = devices;
+            self.remember();
+        }
+    }
+    pub(crate) fn wishes(&self) -> &str {
+        &self.prefs.wishes
+    }
+    pub(crate) fn set_wishes(&mut self, wishes: String) {
+        self.prefs.wishes = wishes;
+        self.remember();
     }
     pub(crate) fn sound_settings(&self) -> SoundSettings {
         self.prefs.sounds

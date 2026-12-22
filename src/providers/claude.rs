@@ -18,6 +18,7 @@ fn cli(cmd: &mut Command) {
         "stream-json",
         "--output-format",
         "stream-json",
+        "--include-partial-messages",
         "--no-session-persistence",
         "--disable-slash-commands",
         "--strict-mcp-config",
@@ -59,15 +60,19 @@ fn identity() -> Result<String> {
     Ok(identity)
 }
 
-// Claude Code includes secondary versions (overflow rows) and exact IDs in
-// its SDK handshake. No song, user message, MCP server or tool is supplied.
-fn discover() -> Result<Connected> {
+/// Starts the client and says hello. No song, user message, MCP server or tool is supplied.
+pub(super) fn hello(wait: Duration) -> Result<Rpc> {
     let dir = tempfile::tempdir()?;
     let mut cmd = command(Provider::Claude, &executable()?, dir.path(), false)?;
     cli(&mut cmd);
     let mut rpc = Rpc::launch(cmd, dir, Arc::default())?;
-    rpc.deadline = Instant::now() + Duration::from_secs(10);
+    rpc.deadline = Instant::now() + wait;
     rpc.send(json!({"type":"control_request","request_id":"vibe-models","request":{"subtype":"initialize"}}))?;
+    Ok(rpc)
+}
+// Claude Code includes secondary versions (overflow rows) and exact IDs in its SDK handshake.
+fn discover() -> Result<Connected> {
+    let mut rpc = hello(Duration::from_secs(10))?;
     loop {
         let msg = rpc.receive()?;
         if msg["type"] == "control_response" && msg["response"]["request_id"] == "vibe-models" {
@@ -145,6 +150,32 @@ pub(super) fn connect() -> Result<Connected> {
     Ok(account)
 }
 
+/// Connects, and lets Claude Code sign in by itself when it has not yet.
+pub(super) fn sign_in(shared: &Shared) -> Result<Connected> {
+    let first = connect();
+    if !cfg!(windows) || !first.as_ref().is_err_and(|e| e.is::<SignInRequired>()) {
+        return first;
+    }
+    lock(&shared.progress).stage("Finish signing in in the window that opened");
+    // Its sign-in talks to the person, so it gets a real window of its own.
+    let mut cmd = Command::new(executable()?);
+    cmd.args(["auth", "login"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0000_0010);
+    }
+    let mut child = cmd.spawn()?;
+    while child.try_wait()?.is_none() {
+        if shared.cancel.load(SeqCst) {
+            let _ = child.kill();
+            bail!("Cancelled");
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+    connect()
+}
+
 pub(super) fn send(
     shared: Arc<Shared>,
     r: Request,
@@ -219,6 +250,8 @@ pub(super) fn turn(s: &mut Session, r: Request, mut options: Options) -> Result<
         rpc.send(json!({"type":"user","message":{"role":"user","content":content}}))?;
         loop {
             let event=rpc.receive()?;
+            let shown=rpc.stream.claude(&event);
+            rpc.show(shown);
             match event["type"].as_str(){
                 Some("assistant")=>{
                     if let Some(blocks)=event["message"]["content"].as_array(){
@@ -227,7 +260,6 @@ pub(super) fn turn(s: &mut Session, r: Request, mut options: Options) -> Result<
                                 Some("text")=>rpc.answer.push_str(block["text"].as_str().unwrap_or_default()),
                                 Some("tool_use")=>{
                                     rpc.shared.log.text(std::mem::take(&mut rpc.answer).trim());
-                                    rpc.stage("Working");
                                 }
                                 _=>{}
                             }

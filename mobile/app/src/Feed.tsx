@@ -14,8 +14,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import Markdown, { type RenderRules } from "react-native-markdown-display";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { Button, IconButton, Txt } from "./ui";
-import { feel } from "./Hardware";
+import { IconButton, Txt } from "./ui";
 import { c, font, tabular, type } from "./theme";
 import Shimmer, { useReducedMotion } from "./Shimmer";
 import type { Thread, Turn, Part } from "./state";
@@ -25,7 +24,6 @@ import {
   IconChevronRight,
   IconCopy,
   icons,
-  IconX,
   type Icon,
 } from "./icons";
 
@@ -464,89 +462,6 @@ export function Working({ state }: { state: Thread }) {
         </View>
       </View>
       {!!text && <Reply live text={text} />}
-    </View>
-  );
-}
-
-export function Approval({
-  pending,
-  disabled,
-  decide,
-  children,
-}: {
-  children: React.ReactNode;
-  pending: NonNullable<Thread["pending"]>;
-  disabled: boolean;
-  decide: (keep: boolean) => void;
-}) {
-  return (
-    <View
-      style={{
-        gap: 10,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: c.border,
-        backgroundColor: c.card,
-        padding: 16,
-      }}
-    >
-      <Txt role="headline" weight="bold">
-        {pending.changes === 1
-          ? "Keep this change?"
-          : `Keep these ${pending.changes} changes?`}
-      </Txt>
-      <ScrollView nestedScrollEnabled style={{ maxHeight: 160, flexGrow: 0 }}>
-        <Txt role="footnote" color={c.muted}>
-          {pending.summary}
-        </Txt>
-      </ScrollView>
-      {children}
-      <View
-        style={{
-          flexDirection: "row",
-          flexWrap: "wrap",
-          gap: 10,
-          marginTop: 4,
-        }}
-      >
-        <View style={{ flex: 1, minWidth: 112 }}>
-          <Button
-            full
-            light
-            icon={IconCheck}
-            label="Keep"
-            disabled={disabled}
-            on={() => decide(true)}
-          />
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Discard"
-          accessibilityState={{ disabled }}
-          disabled={disabled}
-          onPress={() => {
-            feel();
-            decide(false);
-          }}
-          style={({ pressed }) => ({
-            flex: 1,
-            minWidth: 112,
-            minHeight: 44,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 6,
-            borderRadius: 8,
-            backgroundColor: pressed ? c.muted : c.primary,
-            opacity: disabled ? 0.43 : 1,
-          })}
-        >
-          <IconX size={20} color={c.onPrimary} />
-          <Txt weight="medium" color={c.onPrimary}>
-            Discard
-          </Txt>
-        </Pressable>
-      </View>
     </View>
   );
 }

@@ -2,18 +2,13 @@
 //! that appears when a new Vibe is available.
 
 use super::*;
-use crate::providers::Provider;
-use crate::updates::{AppUpdate, ClientUpdate};
+use crate::updates::AppUpdate;
 
 impl Studio {
     /// The Updates section of Settings. Returns true when the musician asks
     /// to restart into a downloaded update.
-    pub(super) fn update_controls(&mut self, ui: &mut Ui, producer_idle: bool) -> bool {
+    pub(super) fn update_controls(&mut self, ui: &mut Ui) -> bool {
         let ctx = ui.ctx().clone();
-        if self.capture.is_none() && self.updates.client(Provider::OpenAI) == ClientUpdate::Unknown
-        {
-            self.updates.read_clients(&ctx);
-        }
         let mut restart = false;
         ui.horizontal(|ui| {
             ui.label(title("Updates", 15.));
@@ -31,7 +26,6 @@ impl Studio {
                     .clicked()
                 {
                     self.updates.check(&ctx);
-                    self.updates.read_clients(&ctx);
                 }
             });
         });
@@ -99,82 +93,6 @@ impl Studio {
                 }
             },
         );
-
-        // Provider clients.
-        for provider in [Provider::OpenAI, Provider::Google] {
-            let name = if provider == Provider::OpenAI {
-                "Codex"
-            } else {
-                "Antigravity"
-            };
-            let state = self.updates.client(provider);
-            let label = match &state {
-                ClientUpdate::Installed { version, .. } | ClientUpdate::Updated { version, .. } => {
-                    format!("{name} {version}")
-                }
-                ClientUpdate::Updating(version) if !version.is_empty() => {
-                    format!("{name} {version}")
-                }
-                _ => name.to_owned(),
-            };
-            update_row(ui, &label, |ui| match &state {
-                ClientUpdate::Unknown => {
-                    ui.spinner();
-                }
-                ClientUpdate::Missing => {
-                    ui.hyperlink_to("Install", provider.install());
-                    status(ui, "Not installed", DIM);
-                }
-                ClientUpdate::Installed { managed: true, .. } => {
-                    status(ui, "Kept current by T3 Code", DIM);
-                }
-                ClientUpdate::Installed {
-                    version, latest, ..
-                } => {
-                    let label = match latest {
-                        Some(latest) if !crate::updates::newer(latest, version) => None,
-                        Some(latest) => Some(format!("Update to {latest}")),
-                        None => Some("Update".to_owned()),
-                    };
-                    match label {
-                        None => status(ui, "Up to date", MINT),
-                        Some(label) => {
-                            if ui
-                                .add_enabled(producer_idle, InkButton::new(label))
-                                .on_disabled_hover_text(
-                                    "Finish the current Producer request first.",
-                                )
-                                .clicked()
-                            {
-                                self.updates.update_client(&ctx, provider);
-                            }
-                        }
-                    }
-                }
-                ClientUpdate::Updating(_) => {
-                    ui.spinner();
-                    status(ui, "Updating…", DIM);
-                }
-                ClientUpdate::Updated { version, changed } => {
-                    let text = if *changed {
-                        format!("Updated to {version}")
-                    } else {
-                        "Up to date".to_owned()
-                    };
-                    status(ui, &text, MINT);
-                }
-                ClientUpdate::Failed(error) => {
-                    if ui
-                        .add_enabled(producer_idle, InkButton::new("Retry"))
-                        .clicked()
-                    {
-                        self.updates.update_client(&ctx, provider);
-                    }
-                    ui.add(Label::new(RichText::new(error).color(AMBER).size(12.)).truncate())
-                        .on_hover_text(error);
-                }
-            });
-        }
 
         let mut prefs = self.producer.studio_prefs();
         if ui

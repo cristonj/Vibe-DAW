@@ -1,6 +1,7 @@
 //! Real-time integration exercise with a clocked stereo sink instead of a device.
 //! Run explicitly in release mode, outside the parallel unit-test harness.
 use super::*;
+use cpal::traits::HostTrait;
 use std::time::Instant;
 
 #[test]

@@ -8,7 +8,7 @@
   document.body.classList.toggle('dark',!!dark)
   Promise.resolve().then(function(){
    if(!view){
-    view=new opensheetmusicdisplay.OpenSheetMusicDisplay('score',{backend:'svg',autoResize:true,drawTitle:false,drawComposer:false,drawPartNames:true,drawPartAbbreviations:false,drawingParameters:'compacttight'})
+    view=new opensheetmusicdisplay.OpenSheetMusicDisplay('score',{backend:'svg',autoResize:true,drawTitle:false,drawComposer:false,drawPartNames:true,drawPartAbbreviations:false,autoBeam:true,drawingParameters:'compacttight'})
     // Room for section markers above the first staff, and names to tell parts apart.
     view.EngravingRules.PageTopMarginNarrow=4
     view.zoom=.75

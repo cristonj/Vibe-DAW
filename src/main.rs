@@ -15,6 +15,7 @@ macro_rules! shortcut {
 
 mod audio;
 mod automation;
+mod clock;
 mod dsp;
 mod edit;
 mod editor;
@@ -42,6 +43,14 @@ mod versions;
 use eframe::egui;
 
 pub(crate) const MIN_WINDOW_SIZE: [f32; 2] = [800., 620.];
+
+/// `VIBE_CAPTURE_SIZE=1000x680`, for a capture on a display of another scale.
+fn capture_size() -> Option<[f32; 2]> {
+    std::env::var_os("VIBE_SCREENSHOT")?;
+    let size = std::env::var("VIBE_CAPTURE_SIZE").ok()?;
+    let (w, h) = size.split_once('x')?;
+    Some([w.parse().ok()?, h.parse().ok()?])
+}
 
 fn main() -> eframe::Result {
     // Producer's official client starts this mode to reach the tools of the open song.
@@ -73,6 +82,8 @@ fn main() -> eframe::Result {
                     && std::env::var_os("VIBE_NARROW").is_some()
                 {
                     MIN_WINDOW_SIZE
+                } else if let Some(size) = capture_size() {
+                    size
                 } else if std::env::var_os("VIBE_COMPACT").is_some() {
                     [1000., 680.]
                 } else {

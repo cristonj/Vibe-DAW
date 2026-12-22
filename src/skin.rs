@@ -331,18 +331,6 @@ pub fn brand_dot(p: &Painter, id: Id, at: Pos2, r: f32) {
     p.add(mesh);
 }
 
-pub fn keep_control(ui: &mut Ui) -> Response {
-    control_face(
-        ui,
-        Icon::Check,
-        "Keep",
-        "Apply as one undo step",
-        VIOLET,
-        BASE,
-        true,
-    )
-}
-
 pub fn control(
     ui: &mut Ui,
     i: Icon,
@@ -350,18 +338,6 @@ pub fn control(
     hint: &str,
     fill: Color32,
     col: Color32,
-) -> Response {
-    control_face(ui, i, name, hint, fill, col, false)
-}
-
-fn control_face(
-    ui: &mut Ui,
-    i: Icon,
-    name: &str,
-    hint: &str,
-    fill: Color32,
-    col: Color32,
-    branded: bool,
 ) -> Response {
     let color = if ui.is_enabled() { col } else { DIM };
     let label =
@@ -374,16 +350,6 @@ fn control_face(
     } else {
         quiet_face(p, r, &hit, false)
     };
-    if branded && ui.is_enabled() {
-        brand_face(
-            p,
-            hit.id,
-            face,
-            6.,
-            false,
-            if hit.hovered() { 0.24 } else { 0.12 },
-        );
-    }
     if let Some(g) = label {
         // Center the icon and visible label together, including the gap.
         let left = face.center() - vec2((g.mesh_bounds.width() + 22.) * 0.5, 0.);

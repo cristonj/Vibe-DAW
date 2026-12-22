@@ -4,7 +4,7 @@ Vibe is a companion to a free desktop music studio. Normally it pairs with a com
 2. Open "Last Light" and tap Play. Tap Lyrics and then Prompter to follow the audio. The record button asks for microphone access and saves a vocal take locally. Recording is optional.
 3. Tap Score to see the sheet music.
 4. Tap Producer, then New thread. Send "Lower the bass by 2 dB in the verse".
-5. After about five seconds, tap Sheet music inside the proposal, compare A and B, then tap Keep or Discard.
+5. After about five seconds, the reply shows what it changed. Tap Sheet music inside it to read the part.
 6. To leave, open the menu on the song list and tap "Exit demo".
 
 To try the editors, tap New song, enter a title and choose Create song. Tap + MIDI, place notes on the grid and tap Save. Tap Lyrics and then + Lyric to enter text. Demo edits last for this session.

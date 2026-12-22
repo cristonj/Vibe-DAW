@@ -105,7 +105,7 @@ impl Studio {
         });
         ui.add_space(5.);
         label(ui, "Clicks stay out of exports and audio sent to Producer.");
-        let can_test = prefs.volume(self.playing || self.auditioning).is_some();
+        let can_test = prefs.volume(self.playing).is_some();
         if ui
             .add_enabled(can_test, InkButton::new("Test click"))
             .on_disabled_hover_text(
@@ -128,7 +128,7 @@ impl Studio {
             return;
         };
         let config = self.producer.sound_settings();
-        let Some(volume) = config.volume(self.playing || self.auditioning) else {
+        let Some(volume) = config.volume(self.playing) else {
             return;
         };
         if cfg!(test) || self.capture.is_some() {

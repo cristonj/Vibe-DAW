@@ -170,6 +170,8 @@ pub(super) struct Rack {
     cursor: usize,
     latency: usize,
     discard: usize,
+    /// The first frame no plug-in has been given yet.
+    next: u64,
     clock: Clock,
     meter: MeterMap,
     failure: Option<String>,
@@ -218,6 +220,7 @@ impl Rack {
             cursor: if t.bus { 0 } else { QUANTUM },
             latency,
             discard: latency,
+            next: 0,
             clock,
             meter: p.meter.clone(),
             failure,
@@ -232,9 +235,14 @@ impl Rack {
         };
         self.notes.chase = true;
         self.discard = self.latency;
+        self.next = 0;
+    }
+    pub(super) fn next(&self) -> u64 {
+        self.next
     }
 
     fn fill(&mut self, channel: &mut Channel, start: u64, rate: f64) {
+        self.next = start + QUANTUM as u64;
         let position = TransportPosition {
             samples: start as i64,
             quarter_notes: self.clock.beat(start as f64 / rate),

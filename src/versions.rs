@@ -91,6 +91,8 @@ pub struct Timeline {
     pub github: github::Panel,
     pub git_notice: Option<String>,
     pub proposal: Option<(Author, String)>,
+    /// A Producer turn that is still landing. Written once, when it ends or gives way.
+    turn: Option<(Author, String, Project)>,
     path: Option<PathBuf>,
     writer: Option<PathBuf>,
     ctx: Option<Context>,
@@ -127,6 +129,7 @@ impl Default for Timeline {
             github: Default::default(),
             git_notice: None,
             proposal: None,
+            turn: None,
             path: None,
             writer: None,
             ctx: None,
@@ -301,7 +304,41 @@ impl Timeline {
         self.start();
         self.run(move |s| Ok(Event::Added(s.record(&p, author, summary)?)))
     }
+    /// Saves the song as it is, so the Producer turn about to land can be taken back.
+    pub fn begin_turn(&mut self, before: &Project) {
+        self.flush();
+        self.start_point(before);
+    }
+    /// The song after the newest edits of a running Producer turn.
+    pub fn land(&mut self, author: Author, summary: String, after: &Project) {
+        if self.pending.is_some() {
+            self.flush()
+        }
+        self.revision += 1;
+        self.turn = Some((author, summary, after.clone()));
+    }
+    /// The turn's own version is written next, so its edits so far need none.
+    pub fn end_turn(&mut self) {
+        self.turn = None;
+    }
+    fn start_point(&mut self, before: &Project) {
+        self.start();
+        let p = before.clone();
+        self.run(move |s| {
+            if s.0.join("versions.json").try_exists()? {
+                return Ok(Event::Done);
+            }
+            Ok(Event::Added(s.record(
+                &p,
+                Author::Musician,
+                "Starting point".into(),
+            )?))
+        });
+    }
     pub fn flush(&mut self) {
+        if let Some((author, summary, song)) = self.turn.take() {
+            self.write(song, author, summary);
+        }
         if let Some(b) = self.pending.take() {
             self.start();
             self.run(move |s| {
@@ -315,6 +352,9 @@ impl Timeline {
     }
     pub fn edit(&mut self, before: &Project, after: &Project, destructive: Option<&str>) {
         self.revision += 1;
+        if self.turn.is_some() {
+            self.flush()
+        }
         let reason =
             destructive.or_else(|| (before.meter != after.meter).then_some("meter change"));
         if reason.is_some() || self.proposal.is_some() {
@@ -323,18 +363,7 @@ impl Timeline {
         if let Some(reason) = reason {
             self.write(before.clone(), Author::Musician, format!("Before {reason}"));
         } else if self.revision == 1 {
-            self.start();
-            let p = before.clone();
-            self.run(move |s| {
-                if s.0.join("versions.json").try_exists()? {
-                    return Ok(Event::Done);
-                }
-                Ok(Event::Added(s.record(
-                    &p,
-                    Author::Musician,
-                    "Starting point".into(),
-                )?))
-            });
+            self.start_point(before);
         }
         if let Some((author, msg)) = self.proposal.take() {
             self.write(after.clone(), author, msg)

@@ -84,10 +84,12 @@ impl Song {
         }
     }
 
-    fn start(&mut self, permission: Permission, prompt: &str) -> Reply {
+    fn start(&mut self, prompt: &str) -> Reply {
         let a = &mut self.producer;
         assert!(!a.pinned());
-        a.set_permission(permission);
+        a.mode = Mode::Edit;
+        a.outdated = false;
+        a.asked = Some(self.project.clone());
         let (job, tx) = Job::fixture();
         a.chain = a.chain_for(&Request {
             attachments: vec![],
@@ -129,6 +131,32 @@ impl Song {
         std::mem::swap(&mut self.undo, &mut parked.undo);
     }
 
+    /// What Producer's draft looks like after its newest batch of edits.
+    fn draft(&mut self, edit: impl FnOnce(&mut Project)) -> Project {
+        let a = &self.producer;
+        let mut song = a
+            .landed
+            .as_ref()
+            .map(|l| l.draft.clone())
+            .or(a.asked.clone())
+            .unwrap();
+        edit(&mut song);
+        self.producer.draft = Some(song.clone());
+        song
+    }
+    fn finish(&self, tx: &Reply, message: &str, base: Project, project: Project) {
+        let reply = Proposal {
+            message: message.into(),
+            changes: vec!["Changed".into()],
+            notes: None,
+            checks: vec![],
+            actions: vec![],
+            base,
+            project,
+        };
+        assert!(tx.send(Ok(Output::Reply(reply))).is_ok());
+    }
+
     fn follow_up(&mut self, prompt: &str) {
         let a = &mut self.producer;
         assert!(a.can_chain());
@@ -154,13 +182,12 @@ fn reply(source: &Project, bpm: u16) -> anyhow::Result<Output> {
 }
 
 #[test]
-fn elapsed_time_stops_before_review_and_survives_a_restart() {
+fn elapsed_time_stops_with_the_reply_and_survives_a_restart() {
     let mut song = Song::new("Session");
-    let tx = song.start(Permission::Review, "Try 110");
+    let tx = song.start("Try 110");
     song.producer.started = Some(Instant::now() - Duration::from_secs(600));
     assert!(tx.send(reply(&song.project, 110)).is_ok());
-    song.tick(false, true);
-    assert!(song.producer.pending.is_some());
+    assert!(!song.tick(false, false) && song.producer.pending.is_some());
     assert!(song.producer.started.is_none());
     let elapsed = song.producer.history[0].worked_secs.unwrap();
     assert!((600..605).contains(&elapsed));
@@ -177,10 +204,10 @@ fn elapsed_time_stops_before_review_and_survives_a_restart() {
 fn out_of_order_project_replies_follow_their_own_song() {
     let mut active = Song::new("Slow song");
     let mut parked = Song::new("Fast song");
-    let first = active.start(Permission::AutoEdit, "Half time");
+    let first = active.start("Half time");
     let late_reply = reply(&active.project, 80);
     active.switch_to(&mut parked);
-    let second = active.start(Permission::AutoEdit, "Double time");
+    let second = active.start("Double time");
     assert!(second.send(reply(&active.project, 160)).is_ok());
     assert!(!parked.tick(false, true));
     assert!(active.tick(true, true));
@@ -212,10 +239,9 @@ fn out_of_order_project_replies_follow_their_own_song() {
 fn simultaneous_threads_on_one_song_both_land() {
     let mut s = Song::new("Two takes");
     let old_id = s.producer.id();
-    let older = s.start(Permission::AutoEdit, "Slow down");
+    let older = s.start("Slow down");
     s.producer.new_chat();
-    assert_eq!(s.producer.permission, Permission::AutoEdit);
-    let foreground = s.start(Permission::AutoEdit, "Speed up");
+    let foreground = s.start("Speed up");
     assert!(older.send(reply(&s.project, 84)).is_ok());
     assert!(foreground.send(reply(&s.project, 132)).is_ok());
     // One commit per frame, so each stays its own undo step.
@@ -236,46 +262,138 @@ fn simultaneous_threads_on_one_song_both_land() {
 
 #[test]
 fn a_result_lands_on_top_of_manual_edits_made_meanwhile() {
-    for permission in [Permission::AutoEdit, Permission::Review] {
-        let mut s = Song::new("Manual edit");
-        s.project.tracks.push(Track::new("Keys", Sound::Keys));
-        let tx = s.start(permission, "Push the tempo");
-        let result = reply(&s.project, 142);
-        s.project.tracks[0].volume_db = -9.;
-        assert!(!s.producer.invalidate());
-        assert!(tx.send(result).is_ok());
-        let applied = s.tick(false, true);
-        assert_eq!(applied, permission == Permission::AutoEdit);
-        if applied {
-            assert_eq!(s.project.bpm, 142.);
-            assert!(s.undo.can_undo());
-        } else {
-            let mut p = s.producer.pending.take().unwrap();
-            assert!(s.producer.outdated);
-            p.rebase(&s.project);
-            assert_eq!(p.project.bpm, 142.);
-            assert_eq!(p.project.tracks[0].volume_db, -9.);
-        }
-        assert_eq!(s.project.tracks[0].volume_db, -9.);
+    let mut s = Song::new("Manual edit");
+    s.project.tracks.push(Track::new("Keys", Sound::Keys));
+    let tx = s.start("Push the tempo");
+    let result = reply(&s.project, 142);
+    s.project.tracks[0].volume_db = -9.;
+    assert!(!s.producer.invalidate());
+    assert!(tx.send(result).is_ok());
+    assert!(s.tick(false, true));
+    assert_eq!((s.project.bpm, s.project.tracks[0].volume_db), (142., -9.));
+}
+
+fn versions(s: &mut Song) -> Vec<String> {
+    s.undo.versions.flush();
+    crate::versions::drain();
+    let ctx = eframe::egui::Context::default();
+    s.undo.versions.poll(&ctx, true).unwrap();
+    let rows = s.undo.versions.rows.iter();
+    rows.rev().map(|(_, c)| c.summary.clone()).collect()
+}
+
+#[test]
+fn edits_land_as_they_are_made_and_undo_together() {
+    let mut s = Song::new("Live");
+    s.project.tracks.push(Track::new("Keys", Sound::Keys));
+    let before = s.project.clone();
+    let tx = s.start("Brighter and faster");
+    s.draft(|p| p.bpm = 128.);
+    assert!(!s.tick(true, false), "never while the pointer is down");
+    assert!(s.tick(true, true));
+    assert!(s.producer.is_running() && s.project.bpm == 128.);
+    assert_eq!(s.producer.take_replaced().unwrap().bpm, before.bpm);
+    assert!(!s.tick(true, true), "nothing new since");
+    s.draft(|p| p.tracks[0].cutoff = 9000.);
+    assert!(s.tick(true, true));
+    let last = s.draft(|p| p.tracks[0].pan = 0.3);
+    s.producer.draft = None;
+    s.finish(&tx, "Brighter", before.clone(), last.clone());
+    assert!(s.tick(true, true));
+    assert_eq!(s.project, last);
+    assert_eq!(versions(&mut s), ["Starting point", "Brighter"]);
+    let work = &s.producer.history[0].work;
+    assert!(work.summary.as_ref().unwrap().contains("128 BPM"));
+    s.undo.step(&mut s.project, Selection::default(), false);
+    assert!(s.project == before && !s.undo.can_undo());
+}
+
+#[test]
+fn musician_and_producer_can_edit_at_the_same_time() {
+    let mut s = Song::new("Together");
+    s.project.tracks.push(Track::new("Keys", Sound::Keys));
+    let before = s.project.clone();
+    let tx = s.start("Work on the groove");
+    s.draft(|p| p.bpm = 128.);
+    assert!(s.tick(true, true));
+    // A fader move in the middle of the turn, then an undo of it later on.
+    let old = s.project.clone();
+    s.project.tracks[0].volume_db = -9.;
+    s.undo.versions.edit(&old, &s.project, None);
+    s.undo.record(old, Selection::default(), false);
+    s.producer.invalidate();
+    let last = s.draft(|p| p.swing = 0.4);
+    assert!(s.tick(true, true));
+    assert_eq!(
+        (
+            s.project.bpm,
+            s.project.swing,
+            s.project.tracks[0].volume_db
+        ),
+        (128., 0.4, -9.)
+    );
+    s.finish(&tx, "Swung", before.clone(), last);
+    s.tick(true, true);
+    assert_eq!(s.project.tracks[0].volume_db, -9.);
+    assert!(!s.producer.history[0].answer.contains("conflict"));
+    assert_eq!(versions(&mut s).last().unwrap(), "Swung");
+    for (swing, volume) in [(0., -9.), (0., before.tracks[0].volume_db)] {
+        s.undo.step(&mut s.project, Selection::default(), false);
+        let now = (s.project.swing, s.project.tracks[0].volume_db);
+        assert_eq!(now, (swing, volume));
     }
+    s.undo.step(&mut s.project, Selection::default(), false);
+    assert!(s.project == before && !s.undo.can_undo());
+}
+
+#[test]
+fn stopping_keeps_the_edits_already_made_as_one_undo_step() {
+    let mut s = Song::new("Stopped");
+    let before = s.project.clone();
+    let _tx = s.start("Rework everything");
+    s.draft(|p| p.bpm = 128.);
+    assert!(s.tick(true, true));
+    let id = s.producer.id();
+    s.producer.stop_thread(id);
+    assert!(s.producer.error.as_ref().unwrap().contains("in the song"));
+    assert!(!s.tick(true, true) && s.producer.landed.is_none());
+    assert_eq!(s.project.bpm, 128.);
+    assert_eq!(versions(&mut s), ["Starting point", "Edits in progress"]);
+    s.undo.step(&mut s.project, Selection::default(), false);
+    assert!(s.project == before && !s.undo.can_undo());
+}
+
+#[test]
+fn staged_alternatives_leave_no_trace_in_the_undo_history() {
+    let mut s = Song::new("Two ideas");
+    let before = s.project.clone();
+    let tx = s.start("Two takes");
+    s.draft(|p| p.bpm = 128.);
+    assert!(s.tick(true, true));
+    // Staging one resets the draft to the original song.
+    s.producer.draft = Some(before.clone());
+    assert!(s.tick(true, true) && s.project == before);
+    s.finish(&tx, "Two takes", before.clone(), before.clone());
+    assert!(!s.tick(true, true) && s.project == before);
+    assert!(!s.undo.can_undo());
 }
 
 #[test]
 fn stopping_a_background_thread_keeps_both_queues_and_the_other_job() {
     let mut s = Song::new("Isolated stop");
     let id = s.producer.id();
-    let stopped = s.start(Permission::AutoEdit, "Original");
+    let stopped = s.start("Original");
     s.follow_up("Later automatically");
     s.producer.queue.push("Manual draft".into());
     s.producer.prompt = "Still typing".into();
     s.producer.new_chat();
-    let other = s.start(Permission::Review, "Try a different tempo");
+    let other = s.start("Try a different tempo");
     s.producer.stop_thread(id);
     assert!(stopped.send(reply(&s.project, 77)).is_err());
     assert!(s.producer.is_running());
     assert!(other.send(reply(&s.project, 128)).is_ok());
-    assert!(!s.tick(true, true));
-    assert_eq!(s.producer.preview().unwrap().bpm, 128.);
+    assert!(s.tick(true, true));
+    assert_eq!(s.project.bpm, 128.);
     s.producer.choose_thread(id);
     assert!(!s.tick(true, true));
     let a = &mut s.producer;
@@ -289,51 +407,30 @@ fn stopping_a_background_thread_keeps_both_queues_and_the_other_job() {
 }
 
 #[test]
-fn only_auto_edit_may_commit_a_reply_and_its_edits_are_one_undo_step() {
-    for permission in [
-        Permission::ReadOnly,
-        Permission::Review,
-        Permission::AutoEdit,
-    ] {
-        let mut s = Song::new("Permission check");
-        let before = s.project.clone();
-        let tx = s.start(permission, "What tempo works?");
-        if permission == Permission::ReadOnly {
-            assert_eq!(s.producer.mode, Mode::Ask);
-        }
-        // Inject an edit even for read-only, bypassing the normal Ask parser check.
-        assert!(tx.send(reply(&before, 110)).is_ok());
-        assert!(!s.tick(true, false));
-        assert!(s.project == before && !s.undo.can_undo());
-        let auto = permission == Permission::AutoEdit;
-        assert_eq!(s.tick(true, true), auto);
-        assert_eq!(
-            s.producer.preview().is_some(),
-            permission == Permission::Review
-        );
-        if auto {
-            assert_eq!(s.project.bpm, 110.);
-            assert_eq!(s.project.cues.len(), 1);
-            assert!(
-                s.undo
-                    .step(&mut s.project, Selection::default(), false)
-                    .is_some()
-            );
-        }
-        assert!(s.project == before && !s.undo.can_undo());
-    }
+fn a_reply_waits_for_the_pointer_and_its_edits_are_one_undo_step() {
+    let mut s = Song::new("Hold");
+    let before = s.project.clone();
+    let tx = s.start("What tempo works?");
+    assert!(tx.send(reply(&before, 110)).is_ok());
+    assert!(!s.tick(true, false));
+    assert!(s.project == before && !s.undo.can_undo());
+    assert!(s.tick(true, true));
+    assert_eq!((s.project.bpm, s.project.cues.len()), (110., 1));
+    s.undo.step(&mut s.project, Selection::default(), false);
+    assert!(s.project == before && !s.undo.can_undo());
 }
 
 #[test]
-fn reopening_saved_threads_restores_drafts_without_restarting_or_granting_auto_edit() {
+fn reopening_saved_threads_restores_drafts_without_restarting() {
     let mut s = Song::new("Draft recall");
-    let done = s.start(Permission::ReadOnly, "Is the intro long enough?");
+    let done = s.start("Is the intro long enough?");
     assert!(done.send(reply(&s.project, 99)).is_ok());
     s.tick(true, true);
+    s.producer.history[0].shared = true;
     s.producer.starred = true;
     s.producer.new_chat();
     s.producer.mode = Mode::Edit;
-    let _running = s.start(Permission::AutoEdit, "Add a new bridge");
+    let _running = s.start("Add a new bridge");
     s.follow_up("Shorten the outro");
     s.producer.prompt = "Try a counterline".into();
     s.producer.queue.push("Check the groove".into());
@@ -346,7 +443,6 @@ fn reopening_saved_threads_restores_drafts_without_restarting_or_granting_auto_e
         .unwrap();
     assert!(!reopened.tick(true, true));
     let a = &mut reopened.producer;
-    assert_eq!(a.permission, Permission::AutoEdit);
     assert!(a.chain.is_none() && !a.has_work() && !a.busy());
     assert_eq!(a.followups.len(), 1);
     assert_eq!(a.followups[0].0, "Shorten the outro");
@@ -356,96 +452,12 @@ fn reopening_saved_threads_restores_drafts_without_restarting_or_granting_auto_e
     assert_eq!(a.queue, ["Check the groove", "Try a counterline"]);
     assert_eq!(a.chats.len(), 1);
     let prior = &a.chats[0];
-    assert_eq!(prior.permission, Permission::ReadOnly);
     assert!(prior.starred && prior.needs_review());
     assert_eq!(prior.history[0].question, "Is the intro long enough?");
 }
 
-fn autonomous(passes: u8) -> (Song, std::sync::mpsc::Receiver<(Request, Reply)>) {
-    let mut s = Song::new("Polish");
-    let (requests, rx) = std::sync::mpsc::channel();
-    let a = &mut s.producer;
-    a.fixture = Some(requests);
-    a.connection = Some(Connected {
-        model: "test".into(),
-        ..Default::default()
-    });
-    a.set_permission(Permission::AutoEdit);
-    a.passes = passes;
-    a.prompt = "Develop the chorus.".into();
-    a.request(Request {
-        attachments: vec![],
-        focus: Default::default(),
-        project: s.project.clone(),
-        track: 0,
-        clip: None,
-        note: None,
-        skills: Skills::default(),
-        beat: 0.,
-        audio: false,
-        ask: false,
-        prompt: a.prompt.clone(),
-        history: vec![],
-        conversation: None,
-    });
-    (s, rx)
-}
 #[test]
-fn automatic_passes_use_latest_project_stop_on_limit_and_preserve_composer() {
-    let (mut s, rx) = autonomous(3);
-    s.producer.prompt = "Not sent".into();
-    for (index, bpm) in [100., 112., 116.].into_iter().enumerate() {
-        let (request, reply_to) = rx.try_recv().expect("one approved request");
-        assert_eq!(request.project.bpm, bpm);
-        assert_eq!(request.history.len(), index);
-        assert!(!request.audio && !request.ask);
-        let updated = [112, 116, 120][index];
-        assert!(reply_to.send(reply(&request.project, updated)).is_ok());
-        assert!(s.tick(false, true));
-        assert_eq!(s.producer.prompt, "Not sent");
-    }
-    assert!(rx.try_recv().is_err() && !s.producer.busy());
-    assert_eq!(s.project.bpm, 120.);
-    for bpm in [116., 112., 100.] {
-        s.undo
-            .step(&mut s.project, Selection::default(), false)
-            .unwrap();
-        assert_eq!(s.project.bpm, bpm);
-    }
-}
-#[test]
-fn no_edits_ends_passes_and_an_explicit_followup_replaces_the_remainder() {
-    let (mut s, rx) = autonomous(3);
-    let (request, tx) = rx.try_recv().unwrap();
-    assert!(
-        tx.send(Ok(Output::Reply(Proposal {
-            message: "Done".into(),
-            changes: vec![],
-            notes: None,
-            checks: vec![],
-            actions: vec![],
-            base: request.project.clone(),
-            project: request.project
-        })))
-        .is_ok()
-    );
-    assert!(!s.tick(false, true) && rx.try_recv().is_err());
-    let (mut s, rx) = autonomous(3);
-    let (request, tx) = rx.try_recv().unwrap();
-    s.follow_up("Only the intro now");
-    s.producer.queue.push("Manual draft".into());
-    assert!(tx.send(reply(&request.project, 122)).is_ok());
-    assert!(s.tick(false, true));
-    let (r, tx) = rx.try_recv().unwrap();
-    assert_eq!(r.prompt, "Only the intro now");
-    assert_eq!(r.project.bpm, 122.);
-    assert!(tx.send(reply(&r.project, 128)).is_ok());
-    assert!(s.tick(false, true) && rx.try_recv().is_err());
-    assert_eq!(s.producer.prompt, "Manual draft");
-}
-
-#[test]
-fn read_only_followups_run_in_order_and_keep_the_unsent_draft() {
+fn followups_run_in_order_on_the_latest_song_and_keep_the_unsent_draft() {
     let mut song = Song::new("Questions");
     let (requests, rx) = std::sync::mpsc::channel();
     song.producer.fixture = Some(requests);
@@ -453,27 +465,17 @@ fn read_only_followups_run_in_order_and_keep_the_unsent_draft() {
         model: "test".into(),
         ..Default::default()
     });
-    let mut tx = song.start(Permission::ReadOnly, "First");
+    let mut tx = song.start("First");
     song.follow_up("Second");
     song.producer.followups[0].1.focus.range = Some((4., 12.));
     song.follow_up("Third");
     song.producer.prompt = "Later".into();
-    for expected in ["Second", "Third"] {
-        assert!(
-            tx.send(Ok(Output::Reply(Proposal {
-                message: "Answer".into(),
-                changes: vec![],
-                notes: None,
-                checks: vec![],
-                actions: vec![],
-                base: song.project.clone(),
-                project: song.project.clone()
-            })))
-            .is_ok()
-        );
+    for (bpm, expected) in (110..).zip(["Second", "Third"]) {
+        assert!(tx.send(reply(&song.project, bpm)).is_ok());
         song.tick(true, true);
         let (request, next) = rx.try_recv().unwrap();
-        assert!(request.ask);
+        assert_eq!(request.project.bpm, f32::from(bpm));
+        assert!(!request.ask);
         assert_eq!(request.prompt, expected);
         assert_eq!(
             request.focus.range,
@@ -488,7 +490,7 @@ fn read_only_followups_run_in_order_and_keep_the_unsent_draft() {
 #[test]
 fn turn_checkpoint_survives_undo_eviction_and_serialization() {
     let mut song = Song::new("Revert");
-    let tx = song.start(Permission::AutoEdit, "Speed up");
+    let tx = song.start("Speed up");
     assert!(tx.send(reply(&song.project, 144)).is_ok());
     assert!(song.tick(true, true));
     let work = &song.producer.history[0].work;
@@ -525,28 +527,24 @@ fn turn_checkpoint_survives_undo_eviction_and_serialization() {
 }
 
 #[test]
-fn notes_survive_restart_and_actions_wait_for_acceptance() {
-    for permission in [Permission::Review, Permission::AutoEdit] {
-        let mut song = Song::new("Session");
-        let tx = song.start(permission, "Select the bass");
-        let p=Proposal::parse(r#"{"message":"Ready","notes":"Check the bridge","actions":[{"action":"select","track":1}]}"#,&song.project,false).unwrap();
-        assert!(tx.send(Ok(Output::Reply(p))).is_ok());
-        song.tick(false, true);
-        assert_eq!(
-            song.producer.take_commands().len(),
-            usize::from(permission == Permission::AutoEdit)
-        );
-        assert_eq!(
-            song.producer.pending.is_some(),
-            permission == Permission::Review
-        );
-        let saved = serde_json::to_vec(&song.producer.archive().unwrap()).unwrap();
-        let mut restored = Producer::default();
-        restored
-            .load_threads(serde_json::from_slice(&saved).unwrap())
-            .unwrap();
-        assert_eq!(restored.producer_notes, "Check the bridge");
-        assert!(restored.take_commands().is_empty());
-        assert!(restored.fresh().producer_notes.is_empty());
-    }
+fn notes_survive_restart_and_actions_do_not() {
+    let mut song = Song::new("Session");
+    let tx = song.start("Select the bass");
+    let p = Proposal::parse(
+        r#"{"message":"Ready","notes":"Check the bridge","actions":[{"action":"select","track":1}]}"#,
+        &song.project,
+        false,
+    )
+    .unwrap();
+    assert!(tx.send(Ok(Output::Reply(p))).is_ok());
+    song.tick(false, true);
+    assert_eq!(song.producer.take_commands().len(), 1);
+    let saved = serde_json::to_vec(&song.producer.archive().unwrap()).unwrap();
+    let mut restored = Producer::default();
+    restored
+        .load_threads(serde_json::from_slice(&saved).unwrap())
+        .unwrap();
+    assert_eq!(restored.producer_notes, "Check the bridge");
+    assert!(restored.take_commands().is_empty());
+    assert!(restored.fresh().producer_notes.is_empty());
 }

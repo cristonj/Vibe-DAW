@@ -1,10 +1,10 @@
-//! A read-only, quantized projection of the clips. Every duration, including
-//! silence, is shared by the page and MusicXML. The project stays untouched.
-use super::*;
+//! Clefs, instruments and the spelling of pitches.
+use super::{hands::*, *};
 
-pub(super) const DIV: i32 = 8; // ticks per quarter
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Clef {
+    /// Two staves, one for each hand.
+    Grand,
     Treble,
     Bass,
     Alto,
@@ -16,13 +16,14 @@ pub(super) enum Clef {
     Percussion,
 }
 use Clef::*;
-pub(super) const CLEFS: [Clef; 9] = [
-    Treble, Bass, Alto, Tenor, Soprano, Mezzo, Baritone, French, Percussion,
+pub(super) const CLEFS: [Clef; 10] = [
+    Grand, Treble, Bass, Alto, Tenor, Soprano, Mezzo, Baritone, French, Percussion,
 ];
 impl Clef {
     // Display name, MusicXML sign, line from bottom, diatonic index at bottom (C0 = 0).
     pub(super) fn info(self) -> (&'static str, &'static str, i32, i32) {
         match self {
+            Grand => ("Grand staff", "G", 2, 30),
             Treble => ("Treble", "G", 2, 30),
             Bass => ("Bass", "F", 4, 18),
             Alto => ("Alto", "C", 3, 24),
@@ -36,7 +37,8 @@ impl Clef {
     }
 }
 pub(super) const PARTS: &[(&str, Clef, i32)] = &[
-    ("Piano", Treble, 0),
+    ("Piano", Grand, 0),
+    ("Piano right", Treble, 0),
     ("Piano left", Bass, 0),
     ("Voice", Treble, 0),
     ("Guitar", Treble, 12),
@@ -60,6 +62,24 @@ pub(super) const PARTS: &[(&str, Clef, i32)] = &[
     ("Custom", Treble, 0),
 ];
 
+/// What a fretted part shows.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum View {
+    Both,
+    Tab,
+    Notes,
+}
+impl View {
+    pub const ALL: [Self; 3] = [Self::Both, Self::Tab, Self::Notes];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Both => "Notes and tab",
+            Self::Tab => "Tab only",
+            Self::Notes => "Notes only",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Part {
     pub id: u64,
@@ -67,6 +87,13 @@ pub(super) struct Part {
     pub instrument: String,
     pub clef: Clef,
     pub shift: i32,
+    pub view: View,
+    /// None picks the simplest tuning that reaches every note.
+    pub tuning: Option<usize>,
+    /// Let the first notes heard in a recording pick the clef.
+    pub auto: bool,
+    pub listening: bool,
+    pub heard: Option<std::sync::Arc<listen::Reading>>,
 }
 impl Part {
     pub fn new(t: &Track) -> Self {
@@ -75,12 +102,18 @@ impl Part {
             Sound::Bass => "Bass guitar",
             Sound::Keys => "Piano",
             Sound::Pluck => "Guitar",
+            Sound::Audio => named(&t.name),
             _ => "Custom",
         };
-        let &(_, clef, shift) = PARTS.iter().find(|p| p.0 == inst).unwrap();
+        let &(_, mut clef, shift) = PARTS.iter().find(|p| p.0 == inst).unwrap();
+        if matches!(inst, "Piano" | "Custom") && has_notes(t) {
+            clef = fitting(t, inst == "Piano");
+        }
         Self {
             id: t.id.0,
-            on: true,
+            // Listening costs work and few songs want every recording on the page,
+            // so a recording waits to be asked for.
+            on: has_notes(t),
             instrument: if inst == "Custom" {
                 t.sound.name().into()
             } else {
@@ -88,15 +121,90 @@ impl Part {
             },
             clef,
             shift,
+            view: View::Both,
+            tuning: None,
+            auto: t.sound == Sound::Audio
+                && !has_notes(t)
+                && !matches!(inst, "Bass guitar" | "Drum kit"),
+            listening: false,
+            heard: None,
         }
     }
     pub fn shift(&self, concert: bool) -> i32 {
-        if concert || self.clef == Percussion {
+        // Guitars and basses are written an octave up even in concert pitch.
+        if self.clef == Percussion || concert && self.shift % 12 != 0 {
             0
         } else {
             self.shift
         }
     }
+    /// Whole octaves between the page and the sound, marked at the clef.
+    pub fn octaves(&self) -> i32 {
+        if self.clef == Percussion || self.shift % 12 != 0 {
+            0
+        } else {
+            self.shift / 12
+        }
+    }
+    /// The tuning in use on a fretted instrument.
+    pub fn tuned(&self, lowest: u8) -> Option<&'static Tuning> {
+        let all = tunings(&self.instrument);
+        if all.is_empty() {
+            return None;
+        }
+        Some(
+            self.tuning
+                .and_then(|i| all.get(i))
+                .unwrap_or_else(|| reaching(all, lowest)),
+        )
+    }
+}
+/// The clef that keeps most notes near the staff.
+pub(super) fn fitting(t: &Track, hands: bool) -> Clef {
+    let mut pitches: Vec<u8> = t
+        .clips
+        .iter()
+        .flat_map(|c| c.notes.iter().map(|n| n.pitch))
+        .collect();
+    pitches.sort_unstable();
+    let at = |part: usize| pitches[(pitches.len() - 1) * part / 20];
+    if hands && at(1) < 55 && at(19) > 64 {
+        Grand
+    } else if at(10) < 56 {
+        Bass
+    } else {
+        Treble
+    }
+}
+
+/// The likely instrument of a recording from its track name.
+fn named(name: &str) -> &'static str {
+    let name = name.to_lowercase();
+    [
+        ("drum", "Drum kit"),
+        ("kick", "Drum kit"),
+        ("snare", "Drum kit"),
+        ("hihat", "Drum kit"),
+        ("hi-hat", "Drum kit"),
+        ("hi hat", "Drum kit"),
+        ("cymbal", "Drum kit"),
+        ("percussion", "Drum kit"),
+        ("voc", "Voice"),
+        ("vox", "Voice"),
+        ("voice", "Voice"),
+        ("sing", "Voice"),
+        ("choir", "Voice"),
+        ("bass", "Bass guitar"),
+        ("guitar", "Guitar"),
+        ("gtr", "Guitar"),
+        ("piano", "Piano"),
+        ("violin", "Violin"),
+        ("cello", "Cello"),
+        ("flute", "Flute"),
+    ]
+    .iter()
+    .find(|(word, _)| name.contains(word))
+    .map_or("Custom", |n| n.1)
 }
 
 /// Spell by fifths, including the boundary pitches B sharp and C flat.
@@ -141,7 +249,6 @@ pub(super) fn key_alter(index: i32, f: i32) -> i32 {
 pub(super) struct Pitch {
     pub index: i32,
     pub alter: i32,
-    pub midi: u8,
 }
 impl Pitch {
     pub fn new(n: u8, part: &Part, concert: bool, f: i32) -> Self {
@@ -150,17 +257,17 @@ impl Pitch {
                 35 | 36 => 1,
                 37..=40 => 5,
                 42 | 46 => 9,
-                49 | 57 => 11,
-                51 => 8,
-                41 | 43 => 2,
-                45 | 47 => 4,
+                44 => -1,
+                49 => 10,
+                52 | 55 | 57 => 11,
+                51 | 53 | 59 => 8,
+                41 | 43 => 3,
                 48 | 50 => 7,
                 _ => 6,
             };
             return Self {
                 index: 30 + pos,
                 alter: 0,
-                midi: n,
             };
         }
         let note = i32::from(n) + part.shift(concert) - 12;
@@ -179,13 +286,13 @@ impl Pitch {
         Self {
             index: best.1,
             alter: best.2,
-            midi: n,
         }
     }
     pub fn step(self) -> char {
         b"CDEFGAB"[self.index.rem_euclid(7) as usize] as char
     }
-    pub fn label(self) -> String {
+    /// `octaves` is how far above the sound the note is written.
+    pub fn label(self, octaves: i32) -> String {
         format!(
             "{}{}{}",
             self.step(),
@@ -194,149 +301,27 @@ impl Pitch {
                 1 => "#",
                 _ => "",
             },
-            self.index.div_euclid(7)
+            self.index.div_euclid(7) - octaves
         )
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Span {
-    pub start: i32,
-    pub end: i32,
-    pub midi: u8,
+/// Cymbals are written with crosses, drums with round heads.
+pub(super) fn cymbal(midi: u8) -> bool {
+    matches!(midi, 42 | 44 | 46 | 49 | 51..=53 | 55 | 57 | 59)
 }
-pub(super) struct Slice {
-    pub at: i32,
-    pub duration: i32,
-    pub notes: Vec<Span>,
-}
-pub(super) fn measure(p: &Project, t: &Track, bar: u32, options: &Score) -> Vec<Slice> {
-    let from = p.meter.bar_start(bar);
-    let to = p.meter.bar_end(bar);
-    let len = ((to - from) * DIV as f32).round() as i32;
-    let grid = options.grid as f32;
-    let tick = |b: f32| (((b - from) * DIV as f32 / grid).round() * grid) as i32;
-    let mut notes = vec![];
-    let mut boundaries = vec![0, len];
-    for c in &t.clips {
-        if c.start >= to || c.end() <= from || c.muted && !options.muted {
-            continue;
-        }
-        for n in &c.notes {
-            let a = c.start + n.start;
-            let b = (a + n.duration).min(c.end());
-            if a >= to || b <= from || b <= a {
-                continue;
-            }
-            let start = tick(a);
-            let end = tick(b).max(start + options.grid);
-            if end <= 0 || start >= len {
-                continue;
-            }
-            boundaries.extend([start.max(0), end.min(len)]);
-            notes.push(Span {
-                start,
-                end,
-                midi: n.pitch,
-            });
-        }
+pub(super) const OPEN_HAT: u8 = 46;
+pub(super) fn drum_name(midi: u8) -> &'static str {
+    match midi {
+        41 | 43 => "Low tom",
+        47 => "Mid tom",
+        48 | 50 => "High tom",
+        44 => "Foot hat",
+        51 | 53 | 59 => "Ride",
+        52 | 55 | 57 => "Crash",
+        _ => crate::model::DRUMS
+            .iter()
+            .find(|d| d.0 == midi)
+            .map_or("", |d| d.1),
     }
-    notes.sort_by_key(|s| (s.start, s.midi));
-    boundaries.sort_unstable();
-    boundaries.dedup();
-    let mut slices = vec![];
-    let mut active = std::collections::BTreeMap::<u8, Span>::new();
-    let mut it = notes.into_iter().peekable();
-    for pair in boundaries.windows(2) {
-        let mut at = pair[0];
-        active.retain(|_, n| n.end > at);
-        while let Some(n) = it.next_if(|n| n.start <= at) {
-            active
-                .entry(n.midi)
-                .and_modify(|old| {
-                    old.start = n.start;
-                    old.end = old.end.max(n.end)
-                })
-                .or_insert(n);
-        }
-        while at < pair[1] {
-            let remaining = pair[1] - at;
-            let duration = if active.is_empty() && at == 0 && remaining == len {
-                len
-            } else {
-                *[32, 24, 16, 12, 8, 6, 4, 3, 2, 1]
-                    .iter()
-                    .find(|d| **d <= remaining)
-                    .unwrap()
-            };
-            slices.push(Slice {
-                at,
-                duration,
-                notes: active.values().copied().collect(),
-            });
-            at += duration;
-        }
-    }
-    slices
-}
-pub(super) fn value(ticks: i32) -> (&'static str, bool) {
-    (
-        match ticks {
-            32.. => "whole",
-            16.. => "half",
-            8.. => "quarter",
-            4.. => "eighth",
-            2.. => "16th",
-            _ => "32nd",
-        },
-        matches!(ticks, 3 | 6 | 12 | 24),
-    )
-}
-
-// Standard tuning, highest string first. Prefer low positions and reserve
-// each string once within a chord. Unplayable notes receive no suggestion.
-pub(super) fn fingers(part: &Part, notes: &[Span]) -> Vec<String> {
-    let open: &[i32] = match part.instrument.as_str() {
-        "Guitar" => &[64, 59, 55, 50, 45, 40],
-        "Bass guitar" | "Double bass" => &[43, 38, 33, 28],
-        "Violin" => &[76, 69, 62, 55],
-        "Viola" => &[69, 62, 55, 48],
-        "Cello" => &[57, 50, 43, 36],
-        _ => &[],
-    };
-    let mut result = vec![String::new(); notes.len()];
-    let mut string = 0;
-    for (i, n) in notes.iter().enumerate().rev() {
-        let m = i32::from(n.midi);
-        if !open.is_empty() {
-            if let Some((s, fret)) = open
-                .iter()
-                .enumerate()
-                .skip(string)
-                .map(|(s, b)| (s, m - b))
-                .find(|(_, f)| (0..=24).contains(f))
-            {
-                result[i] = format!("{}:{}", s + 1, fret);
-                string = s + 1;
-            }
-        } else if part.instrument == "Trumpet in Bb" && (52..=82).contains(&m) {
-            let lower = [58, 65, 70, 74, 77, 80, 82]
-                .into_iter()
-                .find(|b| *b >= m)
-                .unwrap()
-                - m;
-            result[i] = ["0", "2", "1", "12", "23", "13", "123"][lower as usize].into();
-        } else if part.instrument.starts_with("Piano")
-            && (2..=5).contains(&notes.len())
-            && notes.last().unwrap().midi - notes[0].midi <= 12
-        {
-            let rank = if part.instrument == "Piano left" {
-                notes.len() - 1 - i
-            } else {
-                i
-            };
-            result[i] = (1 + (rank * 4 + (notes.len() - 1) / 2) / (notes.len() - 1)).to_string();
-        }
-    }
-    result
 }

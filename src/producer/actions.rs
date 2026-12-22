@@ -97,32 +97,6 @@ pub fn branch_first(
     });
 }
 
-impl Action {
-    pub fn description(&self) -> String {
-        match self {
-            Self::Play { .. } => "Play".into(),
-            Self::Stop => "Stop".into(),
-            Self::Seek { beat } => format!("Seek to beat {beat}"),
-            Self::Loop { enabled, .. } => {
-                format!("Turn loop {}", if *enabled { "on" } else { "off" })
-            }
-            Self::Undo => "Undo".into(),
-            Self::Redo => "Redo".into(),
-            Self::Alternative { name, .. } => format!("Keep alternative · {name}"),
-            Self::SaveVersion { name } => format!("Save version {name}"),
-            Self::Branch { name } => format!("Start version {name}"),
-            Self::Switch { name } => format!("Switch to {name}"),
-            Self::Tag { name } => format!("Tag this moment {name}"),
-            Self::RestoreVersion { title } => format!("Restore version {title}"),
-            Self::Export { kind } => format!("Export {kind:?}"),
-            Self::Open { panel, .. } => format!("Open {}", panel.replace('_', " ")),
-            Self::Record { .. } => "Prepare recording".into(),
-            Self::ImportAudio => "Import audio".into(),
-            Self::Select { track, .. } => format!("Select track {}", track.saturating_add(1)),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

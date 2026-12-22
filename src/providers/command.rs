@@ -1,5 +1,6 @@
 use super::*;
-pub(super) fn command(provider: Provider, exe: &Path, dir: &Path, web: bool) -> Result<Command> {
+/// A provider client in a private folder, without keys that would bill another account.
+pub(super) fn bare(exe: &Path, dir: &Path) -> Result<Command> {
     let mut cmd = Command::new(exe);
     #[cfg(unix)]
     {
@@ -54,6 +55,10 @@ pub(super) fn command(provider: Provider, exe: &Path, dir: &Path, web: bool) -> 
     ] {
         cmd.env_remove(key);
     }
+    Ok(cmd)
+}
+pub(super) fn command(provider: Provider, exe: &Path, dir: &Path, web: bool) -> Result<Command> {
+    let mut cmd = bare(exe, dir)?;
     match provider {
         Provider::OpenAI => {
             // Use the official client's existing profile. Codex alone loads or refreshes

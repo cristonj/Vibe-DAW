@@ -24,7 +24,10 @@ use tempfile::TempDir;
 
 mod claude;
 mod google;
+pub mod ledger;
+mod report;
 use crate::producer::Options;
+pub use report::{Limit, Report, report};
 mod progress;
 mod session;
 mod steering;
@@ -71,6 +74,22 @@ impl Provider {
             Self::Claude => "https://code.claude.com/docs/en/setup",
         }
     }
+    /// Where the provider shows the plan and what it costs.
+    pub fn usage(self) -> Option<&'static str> {
+        match self {
+            Self::OpenAI => Some("https://chatgpt.com/codex/settings/usage"),
+            Self::Claude => Some("https://claude.ai/settings/usage"),
+            Self::Google => None,
+        }
+    }
+    /// Where the official installer puts the client.
+    pub fn home(self) -> Option<PathBuf> {
+        #[cfg(windows)]
+        if self == Self::Google {
+            return Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("agy/bin"));
+        }
+        Some(env::home_dir()?.join(".local/bin"))
+    }
     pub fn executable(self) -> Option<PathBuf> {
         let name = match self {
             Self::OpenAI => "codex",
@@ -87,18 +106,16 @@ impl Provider {
             .collect();
         if let Some(home) = env::home_dir() {
             dirs.push(home.join(".local/bin"));
-            if self == Self::Google
-                && let Some(dir) = t3_client_dir(&home)
-            {
-                dirs.push(dir);
-            }
         }
-        #[cfg(windows)]
-        if let Some(local) = env::var_os("LOCALAPPDATA") {
-            dirs.push(PathBuf::from(local).join("agy/bin"))
-        }
+        dirs.extend(self.home());
         #[cfg(unix)]
         dirs.extend(desktop_bins());
+        // Another app's private copy serves until the musician has one.
+        if self == Self::Google
+            && let Some(dir) = env::home_dir().and_then(|home| t3_client_dir(&home))
+        {
+            dirs.push(dir);
+        }
         for dir in dirs {
             candidates.push(dir.join(&exe));
             // npm's Windows shim is a shell script. Launch the official native binary directly.
@@ -328,7 +345,7 @@ impl Job {
                 lock(&shared.steering).connecting = provider != Provider::Claude;
                 session::send(provider, shared, request, expected.as_ref(), options)
             }
-            None if provider == Provider::Claude => claude::connect().map(Output::Connected),
+            None if provider == Provider::Claude => claude::sign_in(&shared).map(Output::Connected),
             None => connect(
                 &mut Rpc::configured(provider, shared, false)?,
                 provider,
@@ -390,6 +407,29 @@ impl Job {
     /// At most eight recent stage transitions, timed from the start of this job.
     pub fn milestones(&self) -> Vec<(&'static str, Duration)> {
         lock(&self.shared.progress).milestones()
+    }
+    /// Signs out with the provider's own client.
+    pub fn sign_out(provider: Provider) -> Self {
+        if provider == Provider::OpenAI {
+            return Self::logout();
+        }
+        close();
+        Self::spawn(move |_| {
+            let exe = provider
+                .executable()
+                .ok_or(SignInRequired("Install the official CLI first."))?;
+            let dir = tempfile::tempdir()?;
+            let mut cmd = command::bare(&exe, dir.path())?;
+            if provider == Provider::Claude {
+                cmd.arg("auth");
+            }
+            let status = cmd.arg("logout").stdin(Stdio::null()).status()?;
+            ensure!(
+                status.success(),
+                "Sign-out unconfirmed. Try it in the provider's own app."
+            );
+            Ok(Output::SignedOut)
+        })
     }
     pub fn logout() -> Self {
         close();
@@ -471,6 +511,7 @@ struct Rpc {
     root_thread: Option<String>,
     answer: String,
     stream: progress::Stream,
+    meter: ledger::Meter,
 }
 impl Drop for Rpc {
     fn drop(&mut self) {
@@ -547,6 +588,7 @@ impl Rpc {
             root_thread: None,
             answer: String::new(),
             stream: Default::default(),
+            meter: Default::default(),
         };
         rpc.check()?;
         Ok(rpc)
@@ -579,6 +621,7 @@ impl Rpc {
                 Err(_) => bail!("Provider closed the connection. Update the CLI and reconnect."),
             };
             lock(&self.shared.steering).answered(&v);
+            self.meter.read(&v);
             let method = v["method"].as_str().unwrap_or_default();
             if !method.is_empty() && !v["id"].is_null() {
                 let params = &v["params"];
@@ -639,13 +682,16 @@ impl Rpc {
                 "Producer response exceeded 512 KiB"
             );
             self.shared.log.event(method, params);
-            if let Some(event) = self.stream.update(method, params) {
-                lock(&self.shared.progress).event(event);
-                for (label, args) in self.stream.drafted() {
-                    self.shared.log.start(label, args);
-                }
-            }
+            let event = self.stream.update(method, params);
+            self.show(event);
             return Ok(v);
+        }
+    }
+    fn show(&mut self, event: Option<progress::Event>) {
+        let Some(event) = event else { return };
+        lock(&self.shared.progress).event(event);
+        for (label, args) in self.stream.drafted() {
+            self.shared.log.start(label, args);
         }
     }
     fn call(&mut self, method: &str, params: Value) -> Result<Value> {

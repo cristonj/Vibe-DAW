@@ -282,8 +282,10 @@ pub(super) fn summary(head: &Value, p: &Project) -> Value {
                 });
                 let audio = crate::audio::Recording::prepared(data, c);
                 let length = sec(c.end()) - sec(c.start);
-                let step = length / 64.;
-                let peaks = (0..64)
+                // Phones zoom in, so long clips get about twelve peaks a second.
+                let count = (length * 12.).clamp(64., 600.) as u32;
+                let step = length / f64::from(count);
+                let peaks = (0..count)
                     .map(|i| {
                         let peak = audio
                             .peak(f64::from(i) * step, f64::from(i + 1) * step, length)
@@ -428,14 +430,9 @@ impl Library {
         &self,
         id: &str,
         cmd: &Value,
-        proposal: Option<Project>,
         cache: &Mutex<Previews>,
     ) -> Result<Vec<u8>> {
-        let current = proposal.is_none();
-        ensure!(
-            cmd["version"] == if current { "current" } else { "proposal" },
-            "Invalid snippet version"
-        );
+        ensure!(cmd["version"] == "current", "Invalid snippet version");
         let track: Option<usize> = serde_json::from_value(cmd["track"].clone())?;
         let mut cache = cache.lock().unwrap();
         let (head, bytes) = self.read(id)?;
@@ -448,15 +445,10 @@ impl Library {
             "snippet/{id}/{}/{}/{}",
             cmd["track"], cmd["from"], cmd["to"]
         );
-        if current
-            && let Some((_, _, data)) = cache.0.iter().find(|(k, r, _)| k == &key && r == revision)
-        {
+        if let Some((_, _, data)) = cache.0.iter().find(|(k, r, _)| k == &key && r == revision) {
             return Ok(data.clone());
         }
-        let p = match proposal {
-            Some(p) => p,
-            None => files::from_cloud(serde_json::from_slice(&bytes)?)?.0,
-        };
+        let p = files::from_cloud(serde_json::from_slice(&bytes)?)?.0;
         let (a, b) = beats(&p, cmd, true)?;
         let frames = render_range(
             &p,
@@ -470,10 +462,8 @@ impl Library {
         let data = encode(
             json!({"type":"result","revision":revision,"format":"wav","rate":EXPORT_RATE,"channels":2,"audio":audio}),
         )?;
-        if current {
-            cache.0.retain(|(k, _, _)| !k.starts_with("snippet/"));
-            cache.0.push((key, revision.clone(), data.clone()));
-        }
+        cache.0.retain(|(k, _, _)| !k.starts_with("snippet/"));
+        cache.0.push((key, revision.clone(), data.clone()));
         Ok(data)
     }
 }

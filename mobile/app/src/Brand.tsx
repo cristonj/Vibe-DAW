@@ -175,6 +175,16 @@ export function Wordmark({
     </Pressable>
   );
 }
+/** Header options for a bare wordmark. iOS 26 wraps header items in glass otherwise. */
+export const headerMark = (width: number, signal?: Signal) => ({
+  headerRightBackgroundVisible: false,
+  headerRight: () => (
+    // The iOS navigation bar already insets its items.
+    <View style={{ paddingRight: native ? 0 : 16 }}>
+      <Wordmark width={width} signal={signal} />
+    </View>
+  ),
+});
 export function Launch() {
   return (
     <View

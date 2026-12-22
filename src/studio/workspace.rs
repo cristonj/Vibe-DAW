@@ -209,7 +209,7 @@ impl Session {
         studio.levels.fill(0.);
         studio.levels_master = 0.;
         studio.peak = 0.;
-        studio.auditioning = false;
+        studio.glow = Default::default();
         studio.section = None;
         studio.playing = false;
         studio.scrubbing = None;
@@ -467,19 +467,13 @@ impl Studio {
     }
     pub(super) fn workspace_action(&mut self, a: Action) {
         match a {
-            Action::New | Action::Demo | Action::Fork | Action::ForkResult => {
+            Action::New | Action::Demo | Action::Fork => {
                 let mut p = match a {
                     Action::New => Project::default(),
                     Action::Demo => Project::demo(),
-                    Action::ForkResult => {
-                        let Some(p) = self.producer.preview() else {
-                            return;
-                        };
-                        p.clone()
-                    }
                     _ => self.project.clone(),
                 };
-                let fork = matches!(a, Action::Fork | Action::ForkResult);
+                let fork = matches!(a, Action::Fork);
                 if fork {
                     p.name = format!("{} · Take 2", p.name.chars().take(48).collect::<String>());
                 }
@@ -504,9 +498,6 @@ impl Studio {
             Action::CloseProject => self.close_project(),
             Action::NewThread(i) | Action::Thread(i, _) if i < self.project_count() => {
                 self.switch_project(i);
-                if self.auditioning {
-                    self.preview_changes(false);
-                }
                 match a {
                     Action::NewThread(_) => {
                         self.producer.new_chat();
@@ -539,7 +530,6 @@ impl Studio {
         let apply = self.pending.is_none()
             && self.error.is_none()
             && !self.recording.open
-            && !self.auditioning
             && !self.file_job.as_ref().is_some_and(|j| j.reading)
             && !ctx.input(|i| i.pointer.primary_down());
         let place = self.focused();
@@ -558,7 +548,10 @@ impl Studio {
             self.projects.edited();
             self.dirty = self.baseline.as_ref() != Some(&self.project);
             self.refocus(place);
-            self.status = shortcut!("Producer applied changes · ", "Z", " to undo").into();
+            self.status = shortcut!("Producer edited the song · ", "Z", " to undo").into();
+            if let Some(old) = self.producer.take_replaced() {
+                self.glow.follow(&old, &self.project);
+            }
             self.refresh_playback();
         }
         let w = &mut self.workspace;
@@ -586,7 +579,7 @@ impl Studio {
             );
             if changed {
                 s.dirty = s.baseline.as_ref() != Some(&s.project);
-                s.status = shortcut!("Producer applied changes · ", "Z", " to undo").into();
+                s.status = shortcut!("Producer edited the song · ", "Z", " to undo").into();
             }
             if update {
                 s.memory.mark();

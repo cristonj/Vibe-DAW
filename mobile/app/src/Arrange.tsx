@@ -1,5 +1,5 @@
 import { instrument } from "./icons";
-import { feel, Bevel } from "./Hardware";
+import { feel, Bevel, edge } from "./Hardware";
 import React, { memo, useEffect, useRef, useState } from "react";
 import {
   type GestureResponderEvent,
@@ -76,6 +76,21 @@ function caption(color: string) {
   );
   return 0.3 * r + 0.59 * g + 0.11 * b < 0.19 ? c.foreground : c.onPrimary;
 }
+function waveform(peaks: number[]) {
+  // A hairline keeps silence visible, as the desktop clip renderer does.
+  const edge = peaks.map((v, i) => [i + 0.5, Math.max(0.03, v)]);
+  const top = edge.map(([x, v]) => x + " " + (1 - v)),
+    bottom = edge.reverse().map(([x, v]) => x + " " + (1 + v));
+  return (
+    "M0 1 L" +
+    top.join(" L") +
+    " L" +
+    peaks.length +
+    " 1 L" +
+    bottom.join(" L") +
+    "Z"
+  );
+}
 export const Lane = memo(function Lane({
   clips,
   color: trackColor,
@@ -143,16 +158,7 @@ export const Lane = memo(function Lane({
                 viewBox={"0 0 " + clip.peaks.length + " 2"}
                 preserveAspectRatio="none"
               >
-                {clip.peaks.map((v, k) => (
-                  <Rect
-                    key={k}
-                    x={k}
-                    y={1 - v}
-                    width={0.76}
-                    height={2 * v}
-                    fill={ink}
-                  />
-                ))}
+                <Path d={waveform(clip.peaks)} fill={ink} />
               </Svg>
             ) : (
               <View
@@ -194,11 +200,8 @@ function Flags({ track: t, i, mix }: { track: Track; i: number; mix: Mix }) {
             height: 23,
             alignItems: "center",
             justifyContent: "center",
-            borderRadius: 6,
-            borderTopWidth: 1,
-            borderTopColor: "#ffffff40",
-            borderBottomWidth: 2,
-            borderBottomColor: "#070912",
+            borderRadius: 7,
+            boxShadow: edge,
             opacity: pressed ? 0.65 : 1,
             backgroundColor: t[field] ? (k ? c.warning : t.color) : "#303548",
           })}
@@ -212,7 +215,8 @@ function Flags({ track: t, i, mix }: { track: Track; i: number; mix: Mix }) {
     </View>
   );
 }
-const label = 96;
+const label = 96,
+  row = 48;
 export function Arrange({
   song,
   time,
@@ -240,6 +244,10 @@ export function Arrange({
     song.bpm,
     song.meter,
   );
+  // Sections get their own strip above the bar numbers.
+  const strip = song.sections.length ? 25 : 0,
+    ruler = strip + 25;
+  const [tall, measure] = useState(0);
   const vertical = useRef<React.ComponentRef<typeof ScrollView>>(null),
     horizontal = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const scale = useRef(1),
@@ -247,7 +255,7 @@ export function Arrange({
   useEffect(() => {
     if (focus != null)
       vertical.current?.scrollTo({
-        y: Math.max(0, focus - 4) * 48,
+        y: Math.max(0, focus - 4) * row,
         animated: false,
       });
   }, [focus]);
@@ -263,13 +271,25 @@ export function Arrange({
     <ScrollView
       ref={vertical}
       style={s.fill}
-      contentContainerStyle={{ paddingBottom: 5, flexGrow: 1 }}
+      onLayout={(e) => measure(e.nativeEvent.layout.height)}
     >
       <View
-        style={{ flexDirection: "row", backgroundColor: c.screen, flex: 1 }}
+        style={{
+          flexDirection: "row",
+          backgroundColor: c.screen,
+          minHeight: tall,
+        }}
       >
-        <View style={{ width: label }}>
-          <View style={{ height: 50, justifyContent: "flex-end", padding: 8 }}>
+        <View style={{ width: label, backgroundColor: "#131622" }}>
+          <View
+            style={{
+              height: ruler,
+              justifyContent: "flex-end",
+              paddingHorizontal: 8,
+              paddingBottom: 5,
+              backgroundColor: c.screen,
+            }}
+          >
             <Txt color="#abb2c6" role="micro">
               {song.tracks.length} TRACKS
             </Txt>
@@ -278,10 +298,10 @@ export function Arrange({
             <View
               key={i}
               style={{
-                height: 48,
-                paddingLeft: 8,
+                height: row,
+                paddingLeft: 7,
                 justifyContent: "center",
-                gap: 1,
+                gap: 2,
                 borderLeftColor: t.color,
                 borderLeftWidth: 3,
                 borderBottomWidth: 1,
@@ -296,10 +316,6 @@ export function Arrange({
                 onPress={() => select(i)}
                 hitSlop={{ top: 3, right: 3, left: 4 }}
               >
-                {React.createElement(
-                  instrument(t.sound ?? (t.kind === "audio" ? t.kind : t.name)),
-                  { size: 17, color: t.color },
-                )}
                 <Txt
                   style={{ flexShrink: 1 }}
                   numberOfLines={1}
@@ -310,7 +326,19 @@ export function Arrange({
                   {t.name}
                 </Txt>
               </Pressable>
-              <Flags track={t} mix={mix} i={i} />
+              <View
+                style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+              >
+                <Flags track={t} mix={mix} i={i} />
+                <View pointerEvents="none">
+                  {React.createElement(
+                    instrument(
+                      t.sound ?? (t.kind === "audio" ? t.kind : t.name),
+                    ),
+                    { size: 18, color: t.color },
+                  )}
+                </View>
+              </View>
             </View>
           ))}
         </View>
@@ -340,13 +368,13 @@ export function Arrange({
             accessibilityLabel="Seek in arrangement"
             onPress={(e) => {
               const at = seconds(e.nativeEvent.locationX),
-                i = Math.floor((e.nativeEvent.locationY - 50) / 48);
+                i = Math.floor((e.nativeEvent.locationY - ruler) / row);
               if (song.tracks[i]) select(i);
               seek(at);
             }}
             onLongPress={(e) => {
               const at = seconds(e.nativeEvent.locationX),
-                i = Math.floor((e.nativeEvent.locationY - 50) / 48);
+                i = Math.floor((e.nativeEvent.locationY - ruler) / row);
               const t = song.tracks[i];
               if (t?.kind !== "midi") return;
               const clip = t.clips.findIndex(
@@ -357,10 +385,10 @@ export function Arrange({
                 piano(i, clip);
               }
             }}
-            style={{ width: length, overflow: "hidden" }}
+            style={{ width: length, minHeight: tall, overflow: "hidden" }}
           >
-            <View pointerEvents="none">
-              <View style={{ height: 50, backgroundColor: "#191d2b" }}>
+            <View pointerEvents="none" style={{ minHeight: tall }}>
+              <View style={{ height: ruler, backgroundColor: "#191d2b" }}>
                 {song.sections.map((section, i) => (
                   <Txt
                     key={i}
@@ -394,7 +422,7 @@ export function Arrange({
                   style={{
                     position: "absolute",
                     left: b.x,
-                    top: 25,
+                    top: strip,
                     bottom: 0,
                     borderLeftWidth: 1,
                     borderColor: "#343744",
@@ -403,7 +431,7 @@ export function Arrange({
                   <Txt
                     role="micro"
                     color="#bec4d4"
-                    style={{ paddingLeft: 4, lineHeight: 23 }}
+                    style={{ paddingLeft: 9, lineHeight: 23 }}
                   >
                     {b.number}
                   </Txt>
@@ -415,7 +443,7 @@ export function Arrange({
                   style={{
                     backgroundColor:
                       i === focus ? t.color + "19" : "transparent",
-                    height: 48,
+                    height: row,
                     borderBottomWidth: 1,
                     borderColor: "#080a13",
                   }}
@@ -432,7 +460,7 @@ export function Arrange({
               <View
                 style={{
                   position: "absolute",
-                  top: 24,
+                  top: strip,
                   bottom: 0,
                   width: 1.5,
                   left: head,
@@ -691,19 +719,31 @@ export function Mixer({
   select,
   mix,
   compact = false,
+  inset = 0,
 }: Select & {
   song: Song;
   signal: Signal;
+  /** Space below for the home indicator, painted as part of the mixer. */
+  inset?: number;
   compact?: boolean;
 }) {
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const { width } = useWindowDimensions();
+  // A few strips share the width. More scroll.
+  const strip = Math.min(
+    120,
+    Math.max(
+      compact ? 72 : 82,
+      (width - 12) / Math.max(1, song.tracks.length) - 4,
+    ),
+  );
   useEffect(() => {
     if (focus != null && focus >= 0)
       scroll.current?.scrollTo({
-        x: Math.max(0, focus - 2) * (compact ? 76 : 86),
+        x: Math.max(0, focus - 2) * (strip + 4),
         animated: false,
       });
-  }, [focus, compact]);
+  }, [focus, strip]);
   if (!song.tracks.length)
     return (
       <Txt color={c.muted} style={{ padding: 20 }}>
@@ -717,6 +757,7 @@ export function Mixer({
         borderTopWidth: 1,
         borderColor: c.border,
         paddingTop: 5,
+        paddingBottom: inset,
         backgroundColor: c.sheet,
       }}
     >
@@ -730,7 +771,7 @@ export function Mixer({
           <View
             key={i}
             style={{
-              width: compact ? 72 : 82,
+              width: strip,
               paddingVertical: compact ? 3 : 12,
               paddingHorizontal: 3,
               alignItems: "center",
@@ -744,7 +785,12 @@ export function Mixer({
             }}
           >
             <Pressable
-              style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                maxWidth: "100%",
+              }}
               onPress={() => select(i)}
             >
               {!compact &&

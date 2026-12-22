@@ -37,6 +37,9 @@ impl Prompt {
         self.data["draft_audio"] = json!(options.listen && hears);
         self.data["web_research"] = json!(options.web);
         self.data["producer_notes"] = json!(options.notes);
+        if !options.wishes.is_empty() {
+            self.data["standing_wishes"] = json!(options.wishes);
+        }
     }
     /// Shortens the message for a conversation whose last one described the song as `before`.
     pub(crate) fn follow(&mut self, before: &Value) {

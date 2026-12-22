@@ -39,6 +39,7 @@ pub(super) struct Recorder {
 
 enum Command {
     Cancel,
+    Notes,
     Scan,
     Check,
     Record,
@@ -63,6 +64,10 @@ impl Recorder {
             device: None,
         }];
         self.room = Room::available(&Project::default(), 0.).unwrap();
+    }
+    /// Starts with this input when it is connected.
+    pub(super) fn prefer(&mut self, input: Option<String>) {
+        self.preferred = input;
     }
     fn scan(&mut self, p: &Project) {
         self.notice = None;
@@ -201,6 +206,9 @@ impl Recorder {
             BORDER,
         );
         ui.add_space(2.);
+        if !active && source_switch(ui, false) {
+            cmd = Some(Command::Notes);
+        }
 
         if self.scan.is_some() {
             ui.horizontal(|ui| {
@@ -406,8 +414,18 @@ impl Studio {
         let hit = ui
             .interact(key, ui.id().with("record-input"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Record audio"));
+        // A plugged-in keyboard and a selected instrument belong together.
+        let notes = self.plugged.any() && self.plays_notes();
+        let tip = match (notes, self.project.tracks.get(self.track)) {
+            (true, Some(t)) => format!("Record {} from your keyboard", t.name),
+            _ => "Record audio".into(),
+        };
+        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &tip));
         hit.context_menu(|ui| {
+            if ui.ink_button("Record audio").clicked() {
+                self.open_recording();
+                ui.close();
+            }
             if ui.ink_button("Record MIDI").clicked() {
                 self.open_midi();
                 ui.close();
@@ -422,11 +440,12 @@ impl Studio {
         } else {
             brand_dot(p, hit.id, face.center(), 7.);
         }
-        if hit
-            .on_hover_text("Record audio or right-click for MIDI")
-            .clicked()
-        {
-            self.open_recording();
+        if hit.on_hover_text(tip).clicked() {
+            if notes {
+                self.open_midi();
+            } else {
+                self.open_recording();
+            }
         }
     }
     pub(super) fn open_recording(&mut self) {
@@ -436,7 +455,6 @@ impl Studio {
         }
         self.section = None;
         self.playing = false;
-        self.auditioning = false;
         self.scrubbing = None;
         self.sync();
         let r = &mut self.recording;
@@ -718,6 +736,10 @@ impl Studio {
                     }
                 }
                 Command::Cancel | Command::Discard => self.finish_input(false, true),
+                Command::Notes => {
+                    self.finish_input(false, true);
+                    self.open_midi();
+                }
                 Command::Another => {
                     r.another = true;
                     self.finish_input(true, false);

@@ -322,7 +322,6 @@ impl Studio {
                         && self.file_job.is_none()
                         && !self.projects.busy()
                         && self.pending.is_none()
-                        && !self.auditioning
                         && !self.restoring_threads(),
                     "Studio busy. Try again shortly."
                 );
@@ -336,7 +335,6 @@ impl Studio {
                         !self.dirty
                             && self.baseline.as_ref() == Some(&self.project)
                             && !self.projects.saving()
-                            && !self.auditioning
                             && self
                                 .projects
                                 .linked
@@ -376,8 +374,7 @@ impl Studio {
                 !self.recording.open
                     && self.file_job.is_none()
                     && !self.projects.saving()
-                    && self.pending.is_none()
-                    && !self.auditioning,
+                    && self.pending.is_none(),
                 "Studio busy. Try again shortly."
             );
             let (head, p) = (remote.load)()?;
@@ -395,23 +392,13 @@ impl Studio {
         }
         if matches!(
             cmd["type"].as_str(),
-            Some("producer.thread" | "producer.threads" | "producer.options" | "snippet" | "score")
+            Some("producer.thread" | "producer.threads" | "producer.options")
         ) {
             if cmd["type"] == "producer.threads" {
                 self.thread_owner_mut(index).assign_phone_ids();
             }
             let (project, producer, _) = self.project_at(index);
-            let result = if cmd["type"] == "snippet" || cmd["type"] == "score" {
-                producer.phone_proposal(cmd).and_then(|p| {
-                    remote
-                        .proposal
-                        .try_send(p)
-                        .map_err(|_| anyhow::anyhow!("Request expired"))?;
-                    Ok(Value::Null)
-                })
-            } else {
-                producer.phone_read(cmd, project)
-            };
+            let result = producer.phone_read(cmd, project);
             if previous != self.project_index() {
                 self.switch_project(previous);
             }
@@ -422,17 +409,12 @@ impl Studio {
                 !self.recording.open
                     && self.file_job.is_none()
                     && !self.projects.saving()
-                    && self.pending.is_none()
-                    && !self.auditioning,
+                    && self.pending.is_none(),
                 "Studio busy. Try again shortly."
             );
             self.switch_project(index);
         }
-        let before = (cmd["type"] == "producer.decide").then(|| self.project.clone());
         let result = self.phone_write(cmd);
-        if before.is_some_and(|p| p != self.project) {
-            self.changed();
-        }
         self.mark_threads();
         result
     }
@@ -571,7 +553,6 @@ fn phone_edits_protect_dirty_tabs_and_allow_undo() -> Result<()> {
         p.bpm = 120.;
         Remote {
             command: json!({"type":"song.edit","id":"id","revision":"a"}),
-            proposal: sync_channel(1).0,
             reply: sync_channel(1).0,
             expires: Instant::now() + Duration::from_secs(10),
             allowed: Box::new(|| true),

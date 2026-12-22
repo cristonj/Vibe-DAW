@@ -409,6 +409,25 @@ impl Channel {
         }
         mix
     }
+    /// Drops events that ended by this frame, for a score that never stops growing.
+    pub(super) fn forget(&mut self, f: u64) {
+        if self.events.iter().all(|e| e.end > f) {
+            return;
+        }
+        let mut place = Vec::with_capacity(self.events.len());
+        let mut kept = 0;
+        for e in &self.events {
+            place.push(kept);
+            kept += usize::from(e.end > f);
+        }
+        self.cursor = place.get(self.cursor).copied().unwrap_or(kept);
+        self.active.retain_mut(|v| {
+            let alive = self.events[v.event].end > f;
+            v.event = place[v.event];
+            alive
+        });
+        self.events.retain(|e| e.end > f);
+    }
     pub(super) fn source(&mut self, f: u64, sr: f64) -> Frame {
         self.next_source = f + 1;
         self.active.retain(|v| self.events[v.event].end > f);

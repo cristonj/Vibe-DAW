@@ -36,7 +36,6 @@ const lyrics = [
     })),
   };
 });
-let proposals = 0;
 const history = new Map<string, Thread[]>();
 const timers = new Map<Thread, ReturnType<typeof setTimeout>>();
 const tracks: Track[] = [
@@ -51,7 +50,9 @@ const tracks: Track[] = [
 ].map((name, i) => ({
   name,
   kind: i === 0 || i === 1 || i === 7 ? "audio" : "midi",
-  sound: ["audio", "audio", "bass", "keys", "drums", "drums", "drums", "audio"][i],
+  sound: ["audio", "audio", "bass", "keys", "drums", "drums", "drums", "audio"][
+    i
+  ],
   color: trackColor(i),
   muted: i === 7,
   solo: false,
@@ -140,17 +141,13 @@ function begin(t: Thread, question: string) {
         return;
       }
       turn.answer = "I lowered @Bass by 2 dB for the first four bars.";
-      t.pending = {
-        id: "demo-" + ++proposals,
-        summary: "Bass · Verse · −2 dB",
-        changes: 1,
-        parts: [
-          card(2),
-          { kind: "edit", track: 2, from: 0, to: 10, summary: "Verse" },
-          roll,
-          { kind: "audio", track: 2, from: 0, to: 10 },
-        ],
-      };
+      turn.parts = [
+        card(2),
+        { kind: "edit", track: 2, from: 0, to: 10, summary: "Verse" },
+        roll,
+        { kind: "audio", track: 2, from: 0, to: 10 },
+      ];
+      next(t);
     }, 5000),
   );
 }
@@ -189,7 +186,6 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
         title: "Make the vocal stand out",
         queue: [],
         busy: false,
-        pending: null,
         error: null,
         live: null,
         startedAt: null,
@@ -392,7 +388,6 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
         connected: true,
         threads: list.map((x) => ({
           ...x,
-          pending: !!x.pending,
           preview: x.turns.at(-1)?.answer,
         })),
       };
@@ -407,14 +402,13 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
           title: r.text!,
           busy: false,
           live: null,
-          pending: null,
           error: null,
           turns: [],
           queue: [],
         };
         list.unshift(t);
       }
-      if (t.busy || t.pending) {
+      if (t.busy) {
         t.queue.push(r.text!);
       } else begin(t, r.text!);
       result = { thread: t.thread };
@@ -427,20 +421,12 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
       t.turns.at(-1)!.answer = "Stopped.";
       next(t);
       break;
-    case "producer.decide":
-      if (!t.pending || r.proposal !== t.pending.id)
-        throw new Error("This proposal changed. Review the latest one.");
-      t.pending = null;
-      t.turns.at(-1)!.answer += r.keep
-        ? "\n\nChanges kept."
-        : "\n\nChanges discarded.";
-      next(t);
-      break;
   }
   return JSON.parse(JSON.stringify(result));
 }
 export type RequestData = {
   choice?: import("./ProducerTools").Choice;
+  history?: "share" | "skip";
   tracks?: number[] | null;
   type: string;
   edit?: SongEdit;
@@ -449,11 +435,9 @@ export type RequestData = {
   id: string;
   thread?: string | null;
   text?: string;
-  keep?: boolean;
-  proposal?: string;
   revision?: string;
   track?: number | null;
   from?: number;
   to?: number;
-  version?: "current" | "proposal";
+  version?: "current";
 };

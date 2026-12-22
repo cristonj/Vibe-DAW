@@ -61,6 +61,8 @@ pub(super) enum Inspect {
     Plugins,
     Samples {
         query: String,
+        #[serde(default)]
+        online: bool,
     },
     Lyrics,
 }
@@ -209,6 +211,7 @@ impl Inspect {
             Self::Notes { .. } => "Read notes",
             Self::Automation { .. } => "Read automation",
             Self::Plugins => "Checked plug-ins",
+            Self::Samples { online: true, .. } => "Searching for sounds online",
             Self::Samples { .. } => "Searched recordings",
             Self::Lyrics => "Read lyrics",
         }
@@ -256,7 +259,11 @@ impl Inspect {
                 changes(&crate::versions::diff(&from, &to))
             }
             Self::Lyrics => json!(context::cues(p)),
-            Self::Samples { query } => json!(
+            Self::Samples {
+                query,
+                online: true,
+            } => super::online::search(query, cancel)?,
+            Self::Samples { query, .. } => json!(
                 sampling::catalog(query)
                     .into_iter()
                     .take(32)

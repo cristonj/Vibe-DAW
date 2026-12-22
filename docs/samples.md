@@ -15,6 +15,14 @@ The 64 starter recordings in the [sample catalog](../src/producer/sample_catalog
 
 The [index builder](../scripts/index_vcsl.py) uses the same pinned Versilian Community Sample Library revision and license linked above. It adds 4,180 searchable recordings, including winds, harps, organs, keyboards and percussion. Search runs locally. Only selected files download. Each must match its Git blob ID and the 8 MiB and 20-second limits. Pitch hints come from filenames and can vary by instrument. Verify tuning before layering.
 
+## Online search
+
+When the library lacks a sound, Producer can search two public collections: short sounds on [Freesound](https://freesound.org), through the [Openverse](https://openverse.org) index, and audio on [Wikimedia Commons](https://commons.wikimedia.org). Only recordings marked CC0, public domain or CC BY, up to 60 seconds and 16 MiB, are offered. Non-commercial and share-alike licenses are left out. Openverse allows about ten new searches a day without an account. Vibe remembers earlier results, and Commons keeps working after that. Freesound recordings arrive as its high-quality MP3 previews.
+
+CC BY asks you to credit the author when you publish. Vibe saves that line with the song and lists it under **Sample credits** in **Export audio**, ready to copy. Licenses are stated by the people who uploaded the recordings, so open the linked page before a commercial release.
+
+Producer receives titles and opaque IDs, never addresses. Vibe downloads only from `cdn.freesound.org` and `upload.wikimedia.org`, and remembers a digest of each file so a later download must match.
+
 ## The offline guitar
 
 Vibe includes [`guitar-e3.wav`](../src/producer/sample_catalog/guitar-e3.wav), an unmodified 592,628-byte copy of [Brian Wood’s picked E](https://github.com/sfzinstruments/karoryfer.black-and-green-guitars/blob/b3b3249d37dc977a1a297bd2dc053e6d9b6b805c/Samples/black/ord/twang_e4_f_rr1.wav). The other 63 starter files are available on demand. The largest file is about 5 MiB.

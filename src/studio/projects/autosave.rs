@@ -11,7 +11,6 @@ impl Studio {
             | Action::Open
             | Action::OpenCloud
             | Action::Fork
-            | Action::ForkResult
             | Action::Close
             | Action::CloseProject => true,
             _ => false,
@@ -25,7 +24,6 @@ impl Studio {
             || self.projects.local_only
             || self.projects.blocked()
             || self.recording.open
-            || self.auditioning
             || self.pending.is_some()
             || self.error.is_some()
         {
@@ -58,7 +56,6 @@ impl Studio {
             || self.action.is_some()
             || self.closing
             || self.recording.open
-            || self.auditioning
             || ctx.input(|i| i.pointer.primary_down())
         {
             return;

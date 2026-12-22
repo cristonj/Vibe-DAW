@@ -269,6 +269,12 @@ impl Plan {
             }),
         })
     }
+    /// Recording seconds to treated seconds, then the treated offset, loop and length.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn timing(&self) -> (Vec<(f64, f64)>, f64, Option<(f64, f64, f64)>, f64) {
+        let map = self.key.map.iter().map(|&(a, b)| (b, a)).collect();
+        (map, self.offset, self.looped, self.length)
+    }
     /// The clip playing `sample`, or its untouched recording without one.
     pub(crate) fn with(&self, sample: Option<Arc<Sample>>) -> Prepared {
         match sample {

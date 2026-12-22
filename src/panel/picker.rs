@@ -11,7 +11,7 @@ fn capitalized(word: &str) -> String {
     }
 }
 
-pub(super) fn model_name(id: &str) -> String {
+pub(crate) fn model_name(id: &str) -> String {
     if let Some(id) = id.strip_prefix("claude-") {
         let mut parts = id.split('-');
         let name = capitalized(parts.next().unwrap_or_default());
@@ -59,8 +59,6 @@ pub(super) fn effort_name(id: &str) -> String {
         capitalized(id)
     }
 }
-
-pub(super) const CHATGPT_USAGE: &str = "https://chatgpt.com/codex/settings/usage";
 
 pub(super) fn model_button(ui: &mut Ui, a: &mut Producer, width: f32, capture: bool) {
     let connection = a.connection.as_ref();
@@ -157,9 +155,9 @@ fn picker(ui: &mut Ui, a: &mut Producer) {
                 Provider::Claude => "Claude Code · Listening disabled",
             },
         );
-        if a.provider == Provider::OpenAI {
+        if let Some(url) = a.provider.usage() {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.hyperlink_to(RichText::new("Manage usage").size(12.), CHATGPT_USAGE);
+                ui.hyperlink_to(RichText::new("Manage usage").size(12.), url);
             });
         }
     });
@@ -169,6 +167,10 @@ fn picker(ui: &mut Ui, a: &mut Producer) {
         } else {
             "Sign in to see available models."
         });
+        if ui.ink_button("Open Providers…").clicked() {
+            a.providers_wanted = true;
+            ui.close();
+        }
         return;
     };
     let mut next = None;

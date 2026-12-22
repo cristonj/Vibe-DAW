@@ -424,29 +424,12 @@ impl Studio {
         }
     }
     pub(crate) fn transport_meter(&self) -> &MeterMap {
-        if self.auditioning
-            && let Some(preview) = self.producer.preview()
-        {
-            return &preview.meter;
-        }
         &self.project.meter
     }
     fn meter_picker(&mut self, ui: &mut Ui, rect: Rect) {
         let cursor = self.cursor_beat();
         let meter = &self.project.meter;
         let current = self.transport_meter().signature_at(cursor);
-        if self.auditioning && self.transport_meter() != meter {
-            centered_text(
-                ui.painter(),
-                rect.center(),
-                &current.to_string(),
-                bold(15.5),
-                VIOLET.lerp_to_gamma(FG, 0.28),
-            );
-            ui.interact(rect, ui.id().with("preview meter"), Sense::hover())
-                .on_hover_text("Proposed time signature · Stop the preview to edit");
-            return;
-        }
         let last = meter.bar_before(MAX_BEATS);
         let bar = meter.bar_at(cursor).min(last);
         let hit = ui.interact(rect, ui.id().with("meter"), Sense::click());
@@ -669,8 +652,8 @@ impl Studio {
         let stacked = r.width() < SHORT_STRIP - 1.;
         let meter_left = r.right() - if compact { 56. } else { 58. };
         let (clock, bpm) = if stacked {
-            // The clock is read-only. Keep the entire lower row draggable
-            // for tempo and time signature accessible at the right.
+            // Keep the entire lower row draggable for tempo and time signature
+            // accessible at the right.
             let readout = r
                 .with_min_x(slot(4).right() + 4.)
                 .with_max_x(meter_left - 3.);
@@ -691,7 +674,22 @@ impl Studio {
                 ),
             )
         };
-        let time = self.transport_meter().position(self.cursor_beat());
+        let beat = self.cursor_beat();
+        let (time, hint) = if self.count_time {
+            (
+                footer::time_text(&self.project.clock(), beat),
+                "Minutes : seconds · Click for bars and beats",
+            )
+        } else {
+            (
+                self.transport_meter().position(beat),
+                "Bar · beat · sixteenth · Click for minutes and seconds",
+            )
+        };
+        let hit = ui
+            .interact(clock, ui.id().with("position"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &time));
         centered_text(
             &p,
             clock.center(),
@@ -699,14 +697,15 @@ impl Studio {
             bold(if compact || time.len() > 9 { 14. } else { 17.5 }),
             AMBER,
         );
-        ui.interact(clock, ui.id().with("position"), Sense::hover())
-            .on_hover_text("Bar · beat · sixteenth");
+        if hit.on_hover_text(hint).clicked() {
+            self.count_time ^= true;
+        }
         tempo(ui, bpm, &mut self.project.bpm);
+        light(&p, bpm, 5., self.glow.level(Mark::Tempo));
         divider(&p, pos2(meter_left, c.y));
-        self.meter_picker(
-            ui,
-            Rect::from_center_size(r.right_center() - vec2(30., 0.), vec2(50., 30.)),
-        );
+        let meter = Rect::from_center_size(r.right_center() - vec2(30., 0.), vec2(50., 30.));
+        self.meter_picker(ui, meter);
+        light(&p, meter, 5., self.glow.level(Mark::Meter));
     }
 
     pub(super) fn wordmark_music(&self) -> Option<(f32, f32)> {

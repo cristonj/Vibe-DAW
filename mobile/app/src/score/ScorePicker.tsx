@@ -27,16 +27,22 @@ function Chip({
     </Key>
   );
 }
-/** `selected` is null for all tracks. Removing the last track returns to all. */
+/** `selected` is null for every MIDI track. Removing the last track returns to
+ * that. A song of recordings shows the one the computer opened instead. */
 export default function ScorePicker({
   tracks,
   selected,
+  shown,
   onChange,
 }: {
   tracks: ScoreTrack[];
+  shown?: number[];
   selected: number[] | null;
   onChange: (tracks: number[] | null) => void;
 }) {
+  const audio = tracks.some((t) => t.audio);
+  const midi = tracks.some((t) => !t.audio);
+  const lit = selected ?? (midi ? null : shown);
   function toggle(index: number) {
     const next = selected?.includes(index)
       ? selected.filter((i) => i !== index)
@@ -54,12 +60,18 @@ export default function ScorePicker({
         paddingVertical: 10,
       }}
     >
-      <Chip label="All" selected={!selected} on={() => onChange(null)} />
+      {midi && (
+        <Chip
+          label={audio ? "All MIDI" : "All"}
+          selected={!selected}
+          on={() => onChange(null)}
+        />
+      )}
       {tracks.map((t) => (
         <Chip
           key={t.index}
           label={t.name}
-          selected={!!selected?.includes(t.index)}
+          selected={!!lit?.includes(t.index)}
           on={() => toggle(t.index)}
         />
       ))}

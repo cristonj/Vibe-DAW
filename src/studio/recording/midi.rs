@@ -1,7 +1,6 @@
-//! Channel messages from midir and the typing keyboard share one timestamped path.
+//! Played and typed notes share one timestamped path into the song.
 use super::*;
 use crate::model::Control;
-use midir::{MidiInput, MidiInputConnection};
 use std::{collections::BTreeMap, time::Instant};
 
 #[derive(Default)]
@@ -159,216 +158,100 @@ impl Performance {
     }
 }
 
-struct Port {
-    name: String,
-    _connection: MidiInputConnection<()>,
-    rx: Receiver<(Instant, [u8; 3])>,
-}
 #[derive(Default)]
 pub(super) struct InputState {
     open: bool,
-    keyboard: bool,
+    /// The computer's keys play notes too.
+    typing: bool,
+    typed: std::collections::BTreeSet<u8>,
     replace: bool,
     quantize: bool,
-    count: u8,
-    tick: u8,
-    sustained: BTreeMap<(u8, u8), usize>,
-    pedal: bool,
-    ports: Vec<String>,
-    port: Option<Port>,
-    scan: f64,
+    count: u32,
+    tick: u32,
     notice: String,
     performance: Performance,
-    monitor: Performance,
     start: f32,
     recording: bool,
     deadline: Option<f64>,
-    monitor_player: Option<audio::Player>,
-    sounding: bool,
 }
 impl InputState {
-    fn scan(&mut self) {
-        self.ports.clear();
-        match MidiInput::new("Vibe") {
-            Ok(input) => {
-                self.ports = input
-                    .ports()
-                    .iter()
-                    .map(|p| input.port_name(p).unwrap_or_default())
-                    .collect();
-            }
-            Err(e) => self.notice = e.to_string(),
-        }
-        if self
-            .port
-            .as_ref()
-            .is_some_and(|p| !self.ports.contains(&p.name))
-        {
-            self.port = None;
-            self.notice = "MIDI input disconnected. Choose a device to reconnect.".into();
-            self.monitor_player = None;
-            self.monitor = Default::default();
-            self.sustained.clear();
-            self.pedal = false;
-        }
-    }
-    fn connect(&mut self, index: usize, ctx: Context) -> anyhow::Result<()> {
-        self.port = None;
-        self.monitor_player = None;
-        self.sounding = false;
-        self.monitor = Default::default();
-        self.pedal = false;
-        self.sustained.clear();
-        let input = MidiInput::new("Vibe")?;
-        let ports = input.ports();
-        let port = ports
-            .get(index)
-            .ok_or_else(|| anyhow::anyhow!("Input disconnected"))?;
-        let name = input.port_name(port)?;
-        let (tx, rx) = mpsc::sync_channel(4096);
-        let connection = input
-            .connect(
-                port,
-                "Vibe MIDI",
-                move |_, msg, _| {
-                    if msg.len() < 2 || msg[0] >= 0xf0 {
-                        return;
+    /// Notes from the letter keys, in the order they were pressed.
+    fn typing(&mut self, ctx: &Context) -> Vec<plugged::Touched> {
+        use Key::*;
+        const KEYS: [Key; 16] = [A, W, S, E, D, F, T, G, Y, H, U, J, K, O, L, P];
+        let mut out = vec![];
+        ctx.input(|input| {
+            for event in &input.events {
+                if let Event::Key {
+                    key,
+                    pressed,
+                    repeat: false,
+                    ..
+                } = event
+                    && let Some(i) = KEYS.iter().position(|k| k == key)
+                {
+                    let pitch = 60 + i as u8;
+                    if *pressed && self.typing {
+                        self.typed.insert(pitch);
+                        out.push([144, pitch, 100]);
+                    } else if !pressed && self.typed.remove(&pitch) {
+                        out.push([128, pitch, 0]);
                     }
-                    let _ = tx.try_send((
-                        Instant::now(),
-                        [msg[0], msg[1], msg.get(2).copied().unwrap_or(0)],
-                    ));
-                    ctx.request_repaint();
-                },
-                (),
-            )
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-        self.port = Some(Port {
-            name,
-            _connection: connection,
-            rx,
+                }
+            }
+            if !input.focused {
+                out.extend(
+                    std::mem::take(&mut self.typed)
+                        .into_iter()
+                        .map(|p| [128, p, 0]),
+                );
+            }
         });
-        self.notice.clear();
-        Ok(())
-    }
-    fn monitor_event(&mut self, msg: [u8; 3]) {
-        let key = (msg[0] & 15, msg[1]);
-        match msg[0] >> 4 {
-            11 if msg[1] == 64 => {
-                self.pedal = msg[2] >= 64;
-                if !self.pedal {
-                    self.sustained.clear();
-                }
-            }
-            9 if msg[2] > 0 => {
-                self.sustained.remove(&key);
-            }
-            8 | 9 if self.pedal => {
-                if let Some(&i) = self.monitor.held.get(&key) {
-                    self.sustained.insert(key, i);
-                }
-            }
-            _ => {}
-        }
-        let beat = self
-            .monitor_player
-            .as_ref()
-            .filter(|_| self.sounding)
-            .map_or(0., |player| player.status().0);
-        self.monitor.feed(&msg, beat, None);
-    }
-    fn listen(&mut self, p: &Project, i: usize) {
-        if self.monitor_player.is_none() {
-            match audio::Player::open() {
-                Ok(player) => self.monitor_player = Some(player),
-                Err(e) => {
-                    self.notice = e.to_string();
-                    return;
-                }
-            }
-        }
-        let player = self.monitor_player.as_ref().unwrap();
-        let (head, _, ended, _) = player.status();
-        let continuing = self.sounding && !ended && head < MAX_BEATS - 1.;
-        let mut track = p.tracks[i].clone();
-        track.routing = Default::default();
-        track.mute = false;
-        track.solo = false;
-        let mut clip = Clip::new("Monitor", 0., MAX_BEATS);
-        for &index in self.monitor.held.values().chain(self.sustained.values()) {
-            let n = &mut self.monitor.notes[index];
-            if !continuing {
-                n.start = 0.;
-            }
-            n.duration = MAX_BEATS - n.start;
-            clip.notes.push(*n);
-        }
-        let mut values = BTreeMap::new();
-        for q in &self.monitor.controls {
-            values.insert(q.control, q.value);
-        }
-        for (control, value) in values {
-            clip.controls.push(ControlPoint {
-                control,
-                value,
-                beat: 0.,
-                glide: false,
-            });
-        }
-        self.monitor.controls = clip.controls.to_vec();
-        let active = !clip.notes.is_empty();
-        track.clips = vec![clip].into();
-        let preview = Project {
-            tracks: vec![track],
-            samples: p.samples.clone(),
-            master_db: p.master_db,
-            ..Default::default()
-        };
-        if active && continuing {
-            player.refresh(&preview, head, false);
-        } else {
-            player.update(&preview, 0., active);
-        }
-        self.sounding = active;
-        if !active {
-            self.monitor.notes.clear();
-        }
+        out.into_iter().map(|m| (Instant::now(), m)).collect()
     }
 }
 
 impl Studio {
+    /// The selected track can be played, so Record means its notes.
+    pub(in crate::studio) fn plays_notes(&self) -> bool {
+        audio::instrument(&self.project, self.track).is_some()
+    }
     pub(in crate::studio) fn open_midi(&mut self) {
-        if !self
-            .project
-            .tracks
-            .get(self.track)
-            .is_some_and(|t| !t.bus && t.sound != Sound::Audio && t.frozen.is_none())
-            || self.beat > MAX_BEATS - 0.01
-        {
+        if self.file_job.is_some() || self.projects.open || self.pending.is_some() {
+            self.status = "Finish opening or saving your project first.".into();
+            return;
+        }
+        if !self.plays_notes() {
+            let ready = |t: &Track| !t.bus && t.sound != Sound::Audio && t.frozen.is_none();
+            match self.project.tracks.iter().position(ready) {
+                Some(i) => self.select(i, None),
+                None => self.add_track(Sound::Keys),
+            }
+        }
+        if !self.plays_notes() || self.beat > MAX_BEATS - 0.01 {
             self.error = Some(
                 "Choose an unfrozen instrument track and leave room after the playhead.".into(),
             );
             return;
         }
-        self.auditioning = false;
         self.scrubbing = None;
         self.playing = false;
         self.sync();
         self.recording.open = true;
-        let m = &mut self.recording.midi;
-        *m = InputState {
+        let last = &self.recording.midi;
+        self.recording.midi = InputState {
             open: true,
-            keyboard: true,
+            typing: true,
             start: self.beat,
+            count: last.count,
+            replace: last.replace,
+            quantize: last.quantize,
             ..Default::default()
         };
         if self.capture.is_some() || cfg!(test) {
-            m.ports = vec![
-                "Studio controller with a very long device name 001".into(),
-                "USB piano".into(),
-            ];
-        } else {
-            m.scan();
+            self.plugged.example();
+        } else if let Err(e) = self.plugged.ready(&self.project, self.track) {
+            self.recording.midi.notice = e.to_string();
         }
     }
     pub(super) fn midi_ui(&mut self, ctx: &Context) -> bool {
@@ -384,166 +267,145 @@ impl Studio {
                 100
             },
         ));
-        if now >= m.scan {
-            m.scan = now + 1.;
-            if m.port.is_some() {
-                m.scan();
-                if m.port.is_none() {
-                    m.performance.finish((self.beat - m.start).max(0.));
-                }
-            }
+        let mut events = std::mem::take(&mut self.plugged.fresh);
+        for typed in m.typing(ctx) {
+            self.plugged.play(typed.1);
+            events.push(typed);
         }
-        let mut events: Vec<_> = m
-            .port
-            .as_ref()
-            .map(|p| p.rx.try_iter().collect())
-            .unwrap_or_default();
-        if m.keyboard {
-            use Key::*;
-            let keys = [A, W, S, E, D, F, T, G, Y, H, U, J, K, O, L, P];
-            ctx.input(|input| {
-                for ev in &input.events {
-                    if let Event::Key {
-                        key,
-                        pressed,
-                        repeat: false,
-                        ..
-                    } = ev
-                        && let Some(i) = keys.iter().position(|k| k == key)
-                    {
-                        events.push((
-                            Instant::now(),
-                            [if *pressed { 144 } else { 128 }, 60 + i as u8, 100],
-                        ));
-                    }
-                }
-                if !input.focused {
-                    for &(_, pitch) in m.monitor.held.keys() {
-                        events.push((Instant::now(), [128, pitch, 0]));
-                    }
-                }
-            });
-        }
-        if !events.is_empty() {
+        if m.recording && !events.is_empty() {
+            // A key belongs to the beat that could be heard when it went down.
             let clock = self.project.clock();
-            let head = self.player.as_ref().map_or(self.beat, |p| p.status().0);
-            for (time, msg) in events {
-                m.monitor_event(msg);
-                if m.recording {
-                    let b = clock.beat(clock.seconds(head as f64) - time.elapsed().as_secs_f64())
-                        as f32;
-                    m.performance.feed(
-                        &msg,
-                        (b - m.start).max(0.),
-                        m.quantize.then_some(self.snap),
-                    );
-                }
+            let (beat, since) = self
+                .player
+                .as_ref()
+                .and_then(audio::Player::audible_position)
+                .unwrap_or((self.beat, 0.));
+            let heard = clock.seconds(f64::from(beat)) + since;
+            for (time, message) in events {
+                let b = clock.beat(heard - time.elapsed().as_secs_f64()) as f32;
+                m.performance.feed(
+                    &message,
+                    (b - m.start).max(0.),
+                    m.quantize.then_some(self.snap),
+                );
             }
-            m.listen(&self.project, self.track);
         }
         let mut close = false;
         let mut save = false;
-        Modal::new("midi input".into())
+        let mut audio = false;
+        let idle = !m.recording && m.deadline.is_none();
+        let modal = Modal::new("midi input".into())
             .frame(Frame::window(&ctx.style()).fill(PANEL).inner_margin(18.))
             .show(ctx, |ui| {
-                ui.set_width(380.);
-                ui.heading(format!("MIDI  ·  {}", self.project.tracks[self.track].name));
-                ui.label(format!(
-                    "From {}   /   {} notes",
-                    self.project.meter.position(m.start),
-                    m.performance.notes.len()
-                ));
-                ui.separator();
-                ui.horizontal(|ui| {
-                    let picker = ui.add_sized(
-                        [265., 27.],
-                        InkButton::new(
-                            m.port
-                                .as_ref()
-                                .map_or("Choose MIDI input", |p| p.name.as_str())
-                                .to_owned(),
-                        )
-                        .truncate()
-                        .dropdown(),
-                    );
-                    if self.capture_target("midi-input") {
-                        Popup::open_id(ctx, Popup::default_response_id(&picker));
-                    }
-                    Popup::menu(&picker).show(|ui| {
-                        if ui
-                            .add_enabled(m.port.is_some(), InkButton::new("Disconnect"))
-                            .clicked()
-                        {
-                            m.port = None;
-                            m.monitor_player = None;
-                            m.monitor = Default::default();
-                            m.sustained.clear();
-                            m.pedal = false;
-                            m.performance.finish((self.beat - m.start).max(0.));
-                            ui.close();
-                        }
-                        for i in 0..m.ports.len() {
-                            if ui
-                                .add(InkButton::new(&m.ports[i]).truncate())
-                                .on_hover_text(&m.ports[i])
-                                .clicked()
-                            {
-                                m.performance.finish((self.beat - m.start).max(0.));
-                                if let Err(e) = m.connect(i, ctx.clone()) {
-                                    m.notice = e.to_string();
+                ui.set_width(412.);
+                ui.spacing_mut().item_spacing = vec2(8., 11.);
+                let position = if m.recording {
+                    self.project.meter.position(self.beat)
+                } else if let Some(deadline) = m.deadline {
+                    let beat = self.project.clock().bpm_at(f64::from(m.start)) / 60.;
+                    format!("In {:.0}", ((deadline - now).max(0.) * beat).ceil())
+                } else {
+                    format!("Start   {}", self.project.meter.position(m.start))
+                };
+                let title = match (m.recording, idle) {
+                    (true, _) => "Recording notes",
+                    (_, true) => "Record notes",
+                    _ => "Count-in",
+                };
+                heading(ui, title, position, m.recording);
+                if idle {
+                    audio = source_switch(ui, true);
+                }
+                self.devices(ui);
+                ui.add_enabled_ui(idle, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Record into");
+                        let name = self.project.tracks[self.track].name.clone();
+                        let mut to = None;
+                        ui.ink_menu_button(name, |ui| {
+                            for (i, t) in self.project.tracks.iter().enumerate() {
+                                if audio::instrument(&self.project, i).is_some()
+                                    && ui.ink_button(&t.name).clicked()
+                                {
+                                    to = Some(i);
+                                    ui.close();
                                 }
-                                ui.close();
+                            }
+                        });
+                        if let Some(i) = to {
+                            self.select(i, None);
+                            if let Err(e) = self.plugged.ready(&self.project, i) {
+                                m.notice = e.to_string();
                             }
                         }
                     });
-                    if ui.ink_button("Refresh").clicked() {
-                        m.scan();
-                    }
-                });
-                ui.add_enabled_ui(!m.recording && m.deadline.is_none(), |ui| {
-                    ui.checkbox(
-                        &mut m.keyboard,
-                        "Computer piano   A W S E D F T G Y H U J K O L P",
-                    );
                     ui.horizontal(|ui| {
-                        ui.ink_selectable_value(&mut m.replace, false, "Overdub");
-                        ui.ink_selectable_value(&mut m.replace, true, "Replace");
-                        ui.checkbox(&mut m.quantize, format!("Snap · {} beats", self.snap));
+                        ui.label("Count-in");
+                        for (n, label) in ["Off", "1 bar", "2 bars"].iter().enumerate() {
+                            if choice_key(ui, label, m.count == n as u32).clicked() {
+                                m.count = n as u32;
+                            }
+                        }
                     });
-                    ui.add(
-                        DragValue::new(&mut m.count)
-                            .range(0..=8)
-                            .prefix("Count-in beats  "),
+                    ui.horizontal(|ui| {
+                        ui.label("Notes already there");
+                        for (replace, label) in [(false, "Keep"), (true, "Replace")] {
+                            if choice_key(ui, label, m.replace == replace).clicked() {
+                                m.replace = replace;
+                            }
+                        }
+                    });
+                    ui.checkbox(
+                        &mut m.quantize,
+                        format!("Snap to the grid · {} beats", self.snap),
                     );
+                    ui.checkbox(&mut m.typing, "Play with the computer keys, A to P");
                 });
-                if !m.notice.is_empty() {
-                    ui.label(&m.notice);
+                if m.recording {
+                    label(
+                        ui,
+                        &match m.performance.notes.len() {
+                            0 => "Play. Space keeps the take.".into(),
+                            1 => "1 note. Space keeps the take.".into(),
+                            n => format!("{n} notes. Space keeps the take."),
+                        },
+                    );
                 }
-                ui.separator();
-                ui.horizontal(|ui| {
+                if !m.notice.is_empty() {
+                    ui.label(RichText::new(&m.notice).size(13.).color(AMBER));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if m.recording {
-                        save = ui.ink_button("Stop and keep").clicked()
+                        save = button(ui, "Stop & keep", MINT).clicked()
                             || ctx.input(|i| i.key_pressed(Key::Space))
                             || !self.playing;
-                        ui.label(self.project.meter.position(self.beat));
-                    } else if let Some(deadline) = m.deadline {
-                        ui.label(format!("Ready in {:.1} s", (deadline - now).max(0.)));
-                    } else if ui.ink_button("Record MIDI").clicked() {
-                        m.deadline = Some(
-                            now + 60. * m.count as f64
-                                / self.project.clock().bpm_at(m.start as f64),
-                        );
+                    } else if idle
+                        && ui
+                            .add(
+                                InkButton::new(RichText::new("Record").strong().color(BASE))
+                                    .branded(),
+                            )
+                            .clicked()
+                    {
+                        let clock = self.project.clock();
+                        let bar = self.project.meter.signature_at(m.start).length();
+                        let beats = f64::from(m.count as f32 * bar);
+                        m.deadline = Some(now + 60. * beats / clock.bpm_at(f64::from(m.start)));
                     }
                     close = ui
                         .ink_button(if m.recording { "Discard" } else { "Cancel" })
                         .clicked();
                 });
             });
+        close |= !m.recording
+            && modal.is_top_modal
+            && !modal.any_popup_open
+            && ctx.input(|i| i.key_pressed(Key::Escape));
         if let Some(deadline) = m.deadline
             && now < deadline
         {
-            let remaining =
-                ((deadline - now) * self.project.clock().bpm_at(m.start as f64) / 60.).ceil() as u8;
+            let beat = self.project.clock().bpm_at(f64::from(m.start)) / 60.;
+            let remaining = ((deadline - now) * beat).ceil() as u32;
             if m.tick != remaining {
                 m.tick = remaining;
                 self.open_player();
@@ -570,12 +432,16 @@ impl Studio {
                 m.notice = self.error.take().unwrap_or_default();
             }
         }
-        if save || close {
+        if save || close || audio {
+            for &pitch in &m.typed {
+                self.plugged.play([128, pitch, 0]);
+            }
             self.playing = false;
             self.sync();
             self.recording.open = false;
+            m.open = false;
             if save
-                && let Some(j) = m.performance.commit(
+                && let Some(j) = std::mem::take(&mut m.performance).commit(
                     &mut self.project.tracks[self.track],
                     m.start,
                     self.beat.max(m.start),
@@ -584,12 +450,41 @@ impl Studio {
             {
                 self.select(self.track, Some(j));
                 self.dock = Dock::Editor;
-                self.status = "Recorded MIDI".into();
+                self.status = "Recorded the notes".into();
             }
-        } else {
-            self.recording.midi = m;
+        }
+        // The choices stay for the next take.
+        self.recording.midi = m;
+        if audio {
+            self.open_recording();
         }
         true
+    }
+    /// What is plugged in, or how to get it here.
+    fn devices(&self, ui: &mut Ui) {
+        let k = &self.plugged;
+        for name in &k.names {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(12., 18.), Sense::hover());
+                let lit = if k.lit() {
+                    MINT
+                } else {
+                    MINT.gamma_multiply(0.55)
+                };
+                ui.painter().circle_filled(r.center(), 4., lit);
+                ui.add(egui::Label::new(name).truncate())
+                    .on_hover_text(name);
+            });
+        }
+        for name in &k.busy {
+            label(ui, &format!("{name} is in use by another program."));
+        }
+        if !k.any() {
+            label(
+                ui,
+                "Plug in a keyboard or pads. They connect by themselves.",
+            );
+        }
     }
 }
 
@@ -623,14 +518,8 @@ fn messages_share_timing_and_finish_held_notes() {
 }
 
 #[test]
-fn overdub_preserves_notes_and_pedal_holds_monitor() {
+fn overdub_preserves_notes() {
     let mut s = InputState::default();
-    for msg in [[144, 60, 90], [176, 64, 127], [128, 60, 0]] {
-        s.monitor_event(msg);
-    }
-    assert_eq!(s.sustained.len(), 1);
-    s.monitor_event([176, 64, 0]);
-    assert!(s.sustained.is_empty());
     let mut t = Track::new("Keys", Sound::Keys);
     let mut c = Clip::new("Verse", 1., 2.);
     c.add(62, 0., 1., 1.);

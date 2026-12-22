@@ -263,12 +263,7 @@ impl Studio {
             return;
         }
         let music = self.wordmark_music();
-        let project = if self.auditioning {
-            self.producer.preview().unwrap_or(&self.project)
-        } else {
-            &self.project
-        };
-        let p = project;
+        let p = &self.project;
         let clock = p.clock();
         let mut prefs = self.producer.studio_prefs();
         let old = prefs.prompt;
@@ -406,8 +401,7 @@ impl Studio {
                         (None, "Record audio"),
                     ];
                     for (i, (glyph, hint)) in controls.into_iter().enumerate() {
-                        let enabled =
-                            matches!(i, 1 | 4) || range.is_some() && (i != 3 || !self.auditioning);
+                        let enabled = matches!(i, 1 | 4) || range.is_some();
                         let (hit, at) = ui
                             .add_enabled_ui(enabled, |ui| {
                                 let (r, hit) =

@@ -1,5 +1,6 @@
 """Refresh the README, guide and landing page from native Vibe demo views."""
 import argparse
+import ctypes
 import os
 from pathlib import Path
 import subprocess
@@ -9,35 +10,48 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "site"
+# Pixels of the full and the compact window.
+FRAME = {False: (1800, 1080), True: (1250, 850)}
 # Vibe at 125% Windows scaling. Fail on different dimensions instead of
 # stretching the screenshot or silently cutting a control in half.
 VIEWS = (
     ("producer", "song", False, "studio", None),
     ("threads", "threads", True, "threads", None),
-    ("producer", "song", False, "activity", (1356, 119, 1800, 624)),
-    ("settings", "settings", True, "settings", (269, 154, 981, 696)),
-    ("record", "record", True, "recording", (344, 212, 906, 638)),
-    ("automation", "automation", True, "automation", (1, 506, 890, 812)),
-    ("autocomplete", "autocomplete", False, "autocomplete", (0, 548, 1344, 1084)),
-    ("accepted", "accepted", False, "accepted", (0, 548, 1344, 1084)),
-    ("roll", "roll", False, "piano", (1, 690, 1356, 1087)),
-    ("lyric", "song", True, "lyrics", (1, 506, 890, 812)),
-    ("drums", "drums", True, "drums", (1, 506, 890, 812)),
-    ("suggestion", "suggest-lyric", True, "lyric-suggestion", (323, 449, 875, 675)),
-    ("prompter", "prompter", False, "prompter", (360, 274, 1440, 814)),
+    ("producer", "song", False, "activity", (1300, 119, 1800, 624)),
+    ("settings", "settings", True, "settings", (106, 38, 1144, 813)),
+    ("record", "record", True, "recording", (344, 189, 906, 661)),
+    ("automation", "automation", True, "automation", (1, 500, 873, 812)),
+    ("autocomplete", "autocomplete", False, "autocomplete", (0, 556, 1288, 1039)),
+    ("accepted", "accepted", False, "accepted", (0, 556, 1288, 1039)),
+    ("roll", "roll", False, "piano", (1, 556, 1300, 1042)),
+    ("lyric", "song", True, "lyrics", (1, 500, 873, 812)),
+    ("drums", "drums", True, "drums", (1, 500, 873, 812)),
+    ("suggestion", "suggest-lyric", True, "lyric-suggestion", (316, 383, 859, 609)),
+    ("prompter", "prompter", False, "prompter", (360, 252, 1440, 792)),
     ("score", "song", False, "score", None),
     # One complete bar of guitar and piano, with room for both clefs.
-    ("score", "song", False, "score-detail", (389, 171, 980, 619)),
+    ("score", "song", False, "score-detail", (389, 171, 1000, 819)),
     ("history", "song", True, "history", (219, 47, 1031, 803)),
     ("connect", "connect", True, "projects", (331, 176, 919, 674)),
     ("cloud", "cloud", True, "cloud", (331, 213, 919, 637)),
 )
 
 
+def display_scale():
+    """The scale of the main display, which may differ from the one captured at."""
+    ctypes.windll.user32.SetProcessDPIAware()
+    return ctypes.windll.user32.GetDpiForSystem() / 96
+
+
 def capture(exe, folder):
+    scale = display_scale()
     for name, view, compact in dict.fromkeys(row[:3] for row in VIEWS):
         env = {key: value for key, value in os.environ.items() if not key.startswith("VIBE_")}
-        env.update(VIBE_SCREENSHOT=str(folder / f"{name}.png"), VIBE_VIEW=view)
+        env.update(VIBE_SCREENSHOT=str(folder / f"{name}.png"), VIBE_VIEW=view,
+                   VIBE_CAPTURE_SCALE="1.25",
+                   VIBE_CAPTURE_SIZE="x".join(str(n / scale) for n in FRAME[compact]))
+        if name == "settings":
+            env["VIBE_PAGE"] = "providers"
         # These views use Afterglow or their own timed lyric fixtures.
         if name not in ("drums", "threads", "suggestion", "prompter"):
             env["VIBE_SONG"] = str(ROOT / "examples/last-light/last-light.vibe")
@@ -58,7 +72,7 @@ def refresh(folder, suffix):
     for name, _, compact, target, box in VIEWS:
         src = folder / f"{name}{suffix}.png"
         with Image.open(src) as frame:
-            size = (1250, 850) if compact else (1800, 1125)
+            size = FRAME[compact]
             if frame.size != size:
                 raise ValueError(f"{src} expected {size}, got {frame.size}. Check display scaling.")
             # A change to Producer's width can cut the last editor control off

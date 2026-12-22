@@ -17,7 +17,7 @@ export default function ScoreScreen({songId,call,dark=true}:{songId:string,call:
   return ()=>{active=false}
  },[songId,selected,retry])
  return <View style={s.fill}>
- {!!score&&<ScorePicker tracks={score.tracks} selected={selected} onChange={select}/>}
+ {!!score&&<ScorePicker tracks={score.tracks} shown={score.shown} selected={selected} onChange={select}/>}
  {error?<View style={s.page}><Text style={s.error}>{error}</Text><Button label="Retry" on={()=>{select(null);refresh(retry+1)}}/></View>
  :score?<View style={[s.fill,busy&&{opacity:.5}]}><ScoreView musicxml={score.musicxml} dark={dark}/></View>
  :<ActivityIndicator style={s.fill}/>}

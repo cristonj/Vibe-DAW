@@ -35,13 +35,13 @@ On Mac use **Command** in place of **Ctrl** for the shortcuts below. **Command+S
 
 ### Uninstall and local data
 
-On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS move the app from Applications to the Trash. On Linux remove the `vibe-daw` package or delete the extracted app folder. Your projects, recent files list, local Producer threads, exported conversations, provider credentials and preferences remain. To remove all local thread history, close Vibe and remove only the files in `~/.vibe/threads/`. To stop Vibe reconnecting while keeping the CLI signed in, open **Settings → Producer & accounts → Provider sign-in**, then **Disconnect** for each provider. Deleting `~/.vibe/producer.json` resets your choices, including the disconnect flags. Earlier builds used a separate Codex profile at `~/.vibe/codex`. Its contents stay untouched. See [Google accounts](#google-accounts) for shared sign-out.
+On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS move the app from Applications to the Trash. On Linux remove the `vibe-daw` package or delete the extracted app folder. Your projects, recent files list, local Producer threads, exported conversations, provider credentials and preferences remain. To remove all local thread history, close Vibe and remove only the files in `~/.vibe/threads/`. To stop Vibe reconnecting while keeping the CLI signed in, open **Settings → Providers**, then **Disconnect** for each provider. Deleting `~/.vibe/producer.json` resets your choices, including the disconnect flags. Earlier builds used a separate Codex profile at `~/.vibe/codex`. Its contents stay untouched. See [Google accounts](#google-accounts) for shared sign-out.
 
 ### Updates
 
 Vibe checks GitHub for a new release when it starts. When one is out, an **Update to Vibe** button appears in the footer. Click it to download the update, then **Restart to update**. Vibe checks the download against the release's published SHA-256 checksums, saves your work, installs the new version and reopens. A Debian package install opens the downloaded package in your software installer instead.
 
-**Settings → Updates** shows the same controls, plus your Producer clients. Codex installed with npm shows the newest version and updates in one click. Other installs run the client's own `update` command. An Antigravity client managed by T3 Code stays with T3 Code. Turn off **Check for Vibe updates at launch** to check only when you press **Check now**. Update checks contact only GitHub and the npm registry and send nothing about you or your songs.
+**Settings → Updates & about** shows the same controls. Codex, Antigravity and Claude Code update from **Settings → Providers**. Each card shows the installed version and its **Update** button runs the client's own updater, or npm if you installed it that way. If Vibe only found a copy of Antigravity that belongs to another app, updating gives you your own copy and leaves the other one alone. Turn off **Check for Vibe updates at launch** to check only when you press **Check now**. Update checks contact only GitHub and the npm registry and send nothing about you or your songs.
 
 ## First session
 
@@ -55,7 +55,7 @@ Vibe checks GitHub for a new release when it starts. When one is out, an **Updat
 
 On the first edit or conversation in a new song, Vibe creates a portable `.vibe` file in `~/Music/Vibe Projects/`. The file includes the song’s audio. When you give an automatically named Untitled song a title, Vibe uses it in the filename on the next local autosave. The ID stays the same. It checks for collisions and copies history before retiring the placeholder. Open an existing desktop project and edits go back to that file. Hover over the check in the toolbar to see its location. Use **File → Save as** to choose another location or **Fork project** to branch before experimenting.
 
-Vibe checks for changes every two seconds and finishes saving when you quit. If another program changes the original, Vibe keeps your edits in a separate file. The recovery copies of open tabs live in `~/.vibe/workspace/` and the window layout in `~/.vibe/ui.ron`. Keep separate backups for older versions. Undo history lasts for the current session. Finish a recording and review any pending Producer proposals before closing.
+Vibe checks for changes every two seconds and finishes saving when you quit. If another program changes the original, Vibe keeps your edits in a separate file. The recovery copies of open tabs live in `~/.vibe/workspace/` and the window layout in `~/.vibe/ui.ron`. Keep separate backups for older versions. Undo history lasts for the current session. Finish a recording and let Producer finish before closing.
 
 On your first launch after upgrading, open previous files from **Projects → Recent**. Earlier versions didn't record the open tabs. An untouched blank tab stays in the workspace without creating an empty song in Music.
 
@@ -75,13 +75,22 @@ Use the magnifiers in **Arrangement** or **Automation** for the shared timeline,
 
 Drag the divider beside the track names, above the editor or beside Producer. Right-click the Producer button in the top bar to dock it on the left or right. Hide the track names with the button beside **Arrangement**. The arrow at the far right of the editor tabs folds the editor down to a strip. Click any tab to bring it back. The tabs share one height, so switching editors keeps the divider in place.
 
-Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** for the workspace layout, Producer side, zoom, snap and new-note defaults, autocomplete, control sounds, Producer sign-in and cloud projects. Settings are remembered between launches. **Reset layout** restores the default view and **Restore defaults** resets everything.
+Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up Vibe. Settings are remembered between launches.
 
-![Settings with workspace, click volume and account controls](../site/settings.webp)
+- **General** has the panels, Producer side, zoom, position display and what new projects open.
+- **Audio & MIDI** picks the device Vibe plays through and records from, tests the sound, lists connected keyboards and sets the control sounds.
+- **Editing** has snap, new-note defaults and Tab suggestions. **Shortcuts** changes any key.
+- **Producer** sets what it may hear and look up, and **How you like to work** is sent with every message, such as your genre or how much to explain.
+- **Providers** and **Usage** show your plans. See [Plans, limits and usage](#plans-limits-and-usage).
+- **Files & sharing** shows what Vibe keeps on this computer and clears it.
+
+**Reset layout** under **General** restores the default view. **Restore defaults** under **Updates & about** resets everything except projects, accounts and what you wrote to Producer.
+
+![Settings with the plan limits of three providers](../site/settings.webp)
 
 ### Record a take
 
-Move the playhead to the punch-in point and click the pink **Record** button beside Play. Choose your microphone or interface, then a mono channel or stereo pair. **Check levels** shows the input meter without saving audio. If your operating system asks, grant microphone access to Vibe.
+Move the playhead to the punch-in point and click the pink **Record** button beside Play. Choose your microphone or interface, or set a usual one under **Settings → Audio & MIDI**, then a mono channel or stereo pair. **Check levels** shows the input meter without saving audio. If your operating system asks, grant microphone access to Vibe.
 
 Enable **Play arrangement while recording** to hear the backing track. Choose a one- or two-bar count-in for a click before capture begins. **Punch** starts at the first bar and stops at the beginning of the end bar. Enable **Loop** for repeated passes. The audio dock lists up to 64 complete passes with the last selected. Play, choose, rate or delete passes there. If you stop during the first pass, Vibe keeps that partial recording. Once a pass completes, the unfinished tail is outside the selected clip.
 
@@ -115,9 +124,9 @@ Select notes to adjust the incoming and outgoing bend, pressure, timbre, pan and
 
 ### Record MIDI
 
-Select an instrument track and move the playhead to the start of the take. Right-click Record and choose **Record MIDI**, or open **File / Arrangement / Record MIDI**. Choose a MIDI input or play the computer keys from A through P as shown. A starts on middle C. The selected instrument monitors notes while the dialog is open.
+Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **Record MIDI**, then play the computer keys from A through P. A starts on middle C.
 
-Choose a count-in of up to eight beats and optional timing snap to the piano grid. **Overdub** adds notes and controls to existing clips. **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record MIDI**, then Space or **Stop and keep**. **Discard** leaves the song unchanged. If the device disconnects, refresh the input list and reconnect it. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
+Choose a count-in of up to eight beats and optional timing snap to the piano grid. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
 
 ![Piano roll with a broken F minor chord and a short answering phrase](../site/piano.webp)
 
@@ -184,7 +193,7 @@ Press **L** outside a text field or choose **Prompter** in the lyrics dock. Drag
 
 ### Export
 
-- **Export audio** defaults to 48 kHz, 24-bit stereo WAV. Choose mono or stereo, 44.1–96 kHz and 16-bit, 24-bit or 32-bit float for WAV. FLAC, AIFF, MP3, AAC, Opus and Vorbis require an installed FFmpeg with the corresponding encoder on PATH. Rate, depth and bitrate options depend on the format.
+- **Export audio** defaults to 48 kHz, 24-bit stereo WAV. Choose mono or stereo, 44.1–96 kHz and 16-bit, 24-bit or 32-bit float for WAV. FLAC, AIFF, MP3, AAC, Opus and Vorbis require an installed FFmpeg with the corresponding encoder on PATH. Rate, depth and bitrate options depend on the format. The window shows about how large the file will be.
 - **DAWproject** packages arrangement notes and source audio for another compatible editor. Use stems alongside it to preserve the sound of your mix.
 - **Stems** renders each track to its own WAV in a folder you choose, with or without master processing, an adjustable tail and optional normalization.
 - **MIDI** exports written notes, tempo and meter changes, lyrics, CC and MPE expression. Choose **MIDI selection** under Export for just the selected track or clip, retaining song positions. In compact windows use **File / Arrangement / MIDI selection**. Audio and effects stay in Vibe.
@@ -269,55 +278,69 @@ The logo responds to the pointer and follows the beat during playback. It stays 
 
 ## Sheet music
 
-Open **File → Sheet music** or use the button in **Notes & lyrics**. In a compact File menu, look under **Arrangement**. Select clips in the arrangement and choose **Selected** to see just their tracks. **Only current** isolates one staff. Switch individual parts on or off and select the part name to edit its notation. Recordings without MIDI notes have no score.
+Open **File → Sheet music** or use the button in **Notes & lyrics**. In a compact File menu, look under **Arrangement**. Select clips in the arrangement and choose **Selected** to see just their tracks. **Only current** isolates one staff. Switch individual parts on or off and select the part name to edit its notation.
 
-**Section** offers the whole song, current clip, loop, selected bars and named markers. You can also enter inclusive start and end bars. Click a bar to seek. Display options control paper color, note labels, playback following, markers and muted clips.
+Vibe can also write down recordings. Switch on an audio track and Vibe listens to it in the background, then adds its notes to the page. The notes follow the clip's trim, loop, stretch and pitch, and the recording stays unchanged. It works best on one voice or instrument at a time, playing a line or simple chords. A recorded drum kit is written on a percussion staff: kick, snare, hats, toms and cymbals. Noise and full mixes have no clear notes to write. Vibe leaves out what it is not sure about. Check fast runs, dense chords and quiet notes by ear.
 
-Pick an instrument to set the clef and written transposition, or supply your own name, clef and offset. Turn off **Concert pitch** to see transposed parts. Fingering hints suggest piano chord fingers, trumpet valves or a string number and semitones from the open string. Check the suggestions against the phrase and your hand position.
+**Section** offers the whole song, current clip, loop, selected bars and named markers. You can also enter inclusive start and end bars. Click a bar to seek. Display options control paper color, note labels, playback following, markers and muted clips. The clef, key and meter stay at the left edge while the music slides under them.
 
-**Export MusicXML** writes the chosen parts and bars with the displayed rhythm grid, key and meter. The grid rounds performance timing for reading. Sustained notes crossing other attacks are tied. Use a notation editor for final engraving and printing. Score settings leave the arrangement and playback unchanged.
+**Grid** sets the shortest note Vibe writes. With **Triplets** on, beats played in thirds are written as triplets.
+
+Pick an instrument to set the clef and written transposition, or supply your own name, clef and offset. Turn off **Concert pitch** to see transposed parts. Piano parts get two staves, with the notes shared between the hands.
+
+Guitar and bass guitar show tablature under the notes. Lines are strings with the lowest at the bottom, and numbers are frets. **Show** switches between notes, tab or both. **Tuning** picks the simplest tuning that reaches every note, or you can choose one, such as drop D or five strings. Vibe places the frets so the hand moves as little as it can.
+
+**Fingering** adds finger numbers for piano, violin, viola, cello and double bass, valves for trumpet and tuba, and slide positions for trombone. The line under the switch explains the numbers. They are a starting point. Check them against the phrase and your own hands.
+
+**Export MusicXML** writes the chosen parts and bars with the displayed rhythm grid, key and meter. The grid rounds performance timing for reading. Sustained notes crossing other attacks are tied. Tab, tuning, triplets and fingering are included. Use a notation editor for final engraving and printing. Score settings leave the arrangement and playback unchanged.
 
 ## Producer setup
 
-Open the model menu at the bottom of the prompt, then choose **OpenAI**, **Google** or **Claude**. Choose **Sign in** if Vibe cannot resume a session. Open **Settings → Producer & accounts → Provider sign-in** to manage the connection.
+Open the model menu at the bottom of the prompt, then choose **OpenAI**, **Google** or **Claude**. Choose **Sign in** if Vibe cannot resume a session. Open **Settings → Providers** to manage all three.
 
 | Provider | Install | Sign in | Plan details |
 | --- | --- | --- | --- |
 | **OpenAI** | [Codex CLI](https://developers.openai.com/codex/cli/) | **ChatGPT → Sign in** | [Codex with ChatGPT plans](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) |
 | **Google** | [Antigravity CLI](https://antigravity.google/docs/cli/) | **Google → Sign in** | [Antigravity plans](https://antigravity.google/docs/plans/) |
-| **Claude** | [Claude Code](https://code.claude.com/docs/en/overview) | `claude auth login` | Listening disabled |
+| **Claude** | [Claude Code](https://code.claude.com/docs/en/overview) | **Claude → Sign in** | Listening disabled |
 
-Vibe looks for the native executable on PATH, in npm's official Codex package and in the active Antigravity CLI installed by T3 Code. To use another location, set `VIBE_CODEX`, `VIBE_AGY` or `VIBE_CLAUDE` to an absolute path before launching Vibe.
+Vibe looks for the native executable on PATH, in the folders each client installs to and in npm's official packages. If you have no Antigravity of your own, it uses the copy installed by T3 Code. To use another location, set `VIBE_CODEX`, `VIBE_AGY` or `VIBE_CLAUDE` to an absolute path before launching Vibe.
+
+### Plans, limits and usage
+
+**Settings → Providers** has a card for each provider. It shows the installed version, who is signed in, how much of each limit is used and when it starts over. **Use** makes that provider the current one. **Disconnect** forgets it in Vibe only. **Sign out…** signs its client out for every app on this computer, after asking. Vibe reads limits through the client itself, when you open the page or press **Refresh**, and sends no message to do it.
+
+**Settings → Usage** adds up every message Vibe sent through all three: messages, tokens, how many tokens came from the cache, time spent, a chart by day and a table by model. Choose 7 days, 30 days or all time. With ChatGPT connected it also shows your whole Codex account as OpenAI counts it. Other apps on your Google and Claude plans count toward their limits but not toward these totals.
+
+The totals start with the first message you send after updating Vibe.
 
 ### OpenAI accounts
 
-Vibe asks the official Codex App Server for the current ChatGPT sign-in. It uses the same profile as the CLI, including a configured `CODEX_HOME`. API key sessions cannot run Producer. **Disconnect ChatGPT** forgets the connection in Vibe. **Sign out of Codex** requires confirmation and signs out the shared CLI.
+Vibe asks the official Codex App Server for the current ChatGPT sign-in. It uses the same profile as the CLI, including a configured `CODEX_HOME`. API key sessions cannot run Producer. **Disconnect** forgets the connection in Vibe. **Sign out…** requires confirmation and signs out the shared CLI.
 
 ### Claude Code
 
-Install [Claude Code](https://code.claude.com/docs/en/overview) and run `claude auth login` in a terminal. Complete sign-in in the official client, then choose Claude in Vibe and check the connection. Pick Sonnet, Opus or Haiku according to your access. Each request starts a separate client process. Queue another message to follow up.
+Install [Claude Code](https://code.claude.com/docs/en/overview) and press **Connect** on its card in **Settings → Providers**. Claude Code opens its own sign-in. You can also run `claude auth login` in a terminal. Pick Sonnet, Opus or Haiku according to your access. Each request starts a separate client process. Queue another message to follow up.
 
-Listening is disabled for Claude. Producer can work with the arrangement, MIDI notes, text, images and locally measured audio features. It cannot attach the mix to Claude. Sign out or change accounts in Claude Code. See [Anthropic’s Claude Code terms and authentication guidance](https://code.claude.com/docs/en/legal-and-compliance).
+Listening is disabled for Claude. Producer can work with the arrangement, MIDI notes, text, images and locally measured audio features. It cannot attach the mix to Claude. To change accounts, sign out on the same card and connect again. See [Anthropic’s Claude Code terms and authentication guidance](https://code.claude.com/docs/en/legal-and-compliance).
 
 ### Google accounts
 
 Personal Google sign-in runs through Antigravity's [ACP server](https://antigravity.google/docs/ide/extensions/acp/). The green connection indicator means a session opened successfully. ACP does not identify the Google email, so Vibe cannot detect an external account switch. If you are unsure which account is active, switch before sending.
 
-**Disconnect Google** clears Vibe's connection only. To switch accounts, select **Settings → Producer & accounts → Provider sign-in → Copy sign-out command** and run it in Terminal on Mac or Linux, or in PowerShell on Windows. Copying while connected disconnects Vibe and resets automatic editing and sharing approvals. Local conversations stay on your computer. Copying alone leaves the shared Google login active.
-
-The copied command points to the executable Vibe actually uses, for example `& 'C:\Program Files\Antigravity\agy.exe' logout`. If the client is on PATH, `agy logout` works too. The [official sign-out](https://antigravity.google/docs/install/) clears shared Antigravity credentials, which can sign out other local clients. Sign in again from Vibe.
+**Disconnect** clears Vibe's connection only. To switch accounts, press **Sign out…** on the Google card in **Settings → Providers** and confirm. This runs `agy logout`. Local conversations stay on your computer. The [official sign-out](https://antigravity.google/docs/install/) clears shared Antigravity credentials, which can sign out other local clients. Sign in again from Vibe.
 
 Vibe keeps its local Antigravity sessions in `~/.gemini/vibe-desktop`. To clear them, close Vibe, back up any sessions you need and remove only that directory. This does not remove provider-side history.
 
 ## Working with Producer
 
-Producer can inspect your song, try changes privately and compare the draft with the original before answering. It can check notes, lyrics, audio, timing, levels, frequency balance, automation and approved plug-in parameters. A bad batch leaves previous batches intact while Producer retries. You can stop the job at any point before acceptance.
+Producer edits the open song while you watch. Each batch of changes lands as soon as it is ready, lights up for a moment and plays on the next pass, even while the song is running. If the edit is out of view, **Go to edit** takes you there. You can keep editing at the same time, and Vibe combines both. One undo takes back the whole reply, and **History** keeps the song as it was before. Producer can check notes, lyrics, audio, timing, levels, frequency balance, automation and approved plug-in parameters. A bad batch changes nothing while Producer retries. Stop whenever you like. The edits already made stay in the song as one undo step.
 
 Open a step in the conversation to see the request and result, copy details or jump to a target. Press ↑ in an empty composer to recall your last prompt. Use **Jump to latest** after scrolling up. Tool calls start folded into one summary per reply. Turn on **Expand work logs** in Settings to open them automatically. Each thread keeps its own short plan. A new thread starts fresh.
 
-In **Settings**, **Let Producer listen to the song** lets compatible models request audio of your song or draft, up to 90 seconds at a time, even without an initial attachment. **Web research** lets Codex search for references. Both start on. Turn listening off and leave **Attach mix** off to share only text and measurements. Antigravity has no web option in this integration.
+In **Settings**, **Let Producer listen to the song** lets compatible models request audio of your song or draft, up to 90 seconds at a time, even without an initial attachment. **Web research and online samples** lets Codex search for references and lets Producer look for free recordings online with any provider. Both start on. Turn listening off and leave **Attach mix** off to share only text and measurements. Antigravity has no web option in this integration.
 
-Ask for playback, a selection, a transport jump or an editor panel. With edit access, you can also request a loop, undo, redo, a named version, recording setup, import or export. In Review these wait for **Keep**. You choose files and press Record yourself.
+Ask for playback, a selection, a transport jump or an editor panel. You can also request a loop, undo, redo, a named version, recording setup, import or export. These happen once the reply is finished. You choose files and press Record yourself.
 
 Pick a provider, then choose a model and the reasoning effort that model offers. The current chat follows you across providers. Each answer identifies the model that wrote it. Vibe asks before transferring recent chat to another provider and offers **Send without chat history**. The new request still includes the current project.
 
@@ -333,7 +356,7 @@ After a minute without an update, **Quiet for** shows how long it has been. You 
 
 Use the chat bubble in the toolbar to toggle Producer. Select the layers icon or press **Ctrl+B** for the thread list beside the chat. It groups threads by song with pinned ones on top, searches titles and messages as you type, and lets you rename, pin, archive or delete from the right-click menu. **Working** shows only active requests. Producer suggests a short title with its first reply. Renaming the thread takes precedence. **Threads** opens the larger browser across projects. The three dots next to a thread title lets you rename, pin, export, import or delete it. Use the branch icon below a reply to continue from there or its pencil to start just before that turn with the question ready to edit. The paperclip opens file, microphone, song context and prompt shortcuts.
 
-**One composer.** Ask a question, request a plan or describe a change. Producer infers the intent. For a hard guarantee that a question leaves the song untouched, choose **Read only**. For measurements, ask for a chart. Hover a point or bar to compare values, or select **Data** for the full list.
+**One composer.** Ask a question, request a plan or describe a change. Producer infers the intent. For measurements, ask for a chart. Hover a point or bar to compare values, or select **Data** for the full list.
 
 - Type **@** and search by name or category, such as `@reverb master`, `@sample guitar` or a clip name. The paperclip also inserts the playhead or selected bars. Mentions give context across the song.
 - Type **$** to search skills. Combine them in a message, for example `$groove $mix`. Use the arrow keys and Enter or Tab to accept a suggestion, or Esc to dismiss it.
@@ -341,21 +364,21 @@ Use the chat bubble in the toolbar to toggle Producer. Select the layers icon or
 - Choose **Attach files**, drop files on the composer or choose **Paste image**. Review the files and recipient before sending. Each message accepts up to eight files and 24 MiB. Vibe sends UTF-8 text and supported images. Producer can request further text or binary chunks from those files during this turn. An arbitrary binary format may be hard for the model to interpret. For audio, Vibe estimates tempo and key locally and sends measurements plus up to 30 seconds of mono audio when supported. Only attach material you want your provider to process. Attachments stay in memory until sent or removed and are excluded from saved drafts.
 - Use the **microphone** to dictate for up to 90 seconds. Choose **Done** to insert the transcript or **×** to discard. Review it before sending. Voice processing is local. Windows uses the installed desktop speech recognizer. To use whisper.cpp on any platform, set `VIBE_WHISPER_MODEL` to a local model file and put `whisper-cli` on PATH or set `VIBE_WHISPER_CLI` to its executable. macOS and Linux require this setup.
 
-The model and reasoning picker sits in the composer and is remembered per thread. While Producer works, proposed clips keep their track colors and show a **Draft** label or a small dot on short clips. **Steer** or **Enter** redirects the current draft. Codex accepts the message mid-turn. With Google, Vibe interrupts the current prompt and continues in the same session with your correction and selection. This uses another prompt on your plan. Attachments are sent only once. **Send next** (Ctrl/Cmd+Enter when available) schedules a follow-up after the current reply. Late messages become follow-ups when eligible or return to drafts. **Queue draft** stores text for review. Click the live status for public summaries, timing and tool activity. Up to eight follow-ups can wait in order, replacing the remaining automatic passes. Each one uses your provider plan. The square button stops that thread.
+The model and reasoning picker sits in the composer and is remembered per thread. **Steer** or **Enter** redirects the reply in progress. Codex accepts the message mid-turn. With Google, Vibe interrupts the current prompt and continues in the same session with your correction and selection. This uses another prompt on your plan. Attachments are sent only once. **Send next** (Ctrl/Cmd+Enter when available) schedules a follow-up after the current reply. Late messages become follow-ups when eligible or return to drafts. **Queue draft** stores text for review. Click the live status for public summaries, timing and tool activity. Up to eight follow-ups can wait in order. Each one uses your provider plan. The square button stops that thread.
 
-Ask for variations to hear different directions from the same starting point. In Review mode, click **Listen** beside a named take to audition it. **Keep** saves staged alternatives in History. The original stays active unless you also accept changes to it. **Compare with thread start** uses the checkpoint before the thread’s first applied edit.
+Ask for variations to hear different directions from the same starting point. Each one appears in the song in turn and is saved in History, where you can play and compare them. The original comes back at the end. **Compare with thread start** uses the checkpoint before the thread’s first applied edit.
 
-With a supported Codex client you can explicitly ask Producer to consult subagents on separate parts. Producer applies their suggestions to its draft. Delegation can use additional provider capacity.
+With a supported Codex client you can explicitly ask Producer to consult subagents on separate parts. Producer applies their suggestions to the song. Delegation can use additional provider capacity.
 
-Producer can propose tracks, sampled audio clips, MIDI clips, note changes, drum patterns, repeated phrases, mix settings, automation curves, time signatures, tempo and cues. In Review, inspect the highlighted clips, use **Audition changes** for a preview, then choose **Keep** or **Discard**. One undo reverses the entire accepted change. An earlier version can be recovered with **Fork result**. Producer can read the files you attach through Vibe. Its song tools cannot browse the rest of your computer.
+Producer can write tracks, sampled audio clips, MIDI clips, note changes, drum patterns, repeated phrases, mix settings, automation curves, time signatures, tempo and cues. Producer can read the files you attach through Vibe. Its song tools cannot browse the rest of your computer.
 
-**Scripts.** For repetitive or measured work Producer can write a short script: change every clip that matches, balance a track until it reaches a level, or build a sound from raw audio such as a plucked string, a room's echo or a riser. Scripts run inside Vibe in a closed engine with no files, network or other programs. They can only read and change the private draft, and a script that fails changes nothing. Open the step in the thread to read the script.
+**Scripts.** For repetitive or measured work Producer can write a short script: change every clip that matches, balance a track until it reaches a level, or build a sound from raw audio such as a plucked string, a room's echo or a riser. Scripts run inside Vibe in a closed engine with no files, network or other programs. They can only read and change this song, and a script that fails changes nothing. Open the step in the thread to read the script.
 
-**Measurements and scripts.** Try ?Match the level of each backing vocal to the first one? or ?Make a glass bell and put it on beat four.? Producer can measure several passages in parallel and run JavaScript locally to process samples and edit a draft in one step. The script runs without file or network access. Use Review to audition the result before applying it.
+**Measurements and scripts.** Try ?Match the level of each backing vocal to the first one? or ?Make a glass bell and put it on beat four.? Producer can measure several passages in parallel and run JavaScript locally to process samples and edit the song in one step. The script runs without file or network access.
 
-**Skills.** Producer has a library of short procedures for composition, groove, harmony, arrangement, transitions, development, mix, sound design, samples, tempo and meter, lyrics, selection and listening, plus 18 styles. It decides which ones a request needs. Mentioning a genre is treated as context, not an instruction to apply that genre's recipe. Open **Paperclip → Pinned skills & clip lock** to pin a focus or style so it is always included. Both clients use the same [musical instructions](../src/producer/instructions.md), [sample instructions](../src/producer/sampling.md), [editing contract](../src/producer/edits.md) and [skills](../src/producer/skills.rs).
+**Skills.** Producer has a library of short procedures for composition, groove, harmony, arrangement, transitions, development, mix, sound design, samples, tempo and meter, lyrics, selection and listening, plus 18 styles. It decides which ones a request needs. Mentioning a genre is treated as context, not an instruction to apply that genre's recipe. Open **Paperclip → Pinned skills & clip lock** to pin a focus or style so it is always included. To add your own, save instructions as `~/.vibe/skills/<name>/SKILL.md` and reopen Vibe. Producer uses them only in messages that include `$name` or `/name`, on the computer or a paired phone. They stay out of songs and exports. Both clients use the same [musical instructions](../src/producer/instructions.md), [sample instructions](../src/producer/sampling.md), [editing contract](../src/producer/edits.md) and [skills](../src/producer/skills.rs).
 
-- **Cut a sample.** Try “Chop the last two seconds of my recording, pitch it down an octave and reverse it into the chorus.” Or ask for a sampled guitar riff over a live kit. Producer can use audio already in the song and [thousands of searchable CC0 recordings](samples.md). Producer is instructed to synthesize vocals only on explicit request. It can layer hits, change pitch and velocity, reverse slices and repeat clips. Results are embedded as audio, so they still play offline.
+- **Cut a sample.** Try “Chop the last two seconds of my recording, pitch it down an octave and reverse it into the chorus.” Or ask for a sampled guitar riff over a live kit. Producer can use audio already in the song, [thousands of searchable CC0 recordings](samples.md) and free recordings it [finds online](samples.md#online-search). Producer is instructed to synthesize vocals only on explicit request. It can layer hits, change pitch and velocity, reverse slices and repeat clips. Results are embedded as audio, so they still play offline.
 - **Make a surgical edit.** Select a MIDI clip, choose **Paperclip → Pinned skills & clip lock → Edit selected clip only**, click a note and ask “Move this note up a semitone. Keep the timing and velocity.” Vibe rejects changes outside the selected clip. The rest of the project still supplies musical context.
 - **Sketch a song idea.** Try “Write eight bars of neo-soul with a two-bar keyboard motif. Leave room for vocals and give bar eight a different ending.” Repeated phrases become separate editable clips and require empty space.
 - **Build a transition.** Try “Drop the keys by 6 dB across bar four, then bring them back on the downbeat of bar five.” Automation proposals can write up to 1,024 points per edit and 4,096 per request. Points outside the supplied span stay in place.
@@ -363,19 +386,9 @@ Producer can propose tracks, sampled audio clips, MIDI clips, note changes, drum
 
 **Attach mix** is off by default and resets after each send. It sends up to 12 seconds of mono WAV from the position captured when attached, along with its peak and RMS levels. Vibe attaches audio only when the Codex model or Antigravity client advertises audio input. Client versions and model access vary, and a declined attachment stops the request. Producer reviews audio and proposes editable parts. Vibe synthesizes and mixes the sound locally. Treat its mix advice as a starting point and judge the result by ear.
 
-### Permissions
+### Working at the same time
 
-Choose a permission level below each thread’s prompt.
-
-| Permission | What happens |
-| --- | --- |
-| **Read only** | Ask questions and make plans. Producer cannot apply song edits. |
-| **Review** | Audition the proposed take, then keep or discard it. |
-| **Auto edit** | The default. Apply validated changes to that project even while another tab is active. Undo each applied reply separately. Vibe saves the result automatically. |
-
-Auto edit starts at one pass. You can set a maximum of two or three passes. Each extra pass sends a separate request with the latest song and recent conversation. A reply with no edits ends the extra passes. Requests with attached audio, clip-only edits and requests requiring a sharing review stay at one pass.
-
-If you or another thread change the song while a request is running, Vibe stops automatic follow-ups. The result still lands, combined with what changed. **Fork result** opens it in a new project so you can compare both takes.
+Threads edit their own project even while another tab is active, and several threads can work on one song. When you and Producer change the same thing, Vibe keeps both where it can and names the conflict in the reply. Edits wait while you hold the mouse button or record, then land when you let go. To protect everything except one part, choose **Paperclip → Pinned skills & clip lock → Edit selected clip only**.
 
 ## Privacy and provider terms
 
@@ -383,7 +396,9 @@ If you or another thread change the song while a request is running, Vibe stops 
 
 **Project sync is optional.** Vibe starts locally. Vibe Connect stores shared projects on the computer you choose. Paired devices use encrypted connections and retain local copies of open sessions. Discovery and relay services can see connection metadata such as IP addresses and device IDs. When you choose a cloud destination, that song and its audio sync automatically through the signed-in browser. Firebase sign-in stays in the browser. Producer chats, preferences and provider credentials stay out of cloud projects. Recent file paths live in `~/.vibe/recent.json`. See the [cloud terms](https://vibedaw.org/connect/terms.html) and [privacy policy](https://vibedaw.org/connect/privacy.html).
 
-**Sample downloads.** One electric guitar recording ships with Vibe. Other catalog sounds download in the background from pinned files on GitHub when a proposal needs them, including during Review. Vibe checks the starter set against SHA-256 digests and the extended collection against pinned Git blob IDs and caches them in `~/.vibe/samples/`. The request to GitHub identifies the recording. It carries no song, chat, or provider credentials. Producer can choose a catalog ID or audio already in the project. It cannot run a shell, open arbitrary URLs or browse local folders.
+**Sample downloads.** One electric guitar recording ships with Vibe. Other catalog sounds download in the background from pinned files on GitHub when Producer uses them. Vibe checks the starter set against SHA-256 digests and the extended collection against pinned Git blob IDs and caches them in `~/.vibe/samples/`. The request to GitHub identifies the recording. It carries no song, chat, or provider credentials.
+
+**Online sample search.** When Producer looks for a sound online, Vibe sends a few search words to Openverse and Wikimedia Commons, then downloads the chosen recording from Freesound or Wikimedia. Those services see your IP address and the words. Vibe sends no song, chat, account or device details. Recordings and their credits are kept in `~/.vibe/samples/`. Turn off **Web research and online samples** in **Settings** to stop these searches. Producer can choose a catalog ID or audio already in the project. It cannot run a shell, open arbitrary URLs or browse local folders.
 
 **Your plan, through the provider's own app.** Producer runs on the unmodified [Codex CLI](https://developers.openai.com/codex/cli/), [Antigravity CLI](https://antigravity.google/docs/cli/) or [Claude Code](https://code.claude.com/docs/en/overview) that you install and sign in to yourself. Vibe is a window onto that agent, in the way an editor extension is.
 
@@ -399,9 +414,11 @@ Your provider decides your limits, charges and data policy. A work or school pla
 
 **What is kept.** Producer remembers your selected provider, model, reasoning level, mode, skill preferences, control sound settings and disconnect choices in `~/.vibe/producer.json`. It never puts credentials, email, audio, chat or drafts in that file. Vibe checks both enabled clients on launch. Switching threads leaves those checks running. A silent check can contact the client without sending your music. Connecting explicitly may open the provider's sign-in flow.
 
+**Usage counts stay on this computer.** `~/.vibe/usage.json` keeps the number of messages, tokens and seconds per day and model for 400 days. It holds no prompts, songs or account details. Delete it to start over.
+
 **Thread history stays on this computer.** Saved projects remember messages, work details, Producer notes, drafts, pins, mode, model and reasoning preferences as plain JSON in `~/.vibe/threads/`. Local projects are matched by file path, cloud projects by account and project ID. Moving a file outside Vibe can leave its previous history behind. The song file and cloud sync exclude this archive. Starting a conversation in a new song creates a local project for its history. Use the pencil menu to export a private `.vibechat` file, delete a thread or clear a project's threads.
 
-Reopening a song restores read-only permissions and resets Auto edit to Review. Vibe asks before sharing restored history. An interrupted request can be recovered as a draft. Unapplied previews and permission to send again are never restored. Disconnecting keeps your local history. Official clients and providers may retain logs or conversations. Stopping a request cannot recall information already sent.
+Vibe asks before sharing restored history. On a paired phone, a reopened thread continues with the same provider without asking again. The phone asks when part of the chat came from another provider, an import or an earlier sign-in. An interrupted request can be recovered as a draft. Permission to send again is never restored. Disconnecting keeps your local history. Official clients and providers may retain logs or conversations. Stopping a request cannot recall information already sent.
 
 **How clients run.** Vibe starts the client in a temporary work directory with a read-only Codex session, the Antigravity sandbox or Claude Code with built-in tools disabled. It approves only its own song tools and declines every other permission request. Tools you set up for coding in Codex are left out of song sessions. Vibe can keep a client open between messages to speed up follow-ups. The song tools listen only on this computer, use a random key per session and reject calls while idle. Signing out or quitting Vibe closes idle clients. The clients are local programs with their own permissions, so install them only from a trusted source.
 
@@ -429,13 +446,13 @@ Vibe remembers the link across restarts. The host must be online to open or sync
 
 #### Vibe on your phone
 
-Choose **Pair a device** on the hosting computer and scan the code in Vibe on your iPhone. Keep Vibe running on the computer. Open a shared song and tap **Play** to hear the mix rendered there. Tap the arrangement to seek, adjust channel levels and pan in **Mixer**, or open **Score** to read the MIDI parts.
+The iPhone app is in testing and not on the App Store yet. Choose **Pair a device** on the hosting computer and scan the code in Vibe on your iPhone. Keep Vibe running on the computer. Open a shared song and tap **Play** to hear the mix rendered there. Tap the arrangement to seek, adjust channel levels and pan in **Mixer**, or open **Score** to read the MIDI parts.
 
 Choose **New song** to start a shared project. In **Arrange**, choose **+ MIDI** to make a track. Tap a track name and choose **Piano roll** to edit the clip under the playhead or hold a clip to open it directly. **+ Clip** adds a new pattern to the selected MIDI track. Tap the grid to place notes, drag to move them, then audition, quantize or duplicate the pattern. Save writes the change to your computer. Save any desktop changes first. If the song changed elsewhere, reopen it before trying again.
 
 In **Lyrics**, use **+ Lyric** to write, paste or import timestamped lines. Tap **Edit** to set the singer, pronunciation, pitch, syllables and timing. In **Prompter**, tap a word to seek, loop a line or open **Display** to change the lead time and mirror the text. The record dot captures a local vocal take on iPhone. Use headphones and tap **Takes** to listen, share or delete it. Takes stay separate from the desktop arrangement.
 
-In **Producer**, open a thread or start a new one. Ask a question, request a plan or describe a change in the same message field. Producer runs on the computer using its AI connection and permissions. Use the model name above the keyboard to pick a model and reasoning effort offered by that connection. Use **@ Track** and **$ Skill** to add context. Tap a track name in a reply to find its lane, or switch between piano roll and sheet music. With review enabled, compare **A · Current** and **B · Edit** on supported changes, then choose **Keep** or **Discard** on either device. See the [protocol](connect-protocol.md) for details.
+In **Producer**, open a thread or start a new one. Ask a question, request a plan or describe a change in the same message field. Producer runs on the computer using its AI connection. Its edits land in the song as they are made. Use the model name above the keyboard to pick a model and reasoning effort offered by that connection. Use **@ Track** and **$ Skill** to add context. Tap a track name in a reply to find its lane, or switch between piano roll and sheet music. See the [protocol](connect-protocol.md) for details.
 
 This feature is experimental. It uses [iroh](https://docs.iroh.computer/add-a-relay) for discovery, direct connections and encrypted relay fallback. Default public relays are intended for development and testing. For a dedicated relay, set `VIBE_RELAY_URL` to your iroh relay URL on both computers before launching. Network transfers include the full project and audio.
 

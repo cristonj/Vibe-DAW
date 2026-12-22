@@ -234,6 +234,35 @@ impl Performance {
             expression: exp,
         }))
     }
+    /// How far into the note its pitch is laid down, in frames.
+    pub(super) fn known(&self) -> u64 {
+        (self.table.len() as u64 - 1) * self.stride
+    }
+    /// Lays down pitch and level from `age` on. What was heard stays as it was,
+    /// so a bend continues the wave where it is.
+    pub(super) fn steer(
+        &mut self,
+        age: u64,
+        ahead: u64,
+        rate: u32,
+        [bend, vibrato]: [f32; 2],
+        gain: f32,
+    ) {
+        let step = self.stride as f64 / rate as f64;
+        if age == 0 {
+            self.table.truncate(1);
+            self.table[0].1 = gain;
+        } else {
+            self.table.truncate((age / self.stride) as usize + 2);
+        }
+        let mut place = self.table[self.table.len() - 1].0;
+        for i in self.table.len() as u64..=(age + ahead).div_ceil(self.stride) {
+            let time = (i - 1) as f64 * step;
+            let sway = vibrato * 0.5 * (TAU * 5. * time as f32).sin();
+            place += step * 2f64.powf((bend + sway) as f64 / 12.);
+            self.table.push((place, gain));
+        }
+    }
     pub(super) fn frame(
         &self,
         e: &Event,

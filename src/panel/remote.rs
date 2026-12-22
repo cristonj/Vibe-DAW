@@ -11,13 +11,38 @@ impl Producer {
     fn phone_id(&self) -> String {
         format!("{:016x}", self.history_thread.unwrap_or(self.id()))
     }
-    /// Names one proposal, so a late Keep cannot approve a newer one.
-    fn proposal_id(&self) -> Option<String> {
-        use std::hash::{Hash, Hasher};
-        let p = self.pending.as_ref()?;
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        (self.history.len(), &p.message, &p.changes).hash(&mut h);
-        Some(format!("{:016x}", h.finish()))
+    /// What a phone must ask before its next message, or null. Sending from the phone
+    /// already covers this thread's own history going back to the same provider.
+    fn phone_sharing(&self) -> Value {
+        let from = self
+            .unreviewed()
+            .map(|t| t.provider)
+            .find(|p| *p != self.provider);
+        if from.is_none() && (self.restored || !self.needs_review()) {
+            return Value::Null;
+        }
+        json!({"from":from.map(Provider::title),"to":self.provider.title()})
+    }
+    /// Applies the phone's answer. `history` is "share", "skip" or missing.
+    fn phone_review(&mut self, history: &Value) -> Result<()> {
+        match history.as_str() {
+            Some("skip") => {
+                self.history_start = self.history.len();
+                self.approved_history = None;
+                self.producer_notes.clear();
+            }
+            Some("share") => self.approve_history(),
+            _ => {
+                ensure!(
+                    self.phone_sharing().is_null(),
+                    "Choose what to share. Update Vibe on your phone, or send once from the computer."
+                );
+                if self.needs_review() {
+                    self.approve_history();
+                }
+            }
+        }
+        Ok(())
     }
     pub(crate) fn assign_phone_ids(&mut self) {
         for a in std::iter::once(&mut self.history_thread)
@@ -30,22 +55,6 @@ impl Producer {
         self.all()
             .find(|a| cmd["thread"] == a.phone_id())
             .context("Thread not found.")
-    }
-    pub(crate) fn phone_proposal(&self, cmd: &Value) -> Result<Project> {
-        let a = if cmd["thread"].is_null() {
-            self
-        } else {
-            self.phone_target(cmd)?
-        };
-        ensure!(
-            cmd["proposal"].is_string() && cmd["proposal"].as_str() == a.proposal_id().as_deref(),
-            "This proposal changed. Review the latest one."
-        );
-        Ok(a.pending
-            .as_ref()
-            .context("No pending proposal.")?
-            .project
-            .clone())
     }
     pub(crate) fn phone_read(&self, cmd: &Value, project: &Project) -> Result<Value> {
         if cmd["type"] == "producer.options" {
@@ -70,11 +79,7 @@ impl Producer {
                 .enumerate()
                 .map(|(i, t)| format!("@{} (track ID {i})", t.name))
                 .collect::<Vec<_>>();
-            let skills = TASKS
-                .iter()
-                .chain(STYLES)
-                .map(Guide::token)
-                .collect::<Vec<_>>();
+            let skills = skills::all().map(Guide::token).collect::<Vec<_>>();
             return Ok(
                 json!({"type":"result","provider":a.provider.title(),"model":connection.map(|c|&c.model),"effort":connection.and_then(|c|c.effort.as_deref()),"models":models,"tracks":tracks,"skills":skills}),
             );
@@ -82,7 +87,7 @@ impl Producer {
         if cmd["type"] == "producer.threads" {
             let rows = self.list_threads(false).map(|a| {
                 let preview = a.history.last().map(|t| t.answer.chars().take(160).collect::<String>()).unwrap_or_default();
-                json!({"thread":a.phone_id(),"title":a.caption(),"updatedAt":a.updated.saturating_mul(1000),"busy":a.busy(),"pending":a.pending.is_some(),"unread":a.unread,"preview":preview})
+                json!({"thread":a.phone_id(),"title":a.caption(),"updatedAt":a.updated.saturating_mul(1000),"busy":a.busy(),"pending":false,"unread":a.unread,"preview":preview})
             }).collect::<Vec<_>>();
             let provider = self
                 .connection
@@ -95,15 +100,6 @@ impl Producer {
         }
         let a = self.phone_target(cmd)?;
         let turns=a.history.iter().map(|t|json!({"parts":parts(project,&t.question,&t.answer,&t.work.regions,t.work.summary.as_deref().unwrap_or_default()),"question":t.question,"answer":t.answer,"mode":t.mode.name().to_lowercase(),"workedSecs":t.worked_secs.unwrap_or_default(),"steps":t.work.steps,"checks":t.work.checks,"summary":t.work.summary})).collect::<Vec<_>>();
-        let permission = match a.permission {
-            Permission::ReadOnly => "readOnly",
-            Permission::Review => "review",
-            Permission::AutoEdit => "auto",
-        };
-        let pending = a
-            .pending
-            .as_ref()
-            .map(|p| json!({"parts":parts(&p.project,"",&p.message,&regions(&p.base,&p.project),&p.message),"id":a.proposal_id(),"summary":p.message,"changes":p.changes.len()}));
         let live=a.job.as_ref().filter(|_|a.sending).map(|j|json!({"steps":j.milestones().into_iter().map(|m|m.0).collect::<Vec<_>>(),"text":j.progress()}));
         let started = a.started.filter(|_| a.busy()).map(|t| {
             threads::now()
@@ -111,7 +107,7 @@ impl Producer {
                 .saturating_sub(t.elapsed().as_millis() as u64)
         });
         Ok(
-            json!({"type":"result","thread":{"thread":a.phone_id(),"title":a.caption(),"mode":a.mode.name().to_lowercase(),"busy":a.busy(),"startedAt":started,"error":a.error,"permission":permission,"queue":a.queue,"live":live,"pending":pending,"turns":turns}}),
+            json!({"type":"result","thread":{"thread":a.phone_id(),"title":a.caption(),"mode":a.mode.name().to_lowercase(),"busy":a.busy(),"startedAt":started,"error":a.error,"permission":"auto","queue":a.queue,"live":live,"pending":null,"sharing":a.phone_sharing(),"turns":turns}}),
         )
     }
 }
@@ -157,22 +153,13 @@ impl Studio {
                 a.choose_thread(id);
             }
             ensure!(a.connection.is_some(), "Reconnect before sending.");
-            // Like the desktop composer: the thread's permission picks the mode.
-            let mode = if a.permission == Permission::ReadOnly {
-                Mode::Ask
-            } else {
-                Mode::Edit
-            };
             if a.busy() {
                 ensure!(a.queue.len() < MAX_DRAFTS, "The message queue is full.");
                 a.queue.push(text.into());
             } else {
                 ensure!(!a.pinned(), "Review the pending request first.");
-                ensure!(
-                    !a.needs_review(),
-                    "Review conversation sharing on the desktop first."
-                );
-                a.mode = mode;
+                a.phone_review(&cmd["history"])?;
+                a.mode = Mode::Edit;
                 if let Some(choice) = choice {
                     a.connection = Some(choice);
                 }
@@ -191,7 +178,7 @@ impl Studio {
                     },
                     beat: 0.,
                     audio: false,
-                    ask: mode != Mode::Edit,
+                    ask: false,
                     prompt: text.into(),
                     history: vec![],
                     conversation: None,
@@ -208,24 +195,7 @@ impl Studio {
         let id = target.id();
         match op {
             "producer.stop" => a.stop_thread(id),
-            "producer.decide" => {
-                let keep = cmd["keep"].as_bool().context("Choose keep or discard.")?;
-                ensure!(target.pending.is_some(), "No proposal to review.");
-                ensure!(
-                    cmd["proposal"].as_str() == target.proposal_id().as_deref(),
-                    "This proposal changed. Review the latest one."
-                );
-                ensure!(
-                    !self.auditioning,
-                    "This proposal is being auditioned on the computer."
-                );
-                ensure!(
-                    !keep || target.permission != Permission::ReadOnly,
-                    "Read only."
-                );
-                a.choose_thread(id);
-                self.decide_proposal(keep);
-            }
+            "producer.decide" => bail!("Producer's edits are already in the song."),
             _ => bail!("Unsupported Connect operation"),
         }
         Ok(json!({"type":"result"}))
@@ -283,6 +253,40 @@ fn phone_models_are_scoped_to_the_connected_provider() {
     choice["effort"] = Value::Null;
     choice["provider"] = json!("another");
     assert!(a.phone_choice(&choice).is_err());
+}
+
+#[test]
+fn phones_answer_the_sharing_review_themselves() {
+    let thread = |restored, provider| {
+        let mut a = Producer::default();
+        a.example();
+        a.history[0].shared = true;
+        a.restored = restored;
+        a.provider = provider;
+        a.producer_notes = "Private".into();
+        assert!(a.needs_review());
+        a
+    };
+    // Your own thread, reopened with the same provider, just continues.
+    let mut a = thread(true, Provider::OpenAI);
+    assert!(a.phone_sharing().is_null());
+    a.phone_review(&Value::Null).unwrap();
+    assert!(!a.needs_review() && a.recent_history().len() == 1);
+    // Imported chats, a new sign-in and another provider ask first.
+    a.revoke_session();
+    assert_eq!(a.phone_sharing()["from"], Value::Null);
+    assert!(a.phone_review(&Value::Null).is_err() && a.needs_review());
+    let mut a = thread(true, Provider::Google);
+    assert_eq!(
+        a.phone_sharing(),
+        json!({"from":Provider::OpenAI.title(),"to":Provider::Google.title()})
+    );
+    assert!(a.phone_review(&Value::Null).is_err() && a.needs_review());
+    a.phone_review(&json!("share")).unwrap();
+    assert!(!a.needs_review() && a.phone_sharing().is_null());
+    let mut a = thread(false, Provider::Google);
+    a.phone_review(&json!("skip")).unwrap();
+    assert!(!a.needs_review() && a.recent_history().is_empty() && a.producer_notes.is_empty());
 }
 
 #[test]

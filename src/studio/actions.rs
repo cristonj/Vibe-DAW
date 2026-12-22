@@ -28,9 +28,7 @@ impl Studio {
         self.projects.edited();
         self.repair_selection();
         self.dirty = self.baseline.as_ref() != Some(&self.project);
-        if self.producer.invalidate() && self.auditioning {
-            self.preview_changes(false)
-        }
+        self.producer.invalidate();
         self.refresh_playback();
     }
     pub fn queue(&mut self, a: Action) {
@@ -89,8 +87,7 @@ impl Studio {
             | Action::NewThread(_)
             | Action::StopThread(..)
             | Action::Demo
-            | Action::Fork
-            | Action::ForkResult => self.workspace_action(a),
+            | Action::Fork => self.workspace_action(a),
             Action::Save | Action::SaveAs => {
                 self.save(matches!(a, Action::SaveAs), None);
             }

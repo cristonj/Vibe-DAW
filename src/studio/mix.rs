@@ -93,17 +93,10 @@ impl Studio {
                     }
                 }
             });
-            label(
-                ui,
-                if m.format == Format::Wav {
-                    "Native WAV · Uncompressed audio for editing and mastering."
-                } else {
-                    "Uses local FFmpeg · Audio stays on this computer."
-                },
-            );
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label(format!("Full mix · .{}", m.format.ext()));
+                label(ui, &format!("≈ {}", file_size(m.bytes(&self.project))));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     export = ui
                         .add_enabled_ui(self.exporting.is_none(), |ui| {
@@ -113,6 +106,25 @@ impl Studio {
                         .clicked();
                 });
             });
+            let credits = &self.project.credits;
+            if !credits.is_empty() {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Sample credits");
+                    if ui.ink_button("Copy").clicked() {
+                        ui.ctx().copy_text(credits.join("\n"));
+                    }
+                });
+                label(
+                    ui,
+                    "Publish these with the song. Their licenses ask for it.",
+                );
+                egui::ScrollArea::vertical().max_height(96.).show(ui, |ui| {
+                    for line in credits {
+                        ui.add(egui::Label::new(line).wrap());
+                    }
+                });
+            }
         });
         let options = *m;
         if export && let Some(path) = dialog(m.format.label(), m.format.ext(), &self.project.name) {
@@ -120,5 +132,15 @@ impl Studio {
             open = false;
         }
         self.mix.open = open;
+    }
+}
+/// Counted the way this system's file manager counts.
+pub(super) fn file_size(bytes: u64) -> String {
+    let unit = if cfg!(windows) { 1024. } else { 1000. };
+    let mb = bytes as f64 / (unit * unit);
+    match mb {
+        _ if mb >= unit => format!("{:.1} GB", mb / unit),
+        _ if mb >= 9.95 => format!("{mb:.0} MB"),
+        _ => format!("{:.1} MB", mb.max(0.1)),
     }
 }

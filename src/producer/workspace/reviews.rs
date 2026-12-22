@@ -172,11 +172,13 @@ impl Workspace<'_> {
             for (name, edits) in work {
                 let base = base.clone();
                 let repo = self.options.repo.clone();
+                let online = self.options.online;
                 let rendered = self.sampler.rendered.clone();
                 workers.push(threads.spawn(move || -> Result<_> {
                     ensure!(!cancel(), "Cancelled");
                     let mut sampler = sampling::Sampler::new(cancel, &|_| {});
                     sampler.repo = repo;
+                    sampler.online = online;
                     sampler.rendered = rendered;
                     let raw = json!({"message":"","edits":edits}).to_string();
                     let song = Proposal::parse_scoped(&raw, &base, false, scope, &mut sampler)

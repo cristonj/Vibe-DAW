@@ -182,26 +182,27 @@ export function Ink({
     </View>
   );
 }
+/** The desktop key's lower edge. Uneven borders draw as a clipped strip on iOS. */
+export const edge = "0 2px 0 #090a11";
 export function Bevel() {
   const id = idOf(useId());
+  // Native layout sizes an absolute child's percentages without the parent's
+  // padding, so the wrapper fills the key and the drawing fills the wrapper.
   return (
-    <Svg
-      pointerEvents="none"
-      width="100%"
-      height="100%"
-      style={StyleSheet.absoluteFill}
-    >
-      <Defs>
-        <LinearGradient id={id} x1="0%" x2="0%" y1="0%" y2="100%">
-          <Stop offset="0" stopColor="#ffffff" stopOpacity={0.28} />
-          <Stop offset=".09" stopColor="#ffffff" stopOpacity={0.095} />
-          <Stop offset=".52" stopColor="#ffffff" stopOpacity={0.025} />
-          <Stop offset=".9" stopColor="#000000" stopOpacity={0.11} />
-          <Stop offset="1" stopColor="#000000" stopOpacity={0.29} />
-        </LinearGradient>
-      </Defs>
-      <Rect width="100%" height="100%" rx={7} fill={"url(#" + id + ")"} />
-    </Svg>
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id={id} x1="0%" x2="0%" y1="0%" y2="100%">
+            <Stop offset="0" stopColor="#ffffff" stopOpacity={0.28} />
+            <Stop offset=".09" stopColor="#ffffff" stopOpacity={0.095} />
+            <Stop offset=".52" stopColor="#ffffff" stopOpacity={0.025} />
+            <Stop offset=".9" stopColor="#000000" stopOpacity={0.11} />
+            <Stop offset="1" stopColor="#000000" stopOpacity={0.29} />
+          </LinearGradient>
+        </Defs>
+        <Rect width="100%" height="100%" rx={7} fill={"url(#" + id + ")"} />
+      </Svg>
+    </View>
   );
 }
 export function Key({

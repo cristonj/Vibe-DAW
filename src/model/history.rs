@@ -32,6 +32,8 @@ pub struct History {
     before: Vec<(Project, EditorSelection)>,
     after: Vec<(Project, EditorSelection)>,
     grouping: bool,
+    /// The Producer turn that owns the newest undo point.
+    turn: Option<u64>,
     pub versions: crate::versions::Timeline,
 }
 const UNDO_LIMIT: usize = 64;
@@ -45,7 +47,25 @@ impl History {
             self.before.push((old, selection.into()));
         }
         self.grouping = group;
+        self.turn = None;
         self.after.clear();
+    }
+    /// Everything one Producer turn lands in a row is a single undo point.
+    /// An edit by the musician in between starts another.
+    pub fn record_turn(&mut self, old: Project, selection: impl Into<EditorSelection>, turn: u64) {
+        if self.turn != Some(turn) {
+            self.record(old, selection, false);
+        }
+        self.turn = Some(turn);
+        self.grouping = false;
+        self.after.clear();
+    }
+    /// Drops the turn's undo point when it left the song as it was.
+    pub fn forget_turn(&mut self, turn: u64) {
+        if self.turn == Some(turn) {
+            self.before.pop();
+            self.turn = None;
+        }
     }
     pub fn finish(&mut self) {
         self.grouping = false
@@ -75,6 +95,7 @@ impl History {
         redo: bool,
     ) -> Option<EditorSelection> {
         self.finish();
+        self.turn = None;
         let (from, to) = if redo {
             (&mut self.after, &mut self.before)
         } else {

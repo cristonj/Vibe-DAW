@@ -4,10 +4,12 @@
 //! fraction of a second.
 #![allow(dead_code)]
 pub mod analysis;
+pub mod drums;
 pub mod repair;
 pub mod separate;
 pub mod signal;
 pub mod stretch;
+pub mod transcribe;
 pub mod tune;
 
 pub type Frame = [f32; 2];

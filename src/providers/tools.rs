@@ -174,7 +174,7 @@ fn answer(message: &Value, desk: &Desk) -> Option<Value> {
                 "protocolVersion": if known { wanted } else { PROTOCOL },
                 "capabilities": {"tools":{}},
                 "serverInfo": {"name":NAME,"title":"Vibe","version":env!("CARGO_PKG_VERSION")},
-                "instructions": "Read, edit and check the song that is open in Vibe. Edits go to a private draft."
+                "instructions": "Read, edit and check the song that is open in Vibe. Edits land in it right away."
             }))
         }
         "ping" => Some(json!({})),

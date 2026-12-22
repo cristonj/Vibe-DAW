@@ -1,9 +1,15 @@
 //! Parts, transposition and reading options belong to a project tab, never to the mix.
 use super::*;
+mod hands;
+mod layout;
+mod listen;
 mod music;
 mod page;
+mod rhythm;
 pub(super) mod xml;
+use crate::model::{KeyChange, MeterMap, SharedList, Signature};
 use music::*;
+use rhythm::*;
 pub(super) use xml::save;
 const PAGE_BARS: u32 = 2048;
 
@@ -14,7 +20,9 @@ pub(super) struct Score {
     parts: Vec<Part>,
     first: u32,
     last: u32,
+    /// The shortest written note, in ticks.
     grid: i32,
+    thirds: bool,
     concert: bool,
     names: bool,
     fingers: bool,
@@ -24,6 +32,7 @@ pub(super) struct Score {
     follow: bool,
     focus: usize,
     markers: bool,
+    engraving: layout::Engraving,
 }
 impl Score {
     pub(super) fn new(p: &Project) -> Self {
@@ -33,7 +42,8 @@ impl Score {
             parts: vec![],
             first: 1,
             last: p.meter.bar_before(p.beats()),
-            grid: 2,
+            grid: 6,
+            thirds: true,
             concert: true,
             names: false,
             fingers: false,
@@ -43,6 +53,7 @@ impl Score {
             follow: true,
             focus: 0,
             markers: true,
+            engraving: Default::default(),
         }
     }
     pub(super) fn sync(&mut self, p: &Project) {
@@ -74,7 +85,58 @@ impl Score {
         self.parts
             .iter()
             .zip(&p.tracks)
-            .filter(|(part, t)| part.on && has_notes(t))
+            .filter(|(part, _)| part.on)
+            .map(|(part, t)| (part, part.heard.as_ref().map_or(t, |r| &r.track)))
+            .filter(|(_, t)| has_notes(t))
+    }
+    /// Reads the notes of recordings that are switched on. The interface polls
+    /// and never waits. Export and phones wait on their own threads.
+    pub(super) fn listen(&mut self, p: &Project, wait: bool) {
+        let clock = p.clock();
+        for (part, t) in self.parts.iter_mut().zip(&p.tracks) {
+            listen::update(part, p, t, &clock, self.muted, wait);
+        }
+    }
+    /// Shows exactly these tracks and reads their recordings. Blocks.
+    /// Returns whether any of them has notes.
+    pub(super) fn only(&mut self, p: &Project, tracks: &[usize]) -> bool {
+        for (i, part) in self.parts.iter_mut().enumerate() {
+            part.on = tracks.contains(&i);
+        }
+        self.listen(p, true);
+        self.active(p).next().is_some()
+    }
+    /// Picks what to show first: the current track, or the first with notes.
+    pub(super) fn start(&mut self, p: &Project, current: Option<usize>) {
+        let find = |f: &dyn Fn(&Track) -> bool| p.tracks.iter().position(f);
+        self.focus = current
+            .filter(|&i| p.tracks.get(i).is_some_and(|t| readable(p, t)))
+            .or_else(|| find(&has_notes))
+            .or_else(|| find(&|t| readable(p, t)))
+            .unwrap_or(0);
+        if let (Some(part), Some(t)) = (self.parts.get_mut(self.focus), p.tracks.get(self.focus))
+            && !has_notes(t)
+        {
+            part.on = true;
+        }
+    }
+    fn empty(&self, p: &Project) -> String {
+        let on = || {
+            self.parts
+                .iter()
+                .zip(&p.tracks)
+                .filter(|(part, t)| part.on && readable(p, t))
+        };
+        if let Some((_, t)) = on().find(|(part, _)| part.listening) {
+            format!("Listening to {}…", t.name)
+        } else if let Some((_, t)) = on().next() {
+            format!(
+                "Vibe heard no clear notes in {}. Noise and full mixes are hard to write down.",
+                t.name
+            )
+        } else {
+            "Choose a track.".into()
+        }
     }
     pub(super) fn range(&mut self, p: &Project, a: f32, b: f32) {
         self.first = p.meter.bar_at(a);
@@ -138,15 +200,18 @@ impl Score {
             DragValue::new(&mut self.last).range(self.first..=end),
         ));
         ui.separator();
-        ui.ink_menu_button(format!("Grid  1/{}", 32 / self.grid), |ui| {
-            for i in [8, 4, 2, 1] {
+        ui.ink_menu_button(format!("Grid  1/{}", 96 / self.grid), |ui| {
+            for i in [24, 12, 6, 3] {
                 if ui
-                    .ink_selectable_value(&mut self.grid, i, format!("1/{}", 32 / i))
+                    .ink_selectable_value(&mut self.grid, i, format!("1/{}", 96 / i))
                     .clicked()
                 {
                     ui.close()
                 }
             }
+            ui.separator();
+            ui.add(switch(&mut self.thirds, "Triplets", MINT))
+                .on_hover_text("Beats played in thirds are written as triplets.");
         });
         let last_page = (self.last - self.first) / PAGE_BARS;
         self.page = self.page.min(last_page);
@@ -163,7 +228,7 @@ impl Score {
             for (name, toggle) in [
                 ("Concert pitch", &mut self.concert),
                 ("Note names", &mut self.names),
-                ("Fingering hints", &mut self.fingers),
+                ("Fingering", &mut self.fingers),
                 ("Section markers", &mut self.markers),
                 ("Include muted clips", &mut self.muted),
                 ("Light paper", &mut self.paper),
@@ -186,14 +251,15 @@ impl Score {
         }
     }
     fn sidebar(&mut self, ui: &mut Ui, s: &Studio) {
+        let reads = |t: &Track| readable(&s.project, t);
         ui.horizontal(|ui| {
             for label in ["All", "Only current", "Selected"] {
                 let enabled = match label {
                     "Selected" => s
                         .clips_selected
                         .iter()
-                        .any(|(i, _)| s.project.tracks.get(*i).is_some_and(has_notes)),
-                    "Only current" => s.project.tracks.get(s.track).is_some_and(has_notes),
+                        .any(|(i, _)| s.project.tracks.get(*i).is_some_and(reads)),
+                    "Only current" => s.project.tracks.get(s.track).is_some_and(reads),
                     _ => true,
                 };
                 if ui
@@ -216,7 +282,7 @@ impl Score {
                         .parts
                         .iter()
                         .zip(&s.project.tracks)
-                        .position(|(a, t)| a.on && has_notes(t))
+                        .position(|(a, t)| a.on && reads(t))
                         .unwrap_or(0);
                 }
             }
@@ -228,7 +294,7 @@ impl Score {
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 for (i, (part, t)) in self.parts.iter_mut().zip(&s.project.tracks).enumerate() {
-                    if !has_notes(t) {
+                    if !reads(t) {
                         continue;
                     }
                     ui.horizontal(|ui| {
@@ -249,13 +315,25 @@ impl Score {
                             self.focus = i;
                         }
                     });
+                    if !has_notes(t) {
+                        ui.horizontal(|ui| {
+                            ui.add_space(46.);
+                            let text = match &part.heard {
+                                _ if !part.on => "Recording",
+                                _ if part.listening => "Listening…",
+                                Some(r) if !has_notes(&r.track) => "No clear notes",
+                                _ => "Recording",
+                            };
+                            ui.label(RichText::new(text).size(12.).color(DIM));
+                        });
+                    }
                 }
             });
         ui.separator();
         let Some(part) = self.parts.get_mut(self.focus) else {
             return;
         };
-        if !has_notes(&s.project.tracks[self.focus]) {
+        if !reads(&s.project.tracks[self.focus]) {
             return;
         }
         label(ui, "Instrument");
@@ -272,6 +350,8 @@ impl Score {
                             part.instrument = name.into();
                             part.clef = clef;
                             part.shift = shift;
+                            part.tuning = None;
+                            part.auto = false;
                             ui.close()
                         }
                     }
@@ -292,11 +372,49 @@ impl Score {
                         .ink_selectable_value(&mut part.clef, clef, clef.info().0)
                         .clicked()
                     {
+                        part.auto = false;
                         ui.close();
                     }
                 }
             });
         });
+        let tunings = hands::tunings(&part.instrument);
+        if !tunings.is_empty() {
+            ui.horizontal(|ui| {
+                label(ui, "Show");
+                ui.ink_menu_button(part.view.name(), |ui| {
+                    for view in View::ALL {
+                        if ui
+                            .ink_selectable_value(&mut part.view, view, view.name())
+                            .clicked()
+                        {
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                label(ui, "Tuning");
+                let name = part.tuning.map_or("Automatic", |i| tunings[i].name);
+                ui.ink_menu_button(name, |ui| {
+                    if ui
+                        .ink_selectable_value(&mut part.tuning, None, "Automatic")
+                        .on_hover_text("The simplest tuning that reaches every note")
+                        .clicked()
+                    {
+                        ui.close();
+                    }
+                    for (i, t) in tunings.iter().enumerate() {
+                        if ui
+                            .ink_selectable_value(&mut part.tuning, Some(i), t.name)
+                            .clicked()
+                        {
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
         ui.horizontal(|ui| {
             label(ui, "Written pitch");
             ui.add(number_key(
@@ -309,18 +427,23 @@ impl Score {
             .on_hover_text(
                 "Off shows written pitches for transposing instruments. Playback is unchanged.",
             );
-        ui.add(switch(&mut self.fingers, "Fingering hints", MINT));
-        if self.fingers {
-            ui.label(
-                RichText::new("Piano chords · trumpet valves · string:semitones from open")
-                    .size(12.)
-                    .color(DIM),
-            );
+        let Some(guide) = hands::guide(&part.instrument) else {
+            return;
+        };
+        if tunings.is_empty() || part.view == View::Notes {
+            ui.add(switch(&mut self.fingers, "Fingering", MINT));
+        }
+        if self.fingers || !tunings.is_empty() && part.view != View::Notes {
+            ui.label(RichText::new(guide).size(12.).color(DIM));
         }
     }
 }
 fn has_notes(t: &Track) -> bool {
     t.clips.iter().any(|c| !c.notes.is_empty())
+}
+/// MIDI, or a recording whose notes can be heard.
+pub(super) fn readable(p: &Project, t: &Track) -> bool {
+    has_notes(t) || listen::has_recording(p, t)
 }
 impl Studio {
     fn score_id(&self) -> Id {
@@ -332,11 +455,7 @@ impl Studio {
             let opt = d.get_temp_mut_or_insert_with(id, || Score::new(&self.project));
             opt.sync(&self.project);
             opt.open = true;
-            opt.focus = if self.project.tracks.get(self.track).is_some_and(has_notes) {
-                self.track
-            } else {
-                self.project.tracks.iter().position(has_notes).unwrap_or(0)
-            };
+            opt.start(&self.project, Some(self.track));
             if let Some((a, b)) = self.selected_range {
                 opt.range(&self.project, a, b)
             }
@@ -351,6 +470,10 @@ impl Studio {
             return;
         };
         opt.sync(&self.project);
+        opt.listen(&self.project, false);
+        if opt.parts.iter().any(|part| part.listening) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         let mut open = true;
         let size = (ctx.screen_rect().size() - vec2(70., 108.)).max(vec2(320., 225.));
         Window::new("Sheet music")
@@ -406,9 +529,8 @@ impl Studio {
                 );
                 ui.scope_builder(UiBuilder::new().max_rect(page), |ui| {
                     if n == 0 {
-                        ui.centered_and_justified(|ui| {
-                            label(ui, "Choose a MIDI track. Recordings need note data first.")
-                        });
+                        let text = opt.empty(&self.project);
+                        ui.centered_and_justified(|ui| label(ui, &text));
                     } else if let Some(b) =
                         page::show(ui, &self.project, &opt, self.beat, self.playing)
                     {

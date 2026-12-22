@@ -35,7 +35,6 @@ type Commands = SyncSender<Result<Vec<u8>>>;
 /// A phone request the studio answers on the UI thread.
 pub(super) struct Remote {
     pub command: Value,
-    pub proposal: SyncSender<crate::model::Project>,
     pub reply: SyncSender<Result<Value>>,
     pub expires: Instant,
     pub load: Box<dyn Fn() -> Result<(Value, crate::model::Project)> + Send>,

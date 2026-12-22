@@ -61,12 +61,10 @@ pub enum ClientUpdate {
     #[default]
     Unknown,
     Missing,
-    /// The client is installed. `latest` is known only for clients Vibe
-    /// can check, and `managed` means another app keeps it current.
+    /// The client is installed. `latest` is known only where a registry says.
     Installed {
         version: String,
         latest: Option<String>,
-        managed: bool,
     },
     Updating(String),
     Updated {
@@ -74,6 +72,19 @@ pub enum ClientUpdate {
         changed: bool,
     },
     Failed(String),
+}
+
+impl ClientUpdate {
+    pub fn version(&self) -> Option<&str> {
+        match self {
+            Self::Installed { version, .. }
+            | Self::Updated { version, .. }
+            | Self::Updating(version) => {
+                Some(version).filter(|v| !v.is_empty()).map(|v| v.as_str())
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -154,6 +165,14 @@ impl Updates {
         self.shared.lock().unwrap().clients[provider as usize].clone()
     }
 
+    /// The version a client could move to, when that is known to be newer.
+    pub fn newer_client(&self, provider: Provider) -> Option<String> {
+        match self.client(provider) {
+            ClientUpdate::Installed { version, latest } => latest.filter(|l| newer(l, &version)),
+            _ => None,
+        }
+    }
+
     fn set_app(&self, ctx: &Context, state: AppUpdate) {
         self.shared.lock().unwrap().app = state;
         ctx.request_repaint();
@@ -172,14 +191,15 @@ impl Updates {
             ClientUpdate::Installed {
                 version: "0.179.0".into(),
                 latest: Some("0.181.0".into()),
-                managed: false,
             },
             ClientUpdate::Installed {
                 version: "1.6.1".into(),
                 latest: None,
-                managed: true,
             },
-            ClientUpdate::Unknown,
+            ClientUpdate::Installed {
+                version: "2.1.355".into(),
+                latest: Some("2.1.355".into()),
+            },
         ];
     }
 
@@ -285,7 +305,7 @@ impl Updates {
     /// Read each provider client's version. Runs the clients, so only call
     /// it when someone opens the update controls.
     pub fn read_clients(&self, ctx: &Context) {
-        for provider in [Provider::OpenAI, Provider::Google] {
+        for provider in Provider::ALL {
             if matches!(self.client(provider), ClientUpdate::Updating(_)) {
                 continue;
             }
@@ -295,8 +315,7 @@ impl Updates {
                     None => ClientUpdate::Missing,
                     Some(client) => match client.version() {
                         Ok(version) => ClientUpdate::Installed {
-                            latest: client.package(provider).and_then(|p| npm_latest(p).ok()),
-                            managed: client.managed,
+                            latest: package(provider).and_then(|p| npm_latest(p).ok()),
                             version,
                         },
                         Err(e) => ClientUpdate::Failed(format!("{e:#}")),
@@ -322,9 +341,12 @@ impl Updates {
         self.set_client(ctx, provider, ClientUpdate::Updating(before.clone()));
         let (this, ctx) = (self.clone(), ctx.clone());
         std::thread::spawn(move || {
+            // An idle client would hold on to the program being replaced.
+            crate::providers::close();
             let state = match client
                 .update(provider, latest.as_deref())
-                .and_then(|()| client.version())
+                // What runs next may be a new copy somewhere else.
+                .and_then(|()| Client::find(provider).unwrap_or(client).version())
             {
                 Ok(version) => ClientUpdate::Updated {
                     changed: version != before,
@@ -576,8 +598,8 @@ struct Client {
     exe: PathBuf,
     /// The npm global prefix for clients installed with `npm install -g`.
     npm: Option<PathBuf>,
-    /// Another app, such as T3 Code, keeps this copy current.
-    managed: bool,
+    /// Another app's private copy. Changing it would break that app.
+    borrowed: bool,
 }
 
 impl Client {
@@ -605,15 +627,10 @@ impl Client {
                 _ => dir.to_path_buf(),
             });
         Some(Self {
-            managed: exe.components().any(|c| c.as_os_str() == ".t3"),
+            borrowed: exe.components().any(|c| c.as_os_str() == ".t3"),
             npm,
             exe,
         })
-    }
-
-    /// The npm package to install, when Vibe updates this client through npm.
-    fn package(&self, provider: Provider) -> Option<&'static str> {
-        (self.npm.is_some() && provider == Provider::OpenAI).then_some("@openai/codex")
     }
 
     fn version(&self) -> Result<String> {
@@ -629,7 +646,10 @@ impl Client {
     /// Install `latest` from npm into the same prefix, or run the client's
     /// own updater. Codex's updater can pick a different npm on Windows.
     fn update(&self, provider: Provider, latest: Option<&str>) -> Result<()> {
-        let out = match (self.package(provider), &self.npm) {
+        if self.borrowed {
+            return self.adopt(&provider.home().context("No home folder")?);
+        }
+        let out = match (package(provider), &self.npm) {
             (Some(package), Some(prefix)) => {
                 let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
                 let spec = format!("{package}@{}", latest.unwrap_or("latest"));
@@ -648,21 +668,64 @@ impl Client {
             }
             _ => quiet(&self.exe).arg("update").output()?,
         };
-        if out.status.success() {
-            return Ok(());
+        done(&out)
+    }
+
+    /// Gives the musician their own copy of a client that came with another
+    /// app, in its usual place, and updates that one. Vibe uses it from then on.
+    fn adopt(&self, home: &Path) -> Result<()> {
+        let own = home.join(self.exe.file_name().context("No program name")?);
+        ensure!(!own.exists(), "{} is in the way", own.display());
+        fs::create_dir_all(home)?;
+        let result = fs::copy(&self.exe, &own)
+            .context("Could not copy the client")
+            .and_then(|_| done(&quiet(&own).arg("update").output()?));
+        let copy = Self {
+            exe: own.clone(),
+            npm: None,
+            borrowed: false,
+        };
+        // Nothing newer to have. The copy would only take up space.
+        if result.is_err() || copy.version().ok() == self.version().ok() {
+            let _ = fs::remove_file(&own);
         }
-        let err = String::from_utf8_lossy(&out.stderr);
-        if err.contains("EBUSY") || err.contains("EPERM") {
-            bail!(
-                "Could not replace the client. Close apps that use it, such as T3 Code, then try again."
-            )
+        // The updater leaves the previous program beside the new one.
+        let stem = format!("{}.", own.file_name().unwrap_or_default().to_string_lossy());
+        for entry in fs::read_dir(home).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&stem) && name.ends_with(".old") {
+                let _ = fs::remove_file(entry.path());
+            }
         }
-        let line = err
-            .lines()
-            .rev()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("The update did not finish");
-        bail!("{}", line.trim())
+        result
+    }
+}
+
+/// Turns what an updater printed into one line for the musician.
+fn done(out: &std::process::Output) -> Result<()> {
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    if err.contains("EBUSY") || err.contains("EPERM") {
+        bail!(
+            "Could not replace the client. Close apps that use it, such as T3 Code, then try again."
+        )
+    }
+    let line = err
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("The update did not finish");
+    bail!("{}", line.trim())
+}
+
+/// Where a client's versions are published.
+fn package(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::OpenAI => Some("@openai/codex"),
+        Provider::Claude => Some("@anthropic-ai/claude-code"),
+        Provider::Google => None,
     }
 }
 
@@ -782,12 +845,9 @@ mod live {
             String::from_utf8(get(&release.url("SHA256SUMS.txt").unwrap(), 65536, |_| {}).unwrap())
                 .unwrap();
         println!("checksum {:?}", checksum(&sums, &kind.asset()));
-        for provider in [Provider::OpenAI, Provider::Google] {
+        for provider in Provider::ALL {
             let client = Client::find(provider);
-            let latest = client
-                .as_ref()
-                .and_then(|c| c.package(provider))
-                .map(npm_latest);
+            let latest = package(provider).map(npm_latest);
             println!(
                 "{provider:?} {client:?} {:?} latest {latest:?}",
                 client.as_ref().map(Client::version)

@@ -1,3 +1,11 @@
+/** Whether letting go of a dragged sheet closes it: far enough, or flicked. */
+export const dismisses = (dy: number, velocity: number, height: number) =>
+  dy > Math.min(120, height / 3) || (dy > 12 && velocity > 0.6);
+/** A desktop too old for a request only says it is unsupported. */
+export const friendly = (message: string) =>
+  message.includes("Unsupported Connect operation")
+    ? "Your computer is running an older version of Vibe. Quit and reopen Vibe there, install any update it offers, then try again."
+    : message;
 export type Span = { start: number; end: number; text: string };
 export type Line = Span & {
   cueId?: string;
@@ -126,20 +134,13 @@ export type Thread = {
   updatedAt?: number;
   error: string | null;
   queue: string[];
+  /** Set when recent chat needs a yes before `to` receives it. */
+  sharing?: null | { from: string | null; to: string };
   live: null | { steps: string[]; text: string };
-  pending: null | {
-    id: string;
-    summary: string;
-    changes: number;
-    parts?: Part[];
-  };
   turns: Turn[];
 };
-export function poll(
-  state: Pick<Thread, "busy" | "pending"> | undefined,
-  active: boolean,
-) {
-  return !active ? 0 : state?.busy || state?.pending ? 1000 : 4000;
+export function poll(state: Pick<Thread, "busy"> | undefined, active: boolean) {
+  return !active ? 0 : state?.busy ? 1000 : 4000;
 }
 export type Item = {
   id: string;
@@ -165,7 +166,6 @@ export type Song = Item & {
   truncated?: boolean;
 };
 export type Row = Pick<Thread, "title" | "thread" | "busy"> & {
-  pending: boolean;
   unread: boolean;
   updatedAt?: number;
   preview: string;

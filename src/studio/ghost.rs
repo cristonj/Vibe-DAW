@@ -169,7 +169,6 @@ impl Studio {
             || self.pending.is_some()
             || self.error.is_some()
             || self.recording.open
-            || self.producer.preview().is_some()
             || (self.capture.is_none() && !ctx.input(|i| i.focused))
         {
             return false;

@@ -85,6 +85,9 @@ pub struct Project {
     pub master_fx: ChannelFx,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grooves: Vec<Groove>,
+    /// Lines the licenses of borrowed recordings ask to publish with the song.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub credits: Vec<String>,
     #[serde(skip)]
     pub samples: Vec<Arc<Sample>>,
 }
@@ -107,6 +110,7 @@ impl Default for Project {
             keys: SharedList::default(),
             master_fx: ChannelFx::default(),
             grooves: vec![],
+            credits: vec![],
             samples: vec![],
         }
     }
@@ -151,6 +155,10 @@ impl Project {
         ensure!(
             self.grooves.len() <= 64 && self.grooves.iter().all(Groove::valid),
             "Invalid groove"
+        );
+        ensure!(
+            self.credits.len() <= 256 && self.credits.iter().all(|c| c.len() <= 1000),
+            "Too many sample credits"
         );
         let mut notes = 0;
         let mut clips = 0;
@@ -282,6 +290,7 @@ impl Project {
         !self.tempo.is_empty()
             || !self.keys.is_empty()
             || !self.grooves.is_empty()
+            || !self.credits.is_empty()
             || !self.master_fx.is_default()
             || self
                 .cues

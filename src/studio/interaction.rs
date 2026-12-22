@@ -300,7 +300,7 @@ fn settings_shows_workspace_sound_and_provider_controls() {
         h.tick(vec![]);
     }
     let out = h.tick(vec![]);
-    for name in ["Workspace", "Clicks and dial ticks", "Shortcuts", "Updates"] {
+    for name in ["Workspace", "Audio & MIDI", "Shortcuts", "Updates & about"] {
         assert!(Harness::ink(&out, name).right() < 1000.);
     }
     h.click("Reset layout");
@@ -317,14 +317,11 @@ fn settings_shows_workspace_sound_and_provider_controls() {
     for _ in 0..3 {
         h.tick(vec![]);
     }
-    h.click("Producer & accounts");
-    h.tick(vec![]);
-    h.click("Provider sign-in…");
+    h.click("Providers");
     for _ in 0..3 {
         h.tick(vec![]);
     }
-    assert!(!h.studio.settings_open);
-    assert!(Harness::ink(&h.tick(vec![]), "Sign in with this provider").right() <= 1000.);
+    assert!(Harness::ink(&h.tick(vec![]), "OpenAI · Codex").right() <= 1000.);
 }
 
 #[test]
@@ -591,6 +588,26 @@ fn transport_ink_and_popups_fit_at_desktop_scales() {
     }
 }
 #[test]
+fn clicking_the_transport_counter_switches_between_bars_and_time() {
+    let mut h = Harness::new(1440., 1.);
+    // 96 BPM: beat 5 is the second beat of bar 2, 3.125 seconds in.
+    h.studio.beat = 5.;
+    h.tick(vec![]);
+    h.click("002.2.1");
+    let shown = |out: &FullOutput| {
+        let mut texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.pos.y < 60. => Some(t.galley.text().to_owned()),
+            _ => None,
+        });
+        texts.any(|t| t == "00:03.1")
+    };
+    assert!(shown(&h.tick(vec![])));
+    h.click("00:03.1");
+    let out = h.tick(vec![]);
+    assert!(!shown(&out));
+    Harness::ink(&out, "002.2.1");
+}
+#[test]
 fn status_clock_and_editable_key_share_their_visible_centers_at_each_scale() {
     for scale in [1., 1.25, 1.5, 2.] {
         let mut h = Harness::new(1000., scale);
@@ -680,9 +697,13 @@ fn sheet_music_keeps_notation_inside_the_page() {
         }
         for _ in 0..3 {
             let out = h.tick(vec![]);
-            let glyphs:Vec<_>=out.shapes.iter().filter(|s| {
-                matches!(&s.shape, Shape::Text(t) if t.galley.text().starts_with('\u{e050}'))
-            }).collect();
+            // Clefs, meters and noteheads.
+            let music = |t: &str| t.starts_with(|c| ('\u{e050}'..='\u{e0ff}').contains(&c));
+            let glyphs: Vec<_> = out
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, Shape::Text(t) if music(t.galley.text())))
+                .collect();
             assert!(!glyphs.is_empty(), "missing staff at {width}");
             let clip = glyphs[0].clip_rect;
             let sheet = out
@@ -770,7 +791,7 @@ fn meter_popup_targets_the_selected_bar_at_desktop_scales() {
 fn rebind_shortcut_rejects_conflicts_and_dispatches_the_new_key() {
     let mut h = Harness::new(1200., 1.);
     h.studio.settings_open = true;
-    h.studio.keys.page = 2;
+    h.studio.book.page = settings::Page::Shortcuts;
     for _ in 0..4 {
         h.tick(vec![]);
     }
@@ -1486,4 +1507,31 @@ fn lyric_lane_drag_tap_and_stage() {
     h.key(Key::L);
     h.key(Key::Escape);
     assert!(!h.studio.prompt.open);
+}
+#[test]
+fn an_edit_out_of_view_offers_the_way_there_and_never_scrolls_by_itself() {
+    let mut h = Harness::new(1000., 1.25);
+    h.studio.zoom = 8.;
+    h.tick(vec![]);
+    let edit = |h: &mut Harness, change: fn(&mut Project)| {
+        let old = h.studio.project.clone();
+        change(&mut h.studio.project);
+        h.studio.glow.follow(&old, &h.studio.project);
+        h.tick(vec![]);
+        h.tick(vec![])
+    };
+    let shows = |out: &FullOutput, name: &str| {
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == name))
+    };
+    // In view already, so there is nothing to offer.
+    let out = edit(&mut h, |p| p.tracks[0].clips[0].notes[0].pitch += 1);
+    assert!(!shows(&out, "Go to edit · Velvet keys · bar 1"));
+    let label = "Go to edit · Velvet keys · bar 7";
+    let out = edit(&mut h, |p| p.tracks[0].clips[3].notes[0].pitch += 1);
+    assert!(shows(&out, label) && h.studio.lane.offset == 0.);
+    h.click(label);
+    let out = h.tick(vec![]);
+    assert!(!shows(&out, label) && h.studio.lane.offset > 0.);
 }

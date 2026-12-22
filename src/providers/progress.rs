@@ -204,12 +204,52 @@ impl Stream {
             _ => None,
         }
     }
+    /// Claude Code has its own event names. Every one of them is a sign of life.
+    pub fn claude(&mut self, line: &Value) -> Option<Event> {
+        let event = &line["event"];
+        let working = |block: &Value| block["type"] == "tool_use";
+        Some(match (text(&line["type"]), text(&event["type"])) {
+            ("stream_event", "content_block_start") => {
+                self.begin("");
+                match text(&event["content_block"]["type"]) {
+                    "thinking" | "redacted_thinking" => Event::Thinking,
+                    "tool_use" => Event::Stage("Working"),
+                    _ => Event::Reply,
+                }
+            }
+            ("stream_event", "content_block_delta") => {
+                let delta = &event["delta"];
+                match text(&delta["type"]) {
+                    "text_delta" => return self.say("", text(&delta["text"]), false),
+                    "thinking_delta" => Event::Thinking,
+                    _ => Event::Reply,
+                }
+            }
+            ("assistant", _) => {
+                let blocks = line["message"]["content"].as_array()?;
+                if blocks.iter().any(working) {
+                    return Some(Event::Stage("Working"));
+                }
+                // The finished text repeats whatever was streamed.
+                let said = blocks.iter().find(|b| b["type"] == "text");
+                return match said {
+                    Some(block) => self.say("", text(&block["text"]), true),
+                    None => Some(Event::Reply),
+                };
+            }
+            ("stream_event" | "user" | "system" | "result", _) => Event::Reply,
+            _ => return None,
+        })
+    }
+    fn begin(&mut self, id: &str) {
+        self.item = id.into();
+        self.item_bytes = 0;
+        self.text.clear();
+        self.drafts = Default::default();
+    }
     fn say(&mut self, id: &str, delta: &str, full: bool) -> Option<Event> {
         if id != self.item {
-            self.item = id.into();
-            self.item_bytes = 0;
-            self.text.clear();
-            self.drafts = Default::default();
+            self.begin(id);
         }
         if delta.is_empty() {
             return None;

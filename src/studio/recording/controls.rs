@@ -9,6 +9,42 @@ pub(super) fn timer(seconds: f32) -> String {
     )
 }
 
+/// The lamp, title and place at the top of a recording window.
+pub(super) fn heading(ui: &mut Ui, title: &str, place: String, live: bool) {
+    let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 25.), Sense::hover());
+    let p = ui.painter();
+    let left = head.left_center();
+    brand_dot(p, Id::new("input lamp"), left + vec2(6., 0.), 5.5);
+    let g = p.layout_no_wrap(title.into(), bold(18.), FG);
+    p.galley(ink_origin(&g, left + vec2(21., 0.), Align::Min), g, FG);
+    let color = if live { FG } else { DIM };
+    text(
+        p,
+        head.right_center(),
+        Align2::RIGHT_CENTER,
+        place,
+        14.,
+        color,
+    );
+    line(
+        p,
+        head.left_bottom() + vec2(0., 5.),
+        head.right_bottom() + vec2(0., 5.),
+        BORDER,
+    );
+    ui.add_space(2.);
+}
+/// Sound from a microphone or interface, or notes from a keyboard. True when
+/// the other one is chosen.
+pub(super) fn source_switch(ui: &mut Ui, notes: bool) -> bool {
+    ui.horizontal(|ui| {
+        let sound = tab(ui, "Microphone or instrument", !notes).clicked();
+        let keys = tab(ui, "MIDI keyboard", notes).clicked();
+        if notes { sound } else { keys }
+    })
+    .inner
+}
+
 pub(super) fn selector(
     ui: &mut Ui,
     width: f32,

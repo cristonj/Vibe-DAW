@@ -855,6 +855,8 @@ fn render(
 }
 
 #[cfg(windows)]
+pub(super) use priority::AudioTask;
+#[cfg(windows)]
 mod priority {
     use windows_sys::{
         Win32::{
@@ -864,9 +866,9 @@ mod priority {
         core::w,
     };
 
-    pub(super) struct AudioTask(HANDLE);
+    pub(in crate::audio) struct AudioTask(HANDLE);
     impl AudioTask {
-        pub(super) fn register() -> Self {
+        pub(in crate::audio) fn register() -> Self {
             let mut index = 0;
             // SAFETY: The static task name is NUL-terminated. The OS writes
             // the task index synchronously and may decline registration.

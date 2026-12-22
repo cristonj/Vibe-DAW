@@ -1,6 +1,7 @@
 //! Producer selects opaque recording IDs. Only this native worker can resolve
 //! them. No provider-supplied URL, shell command, file path or credential.
 use super::{
+    online,
     sample_catalog::{RECORDINGS, STARTERS},
     sample_render::{self, Hit},
     sample_sources,
@@ -19,12 +20,16 @@ use std::{
 };
 
 pub(super) struct Sampler<'a> {
-    cache: HashMap<&'static str, Arc<Sample>>,
+    cache: HashMap<String, (Arc<Sample>, String, Option<String>)>,
     pub cancel: &'a (dyn Fn() -> bool + Sync),
     /// Song history, when the song has one.
     pub repo: Option<crate::versions::Repo>,
     progress: &'a dyn Fn(&'static str),
     pub(super) rendered: Arc<AtomicUsize>,
+    /// Whether recordings may come from an online search.
+    pub(super) online: bool,
+    /// Credit lines for recordings used since the last `credit`.
+    owed: Vec<String>,
 }
 impl<'a> Sampler<'a> {
     pub fn new(cancel: &'a (dyn Fn() -> bool + Sync), progress: &'a dyn Fn(&'static str)) -> Self {
@@ -34,6 +39,8 @@ impl<'a> Sampler<'a> {
             repo: None,
             progress,
             rendered: Default::default(),
+            online: false,
+            owed: vec![],
         }
     }
     pub fn repo(&self) -> Result<crate::versions::Repo> {
@@ -48,23 +55,41 @@ impl<'a> Sampler<'a> {
             let sample = samples.get(i).context("Missing source recording")?;
             return Ok((sample.clone(), format!("Project sample {}", i + 1)));
         }
-        let item = RECORDINGS
-            .iter()
-            .find(|x| x.id == source)
-            .context("Choose a recording from the sample library")?;
-        if !self.cache.contains_key(item.id) {
+        if !self.cache.contains_key(source) {
             ensure!(
                 self.cache.len() < 32,
                 "Use at most 32 source recordings in one pass"
             );
             (self.progress)("Finding a recording");
-            self.cache
-                .insert(item.id, sample_sources::load(item, self.cancel)?);
+            let found = if online::is(source) {
+                ensure!(self.online, "Online samples are off in Settings");
+                let (sample, item) = online::load(source, self.cancel)?;
+                (sample, item.label(), item.credit())
+            } else {
+                let item = RECORDINGS
+                    .iter()
+                    .find(|x| x.id == source)
+                    .context("Choose a recording from the sample library")?;
+                let sample = sample_sources::load(item, self.cancel)?;
+                (
+                    sample,
+                    format!("{} · {} · CC0", item.name, item.source),
+                    None,
+                )
+            };
+            self.cache.insert(source.into(), found);
         }
-        Ok((
-            self.cache[item.id].clone(),
-            format!("{} · {} · CC0", item.name, item.source),
-        ))
+        let (sample, origin, credit) = self.cache[source].clone();
+        self.owed.extend(credit);
+        Ok((sample, origin))
+    }
+    /// Keeps the credits its new recordings ask for with the song.
+    pub fn credit(&mut self, p: &mut Project) {
+        for line in self.owed.drain(..) {
+            if !p.credits.contains(&line) {
+                p.credits.push(line);
+            }
+        }
     }
     pub fn clip(&mut self, original: &Project, p: &mut Project, part: Part) -> Result<String> {
         let Part {

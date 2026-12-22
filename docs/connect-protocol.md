@@ -88,7 +88,7 @@ Unsaved desktop changes block edits. Open songs support desktop undo.
   `words` as in the summary. Word times are absolute seconds like line times.
   Include optional `say`, `joined`, `stress` and MIDI `pitch` to retain them.
 
-The summary includes tempo points (`beat`, `second`, `bpm`, optional `ramp`) and `meters` (one-based bar, start beat, numerator, denominator). An audio clip includes 64 waveform peaks. A clip's optional `color` overrides the track color.
+The summary includes tempo points (`beat`, `second`, `bpm`, optional `ramp`) and `meters` (one-based bar, start beat, numerator, denominator). An audio clip includes 64 to 600 evenly spaced waveform peaks, about twelve per second. A clip's optional `color` overrides the track color.
 
 ### Mix preview (phone)
 
@@ -105,8 +105,8 @@ to the app.
 
 ## Producer
 
-Producer still runs on the host, with the host's provider connection,
-permissions and history. The phone works on the **shared song**. The host opens
+Producer still runs on the host, with the host's provider connection
+and history. The phone works on the **shared song**. The host opens
 that song in a tab when needed, without switching the visible tab if it can.
 
 `thread` is the 16-hex-digit thread id. All requests carry the song `id`.
@@ -116,29 +116,36 @@ that song in a tab when needed, without switching the visible tab if it can.
 | `{"type":"producer.threads","id"}` | `{"connected":bool,"provider":"Codex · gpt-…"\|"","threads":[ThreadRow]}` |
 | `{"type":"producer.options","id","thread":null}` | Current provider, model and effort, `models` with IDs, names and effort options, track mentions and skill tokens. Pass a thread ID for its own settings. |
 | `{"type":"producer.thread","id","thread"}` | `{"thread":Thread}` |
-| `{"type":"producer.send","id","thread"\|null,"text"}` | `{"thread":"<id>"}`. A null thread starts a new one. Optional `choice` contains the current `provider`, a listed `model` and a supported `effort` or null. Model changes require an idle thread. |
-| `{"type":"producer.decide","id","thread","proposal","keep":bool}` | `{}`: keep or discard the pending proposal |
+| `{"type":"producer.send","id","thread"\|null,"text"}` | `{"thread":"<id>"}`. A null thread starts a new one. Optional `choice` contains the current `provider`, a listed `model` and a supported `effort` or null. Model changes require an idle thread. Optional `history` answers `Thread.sharing`: `"share"` or `"skip"`. |
 | `{"type":"producer.stop","id","thread"}` | `{}` |
 
 ```jsonc
 ThreadRow = {"thread":"…","title":"…","updatedAt":ms,"busy":bool,"pending":bool,"unread":bool,"preview":"last answer, ≤160 chars"}
 Thread = {
   "thread":"…","title":"…","mode":"edit","busy":bool,"startedAt":ms|null,
-  "error":null|"…","permission":"auto"|"review"|"readOnly",
+  "error":null|"…","permission":"auto",
   "queue":["queued follow-up"],
+  "sharing":null|{"from":"Google"|null,"to":"OpenAI"},
   "live":{"steps":["Measured the vocal"],"text":"partial answer"}|null,
-  "pending":null|{"id":"…","summary":"Lowered the bass 2 dB in bars 9–16","changes":3},
+  "pending":null,
   "turns":[{"question":"…","answer":"markdown","mode":"edit","workedSecs":12,
             "steps":["…"],"checks":["…"],"summary":"…"|null}]
 }
 ```
 
-Phones poll `producer.thread` about once a second while `busy` or `pending`,
-and every few seconds otherwise. A send to a busy thread queues the message,
+Edits land in the shared song while Producer works. `pending` and `permission`
+are fixed values that hosts through 0.8 used for edits awaiting a decision.
+
+Phones poll `producer.thread` about once a second while `busy`, and every few
+seconds otherwise. A send to a busy thread queues the message,
 as the desktop composer does. The phone sends no mode. Producer decides
-whether to answer, plan or edit, subject to the desktop thread's permissions.
-Read-only threads cannot apply edits. Errors such as "Reconnect before
-sending." come back as `error` responses.
+whether to answer, plan or edit.
+When `sharing` is set, recent chat has not been approved for the provider in `to`.
+Ask, then send with `history`. `from` names another provider that wrote part of
+it, or is null after an import or a new sign-in. A thread reopened from this
+computer with the same provider needs no answer. `"skip"` starts a conversation
+without the earlier chat.
+Errors such as "Reconnect before sending." come back as `error` responses.
 
 ## Sheet music (phone)
 
@@ -147,16 +154,24 @@ written by the same exporter as the desktop Sheet music view:
 
 ```jsonc
 {"type":"result","revision":"…","musicxml":"<?xml …><score-partwise …>…",
- "tracks":[{"index":0,"name":"Velvet keys"}]}
+ "tracks":[{"index":0,"name":"Velvet keys"},{"index":4,"name":"Vocal","audio":true}],
+ "shown":[0]}
 ```
 
 - `index` is the track's position in the project. `null` selects every MIDI
-  track. Audio tracks, buses and empty tracks have no sheet music.
-- `tracks` in the response always lists **every** MIDI track, whatever was
-  requested, so the phone can show its track picker.
-- The score covers the whole song at concert pitch on a 1/16 grid, with
-  section markers. Muted clips are left out.
-- An empty list, an index without notes or a song without MIDI returns an error.
+  track. In a song without MIDI it selects the first recording with clear
+  notes. Buses and empty tracks have no sheet music.
+- `tracks` in the response always lists **every** track that can be read,
+  whatever was requested, so the phone can show its track picker. `audio` marks
+  a track with recordings and no MIDI. `shown` lists the tracks on the page.
+- The computer writes a recording's notes down when its track is requested and
+  remembers them while Vibe runs. A recording without clear notes returns an
+  error.
+- The score covers the whole song at concert pitch on a 1/16 grid with
+  triplets and section markers. Guitars and basses include a tab staff, and
+  piano parts have two staves. Muted clips are left out.
+- An empty list, an index without notes or recordings, or a song with neither
+  returns an error.
 
 The score viewer and inline chat use the same offline OpenSheetMusicDisplay
 page in `mobile/app/src/score/osmdHtml.ts`. Its VexFlow renderer uses glyphs
@@ -171,8 +186,6 @@ Commit the generated page so regular app builds need no Python packages.
 
 ### Limits
 
-- `producer.decide` must name the pending proposal's `id`. A stale id, or a
-  proposal the desktop is auditioning, returns an error.
 - Phones can start at most three Producer turns at a time per song and create
   at most 64 threads per song. Sends to a busy thread queue up to eight
   messages.
@@ -183,8 +196,7 @@ Commit the generated page so regular app builds need no Python packages.
 
 ### Rich parts
 
-Each turn in `producer.thread` and its non-null `pending` proposal has a
-`parts` array, possibly empty. Keep displaying the existing text fields.
+Each turn in `producer.thread` has a `parts` array, possibly empty. Keep displaying the existing text fields.
 Indices are zero-based in the relevant project. All times are absolute
 seconds through its tempo map. Note pitch is a MIDI number and velocity
 is normalized. Ignore unknown part kinds.
@@ -202,19 +214,16 @@ clips on that track, or the song for channel settings. Notes show up to 512
 overlapping notes per region and the tempo at its start. Audio references
 cover the first 60 seconds at most. Applied turns use the current arrangement
 and saved edit ranges. Older history without ranges still shows mentions and
-validated desktop charts. Pending cards use the proposal and its base.
+validated desktop charts.
 
-- `{"type":"snippet","id","revision","track":0|null,"from":0,"to":8,"version":"current"|"proposal","thread":"…"}`
+- `{"type":"snippet","id","revision","track":0|null,"from":0,"to":8,"version":"current"}`
   returns the same base64 stereo WAV response as `preview`. Use null for
   the mix or a track index to solo. Supply the shared song revision, a
-  nonnegative start and a later end at most 60 seconds away. Current audio
-  comes from the shared file. For a proposal, also send the pending
-  `proposal` ID and its `thread`. Stale proposal IDs are rejected. Only the most recent
-  current snippet is cached. Pairing is required for both versions.
+  nonnegative start and a later end at most 60 seconds away. The audio
+  comes from the shared file. Only the most recent snippet is cached. Pairing is
+  required.
 - `score` accepts optional `from` and `to` seconds (default start and end of
-  song). It includes whole bars intersecting that half-open interval. To read
-  proposed notes, include `version: "proposal"`, `thread` and `proposal`. In that
-  case the score response identifies the proposal in its `revision` field.
+  song). It includes whole bars intersecting that half-open interval.
 - Each `song.tracks[]` also has numeric `volumeDb` and `pan`, boolean `solo`
   and `bus`, and a `notes` array on each MIDI clip using the note format above.
   At most 2,000 notes are returned in track and clip order. `song.truncated`

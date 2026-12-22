@@ -512,7 +512,6 @@ impl Studio {
         }
         if let Some(pitch) = audition
             && !self.playing
-            && !self.auditioning
         {
             if self.player.is_none() {
                 self.player = audio::Player::open().ok();

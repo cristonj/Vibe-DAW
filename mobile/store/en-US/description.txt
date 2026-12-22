@@ -15,7 +15,7 @@ READ THE SCORE
 Open a shared song as sheet music.
 
 WORK WITH PRODUCER
-Producer is the optional AI assistant in Vibe. Ask a question, make a plan or describe an edit. When Producer proposes a change, choose Keep or Discard.
+Producer is the optional AI assistant in Vibe. Ask a question, make a plan or describe an edit. Its edits land in the song as you watch, and one undo takes them back.
 
 Producer runs on your computer with the Codex, Antigravity or Claude Code client you connected there. It sends your message and details of the song to that provider. Your provider's limits, charges and terms apply. You can use the rest of the app without Producer.
 

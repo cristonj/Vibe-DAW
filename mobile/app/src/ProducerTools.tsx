@@ -11,6 +11,12 @@ import { call } from "./connect";
 import { c } from "./theme";
 import { Txt, Sheet, s, Button } from "./ui";
 import { feel } from "./Hardware";
+const effortName = (e: string | null) =>
+  !e
+    ? "Default"
+    : e === "xhigh"
+      ? "Extra high"
+      : e[0].toUpperCase() + e.slice(1);
 export type Choice = { provider: string; model: string; effort: string | null };
 type Options = Choice & {
   models: { id: string; name: string; efforts: string[] | null }[];
@@ -69,7 +75,7 @@ export function ProducerTools({
               ●{" "}
             </Txt>
             {current?.name ?? "Reconnect on desktop"}
-            {effort ? " · " + effort : ""}
+            {effort ? " · " + effortName(effort) : ""}
             {current && !busy ? "  ▾" : ""}
           </Txt>
         </Pressable>
@@ -104,13 +110,19 @@ export function ProducerTools({
         {sheet === "Model" && !!current?.efforts?.length && (
           <ScrollView
             horizontal
-            contentContainerStyle={{ gap: 6, paddingBottom: 12 }}
-            style={{ flexGrow: 0 }}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{
+              gap: 8,
+              paddingHorizontal: 24,
+              paddingTop: 4,
+              paddingBottom: 14,
+            }}
+            style={{ flexGrow: 0, marginHorizontal: -24 }}
           >
             {[null, ...current.efforts].map((e) => (
               <Button
                 key={e ?? "default"}
-                label={e ?? "Default"}
+                label={effortName(e)}
                 compact
                 light={e === effort}
                 on={() =>
@@ -157,7 +169,9 @@ export function ProducerTools({
                   sheet === "Model" && model === v ? c.emerald : c.foreground
                 }
               >
-                {sheet === "Model" ? data.models[i].name : v}
+                {sheet === "Model"
+                  ? data.models[i].name
+                  : v.replace(/ \(track ID \d+\)/, "")}
               </Txt>
             </Pressable>
           ))}

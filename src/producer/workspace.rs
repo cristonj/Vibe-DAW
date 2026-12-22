@@ -1,5 +1,5 @@
-//! The private draft behind Producer's tools. The official client decides what to read and
-//! change. Nothing reaches the song until it finishes and the musician's settings accept.
+//! The working copy behind Producer's tools. The official client decides what to read and
+//! change. Each finished batch is published, and the studio lands it in the open song.
 use super::*;
 mod reviews;
 use crate::files::Sample;
@@ -16,7 +16,11 @@ pub struct Options {
     pub draft: Arc<Mutex<Option<Project>>>,
     pub listen: bool,
     pub web: bool,
+    /// Whether the sample search may look online.
+    pub online: bool,
     pub notes: String,
+    /// How this musician always wants Producer to work.
+    pub wishes: String,
     /// Song history to inspect, restore from and merge.
     pub repo: Option<crate::versions::Repo>,
 }
@@ -108,7 +112,7 @@ pub(crate) fn tools() -> Value {
         tool(
             "edit",
             "Edit the draft",
-            "Apply a batch of edits to the private draft. The batch lands whole or not at all. The result includes a check of what changed.",
+            "Apply a batch of edits to the open song. The batch lands whole or not at all. The result includes a check of what changed.",
             list(
                 "edits",
                 "op",
@@ -173,6 +177,7 @@ impl Prompt {
     ) -> Workspace<'a> {
         let mut sampler = sampling::Sampler::new(cancel, stage);
         sampler.repo = options.repo.clone();
+        sampler.online = options.online;
         Workspace {
             request,
             options,
@@ -235,7 +240,7 @@ impl Workspace<'_> {
         }
         Ok((result, None))
     }
-    /// Lets the musician watch the draft take shape.
+    /// Hands the draft to the studio, which lands it in the open song.
     fn show(&self) {
         let shown = &self.options.draft;
         *shown.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.draft.project.clone());
@@ -362,6 +367,7 @@ impl Workspace<'_> {
                 );
                 let p = &mut self.draft.project;
                 p.samples.push(Sample::from_frames(frames, measure::RATE)?);
+                self.sampler.credit(p);
                 sampling::room(p)?;
                 json!(format!("project-{}", p.samples.len() - 1))
             }
@@ -405,6 +411,10 @@ impl Workspace<'_> {
                 .context("No such file in this request")?
                 .chunk(*offset);
         }
+        ensure!(
+            self.options.online || !matches!(query, Inspect::Samples { online: true, .. }),
+            "Online samples are off in Settings. Search the built-in library"
+        );
         query.run(
             &self.draft.project,
             &self.request.project,
@@ -498,7 +508,7 @@ impl Workspace<'_> {
             self.check = None;
             self.cache.changed();
             self.show();
-            let result = json!({"staged":name,"draft":"Reset to the original song and IDs. No version written until accepted."});
+            let result = json!({"staged":name,"draft":"Reset to the original song and IDs. Its version is written when you finish."});
             let log = &self.options.log;
             let step = log.start(&format!("Staged {name}"), a.clone());
             log.finish(step, result.clone(), false);
@@ -653,7 +663,7 @@ impl Workspace<'_> {
             }
             message = v["message"].as_str().unwrap_or_default().into();
         }
-        // Unmerged work is reviewable after the user accepts the parent turn.
+        // Unmerged work stays available as versions of its own.
         for (name, branch) in std::mem::take(&mut self.reviews) {
             self.keep_branch(name, branch)?;
         }

@@ -534,11 +534,7 @@ impl Producer {
         clip: Option<usize>,
         note: Option<usize>,
     ) -> bool {
-        let mode = if self.permission == Permission::ReadOnly && self.mode == Mode::Edit {
-            Mode::Ask
-        } else {
-            self.mode
-        };
+        let mode = self.mode;
         let scope = Scope {
             track,
             clip,
@@ -709,13 +705,15 @@ mod tests {
     }
 
     #[test]
-    fn refresh_and_insert_stay_local_preserve_the_draft_and_honor_read_only() {
+    fn refresh_and_insert_stay_local_preserve_the_draft_and_mode() {
         let song = Project::default();
         let ctx = Context::default();
         install_fonts(&ctx);
-        let mut a = Producer::default();
-        a.set_permission(Permission::ReadOnly);
-        a.prompt = "Keep the first verse.".into();
+        let mut a = Producer {
+            mode: Mode::Ask,
+            prompt: "Keep the first verse.".into(),
+            ..Default::default()
+        };
         let draw = |a: &mut Producer, events| {
             let mut inserted = false;
             let out = ctx.run(

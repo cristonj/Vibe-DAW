@@ -50,6 +50,9 @@ pub struct LaneEditor {
     #[serde(skip)]
     grab: Vec2,
     pub(crate) offset: f32,
+    /// Where the arrangement should scroll vertically next.
+    #[serde(skip)]
+    pub(crate) reveal: Option<f32>,
 }
 
 impl LaneEditor {
@@ -512,7 +515,6 @@ impl Studio {
             );
         }
         let mut readout = None;
-        let mut proposed = false;
         ui.scope_builder(UiBuilder::new().max_rect(chart), |ui| {
             let scroll = ScrollArea::horizontal()
                 .auto_shrink([false, false])
@@ -554,18 +556,13 @@ impl Studio {
                         CursorIcon::Crosshair
                     });
                     plot.grid(ui.painter(), &axis, gutter, self.transport_meter());
-                    if let Some(proposal) = self
-                        .producer
-                        .preview()
-                        .and_then(|p| p.tracks.get(self.track))
-                        && proposal.automation.lane(target) != t.automation.lane(target)
-                    {
-                        proposed = true;
-                        plot.paint(ui, t, selected, hover, DIM);
-                        plot.paint(ui, proposal, None, None, VIOLET.lerp_to_gamma(FG, 0.28));
-                    } else {
-                        plot.paint(ui, t, selected, hover, accent);
-                    }
+                    plot.paint(ui, t, selected, hover, accent);
+                    light(
+                        ui.painter(),
+                        area,
+                        4.,
+                        self.glow.level(Mark::Lane(t.id.0, target)),
+                    );
                     let x = plot.x(self.cursor_beat());
                     line(
                         ui.painter(),
@@ -604,8 +601,6 @@ impl Studio {
         );
         let hint = if footer.width() < 580. {
             "Drag to move    Right-click for options"
-        } else if proposed {
-            "Producer proposal in pink   ·   Audition before keeping it"
         } else if t.automation.lane(target).is_some_and(|l| l.bypass) {
             "Bypassed   ·   The mixer controls this parameter"
         } else {

@@ -8,6 +8,7 @@ pub(crate) mod attachments;
 mod context;
 mod inspect;
 mod measure;
+mod online;
 mod ops;
 use ops::{Ids, separate};
 mod script;
@@ -209,17 +210,6 @@ pub struct Proposal {
     pub project: Project,
 }
 impl Proposal {
-    /// Moves the proposal onto a song that changed while it was being written.
-    pub fn rebase(&mut self, current: &Project) {
-        let (song, report) = crate::versions::land(&self.base, &self.project, current);
-        self.project = song;
-        self.base = current.clone();
-        self.checks.push(match report.conflicts.len() {
-            0 => "Combined with the edits made meanwhile".into(),
-            1 => format!("Combined with the edits made meanwhile · 1 conflict · {}", report.conflicts[0]),
-            n => format!("Combined with the edits made meanwhile · {n} conflicts, both sides kept where possible"),
-        });
-    }
     #[cfg(test)]
     pub fn parse(raw: &str, source: &Project, ask: bool) -> Result<Self> {
         Self::parse_scoped(
@@ -603,6 +593,7 @@ impl Proposal {
         if source.tracks.is_empty() && !p.tracks.is_empty() {
             p.loop_end = p.beats()
         }
+        sampler.credit(&mut p);
         p.validate()?;
         Ok(Self {
             base: source.clone(),

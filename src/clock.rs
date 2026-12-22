@@ -1,4 +1,4 @@
-//! Checkpoint times, stored in UTC and shown on the musician's own clock.
+//! Times stored in UTC and shown on the musician's own clock.
 
 use time::{
     Date, OffsetDateTime, PrimitiveDateTime, Time, format_description::well_known::Rfc3339,
@@ -102,8 +102,25 @@ fn parse(stamp: &str) -> Option<(OffsetDateTime, PrimitiveDateTime, Date)> {
     Some((utc, local(utc)?, local(OffsetDateTime::now_utc())?.date()))
 }
 
+/// The date on the wall.
+pub(crate) fn today() -> Option<Date> {
+    Some(local(OffsetDateTime::now_utc())?.date())
+}
+
+/// When something in the near future happens, such as "4:50 PM" or "Fri 4:50 PM".
+pub(crate) fn upcoming(stamp: i64) -> Option<String> {
+    let t = local(OffsetDateTime::from_unix_timestamp(stamp).ok()?)?;
+    let clock = twelve(t, false);
+    Some(match (t.date() - today()?).whole_days() {
+        ..=0 => clock,
+        1 => format!("tomorrow {clock}"),
+        2..=6 => format!("{} {clock}", &t.weekday().to_string()[..3]),
+        _ => format!("{} {}, {clock}", &t.month().to_string()[..3], t.day()),
+    })
+}
+
 /// Compact time for a timeline row. Today's rows need only the clock.
-pub(super) fn short(stamp: &str) -> String {
+pub(crate) fn short(stamp: &str) -> String {
     let Some((_, t, today)) = parse(stamp) else {
         return stamp.into();
     };
@@ -115,7 +132,7 @@ pub(super) fn short(stamp: &str) -> String {
 }
 
 /// Exact time for the selected checkpoint, with its age.
-pub(super) fn full(stamp: &str) -> String {
+pub(crate) fn full(stamp: &str) -> String {
     let Some((utc, t, today)) = parse(stamp) else {
         return stamp.into();
     };
@@ -145,4 +162,16 @@ fn readable_times() {
     let zone = local(now).unwrap().assume_utc() - now.replace_nanosecond(0).unwrap();
     assert!(zone.whole_hours().abs() <= 14 && zone.whole_seconds() % 900 == 0);
     assert_eq!(short("not a time"), "not a time");
+}
+#[test]
+fn a_reset_reads_like_a_plan() {
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let text = |days: i64| upcoming(now + days * 86400).unwrap();
+    assert!(text(0).ends_with('M'));
+    assert!(text(1).starts_with("tomorrow "));
+    let weekday = (today().unwrap() + time::Duration::days(4))
+        .weekday()
+        .to_string();
+    assert!(text(4).starts_with(&weekday[..3]));
+    assert!(text(20).contains(", "));
 }

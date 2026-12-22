@@ -16,7 +16,7 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SECONDS: usize = 20;
 const GUITAR: &[u8] = include_bytes!("sample_catalog/guitar-e3.wav");
 
-static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+pub(super) static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(0)
@@ -35,7 +35,7 @@ fn check(cancel: &dyn Fn() -> bool) -> Result<()> {
     Ok(())
 }
 
-fn read(mut from: impl Read, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>> {
+pub(super) fn read(mut from: impl Read, most: usize, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>> {
     let mut buffer = [0; 32 * 1024];
     let mut data = Vec::new();
     loop {
@@ -44,7 +44,11 @@ fn read(mut from: impl Read, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>> {
         if n == 0 {
             return Ok(data);
         }
-        ensure!(data.len() + n <= MAX_BYTES, "Sample exceeds 8 MiB");
+        ensure!(
+            data.len() + n <= most,
+            "Sample exceeds {} MiB",
+            most / 1024 / 1024
+        );
         data.extend_from_slice(&buffer[..n]);
     }
 }
@@ -64,14 +68,18 @@ fn verified(data: &[u8], item: &Recording) -> bool {
     }
 }
 
-fn decode(bytes: Vec<u8>, cancel: &dyn Fn() -> bool) -> Result<Arc<Sample>> {
+pub(super) fn decode(
+    bytes: Vec<u8>,
+    seconds: usize,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Arc<Sample>> {
     check(cancel)?;
     // Limit even a compressed source before its sample rate is known. The
     // decoder accepts at most 192 kHz. Check exact duration at its real rate.
-    let sample = Sample::decode(bytes, MAX_SECONDS * 192_000)?;
+    let sample = Sample::decode(bytes, seconds * 192_000)?;
     ensure!(
-        sample.frames.len() <= MAX_SECONDS * sample.rate as usize,
-        "Sample exceeds 20 seconds"
+        sample.frames.len() <= seconds * sample.rate as usize,
+        "Sample exceeds {seconds} seconds"
     );
     check(cancel)?;
     Ok(sample)
@@ -91,7 +99,7 @@ fn fetch(item: &Recording, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>> {
         response.status().as_u16() == 200,
         "Sample download was redirected or incomplete"
     );
-    read(response.body_mut().as_reader(), cancel)
+    read(response.body_mut().as_reader(), MAX_BYTES, cancel)
 }
 
 fn cached(
@@ -107,10 +115,10 @@ fn cached(
         && meta.is_file()
         && meta.len() <= MAX_BYTES as u64
         && let Ok(file) = File::open(path)
-        && let Ok(bytes) = read(file, cancel)
+        && let Ok(bytes) = read(file, MAX_BYTES, cancel)
         && verified(&bytes, item)
     {
-        return decode(bytes, cancel);
+        return decode(bytes, MAX_SECONDS, cancel);
     }
     // A corrupt cache entry must not become a playable recording. Replace it
     // only after its pinned replacement passes both checks.
@@ -120,7 +128,7 @@ fn cached(
         verified(&bytes, item),
         "Recording failed its integrity check"
     );
-    let sample = decode(bytes.clone(), cancel)?;
+    let sample = decode(bytes.clone(), MAX_SECONDS, cancel)?;
     if let (Some(dir), Some(path)) = (root, path)
         && fs::create_dir_all(dir).is_ok()
     {
@@ -142,7 +150,7 @@ pub(crate) fn load(item: &Recording, cancel: &dyn Fn() -> bool) -> Result<Arc<Sa
             verified(GUITAR, item),
             "Built-in recording failed its integrity check"
         );
-        return decode(GUITAR.to_vec(), cancel);
+        return decode(GUITAR.to_vec(), MAX_SECONDS, cancel);
     }
     let dir = std::env::home_dir().map(|home| home.join(".vibe/samples"));
     cached(item, dir.as_deref(), cancel, || fetch(item, cancel))
@@ -168,7 +176,7 @@ mod tests {
             calls.set(calls.get() + 1);
             calls.get() == 2
         };
-        assert!(read(GUITAR, &cancelled).is_err());
+        assert!(read(GUITAR, MAX_BYTES, &cancelled).is_err());
         assert_eq!(calls.get(), 2);
         assert!(cached(item, None, &|| true, || panic!("cancelled download")).is_err());
     }
@@ -191,7 +199,7 @@ mod tests {
     #[test]
     fn size_and_duration_caps_apply_even_without_http_headers() {
         let oversize = std::io::repeat(0).take(MAX_BYTES as u64 + 1);
-        assert!(read(oversize, &|| false).is_err());
+        assert!(read(oversize, MAX_BYTES, &|| false).is_err());
         let mut wav = std::io::Cursor::new(Vec::new());
         let mut writer = hound::WavWriter::new(
             &mut wav,
@@ -207,7 +215,7 @@ mod tests {
             writer.write_sample(1_i16).unwrap();
         }
         writer.finalize().unwrap();
-        assert!(decode(wav.into_inner(), &|| false).is_err());
+        assert!(decode(wav.into_inner(), MAX_SECONDS, &|| false).is_err());
     }
 
     #[test]

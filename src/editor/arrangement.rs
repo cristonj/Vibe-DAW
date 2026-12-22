@@ -30,7 +30,7 @@ impl Studio {
 const RESIZE_WIDTH: f32 = 7.;
 
 impl Studio {
-    pub(super) fn add_track(&mut self, sound: Sound) {
+    pub(crate) fn add_track(&mut self, sound: Sound) {
         if self.project.tracks.len() >= MAX_TRACKS {
             self.status = format!("This project has reached the {MAX_TRACKS}-track limit.");
             return;
@@ -46,7 +46,7 @@ impl Studio {
     // below its clip through zoom, meter changes and scrolling.
     pub(crate) fn arrangement_scale(&self, width: f32) -> (f32, f32, f32) {
         let left = self.panes.headers(width);
-        let visible = self.producer.preview().unwrap_or(&self.project);
+        let visible = &self.project;
         let meter = self.transport_meter();
         let end = visible
             .tracks
@@ -107,7 +107,7 @@ impl Studio {
             } else {
                 4.
             };
-        let visible = self.producer.preview().unwrap_or(&self.project);
+        let visible = &self.project;
         let cue_h = if visible.cues.is_empty() { 0. } else { 24. };
         let row = ((height - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
         let rows = folders::Rows::new(ui.ctx(), visible, row);
@@ -153,6 +153,9 @@ impl Studio {
             area = area.scroll_offset(
                 offset.clamp(Vec2::ZERO, vec2((w - width).max(0.), (h - height).max(0.))),
             );
+        }
+        if let Some(y) = self.lane.reveal.take() {
+            area = area.vertical_scroll_offset(y);
         }
         let scroll = area
             .auto_shrink([false, false])
@@ -214,14 +217,7 @@ impl Studio {
                         Sense::click(),
                     );
                     menu.ruler(&lane, self, x0, ppb, None);
-                    let mut cues: Vec<_> = self
-                        .producer
-                        .preview()
-                        .unwrap_or(&self.project)
-                        .cues
-                        .iter()
-                        .enumerate()
-                        .collect();
+                    let mut cues: Vec<_> = self.project.cues.iter().enumerate().collect();
                     cues.sort_by(|a, b| a.1.start.total_cmp(&b.1.start));
                     for (k, &(index, c)) in cues.iter().enumerate() {
                         let x = x0 + c.start * ppb;
@@ -233,10 +229,7 @@ impl Studio {
                         if !p.clip_rect().intersects(cue) {
                             continue;
                         }
-                        let proposed = index >= self.project.cues.len();
-                        let col = if proposed {
-                            ACCENT
-                        } else if c.lyric {
+                        let col = if c.lyric {
                             VIOLET.lerp_to_gamma(FG, 0.28)
                         } else {
                             AMBER
@@ -289,29 +282,25 @@ impl Studio {
                             p.with_clip_rect(p.clip_rect().intersect(cue))
                                 .galley(pos, g, FG);
                         }
+                        light(&p, cue, 3., self.glow.level(Mark::Cue(c.start.to_bits())));
                         let cue_hit = ui.interact(
                             cue.intersect(view),
                             ui.id().with(("cue", k)),
                             Sense::click_and_drag(),
                         );
-                        if !proposed {
-                            menu.ruler(&cue_hit, self, x0, ppb, Some(index));
-                            if cue_hit.drag_stopped_by(PointerButton::Primary)
-                                && let Some(pos) = cue_hit.interact_pointer_pos()
-                            {
-                                let mut value = (*c).clone();
-                                value.start =
-                                    snap_at(&meter, 0., (pos.x - x0) / ppb, self.snap).max(0.);
-                                move_cue = Some((index, value));
-                            }
-                            if cue_hit.double_clicked() {
-                                move_cue = Some((index, (*c).clone()));
-                            }
+                        menu.ruler(&cue_hit, self, x0, ppb, Some(index));
+                        if cue_hit.drag_stopped_by(PointerButton::Primary)
+                            && let Some(pos) = cue_hit.interact_pointer_pos()
+                        {
+                            let mut value = (*c).clone();
+                            value.start =
+                                snap_at(&meter, 0., (pos.x - x0) / ppb, self.snap).max(0.);
+                            move_cue = Some((index, value));
+                        }
+                        if cue_hit.double_clicked() {
+                            move_cue = Some((index, (*c).clone()));
                         }
                         if cue_hit.on_hover_text(&c.text).clicked() {
-                            if proposed {
-                                continue;
-                            }
                             self.selected_cue = index;
                             self.panes.collapsed = false;
                             self.dock = Dock::Cues
@@ -487,6 +476,12 @@ impl Studio {
                             col,
                         );
                     }
+                    let id_now = self.project.tracks[i].id.0;
+                    let lit = [Mark::Track(id_now), Mark::Mix(id_now)]
+                        .map(|m| self.glow.level(m))
+                        .into_iter()
+                        .fold(0., f32::max);
+                    light(hp, head.shrink(2.), 4., lit);
                     let lane = Rect::from_min_max(pos2(x0, y), pos2(r.right(), y + row));
                     let empty = ui.interact(
                         lane.intersect(view),
@@ -550,6 +545,7 @@ impl Studio {
                             },
                             t.disabled || t.mute || c.muted,
                         );
+                        light(&p, rect, 4., self.glow.level(Mark::Clip(c.id.0)));
                         let left_edge =
                             |pos: Pos2| pos.x < rect.left() + RESIZE_WIDTH.min(rect.width() / 3.);
                         let edge = if resize {
@@ -631,67 +627,17 @@ impl Studio {
                         rows.positions.get(i).copied().flatten()
                     });
                 self.compare_clips(ui, &p, pos2(x0, y0), ppb, row);
-                if let Some(proposal) = self.producer.preview() {
-                    for (i, t) in proposal.tracks.iter().enumerate() {
-                        let Some(top) = rows.positions.get(i).copied().flatten() else {
-                            continue;
-                        };
-                        let y = y0 + top;
-                        let col = tint(t.tint, color(i));
-                        let head = Rect::from_min_size(pos2(pinned.x, y), vec2(left, row));
-                        if !ui.is_rect_visible(Rect::from_min_size(head.min, vec2(w, row))) {
-                            continue;
-                        }
-                        if i >= self.project.tracks.len() && !self.panes.tracks_hidden {
-                            header.rect_filled(head, 0., PANEL);
-                            brand_face(
-                                &header,
-                                Id::new(("draft track", i)),
-                                Rect::from_min_size(head.min + vec2(1., 4.), vec2(5., row - 8.)),
-                                2.,
-                                false,
-                                0.1,
-                            );
-                            let names = header
-                                .with_clip_rect(header.clip_rect().intersect(head.shrink(6.)));
-                            text(
-                                &names,
-                                head.left_center() + vec2(13., -9.),
-                                Align2::LEFT_CENTER,
-                                &t.name,
-                                13.5,
-                                FG,
-                            );
-                            text(
-                                &names,
-                                head.left_center() + vec2(13., 10.),
-                                Align2::LEFT_CENTER,
-                                "Draft",
-                                11.6,
-                                VIOLET.lerp_to_gamma(FG, 0.35),
-                            );
-                        }
-                        for (j, c) in t.clips.iter().enumerate() {
-                            if self.project.tracks.get(i).and_then(|t| t.clips.get(j)) == Some(c) {
-                                continue;
-                            }
-                            let rect = Rect::from_min_size(
-                                pos2(x0 + c.start * ppb + 1., y + 3.),
-                                vec2((c.length * ppb - 2.).max(4.), row - 6.),
-                            );
-                            draw_clip(
-                                &p,
-                                rect,
-                                c,
-                                proposal,
-                                tint(c.tint, col),
-                                ClipState::Draft(Id::new(("draft clip", i, j, c.id.0))),
-                                t.disabled || t.mute || c.muted,
-                            );
-                        }
+                for (g, level) in self.glow.gone().filter(|(g, _)| g.clip.is_none()) {
+                    let i = self.project.tracks.iter().position(|t| t.id.0 == g.track);
+                    if let Some(top) = i.and_then(|i| rows.positions.get(i).copied().flatten()) {
+                        let rect = Rect::from_min_size(
+                            pos2(x0 + g.start * ppb + 1., y0 + top + 3.),
+                            vec2((g.length * ppb - 2.).max(4.), row - 6.),
+                        );
+                        ghost(&p, rect, 4., level);
                     }
                 }
-                if self.project.tracks.is_empty() && self.producer.preview().is_none() {
+                if self.project.tracks.is_empty() {
                     text(
                         &p,
                         r.center() - vec2(0., 14.),
@@ -715,6 +661,11 @@ impl Studio {
         ui.spacing_mut().scroll = previous;
         self.lane.offset = scroll.state.offset.x;
         state.scroll_y = scroll.state.offset.y;
+        let lanes = Rect::from_min_max(
+            scroll.inner_rect.min + vec2(left, 31. + cue_h),
+            scroll.inner_rect.max,
+        );
+        self.point_to_edit(ui, lanes, &rows.positions, row, ppb, &mut state.scroll_y);
         if !self.panes.tracks_hidden {
             let area = scroll.inner_rect;
             let x = area.left() + left;
@@ -783,5 +734,70 @@ impl Studio {
             }
         }
         ui.ctx().data_mut(|d| d.insert_temp(state_id, state));
+    }
+    /// Offers the way to edits that landed out of view. The view never moves by itself.
+    fn point_to_edit(
+        &mut self,
+        ui: &mut Ui,
+        lanes: Rect,
+        tops: &[Option<f32>],
+        row: f32,
+        ppb: f32,
+        scroll_y: &mut f32,
+    ) {
+        let (places, label) = self.glow.places();
+        let at = |track: u64| {
+            let i = self.project.tracks.iter().position(|t| t.id.0 == track)?;
+            tops.get(i).copied().flatten()
+        };
+        let seen = |place: &Edited| match *place {
+            Edited::Clip { track, start, end } => {
+                let x = |beat: f32| beat * ppb - self.lane.offset;
+                x(end) > 0.
+                    && x(start) < lanes.width()
+                    && at(track)
+                        .is_none_or(|y| y + row > *scroll_y && y < *scroll_y + lanes.height())
+            }
+            Edited::Mixer(_) => self.dock == Dock::Mixer && !self.panes.collapsed,
+        };
+        let Some(place) = places.first().cloned() else {
+            return;
+        };
+        if places.iter().any(seen) {
+            return;
+        }
+        let text = title(format!("Go to edit · {label}"), 12.);
+        let hit = ui.place(
+            Rect::from_center_size(
+                lanes.center_bottom() - vec2(0., 24.),
+                vec2((lanes.width() - 20.).clamp(1., 250.), 28.),
+            ),
+            InkButton::new(text).fill(RAISED).truncate(),
+        );
+        if !hit.clicked() {
+            return;
+        }
+        match place {
+            Edited::Clip { track, start, .. } => {
+                self.lane.offset = (start * ppb - lanes.width() * 0.25).max(0.);
+                if let Some(y) = at(track) {
+                    *scroll_y = (y - (lanes.height() - row) * 0.5).max(0.);
+                    self.lane.reveal = Some(*scroll_y);
+                }
+            }
+            Edited::Mixer(track) => {
+                let i = track.and_then(|id| {
+                    let mut all = self.project.tracks.iter();
+                    all.position(|t| t.id.0 == id)
+                });
+                if let Some(i) = i {
+                    self.select(i, None);
+                }
+                self.dock = Dock::Mixer;
+                self.panes.collapsed = false;
+            }
+        }
+        self.glow.arrive();
+        ui.ctx().request_repaint();
     }
 }

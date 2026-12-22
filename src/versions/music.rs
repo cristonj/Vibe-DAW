@@ -148,6 +148,7 @@ fn identity(field: &str, v: &V) -> String {
         "words" => v["start"].to_string(),
         "meter" => v["bar"].to_string(),
         "grooves" => v["name"].to_string(),
+        "credits" => v.to_string(),
         _ => v["id"].as_str().unwrap_or_default().into(),
     }
 }
@@ -325,6 +326,7 @@ impl Walk<'_> {
                 | "tempo"
                 | "keys"
                 | "grooves"
+                | "credits"
                 | "words"
                 | "markers"
                 | "meter"

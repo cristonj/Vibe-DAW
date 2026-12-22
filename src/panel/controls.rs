@@ -43,6 +43,11 @@ fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: 
         );
         return;
     }
+    if ui.ink_button("Plans, usage and updates…").clicked() {
+        a.providers_wanted = true;
+        ui.close();
+    }
+    ui.separator();
     if let Some(c) = &a.connection {
         if a.provider == Provider::OpenAI {
             ui.label(title(&c.identity, 14.));
@@ -64,7 +69,9 @@ fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: 
                 ui,
                 "Using your ChatGPT plan through the official Codex CLI and its shared sign-in.",
             );
-            ui.hyperlink_to("Manage usage", picker::CHATGPT_USAGE);
+            if let Some(url) = a.provider.usage() {
+                ui.hyperlink_to("Manage usage", url);
+            }
         }
         if ui
             .ink_button("Reconnect")
@@ -406,7 +413,6 @@ pub(super) struct ContextSelection<'s> {
     pub capture_skills: bool,
     pub capture_model: bool,
     pub capture_insert: bool,
-    pub capture_permission: bool,
 }
 
 impl ContextSelection<'_> {
@@ -502,126 +508,59 @@ fn context_row(ui: &mut Ui, selection: &ContextSelection<'_>) {
     });
 }
 
-fn permission_menu(ui: &mut Ui, a: &mut Producer, busy: bool) {
-    ui.set_width(248.);
-    ui.label(title("Thread permissions", 14.));
-    ui.separator();
-    for (permission, name, detail) in [
-        (Permission::ReadOnly, "Read only", "Answers and plans"),
-        (Permission::Review, "Review", "Audition before keeping"),
+fn sharing_status(ui: &mut Ui, a: &Producer) {
+    let freshness;
+    let live = activity::status(a);
+    let (info, hint) = if a.sending && a.can_chain() && !a.prompt.trim().is_empty() {
         (
-            Permission::AutoEdit,
-            "Auto edit",
-            "Apply edits automatically",
-        ),
-    ] {
-        let row = InkButton::selectable(a.permission == permission, title(name, 13.))
-            .right_text(RichText::new(detail).size(12.).color(DIM))
-            .min_size(vec2(248., 30.));
-        if ui.add_enabled(!busy, row).clicked() {
-            a.set_permission(permission);
-            if permission != Permission::AutoEdit {
-                ui.close();
-            }
-        }
-    }
-    ui.separator();
-    if !busy && a.permission == Permission::AutoEdit {
-        if a.solo_edit() {
-            ui.horizontal(|ui| {
-                ui.label(title("Max passes", 13.));
-                for n in 1..=3 {
-                    if tab(ui, &n.to_string(), n == a.passes.max(1)).clicked() {
-                        a.passes = n;
-                    }
-                }
-            });
-            label(
-                ui,
-                "Each pass sends a separate request with the latest song and chat. Stops early if no edits are needed.",
-            );
-        } else {
-            label(
-                ui,
-                "More passes require a single request without attachments, a clip lock or a sharing review.",
-            );
-        }
-    }
-    let hint = if busy {
-        "Stop this request before changing permissions."
+            "Send next is automatic",
+            "Send next shares the latest song and recent chat after this reply. Queue draft waits for you.",
+        )
+    } else if let Some(now) = live {
+        freshness = activity::freshness(now);
+        (
+            freshness.as_str(),
+            "Time since the last update. Stop cancels the request without sending it again.",
+        )
+    } else if a.connection.is_none() {
+        return;
+    } else if !a.inputs.files.is_empty() {
+        (
+            "Review files first",
+            "Confirm the files and provider before sending.",
+        )
+    } else if a.needs_review() {
+        (
+            "Review recipients first",
+            "Check which models receive your song and recent chat before sending.",
+        )
+    } else if a.audio {
+        (
+            "Shares mix, song and chat",
+            "Shares the attached mix, song details and up to three recent turns with this provider.",
+        )
     } else {
-        "Auto edit can change this song in the background. Undo each reply separately."
+        (
+            "Shares song and chat",
+            "Shares track names, notes, lyrics, mix settings and up to three recent turns with this provider.",
+        )
     };
-    label(ui, hint);
-}
-
-fn permissions(ui: &mut Ui, a: &mut Producer, capture: bool) {
-    let busy = a.busy();
-    let (name, ink) = match a.permission {
-        Permission::ReadOnly => ("Read only", DIM),
-        Permission::Review => ("Review", FG),
-        Permission::AutoEdit if a.solo_edit() && a.passes == 3 => ("Auto edit ×3", MINT),
-        Permission::AutoEdit if a.solo_edit() && a.passes == 2 => ("Auto edit ×2", MINT),
-        Permission::AutoEdit => ("Auto edit", MINT),
-    };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().button_padding = vec2(6., 4.);
-        let trigger = ui
-            .add(InkButton::new(title(name, 12.5).color(ink)).frame_when_inactive(false).dropdown())
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Thread permissions");
-        Popup::menu(&trigger).close_behavior(PopupCloseBehavior::CloseOnClickOutside).gap(5.).show(|ui| {
-            permission_menu(ui, a, busy);
-        });
-        if capture {
-            Popup::open_id(ui.ctx(), Popup::default_response_id(&trigger));
-        }
-        let freshness;
-        let live = activity::status(a);
-        let (info, hint) = if a.sending && a.can_chain() && a.remaining > 0 {
-            ("Auto passes on", "Adding a Send next instruction replaces the remaining automatic passes.")
-        } else if a.sending && a.can_chain() && !a.prompt.trim().is_empty() {
-            (
-                "Send next is automatic",
-                "Send next shares the latest song and recent chat after this reply. Queue draft waits for you.",
-            )
-        } else if let Some(now) = live {
-            freshness = activity::freshness(now);
-            (freshness.as_str(), "Time since the last update. Stop cancels the request without sending it again.")
-        } else if a.connection.is_none() {
-            ("Thread permissions", "Choose what this thread can do before signing in.")
-        } else if !a.inputs.files.is_empty() {
-            ("Review files first", "Confirm the files and provider before sending.")
-        } else if a.needs_review() {
-            ("Review recipients first", "Check which models receive your song and recent chat before sending.")
+    let (r, hint_hit) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::hover());
+    anchored_text(
+        &ui.painter().with_clip_rect(r),
+        r.right_center(),
+        Align::Max,
+        info,
+        FontId::proportional(11.5),
+        if live.is_some_and(|state| state.idle.as_secs() >= 60) {
+            AMBER
         } else if a.audio {
-            (
-                "Shares mix, song and chat",
-                "Shares the attached mix, song details and up to three recent turns with this provider.",
-            )
+            MINT
         } else {
-            (
-                "Shares song and chat",
-                "Shares track names, notes, lyrics, mix settings and up to three recent turns with this provider.",
-            )
-        };
-        let (r, hint_hit) = ui.allocate_exact_size(vec2(ui.available_width(), 27.), Sense::hover());
-        anchored_text(
-            &ui.painter().with_clip_rect(r),
-            r.right_center(),
-            Align::Max,
-            info,
-            FontId::proportional(11.5),
-            if live.is_some_and(|state| state.idle.as_secs() >= 60) {
-                AMBER
-            } else if a.audio {
-                MINT
-            } else {
-                DIM
-            },
-        );
-        hint_hit.on_hover_text(hint);
-    });
+            DIM
+        },
+    );
+    hint_hit.on_hover_text(hint);
 }
 
 fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Response {
@@ -795,17 +734,19 @@ fn track_mention(index: usize, name: &str) -> String {
 
 fn choices(project: &Project, filter: &str) -> Vec<String> {
     if filter.starts_with('/') {
+        let own = skills::personal()
+            .iter()
+            .map(|g| g.token().replacen('$', "/", 1));
         return COMMANDS
             .iter()
-            .filter(|s| s.starts_with(filter))
             .map(|s| s.to_string())
+            .chain(own)
+            .filter(|s| s.starts_with(filter))
             .collect();
     }
     let needle = filter[1..].to_lowercase();
     if filter.starts_with('$') {
-        return TASKS
-            .iter()
-            .chain(STYLES)
+        return skills::all()
             .map(Guide::token)
             .filter(|t| t.contains(&needle))
             .collect();
@@ -976,11 +917,8 @@ impl Suggestions {
         }
         let mut items = state.choices.clone();
         if filter.starts_with('/') {
-            std::sync::Arc::make_mut(&mut items).retain(|s| {
-                !s.starts_with('/')
-                    || s == "/clear"
-                    || (!a.busy() && (s != "/variations" || a.permission != Permission::ReadOnly))
-            });
+            std::sync::Arc::make_mut(&mut items)
+                .retain(|s| !s.starts_with('/') || s == "/clear" || !a.busy());
         }
         let n = items.len();
         if n == 0 {
@@ -1060,8 +998,7 @@ impl Suggestions {
                                 .truncate(),
                         );
                         let hit = if item.starts_with('$')
-                            && let Some(skill) =
-                                TASKS.iter().chain(STYLES).find(|g| g.token() == *item)
+                            && let Some(skill) = skills::all().find(|g| g.token() == *item)
                         {
                             hit.on_hover_text(skill.when)
                         } else {
@@ -1092,8 +1029,8 @@ impl Suggestions {
                     a.prompt.insert_str(0,"Keep the original safe and make two named alternatives for ");
                 }
                 "/compare" => a.prompt.insert_str(0,"Compare the current mix with the other versions and explain what to listen for. "),
-
-                _ => unreachable!(),
+                // A skill of the musician's own, sent as written.
+                own => a.prompt.insert_str(0, &format!("{own} ")),
             }
             a.prompt.chars().count()
         } else {
@@ -1116,6 +1053,8 @@ impl Suggestions {
 fn slash_commands_match_only_at_the_start() {
     assert_eq!(query("/co", 3), Some(0..3));
     assert_eq!(choices(&Project::default(), "/co"), ["/compare"]);
+    assert_eq!(choices(&Project::default(), "/pet"), ["/petty"]);
+    assert_eq!(choices(&Project::default(), "$pet"), ["$petty"]);
     assert_eq!(query("try /ask", 8), None);
     assert_eq!(query("/ask why", 8), None);
 }
@@ -1296,12 +1235,8 @@ pub(super) fn composer(
         Color32::from_rgb(63, 68, 91)
     };
     if !busy {
-        // Old threads stored a sticky mode. Today's requests inherit only permissions.
-        a.mode = if a.permission == Permission::ReadOnly {
-            Mode::Ask
-        } else {
-            Mode::Edit
-        };
+        // Old threads stored a sticky mode. Producer now tells a question from a request.
+        a.mode = Mode::Edit;
         context_row(ui, &selection);
     }
     let locked = a.active_skills().clip_only;
@@ -1429,7 +1364,7 @@ pub(super) fn composer(
             );
         }
     }
-    permissions(ui, a, selection.capture_permission);
+    sharing_status(ui, a);
     if send {
         a.request(Request {
             attachments: a.inputs.files.clone(),
@@ -1470,81 +1405,4 @@ fn multiword_mentions_and_skills_keep_their_targets() {
         crate::producer::skills::requested("$groove $sound-design $mix $mix").count(),
         3
     );
-}
-
-#[test]
-fn signed_out_thread_permissions_fit_the_narrow_composer() {
-    fn ink(out: &FullOutput, name: &str) -> Rect {
-        // The menu is painted after its trigger, which repeats the selected label.
-        out.shapes
-            .iter()
-            .rev()
-            .find_map(|shape| match &shape.shape {
-                Shape::Text(t) if t.galley.text() == name => {
-                    Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()))
-                }
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("Missing permission {name}"))
-    }
-    for scale in [1., 1.25, 2.] {
-        let ctx = Context::default();
-        install_fonts(&ctx);
-        let mut a = Producer::default();
-        let draw = |a: &mut Producer, events| {
-            let mut raw = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
-                events,
-                ..Default::default()
-            };
-            raw.viewports
-                .get_mut(&ViewportId::ROOT)
-                .unwrap()
-                .native_pixels_per_point = Some(scale);
-            ctx.run(raw, |ctx| {
-                SidePanel::right("composer")
-                    .exact_width(288.)
-                    .frame(frame(PANEL, 15, 12))
-                    .show(ctx, |ui| {
-                        ui.add_space(565.);
-                        permissions(ui, a, false);
-                    });
-            })
-        };
-        let click = |a: &mut Producer, pos| {
-            for pressed in [true, false] {
-                draw(
-                    a,
-                    vec![
-                        Event::PointerMoved(pos),
-                        Event::PointerButton {
-                            pos,
-                            button: PointerButton::Primary,
-                            pressed,
-                            modifiers: Modifiers::NONE,
-                        },
-                    ],
-                );
-            }
-        };
-        draw(&mut a, vec![]);
-        let toggle = ink(&draw(&mut a, vec![]), "Auto edit");
-        click(&mut a, toggle.center());
-        for _ in 0..3 {
-            draw(&mut a, vec![]);
-        }
-        let menu = draw(&mut a, vec![]);
-        for (name, detail) in [
-            ("Read only", "Answers and plans"),
-            ("Review", "Audition before keeping"),
-            ("Auto edit", "Apply edits automatically"),
-        ] {
-            let right = ink(&menu, detail);
-            let left = ink(&menu, name);
-            assert!((left.center().y - right.center().y).abs() * scale < 1.);
-            assert!(left.right() + 6. < right.left() && right.right() <= 1000.);
-        }
-        click(&mut a, ink(&menu, "Read only").center());
-        assert!(a.permission == Permission::ReadOnly && a.mode == Mode::Ask);
-    }
 }

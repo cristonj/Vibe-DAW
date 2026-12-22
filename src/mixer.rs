@@ -479,6 +479,8 @@ impl Studio {
                         self.show_effects(idx);
                     }
 
+                    let mark = idx.map_or(Mark::Master, |j| Mark::Mix(self.project.tracks[j].id.0));
+                    light(ui.painter(), face, 7., self.glow.level(mark));
                     let mut automation = None;
                     let (value, peak) = if master {
                         centered_text(

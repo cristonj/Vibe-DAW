@@ -15,8 +15,8 @@ import * as Haptics from "expo-haptics";
 import { call, consented, giveConsent } from "./connect";
 import { Parts } from "./Parts";
 import Composer, { Floating } from "./Composer";
-import Consent from "./Consent";
-import { Approval, Fade, Question, Reply, Worked, Working } from "./Feed";
+import Consent, { Sharing } from "./Consent";
+import { Fade, Question, Reply, Worked, Working } from "./Feed";
 import { EmptyState, Notice, explain, s, type Screen } from "./ui";
 import { c } from "./theme";
 import { poll, type Thread } from "./state";
@@ -42,6 +42,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
     [error, fail] = useState(""),
     [network, offline] = useState(""),
     [asking, ask] = useState(false),
+    [sharing, review] = useState<Thread["sharing"]>(null),
     [dock, measure] = useState(96),
     [typing, keyboard] = useState(false);
   const [away, mark] = useState(false),
@@ -91,11 +92,15 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
       clearTimeout(timer);
     };
   }, [active, focused, thread, id, version]);
-  async function action(kind: "send" | "stop" | "decide", keep?: boolean) {
+  async function action(kind: "send" | "stop", history?: "share" | "skip") {
     if (sending) return;
     if (kind === "send" && !consented()) {
       Keyboard.dismiss();
       return ask(true);
+    }
+    if (kind === "send" && state?.sharing && !state.busy && !history) {
+      Keyboard.dismiss();
+      return review(state.sharing);
     }
     wait(true);
     fail("");
@@ -107,6 +112,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           thread,
           text: draft.trim(),
           choice: state?.busy ? undefined : choice,
+          history,
         });
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
           () => {},
@@ -131,8 +137,6 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           type: "producer." + kind,
           id,
           thread,
-          // The proposal on screen, so a newer one can't be kept by mistake.
-          ...(kind === "decide" && { keep, proposal: state?.pending?.id }),
         });
     } catch (e) {
       fail(explain(e));
@@ -183,7 +187,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
             <View style={{ flex: 1, justifyContent: "center" }}>
               <EmptyState
                 title="What should Producer work on?"
-                detail="Ask about the mix or describe a change. You can review edits here."
+                detail="Ask about the mix or describe a change. Edits land in the song as Producer works."
               />
             </View>
           )}
@@ -201,11 +205,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
               {!!turn.answer && (
                 <Reply
                   text={turn.answer}
-                  parts={
-                    state.pending && i === state.turns.length - 1
-                      ? [...(turn.parts ?? []), ...(state.pending.parts ?? [])]
-                      : turn.parts
-                  }
+                  parts={turn.parts}
                   jump={context.jump}
                 />
               )}
@@ -213,20 +213,6 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
             </View>
           ))}
           {state?.busy && <Working state={state} />}
-          {state?.pending && (
-            <Approval
-              key={state.pending.id}
-              pending={state.pending}
-              disabled={sending}
-              decide={(keep) => action("decide", keep)}
-            >
-              <Parts
-                context={context}
-                parts={state.pending.parts}
-                proposal={state.pending.id}
-              />
-            </Approval>
-          )}
         </ScrollView>
         <View
           pointerEvents="box-none"
@@ -286,13 +272,22 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           </View>
         </View>
       </View>
+      <Sharing
+        sharing={sharing}
+        close={() => review(null)}
+        answer={(history) => {
+          review(null);
+          void action("send", history);
+        }}
+      />
       <Consent
         open={asking}
         close={() => ask(false)}
         accept={() => {
           giveConsent();
           ask(false);
-          void action("send");
+          // iOS drops a second sheet that opens while this one is closing.
+          setTimeout(() => void action("send"), 400);
         }}
       />
     </KeyboardAvoidingView>

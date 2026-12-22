@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use cpal::{
     FromSample, SampleFormat, SizedSample,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
+    traits::{DeviceTrait, StreamTrait},
 };
 use std::{
     f32::consts::{FRAC_PI_4, TAU},
@@ -32,10 +32,12 @@ mod channel;
 #[cfg(test)]
 mod continuity_tests;
 mod delivery;
+pub mod devices;
 mod drafts;
 #[cfg(test)]
 mod engine_tests;
 mod feedback;
+mod hands;
 mod live;
 #[cfg(target_os = "macos")]
 mod mac_timing;
@@ -59,6 +61,7 @@ use std::thread::sleep as audio_wait;
 #[cfg(test)]
 mod stress;
 pub use feedback::Feedback;
+pub use hands::{Hands, Touch, instrument};
 use live::{Control, Mix};
 
 type Frame = [f32; 2];
@@ -487,9 +490,7 @@ impl Player {
         }
     }
     pub fn open() -> Result<Self> {
-        let device = cpal::default_host()
-            .default_output_device()
-            .context("No audio output found")?;
+        let device = devices::output()?;
         let cfg = device.default_output_config()?;
         let rate = cfg.sample_rate().0;
         let meter = Arc::new(Meter {

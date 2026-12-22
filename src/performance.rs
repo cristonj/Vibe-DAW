@@ -379,3 +379,121 @@ fn treating_a_long_recording() {
         assert!(peak > 0.01);
     }
 }
+
+/// Five minutes of a sung line, or of held triads.
+fn played(chords: bool) -> Vec<[f32; 2]> {
+    let rate = 48_000.;
+    let scale = [57, 60, 62, 64, 67, 69, 67, 64];
+    (0..300 * 48_000)
+        .map(|i| {
+            let t = i as f64 / rate;
+            let slot = (t * if chords { 0.5 } else { 2. }) as usize;
+            let into = t * if chords { 0.5 } else { 2. } % 1.;
+            let edge = (into * 40.).min((1. - into) * 20.).min(1.);
+            let notes: &[i32] = if chords { &[0, 4, 7] } else { &[0] };
+            let v: f64 = notes
+                .iter()
+                .map(|n| {
+                    let hz = 440. * 2f64.powf((scale[slot % 8] + n - 69) as f64 / 12.);
+                    (1..7)
+                        .map(|h| (std::f64::consts::TAU * hz * h as f64 * t).sin() / h as f64)
+                        .sum::<f64>()
+                })
+                .sum();
+            [(v * edge * 0.12) as f32; 2]
+        })
+        .collect()
+}
+#[test]
+#[ignore = "performance test, run separately in release mode"]
+fn listening_performance() {
+    use crate::{dsp::transcribe::transcribe, files::Sample};
+    use std::{
+        sync::atomic::{AtomicBool, Ordering::Relaxed},
+        time::Duration,
+    };
+    let line = played(false);
+    for (name, x) in [("line", &line), ("chords", &played(true))] {
+        let now = Instant::now();
+        let notes = transcribe(x, 48_000, &|| false).unwrap();
+        println!(
+            "5 minutes of {name}: {} notes in {:.0} ms",
+            notes.len(),
+            now.elapsed().as_secs_f64() * 1000.
+        );
+    }
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let job = s.spawn(|| transcribe(&line, 48_000, &|| stop.load(Relaxed)));
+        std::thread::sleep(Duration::from_millis(40));
+        stop.store(true, Relaxed);
+        let now = Instant::now();
+        assert!(job.join().unwrap().is_none());
+        println!(
+            "stops {:.1} ms after cancelling",
+            now.elapsed().as_secs_f64() * 1000.
+        );
+    });
+
+    let mut song = Project::demo();
+    song.samples = vec![Sample::from_frames(line, 48_000).unwrap()];
+    let mut track = Track::new("Lead vocal", Sound::Audio);
+    let mut clip = Clip::new("Lead vocal", 0., 600.);
+    clip.sample = Some(0);
+    track.clips = vec![clip].into();
+    song.tracks.push(track);
+    let ctx = Context::default();
+    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let mut f = eframe::Frame::_new_kittest();
+    s.project = song;
+    s.select(s.project.tracks.len() - 1, Some(0));
+    let mut frame = |s: &mut Studio| {
+        let now = Instant::now();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.))),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| s.update(ctx, &mut f));
+        let waiting = out
+            .shapes
+            .iter()
+            .any(|c| matches!(&c.shape, Shape::Text(t) if t.galley.text() == "Listening…"));
+        black_box(ctx.tessellate(out.shapes, out.pixels_per_point));
+        (now.elapsed().as_secs_f64() * 1000., waiting)
+    };
+    // Let the window lay out once, with only the demo's MIDI on the page.
+    let track = s.project.tracks.len() - 1;
+    s.select(0, Some(0));
+    s.open_score(&ctx);
+    let mut before: Vec<_> = (0..40).map(|_| frame(&mut s).0).skip(5).collect();
+    s.select(track, Some(0));
+    s.open_score(&ctx);
+    let (now, mut during) = (Instant::now(), vec![]);
+    loop {
+        let (ms, waiting) = frame(&mut s);
+        during.push(ms);
+        if !waiting && during.len() > 3 {
+            break;
+        }
+        assert!(now.elapsed() < Duration::from_secs(60), "never finished");
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    println!(
+        "on the page after {:.0} ms, {} frames",
+        now.elapsed().as_secs_f64() * 1000.,
+        during.len()
+    );
+    let mut after: Vec<_> = (0..40).map(|_| frame(&mut s).0).collect();
+    for (name, times) in [
+        ("before", &mut before),
+        ("while listening", &mut during),
+        ("after", &mut after),
+    ] {
+        times.sort_by(f64::total_cmp);
+        println!(
+            "frame {name} p50 {:.2} ms, worst {:.2} ms",
+            times[times.len() / 2],
+            times[times.len() - 1]
+        );
+    }
+}

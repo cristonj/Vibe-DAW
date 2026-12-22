@@ -48,6 +48,74 @@ pub(super) fn untreated(sample: &Arc<Sample>, clip: &Clip) -> Prepared {
     }
 }
 
+/// When each moment of a recording sounds inside its clip, without rendering.
+pub(crate) struct Place {
+    map: Vec<(f64, f64)>,
+    /// Semitones added by the clip's speed and pitch.
+    pub pitch: f32,
+    speed: f64,
+    /// The recording's length when it plays backwards.
+    reversed: Option<f64>,
+    /// (clip second, from, to) for each time the audio is played through.
+    passes: Vec<(f64, f64, f64)>,
+    end: f64,
+}
+impl Place {
+    /// `end` is the clip's length in seconds.
+    pub fn new(sample: &Arc<Sample>, c: &Clip, clock: &Clock, end: f64) -> Self {
+        let length = sample.frames.len() as f64 / sample.rate as f64;
+        let plan = Plan::new(sample, c, clock);
+        let pitch = c.semitones + if plan.is_some() { c.time.pitch } else { 0. };
+        let (map, offset, looped, count) = match plan {
+            Some(plan) => plan.timing(),
+            None => {
+                let raw = untreated(sample, c);
+                (vec![], raw.offset, raw.looped, length)
+            }
+        };
+        let speed = 2f64.powf(c.semitones as f64 / 12.);
+        let mut passes = vec![];
+        if !c.repeat {
+            passes.push((0., offset, count));
+        } else if count > 0. {
+            let (lo, hi) = looped
+                .map(|(a, b, x)| (a, b.min(count), x))
+                .filter(|(a, b, _)| b > a)
+                .map_or((0., count), |(a, b, x)| (a + x.min((b - a) * 0.5), b));
+            let mut from = if offset >= hi {
+                lo + (offset - hi) % (hi - lo)
+            } else {
+                offset
+            };
+            let mut at = 0.;
+            // A loop shorter than a note is a texture, not a rhythm to write.
+            while at < end && passes.len() < 4096 && (hi - lo) / speed > 0.05 {
+                passes.push((at, from, hi));
+                at += (hi - from) / speed;
+                from = lo;
+            }
+        }
+        Self {
+            map,
+            pitch,
+            speed,
+            reversed: c.reverse.then_some(length),
+            passes,
+            end,
+        }
+    }
+    /// Clip seconds at which the recording's `a` to `b` is heard.
+    pub fn times(&self, a: f64, b: f64) -> impl Iterator<Item = (f64, f64)> + '_ {
+        let (a, b) = self.reversed.map_or((a, b), |n| (n - b, n - a));
+        let (a, b) = (interp(&self.map, a), interp(&self.map, b));
+        self.passes.iter().filter_map(move |&(at, from, to)| {
+            let start = at + (a.max(from) - from) / self.speed;
+            let end = (at + (b.min(to) - from) / self.speed).min(self.end);
+            (end - start > 0.04).then_some((start, end))
+        })
+    }
+}
+
 /// Render `source` through a monotonic time map of (output second, source
 /// second) pairs, extrapolated beyond both ends, producing `length` seconds.
 /// `pitch` and `formant` are in semitones.

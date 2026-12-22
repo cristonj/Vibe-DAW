@@ -1,7 +1,152 @@
-//! One place for workspace layout, editing defaults, sounds, projects and accounts.
-//! Studio preferences persist in the producer preference file.
+//! Everything about Vibe itself: how the studio looks and behaves, sound and
+//! instruments, Producer and its providers, and what is kept on this computer.
 use super::*;
 use crate::panel::StudioPrefs;
+use std::time::Instant;
+
+mod files;
+mod providers;
+mod sound;
+mod usage;
+
+/// The pages, in the order of the list on the left.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Page {
+    #[default]
+    General,
+    Sound,
+    Editing,
+    Shortcuts,
+    Producer,
+    Providers,
+    Usage,
+    Files,
+    About,
+}
+impl Page {
+    /// Pages under the part of Vibe they belong to.
+    const LIST: [(&'static str, &'static [Self]); 3] = [
+        (
+            "Studio",
+            &[Self::General, Self::Sound, Self::Editing, Self::Shortcuts],
+        ),
+        ("Producer", &[Self::Producer, Self::Providers, Self::Usage]),
+        ("Vibe", &[Self::Files, Self::About]),
+    ];
+    pub(super) fn title(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Sound => "Audio & MIDI",
+            Self::Editing => "Editing",
+            Self::Shortcuts => "Shortcuts",
+            Self::Producer => "Producer",
+            Self::Providers => "Providers",
+            Self::Usage => "Usage",
+            Self::Files => "Files & sharing",
+            Self::About => "Updates & about",
+        }
+    }
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::LIST
+            .iter()
+            .flat_map(|(_, pages)| *pages)
+            .copied()
+            .find(|p| format!("{p:?}").eq_ignore_ascii_case(name))
+    }
+    fn icon(self) -> Icon {
+        match self {
+            Self::General => Icon::Settings,
+            Self::Sound => Icon::Mic,
+            Self::Editing => Icon::Pen,
+            Self::Shortcuts => Icon::Mention,
+            Self::Producer => Icon::Producer,
+            Self::Providers => Icon::Brain,
+            Self::Usage => Icon::Sliders,
+            Self::Files => Icon::Folder,
+            Self::About => Icon::Update,
+        }
+    }
+}
+
+/// What the Settings window remembers while Vibe runs.
+#[derive(Default)]
+pub(crate) struct Book {
+    pub page: Page,
+    providers: providers::Asked,
+    usage: usage::Counted,
+    sound: sound::Found,
+    files: files::Sizes,
+}
+
+impl Book {
+    /// Sample numbers for documentation captures.
+    pub(super) fn example(&mut self) {
+        self.providers.example();
+    }
+}
+
+/// The heading of a group of rows.
+fn group(ui: &mut Ui, name: &str) {
+    if ui.cursor().top() > ui.max_rect().top() + 1. {
+        ui.add_space(12.);
+    }
+    ui.label(title(name, 15.));
+    ui.add_space(2.);
+}
+/// One setting: its name with an optional note on the left, its controls on the right.
+fn row(ui: &mut Ui, name: &str, note: &str, control: impl FnOnce(&mut Ui)) {
+    let full = ui.available_width();
+    let split = (full * 0.56).round();
+    let p = ui.painter().clone();
+    let head = p.layout(name.into(), FontId::proportional(13.5), FG, split);
+    let body =
+        (!note.is_empty()).then(|| p.layout(note.into(), FontId::proportional(12.), DIM, split));
+    let text = head.size().y + body.as_ref().map_or(0., |g| g.size().y + 1.);
+    let (rect, _) = ui.allocate_exact_size(vec2(full, (text + 16.).max(38.)), Sense::hover());
+    let mut at = pos2(rect.left(), rect.center().y - text / 2.);
+    let next = at.y + head.size().y + 1.;
+    p.galley(at, head, FG);
+    if let Some(body) = body {
+        at.y = next;
+        p.galley(at, body, DIM);
+    }
+    line(
+        &p,
+        rect.left_bottom(),
+        rect.right_bottom(),
+        Color32::from_white_alpha(16),
+    );
+    let side = rect.with_min_x(rect.left() + split + 10.);
+    let mut side = ui.new_child(
+        UiBuilder::new()
+            .id_salt(name)
+            .max_rect(side)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    side.spacing_mut().item_spacing.x = 6.;
+    control(&mut side);
+}
+/// A row that is on or off.
+fn flag(ui: &mut Ui, name: &str, note: &str, on: &mut bool) -> bool {
+    let mut changed = false;
+    row(ui, name, note, |ui| {
+        let hit = ui.add(switch(on, "", ACCENT));
+        let on = *on;
+        hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), on, name));
+        changed = hit.changed();
+    });
+    changed
+}
+/// A few choices side by side, for a row that lays out from the right.
+fn choices<T: Copy>(ui: &mut Ui, all: &[(T, &str)], on: impl Fn(T) -> bool) -> Option<T> {
+    let mut picked = None;
+    for &(value, name) in all.iter().rev() {
+        if ui.add(InkButton::selectable(on(value), name)).clicked() {
+            picked = Some(value);
+        }
+    }
+    picked
+}
 
 fn zoom_slider(ui: &mut Ui, zoom: &mut f32) {
     let (r, hit) = ui.allocate_exact_size(vec2(106., 23.), Sense::click_and_drag());
@@ -69,6 +214,7 @@ impl Studio {
         self.length = p.length;
         self.show_producer = p.show_producer;
         self.producer_left = p.producer_left;
+        self.count_time = p.count_time;
         self.panes.tracks_hidden = p.tracks_hidden;
         self.panes.collapsed = p.editor_collapsed;
     }
@@ -86,6 +232,7 @@ impl Studio {
             length: self.length,
             show_producer: self.show_producer,
             producer_left: self.producer_left,
+            count_time: self.count_time,
             tracks_hidden: self.panes.tracks_hidden,
             editor_collapsed: self.panes.collapsed,
             ..old
@@ -95,303 +242,324 @@ impl Studio {
     }
 
     pub(super) fn settings_window(&mut self, ctx: &Context) {
+        if std::mem::take(&mut self.producer.providers_wanted) {
+            self.settings_open = true;
+            self.book.page = Page::Providers;
+        }
         if !self.settings_open || self.pending.is_some() || self.error.is_some() {
             return;
         }
         let mut open = true;
-        let mut menu = None;
-        let mut cloud = false;
-        let mut reset_all = false;
-        let mut restart = false;
-        studio_window(ctx, "Settings", &mut open, 540., |ui| {
-            ui.spacing_mut().item_spacing = vec2(10., 8.);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.;
-                for (i, name) in [
-                    "General",
-                    "Editing",
-                    "Shortcuts",
-                    "Producer & accounts",
-                    "Updates",
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if tab(ui, name, self.keys.page == i).clicked() {
-                        self.keys.page = i;
-                        self.keys.recording = None;
-                        self.keys.error.clear();
-                    }
-                }
-            });
-            ui.separator();
-            let page = self.keys.page;
+        let room = ctx.screen_rect().size();
+        let width = (room.x - 90.).clamp(560., 800.);
+        let height = (room.y - 130.).clamp(160., 620.);
+        studio_window(ctx, "Settings", &mut open, width, |ui| {
+            ui.spacing_mut().item_spacing = vec2(10., 6.);
             ui.spacing_mut().scroll = style::ScrollStyle {
                 bar_width: 6.,
                 bar_inner_margin: 8.,
                 bar_outer_margin: 2.,
                 ..style::ScrollStyle::solid()
             };
-            let height = (ctx.screen_rect().height() - 165.).clamp(160., 456.);
-            ScrollArea::vertical()
-                .id_salt(("settings", page))
-                .auto_shrink([false, false])
-                .max_height(height)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width() - 5.);
-
-                    match page {
-                        0 => {
-                            // Workspace
-                            ui.horizontal(|ui| {
-                                ui.label(title("Workspace", 15.));
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            InkButton::new(title("Reset layout", 12.5).color(DIM))
-                                                .frame_when_inactive(false),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.reset_layout(ctx);
-                                    }
-                                });
-                            });
-                            ui.horizontal(|ui| {
-                                let mut tracks = !self.panes.tracks_hidden;
-                                let mut editor = !self.panes.collapsed;
-                                ui.add(switch(&mut tracks, "Track headers", ACCENT));
-                                ui.add(switch(&mut editor, "Editor", ACCENT));
-                                ui.add(switch(&mut self.show_producer, "Producer", ACCENT));
-                                self.panes.tracks_hidden = !tracks;
-                                self.panes.collapsed = !editor;
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("Producer side");
-                                if ui
-                                    .add(InkButton::selectable(self.producer_left, "Left"))
-                                    .clicked()
-                                {
-                                    self.producer_left = true;
+            ui.horizontal_top(|ui| {
+                let nav = ui.allocate_ui_with_layout(
+                    vec2(158., height),
+                    Layout::top_down(Align::Min),
+                    |ui| self.settings_pages(ui),
+                );
+                let x = nav.response.rect.left() + 168.;
+                let top = nav.response.rect.top();
+                ui.painter().vline(
+                    x,
+                    top..=top + height,
+                    Stroke::new(1_f32, Color32::from_white_alpha(24)),
+                );
+                ui.add_space(12.);
+                ui.vertical(|ui| {
+                    ScrollArea::vertical()
+                        .id_salt(("settings", self.book.page as usize))
+                        .auto_shrink([false, false])
+                        .min_scrolled_height(height)
+                        .max_height(height)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width() - 6.);
+                            match self.book.page {
+                                Page::General => self.general_page(ui),
+                                Page::Sound => self.sound_page(ui),
+                                Page::Editing => self.editing_page(ui),
+                                Page::Shortcuts => {
+                                    group(ui, "Shortcuts");
+                                    self.edit_keys(ui)
                                 }
-                                if ui
-                                    .add(InkButton::selectable(!self.producer_left, "Right"))
-                                    .clicked()
-                                {
-                                    self.producer_left = false;
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("Zoom");
-                                zoom_slider(ui, &mut self.zoom);
-                                ui.label(format!("{:.0}%", self.zoom * 100.));
-                                if ui.ink_button("100%").clicked() {
-                                    self.zoom = 1.;
-                                }
-                            });
-                            ui.separator();
-
-                            // Sounds
-                            ui.label(title("Control sounds", 15.));
-                            self.sound_options(ui);
-                            ui.separator();
-
-                            let mut prefs = self.producer.studio_prefs();
-                            ui.label(title("Projects", 15.));
-                            if ui
-                                .add(switch(
-                                    &mut prefs.reopen_last,
-                                    "Reopen last project at launch",
-                                    ACCENT,
-                                ))
-                                .changed()
-                            {
-                                self.producer.set_studio_prefs(prefs);
+                                Page::Producer => self.producer_page(ui),
+                                Page::Providers => self.providers_page(ui),
+                                Page::Usage => self.usage_page(ui),
+                                Page::Files => self.files_page(ui),
+                                Page::About => self.about_page(ui),
                             }
-                            ui.horizontal(|ui| {
-                                let count = self.projects.recent.paths().len();
-                                label(
-                                    ui,
-                                    &format!(
-                                        "{count} recent project{}",
-                                        if count == 1 { "" } else { "s" }
-                                    ),
-                                );
-                                if ui
-                                    .add_enabled(count > 0, InkButton::new("Clear recents"))
-                                    .on_hover_text("Files stay on disk.")
-                                    .clicked()
-                                {
-                                    for p in self.projects.recent.paths().to_vec() {
-                                        self.projects.recent.forget(&p);
-                                    }
-                                }
-                            });
-                            ui.separator();
-                        }
-                        1 => {
-                            // Editing
-                            ui.label(title("Editing", 15.));
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label("Snap");
-                                for (value, name) in GRIDS {
-                                    let on = (self.snap - value).abs() < 1e-4;
-                                    if ui.add(InkButton::selectable(on, name)).clicked() {
-                                        self.snap = value;
-                                    }
-                                }
-                            });
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label("New note length");
-                                for (value, name) in [
-                                    (0.25, "1/16"),
-                                    (0.5, "1/8"),
-                                    (1., "1/4"),
-                                    (2., "1/2"),
-                                    (4., "Bar"),
-                                ] {
-                                    let on = (self.length - value).abs() < 1e-4;
-                                    if ui.add(InkButton::selectable(on, name)).clicked() {
-                                        self.length = value;
-                                    }
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("New note velocity");
-                                velocity_slider(ui, &mut self.velocity, ACCENT);
-                                self.velocity = self.velocity.clamp(0.05, 1.);
-                                ui.label(format!("{}", (self.velocity * 127.).round() as u8));
-                            });
-                            ui.separator();
-
-                            let mut prefs = self.producer.studio_prefs();
-                            ui.label(title("Suggestions", 15.));
-                            let mut on = prefs.autocomplete.contains(&true);
-                            if ui
-                                .checkbox(&mut on, "Suggest what comes next as I edit")
-                                .changed()
-                            {
-                                prefs.autocomplete = [on; 4];
-                            }
-                            ui.add_enabled_ui(on, |ui| ui.horizontal_wrapped(|ui| {
-                                for (flag, label) in prefs.autocomplete.iter_mut().zip([
-                                    "Drums",
-                                    "Notes",
-                                    "Lyrics",
-                                    "Arrangement",
-                                ]) {
-                                    ui.checkbox(flag, label);
-                                }
-                            }));
-                            label(
-                                ui,
-                                &format!(
-                                    "Only for the clip, tracks or line you are changing. {} asks any time.",
-                                    self.key_hint(super::shortcuts::Command::Suggest)
-                                ),
-                            );
-                            self.producer.set_studio_prefs(prefs);
-                            ui.separator();
-                        }
-                        2 => self.edit_keys(ui),
-                        3 => {
-                            // Accounts
-                            ui.label(title("Accounts", 15.));
-                            let (provider, _, ready) = self.producer.account_summary();
-                            ui.add(
-                                Label::new(
-                                    RichText::new(format!("Producer   ·   {provider}")).color(DIM),
-                                )
-                                .truncate(),
-                            );
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add_enabled(ready, InkButton::new("Provider sign-in…"))
-                                    .on_disabled_hover_text("Finish this request or review first.")
-                                    .clicked()
-                                {
-                                    menu = Some(ProducerSettings::Account);
-                                }
-                                cloud = ui.ink_button("Vibe Connect…").clicked();
-                                if ui.ink_button("GitHub…").clicked() {
-                                    self.history.versions.github_open = true;
-                                }
-                            });
-                            ui.separator();
-
-                            ui.label(title("Producer", 15.));
-                            let mut options = self.producer.studio_prefs();
-                            let changed = ui
-                                .add(switch(
-                                    &mut options.producer_listen,
-                                    "Let Producer listen to the song",
-                                    ACCENT,
-                                ))
-                                .changed()
-                                | ui.add(switch(&mut options.web_research, "Web research", ACCENT))
-                                    .changed()
-                                | ui.add(switch(
-                                    &mut options.expand_work,
-                                    "Expand work logs",
-                                    ACCENT,
-                                ))
-                                .changed();
-                            if changed {
-                                self.producer.set_studio_prefs(options);
-                            }
-                            ui.separator();
-                        }
-                        _ => {
-                            let (_, _, ready) = self.producer.account_summary();
-                            restart = self.update_controls(ui, ready);
-                            ui.separator();
-
-                            // About
-                            ui.horizontal(|ui| {
-                                ui.label(title(concat!("Vibe ", env!("CARGO_PKG_VERSION")), 14.));
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.ink_button("Restore defaults").clicked() {
-                                        reset_all = true;
-                                    }
-                                    if ui
-                                        .ink_button("Settings folder")
-                                        .on_hover_text("~/.vibe")
-                                        .clicked()
-                                    {
-                                        open_settings_item(ctx, false);
-                                    }
-                                    if ui.ink_button("Licenses").clicked() {
-                                        open_settings_item(ctx, true);
-                                    }
-                                });
-                            });
-                            ui.add_space(4.);
-                            vst_notice(ui);
-                        }
-                    }
+                        });
                 });
+            });
         });
-        if restart {
-            self.restart_to_update(ctx);
-        }
-        if reset_all {
-            self.producer.set_studio_prefs(StudioPrefs::default());
-            self.producer.reset_keys();
-            self.apply_prefs();
-            self.reset_layout(ctx);
-        }
         if !open {
+            self.settings_open = false;
+        }
+        if !self.settings_open {
             self.keys.recording = None;
         }
-        self.settings_open = open && menu.is_none() && !cloud;
-        if menu.is_some() {
-            self.show_producer = true;
-            self.workspace.browser = false;
-            self.producer_settings = menu;
-            ctx.request_repaint();
-        }
-        if cloud && let Err(err) = self.projects.open_cloud() {
-            self.error = Some(err.to_string());
+    }
+    fn settings_pages(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 2.;
+        for (i, (part, pages)) in Page::LIST.into_iter().enumerate() {
+            if i > 0 {
+                ui.add_space(9.);
+            }
+            label(ui, part);
+            for &page in pages {
+                let hit = page_key(ui, page, self.book.page == page);
+                if hit.clicked() {
+                    self.book.page = page;
+                    self.keys.recording = None;
+                    self.keys.error.clear();
+                }
+            }
         }
     }
+
+    fn general_page(&mut self, ui: &mut Ui) {
+        group(ui, "Workspace");
+        let mut tracks = !self.panes.tracks_hidden;
+        let mut editor = !self.panes.collapsed;
+        flag(ui, "Track headers", "", &mut tracks);
+        flag(ui, "Editor", "", &mut editor);
+        flag(ui, "Producer", "", &mut self.show_producer);
+        self.panes.tracks_hidden = !tracks;
+        self.panes.collapsed = !editor;
+        row(ui, "Producer side", "", |ui| {
+            let sides = [(true, "Left"), (false, "Right")];
+            if let Some(left) = choices(ui, &sides, |s| s == self.producer_left) {
+                self.producer_left = left;
+            }
+        });
+        row(
+            ui,
+            "Position display",
+            "Click the position to switch any time.",
+            |ui| {
+                let kinds = [(false, "Bars and beats"), (true, "Minutes")];
+                if let Some(time) = choices(ui, &kinds, |t| t == self.count_time) {
+                    self.count_time = time;
+                }
+            },
+        );
+        row(ui, "Zoom", "", |ui| {
+            if ui.ink_button("100%").clicked() {
+                self.zoom = 1.;
+            }
+            ui.label(format!("{:.0}%", self.zoom * 100.));
+            zoom_slider(ui, &mut self.zoom);
+        });
+        row(
+            ui,
+            "Panels and sizes",
+            "Puts every panel back where it started.",
+            |ui| {
+                if ui.ink_button("Reset layout").clicked() {
+                    self.reset_layout(&ui.ctx().clone());
+                }
+            },
+        );
+        let mut prefs = self.producer.studio_prefs();
+        group(ui, "New projects open");
+        for (on, name) in prefs
+            .auto_panels
+            .iter_mut()
+            .zip(["Master effects", "Lyrics", "Find"])
+        {
+            flag(ui, name, "", on);
+        }
+        self.producer.set_studio_prefs(prefs);
+    }
+
+    fn editing_page(&mut self, ui: &mut Ui) {
+        group(ui, "Notes and clips");
+        row(ui, "Snap", "", |ui| {
+            let all = GRIDS;
+            if let Some(v) = menu(ui, &all, self.snap) {
+                self.snap = v;
+            }
+        });
+        row(ui, "New note length", "", |ui| {
+            let all = [
+                (0.25, "1/16"),
+                (0.5, "1/8"),
+                (1., "1/4"),
+                (2., "1/2"),
+                (4., "Bar"),
+            ];
+            if let Some(v) = menu(ui, &all, self.length) {
+                self.length = v;
+            }
+        });
+        row(ui, "New note velocity", "", |ui| {
+            ui.label(format!("{}", (self.velocity * 127.).round() as u8));
+            velocity_slider(ui, &mut self.velocity, ACCENT);
+            self.velocity = self.velocity.clamp(0.05, 1.);
+        });
+
+        group(ui, "Suggestions");
+        let mut prefs = self.producer.studio_prefs();
+        let mut on = prefs.autocomplete.contains(&true);
+        let note = format!(
+            "Only for the clip, tracks or line you are changing. {} asks any time.",
+            self.key_hint(super::shortcuts::Command::Suggest)
+        );
+        if flag(ui, "Suggest what comes next as I edit", &note, &mut on) {
+            prefs.autocomplete = [on; 4];
+        }
+        ui.add_enabled_ui(on, |ui| {
+            for (on, name) in
+                prefs
+                    .autocomplete
+                    .iter_mut()
+                    .zip(["Drums", "Notes", "Lyrics", "Arrangement"])
+            {
+                flag(ui, name, "", on);
+            }
+        });
+        self.producer.set_studio_prefs(prefs);
+    }
+
+    fn producer_page(&mut self, ui: &mut Ui) {
+        use crate::panel::WISHES;
+        let mut prefs = self.producer.studio_prefs();
+        group(ui, "What Producer may do");
+        flag(
+            ui,
+            "Listen to the song",
+            "Sends short excerpts to providers that can hear.",
+            &mut prefs.producer_listen,
+        );
+        flag(
+            ui,
+            "Research and samples from the web",
+            "Looks up references and finds free recordings to use.",
+            &mut prefs.web_research,
+        );
+        flag(
+            ui,
+            "Expand work logs",
+            "Shows each step of a reply as it happens.",
+            &mut prefs.expand_work,
+        );
+        self.producer.set_studio_prefs(prefs);
+
+        group(ui, "How you like to work");
+        label(
+            ui,
+            "Sent with every message: your genre, gear, taste, or how much to explain.",
+        );
+        let mut wishes = self.producer.wishes().to_owned();
+        let p = ui.painter().clone();
+        let back = p.add(Shape::Noop);
+        let hit = ui.add(
+            TextEdit::multiline(&mut wishes)
+                .frame(false)
+                .margin(Margin::symmetric(10, 8))
+                .desired_width(f32::INFINITY)
+                .desired_rows(5)
+                .char_limit(WISHES)
+                .hint_text(
+                    RichText::new("I play guitar and write indie folk. Keep replies short.")
+                        .color(DIM),
+                ),
+        );
+        field_surface(&p, hit.rect, &hit);
+        p.set(back, Shape::rect_filled(hit.rect, 7., field_fill(ui)));
+        if hit.changed() {
+            self.producer.set_wishes(wishes);
+        }
+
+        group(ui, "Your own skills");
+        let own = crate::producer::skills::personal();
+        let note = if own.is_empty() {
+            "Put a folder with a SKILL.md inside to teach Producer something new.".to_owned()
+        } else {
+            let names: Vec<_> = own.iter().map(|g| g.title).collect();
+            format!("{}. New ones appear after a restart.", names.join(", "))
+        };
+        row(ui, "Skills folder", &note, |ui| {
+            if ui.ink_button("Open").clicked() {
+                open_settings_item(ui.ctx(), Item::Skills);
+            }
+        });
+    }
+
+    fn about_page(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if self.update_controls(ui) {
+            self.restart_to_update(&ctx);
+        }
+        group(ui, "About");
+        row(ui, "Vibe", "Free and open source.", |ui| {
+            const HOME: &str = "https://github.com/cristonj/Vibe-DAW";
+            ui.hyperlink_to("Report a problem", format!("{HOME}/issues"));
+            ui.hyperlink_to("What’s new", format!("{HOME}/releases"));
+            ui.hyperlink_to("Guide", format!("{HOME}/blob/main/docs/guide.md"));
+        });
+        row(ui, "Licenses", "Everything Vibe is built from.", |ui| {
+            if ui.ink_button("Open").clicked() {
+                open_settings_item(&ctx, Item::Licenses);
+            }
+        });
+        let note = "Your projects, accounts and what you wrote to Producer stay.";
+        row(ui, "Restore defaults", note, |ui| {
+            if ui.ink_button("Restore defaults").clicked() {
+                self.producer.set_studio_prefs(StudioPrefs::default());
+                self.producer.reset_keys();
+                self.producer.set_devices(Default::default());
+                self.apply_devices();
+                self.apply_prefs();
+                self.reset_layout(&ctx);
+            }
+        });
+        ui.add_space(8.);
+        vst_notice(ui);
+    }
 }
+
+/// One entry of the list on the left.
+fn page_key(ui: &mut Ui, page: Page, on: bool) -> Response {
+    let (r, hit) = ui.allocate_exact_size(vec2(158., 30.), Sense::click());
+    let p = ui.painter();
+    let face = if on {
+        let fill = RAISED.lerp_to_gamma(FG, 0.055);
+        raised(p, r, CornerRadius::same(6), fill, false)
+    } else {
+        quiet_face(p, r, &hit, false)
+    };
+    let ink = if on || hit.hovered() { FG } else { DIM };
+    icon(p, face.left_center() + vec2(17., 0.), page.icon(), ink);
+    let at = face.left_center() + vec2(35., 0.);
+    text(p, at, Align2::LEFT_CENTER, page.title(), 13.5, ink);
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, on, page.title()));
+    hit.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A dropdown of values with names.
+fn menu(ui: &mut Ui, all: &[(f32, &str)], now: f32) -> Option<f32> {
+    let on = |v: f32| (v - now).abs() < 1e-4;
+    let name = all.iter().find(|a| on(a.0)).map_or("Custom", |a| a.1);
+    let mut picked = None;
+    ui.ink_menu_button(name, |ui| {
+        for &(v, name) in all {
+            if ui.add(InkButton::selectable(on(v), name)).clicked() {
+                picked = Some(v);
+                ui.close();
+            }
+        }
+    });
+    picked
+}
+#[cfg(test)]
+mod tests;

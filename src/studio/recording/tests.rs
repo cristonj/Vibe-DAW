@@ -181,3 +181,56 @@ fn record_setup_ink_and_gutters_fit_at_desktop_scales() {
         assert!(s.recording.live.is_none());
     }
 }
+
+#[test]
+fn record_follows_the_selected_track_and_what_is_plugged_in() {
+    let ctx = Context::default();
+    let mut s = studio(&ctx);
+    s.reset(Project::demo(), None);
+    s.select(0, None);
+    let press = |s: &mut Studio, at: Pos2| {
+        for pressed in [true, false] {
+            tick(
+                s,
+                &ctx,
+                1.,
+                vec![
+                    Event::PointerMoved(at),
+                    Event::PointerButton {
+                        pos: at,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        tick(s, &ctx, 1., vec![]);
+        tick(s, &ctx, 1., vec![])
+    };
+    // Both windows lead to each other.
+    s.open_recording();
+    tick(&mut s, &ctx, 1., vec![]);
+    let out = tick(&mut s, &ctx, 1., vec![]);
+    ink(&out, "Record audio");
+    let out = press(&mut s, ink(&out, "MIDI keyboard").center());
+    ink(&out, "Record notes");
+    ink(&out, "USB piano");
+    let out = press(&mut s, ink(&out, "Microphone or instrument").center());
+    ink(&out, "Record audio");
+    press(&mut s, ink(&out, "Cancel").center());
+    assert!(!s.recording.open);
+    // An audio track can't play notes. The first instrument takes them.
+    s.project
+        .tracks
+        .insert(0, Track::new("Voice", Sound::Audio));
+    s.select(0, None);
+    assert!(!s.plays_notes());
+    s.open_midi();
+    assert_eq!(s.track, 1);
+    // An empty song gets something to play.
+    s.recording.open = false;
+    s.reset(Project::default(), None);
+    s.open_midi();
+    assert!(s.plays_notes() && s.recording.open && s.error.is_none());
+}

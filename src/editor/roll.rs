@@ -433,6 +433,20 @@ impl Studio {
                 },
                 drums.then_some(self.snap),
             );
+            for (g, level) in self.glow.gone().filter(|(g, _)| g.clip == Some(c.id.0)) {
+                let lane = if drums {
+                    lane_for[g.pitch as usize]
+                } else {
+                    127 - g.pitch as i32
+                };
+                if (0..rows as i32).contains(&lane) {
+                    let rect = Rect::from_min_size(
+                        pos2(x0 + g.start * ppb, r.top() + row * lane as f32 + 2.),
+                        vec2((g.length * ppb).max(3.), row - 4.),
+                    );
+                    ghost(&p, rect, 0., level);
+                }
+            }
             let range = if drag.is_some() {
                 0..c.notes.len()
             } else {
@@ -519,6 +533,7 @@ impl Studio {
                 } else {
                     p.rect_filled(rect, 0., col);
                 }
+                light(&p, rect, 0., self.glow.level(Mark::note(c, n)));
                 if !drums
                     && n.expression.bend_from == 0.
                     && n.expression.bend_to == 0.

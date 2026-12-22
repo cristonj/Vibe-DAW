@@ -9,7 +9,7 @@ import Svg, { Polyline, Rect } from "react-native-svg";
 import { call, demo } from "./connect";
 import { Lane, Roll } from "./Arrange";
 import { Txt, explain, s } from "./ui";
-import { c, tabular } from "./theme";
+import { tabular } from "./theme";
 import type { Part } from "./state";
 import ScoreView from "./score/ScoreView";
 
@@ -20,7 +20,7 @@ type Context = {
   thread: string | null;
   jump: (track: number) => void;
 };
-type Props = { context: Context; proposal?: string };
+type Props = { context: Context };
 type Kind<K> = Extract<Part, { kind: K }>;
 const card = {
   padding: 10,
@@ -122,7 +122,6 @@ function Chart({ part: p }: { part: Kind<"chart"> }) {
 function Notes({
   part: p,
   context,
-  proposal,
   color,
 }: Props & { part: Kind<"notes">; color: string }) {
   const [score, show] = useState(false),
@@ -138,9 +137,6 @@ function Notes({
       tracks: [p.track],
       from: p.from,
       to: p.to,
-      thread: context.thread,
-      proposal,
-      version: proposal ? "proposal" : "current",
     })
       .then((r) => {
         if (alive) set(r.musicxml);
@@ -151,7 +147,7 @@ function Notes({
     return () => {
       alive = false;
     };
-  }, [score, xml, context.id, context.thread, proposal, p.from, p.to, p.track]);
+  }, [score, xml, context.id, p.from, p.to, p.track]);
   return (
     <View style={card}>
       <View style={s.row}>
@@ -201,13 +197,11 @@ function Notes({
 function Audition({
   part: p,
   context,
-  proposal,
 }: Props & { part: Kind<"edit" | "audio"> }) {
   const player = useAudioPlayer(null, { updateInterval: 100 }),
     status = useAudioPlayerStatus(player);
   const [loading, wait] = useState(false),
-    [error, fail] = useState(""),
-    [selected, select] = useState("");
+    [error, fail] = useState("");
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -216,27 +210,21 @@ function Audition({
     };
   }, []);
   const end = Math.min(p.to, p.from + 60);
-  const choices = proposal
-    ? (["current", "proposal"] as const)
-    : (["current"] as const);
-  async function play(version: "current" | "proposal") {
+  async function play() {
     if (loading) return;
     player.pause();
-    if (selected === version && status.playing) return;
+    if (status.playing) return;
     wait(true);
     fail("");
-    select(version);
     try {
       const r = await call<{ path: number | string }>({
         type: "snippet",
         id: context.id,
         revision: context.revision,
         track: p.track,
-        thread: context.thread,
-        proposal,
         from: p.from,
         to: end,
-        version,
+        version: "current",
       });
       await setAudioModeAsync({ playsInSilentMode: true });
       if (!alive.current) return;
@@ -247,7 +235,6 @@ function Audition({
           ? "file://" + r.path
           : r.path,
       );
-      if (demo) player.volume = version === "proposal" ? 0.794 : 1;
       player.play();
     } catch (e) {
       if (alive.current) fail(explain(e));
@@ -266,32 +253,21 @@ function Audition({
         <Txt role="caption" style={[s.fill, tabular]}>
           {seconds(p.from)} – {seconds(end)}
         </Txt>
-        {choices.map((v) => (
-          <Pressable
-            key={v}
-            disabled={loading}
-            accessibilityRole="button"
-            onPress={() => play(v)}
-            style={{
-              paddingVertical: 8,
-              paddingHorizontal: 9,
-              borderRadius: 6,
-              backgroundColor: selected === v ? "#364c64" : "#282e3e",
-            }}
-          >
-            <Txt role="caption" weight="bold">
-              {selected === v && loading
-                ? "Loading…"
-                : selected === v && status.playing
-                  ? "Pause"
-                  : !proposal
-                    ? "Play"
-                    : v === "current"
-                      ? "A · Current"
-                      : "B · Edit"}
-            </Txt>
-          </Pressable>
-        ))}
+        <Pressable
+          disabled={loading}
+          accessibilityRole="button"
+          onPress={play}
+          style={{
+            paddingVertical: 8,
+            paddingHorizontal: 9,
+            borderRadius: 6,
+            backgroundColor: status.playing ? "#364c64" : "#282e3e",
+          }}
+        >
+          <Txt role="caption" weight="bold">
+            {loading ? "Loading…" : status.playing ? "Pause" : "Play"}
+          </Txt>
+        </Pressable>
       </View>
       <View
         style={{

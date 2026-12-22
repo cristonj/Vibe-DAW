@@ -5,6 +5,28 @@ use super::*;
 const MENU_FRAME: u32 = 2;
 const SCREENSHOT_FRAME: u32 = 8;
 
+/// Where the music is now, for everything that moves with it. The sound card
+/// reports in blocks and at uneven moments. Frames need a steady pace.
+#[derive(Default)]
+pub(super) struct Playhead(Option<f64>);
+impl Playhead {
+    /// `heard` is the latest estimate and `dt` the time since the last frame,
+    /// both in seconds.
+    fn follow(&mut self, heard: f64, dt: f64) -> f64 {
+        const JUMP: f64 = 0.05;
+        const SETTLE: f64 = 0.4;
+        let now = self
+            .0
+            .map(|last| last + dt)
+            .filter(|now| (heard - now).abs() < JUMP)
+            .map_or(heard, |now| {
+                now + (heard - now) * (1. - (-dt / SETTLE).exp())
+            });
+        self.0 = Some(now);
+        now
+    }
+}
+
 impl Studio {
     fn poll(&mut self, ctx: &Context) {
         #[cfg(windows)]
@@ -17,10 +39,11 @@ impl Studio {
         }
         self.poll_projects(ctx);
         self.history.versions.bind(ctx, self.path.as_deref());
+        self.glow.tick(ctx);
+        self.plugged_tick(ctx);
         self.thread_tick(ctx);
         let ready = self.file_job.is_none()
             && !self.recording.open
-            && !self.auditioning
             && self.pending.is_none()
             && !self.projects.saving()
             && !ctx.input(|i| i.pointer.primary_down());
@@ -57,7 +80,8 @@ impl Studio {
         }
         if !self.playing {
             self.levels.fill(0.);
-            self.levels_master = 0.
+            self.levels_master = 0.;
+            self.playhead = Playhead::default();
         }
         if let Some(job) = &self.stems {
             egui::Window::new("Exporting stems")
@@ -88,7 +112,19 @@ impl Studio {
             && let Some(p) = &self.player
         {
             let (beat, peak, ended, failed) = p.status();
-            self.beat = beat;
+            let dt = f64::from(ctx.input(|i| i.unstable_dt).clamp(0., 0.25));
+            let song = &self.project;
+            self.beat = p.audible_position().map_or(beat, |(beat, elapsed)| {
+                let clock = song.clock();
+                let heard = clock.seconds(f64::from(beat)) + elapsed;
+                let now = clock.beat(self.playhead.follow(heard, dt)) as f32;
+                // The sound turns back at the end of a loop, and so does this.
+                if song.repeat && beat < song.loop_end {
+                    now.min(song.loop_end)
+                } else {
+                    now
+                }
+            });
             // Release is time-based so a faster monitor does not shorten the meter tail.
             let release = (-7.67 * ctx.input(|i| i.unstable_dt).clamp(0., 0.25)).exp();
             self.peak = peak.max(self.peak * release);
@@ -404,5 +440,37 @@ impl eframe::App for Studio {
             self.flush_threads();
             ctx.send_viewport_cmd(ViewportCommand::Close)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_playhead_moves_evenly_between_audio_blocks() {
+        // Blocks of 21 ms start up to 3 ms early or late. Frames come at 60 Hz.
+        let mut playhead = Playhead::default();
+        let mut last: Option<f64> = None;
+        let mut widest = 0_f64;
+        for frame in 0..600 {
+            let now = f64::from(frame) / 60.;
+            let block = (now / 0.0213).floor();
+            let late = (block * 1.7).sin() * 0.003;
+            let heard = now + late;
+            let at = playhead.follow(heard, 1. / 60.);
+            if let Some(last) = last
+                && frame > 60
+            {
+                widest = widest.max((at - last - 1. / 60_f64).abs());
+                assert!((at - now).abs() < 0.004, "it stays with the sound");
+            }
+            last = Some(at);
+        }
+        assert!(widest < 0.0003, "{widest}");
+        // A click elsewhere in the song shows at once.
+        assert_eq!(playhead.follow(42., 1. / 60.), 42.);
+        // A dropped frame catches up without a stumble.
+        assert!((playhead.follow(42.1, 0.1) - 42.1).abs() < 1e-6);
     }
 }

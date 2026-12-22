@@ -44,7 +44,6 @@ fn names<'a>(h: &'a Timeline, hash: &str) -> Vec<(&'a str, Color32)> {
         .map(|(name, _, color)| (name.as_str(), color))
         .collect()
 }
-mod clock;
 mod compare;
 
 const ROW: f32 = 48.;
@@ -218,7 +217,7 @@ pub(super) fn show(ctx: &Context, studio: &mut Studio) {
                 query.is_empty()
                     || has(&readable(&cp.summary))
                     || has(&author(cp))
-                    || has(&clock::short(&cp.time))
+                    || has(&crate::clock::short(&cp.time))
                     || names(history, hash).iter().any(|(name, _)| has(name))
             })
             .map(|(i, _)| i)
@@ -315,7 +314,7 @@ pub(super) fn show(ctx: &Context, studio: &mut Studio) {
             ui.spacing_mut().item_spacing.y = 4.;
             ui.add(Label::new(title(&summary, 15.)).truncate())
                 .on_hover_text(&summary);
-            let mut facts = vec![clock::full(&cp.time), author(cp)];
+            let mut facts = vec![crate::clock::full(&cp.time), author(cp)];
             facts.extend(
                 names(history, hash)
                     .into_iter()
@@ -443,7 +442,12 @@ fn row(ui: &Ui, rect: Rect, h: &Timeline, hash: &str, cp: &Checkpoint) {
         p.layout_job(job)
     };
     let small = FontId::proportional(12.);
-    let time = put(clock::short(&cp.time), small.clone(), DIM, rect.width());
+    let time = put(
+        crate::clock::short(&cp.time),
+        small.clone(),
+        DIM,
+        rect.width(),
+    );
     let edge = right - time.size().x;
     p.galley(pos2(edge, upper - time.size().y * 0.5), time, DIM);
     let quiet = routine(&cp.summary);

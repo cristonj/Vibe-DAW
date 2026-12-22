@@ -8,6 +8,7 @@ mod feedback;
 pub(crate) mod floating;
 mod footer;
 pub(crate) mod ghost;
+pub(crate) mod glow;
 mod history;
 mod inserts;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod link;
 mod mix;
 mod panes;
 mod playback;
+mod plugged;
 mod projects;
 pub(crate) mod prompter;
 mod recent;
@@ -45,7 +47,6 @@ mod workspace;
 use crate::skin::*;
 use crate::{audio, files, midi, model::*, panel::Producer};
 use anyhow::Result;
-pub(crate) use app::ProducerSettings;
 pub use app::{Action, Dock, Studio};
 use dialogs::dialog;
 pub(crate) use dialogs::floating_window;
@@ -55,6 +56,7 @@ use eframe::egui::*;
 pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};
 use floating::Floating;
 pub(crate) use floating::PanelState;
+pub(crate) use glow::{Mark, Place as Edited, ghost, light};
 use rfd::FileDialog;
 use std::{
     path::{Path, PathBuf},

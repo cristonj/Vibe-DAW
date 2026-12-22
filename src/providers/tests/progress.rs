@@ -211,3 +211,35 @@ fn dropping_a_stalled_job_returns_at_once_and_reaps_its_process() {
     assert!(start.elapsed() < Duration::from_secs(1));
     wait(false);
 }
+#[test]
+fn everything_claude_sends_counts_as_an_update() {
+    use super::progress::Stream;
+    let (job, _tx) = Job::fixture();
+    let mut s = Stream::default();
+    let mut count = 0;
+    let mut say = |line: Value| {
+        lock(&job.shared.progress).event(s.claude(&line).expect("an update"));
+        count += 1;
+        assert_eq!(job.activity().events, count);
+        assert!(job.activity().idle < Duration::from_secs(1));
+        (job.activity().stage, job.progress())
+    };
+    let start = |kind: &str| json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":kind}}});
+    let delta = |delta: Value| json!({"type":"stream_event","event":{"type":"content_block_delta","delta":delta}});
+    let words = |text: &str| delta(json!({"type":"text_delta","text":text}));
+    say(json!({"type":"system","subtype":"init"}));
+    say(start("thinking"));
+    let private = say(delta(json!({"type":"thinking_delta","thinking":"private"})));
+    assert_eq!(private, ("Thinking", "Thinking…".into()));
+    say(start("text"));
+    say(words("Checking "));
+    assert_eq!(say(words("the drums")).1, "Checking the drums");
+    // The whole message follows its pieces. It is not written twice.
+    let whole = json!({"type":"assistant","message":{"content":[{"type":"text","text":"Checking the drums"}]}});
+    assert_eq!(say(whole).1, "Checking the drums");
+    assert_eq!(job.activity().output_chars, 18);
+    assert_eq!(say(start("tool_use")).0, "Working");
+    say(json!({"type":"user","message":{"content":[{"type":"tool_result"}]}}));
+    say(start("text"));
+    assert_eq!(say(words("Done")).1, "Done");
+}

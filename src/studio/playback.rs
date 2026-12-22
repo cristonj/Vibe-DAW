@@ -61,7 +61,6 @@ impl Studio {
         };
         self.open_player();
         let Some(player) = &self.player else { return };
-        self.auditioning = false;
         self.scrubbing = None;
         self.playing = true;
         self.beat = song.loop_start;
@@ -92,15 +91,7 @@ impl Studio {
     }
     pub(super) fn sync(&self) {
         if let Some(player) = &self.player {
-            if self.auditioning
-                && let Some(p) = self.producer.preview()
-            {
-                let mut p = p.clone();
-                p.repeat = false;
-                player.update(&p, self.beat, self.playing)
-            } else {
-                player.update(self.compared_song(), self.beat, self.playing)
-            }
+            player.update(self.compared_song(), self.beat, self.playing)
         }
     }
     pub fn cursor_beat(&self) -> f32 {
@@ -114,15 +105,7 @@ impl Studio {
         if self.playing
             && let Some(player) = &self.player
         {
-            if self.auditioning
-                && let Some(p) = self.producer.preview()
-            {
-                let mut song = p.clone();
-                song.repeat = false;
-                player.refresh(&song, self.beat, true);
-            } else {
-                player.refresh(self.compared_song(), self.beat, true);
-            }
+            player.refresh(self.compared_song(), self.beat, true);
         } else {
             self.sync()
         }
@@ -141,7 +124,7 @@ impl Studio {
         }
     }
     pub fn audition_note(&mut self, pitch: u8, velocity: f32) {
-        if self.playing || self.auditioning {
+        if self.playing {
             return;
         }
         // A note preview is incidental. Without an output device, say so in
@@ -193,26 +176,6 @@ impl Studio {
             ..Project::default()
         }
     }
-    pub fn preview_changes(&mut self, listen: bool) {
-        self.stop_idea();
-        self.section = None;
-        if listen {
-            self.open_player();
-            if self.player.is_none() {
-                return;
-            }
-            self.beat = self.producer.first_change(&self.project).unwrap_or(
-                if self.beat < self.project.beats() {
-                    self.beat
-                } else {
-                    0.
-                },
-            );
-        }
-        self.auditioning = listen;
-        self.playing = listen;
-        self.sync();
-    }
     pub(super) fn play(&mut self) {
         if self.section.is_some() || self.ghost.listen_origin.is_some() {
             self.stop();
@@ -222,7 +185,7 @@ impl Studio {
         if self.player.is_none() {
             return;
         }
-        if !self.playing && self.beat >= self.project.beats() && !self.auditioning {
+        if !self.playing && self.beat >= self.project.beats() {
             self.beat = if self.project.repeat {
                 self.project.loop_start
             } else {
@@ -234,7 +197,6 @@ impl Studio {
         self.sync();
     }
     pub(super) fn stop(&mut self) {
-        self.auditioning = false;
         self.playing = false;
         self.levels.fill(0.);
         self.peak = 0.;

@@ -75,7 +75,6 @@ impl Studio {
         let Some(player) = &self.player else { return };
         self.ghost.listen_origin = Some(self.beat);
         self.producer.audition_end = None;
-        self.auditioning = false;
         self.scrubbing = None;
         self.beat = start;
         self.playing = true;

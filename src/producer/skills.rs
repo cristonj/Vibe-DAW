@@ -1,5 +1,6 @@
 //! Focused music procedures shared by both official clients. No prompt files from
-//! the project, user profile or network are loaded into the instruction layer.
+//! the project or network are loaded. The musician's own skills in `~/.vibe/skills`
+//! stay out of the instruction layer and join a message only when it names them.
 //!
 //! Producer sees the whole library and decides which skills fit the request.
 //! Nothing is injected because a keyword appeared: mentioning a genre must not
@@ -28,14 +29,126 @@ impl Guide {
     }
 }
 
+/// Every skill a message can name, the musician's own last.
+pub fn all() -> impl Iterator<Item = &'static Guide> {
+    TASKS.iter().chain(STYLES).chain(personal())
+}
+
+/// Skills from `~/.vibe/skills/<name>/SKILL.md`, read once per launch.
+pub fn personal() -> &'static [Guide] {
+    static OWN: std::sync::LazyLock<Vec<Guide>> = std::sync::LazyLock::new(|| {
+        // Tests must not depend on whose computer runs them.
+        if cfg!(test) {
+            return vec![guide("Petty", "Only on request", "Check everything.")];
+        }
+        std::env::home_dir().map_or_else(Vec::new, |home| load(&home.join(".vibe/skills")))
+    });
+    &OWN
+}
+
+const MAX_PERSONAL: usize = 64;
+const MAX_PERSONAL_BYTES: u64 = 32 * 1024;
+
+fn load(folder: &std::path::Path) -> Vec<Guide> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return vec![];
+    };
+    let mut folders: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+    folders.sort();
+    let mut out: Vec<Guide> = vec![];
+    for path in folders {
+        let file = path.join("SKILL.md");
+        let small = file
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() <= MAX_PERSONAL_BYTES);
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if small
+            && let Ok(text) = std::fs::read_to_string(&file)
+            && let Some(g) = read(name, &text)
+            && !TASKS
+                .iter()
+                .chain(STYLES)
+                .chain(&out)
+                .any(|o| o.token().eq_ignore_ascii_case(&g.token()))
+        {
+            out.push(g);
+        }
+        if out.len() == MAX_PERSONAL {
+            break;
+        }
+    }
+    out
+}
+
+/// Reads the `name` and `description` front matter other agents use for skills.
+fn read(folder: &str, text: &str) -> Option<Guide> {
+    let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let (front, body) = text
+        .strip_prefix("---\n")
+        .and_then(|t| t.split_once("\n---"))
+        .unwrap_or(("", &text));
+    let field = |key: &str| {
+        front
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+            .map(|v| v.trim().trim_matches(['"', '\'']))
+            .filter(|v| !v.is_empty())
+    };
+    let body = body.trim();
+    // These live as long as the app, like the built-in skills.
+    let keep = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
+    (!body.is_empty()).then(|| {
+        guide(
+            keep(field("name").unwrap_or(folder)),
+            keep(field("description").unwrap_or("Your own skill")),
+            keep(body),
+        )
+    })
+}
+
 pub fn requested(prompt: &str) -> impl Iterator<Item = Guide> + '_ {
-    TASKS.iter().chain(STYLES).copied().filter(move |g| {
+    let named = |g: &Guide, slash: bool| {
         let token = g.token();
         prompt.split_whitespace().any(|word| {
-            word.trim_end_matches(['.', ',', '!', '?', ':', ';'])
-                .eq_ignore_ascii_case(&token)
+            let word = word.trim_end_matches(['.', ',', '!', '?', ':', ';']);
+            word.eq_ignore_ascii_case(&token)
+                || slash
+                    && word
+                        .strip_prefix('/')
+                        .is_some_and(|w| w.eq_ignore_ascii_case(&token[1..]))
         })
-    })
+    };
+    let built_in = TASKS.iter().chain(STYLES).filter(move |g| named(g, false));
+    built_in
+        .chain(personal().iter().filter(move |g| named(g, true)))
+        .copied()
+}
+
+#[test]
+fn personal_skills_load_from_folders_and_never_enter_the_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let add = |name: &str, text: &str| {
+        std::fs::create_dir(dir.path().join(name)).unwrap();
+        std::fs::write(dir.path().join(name).join("SKILL.md"), text).unwrap();
+    };
+    add(
+        "petty",
+        "---\r\nname: petty\r\ndescription: \"Only on request.\"\r\n---\r\n\r\n# Petty\r\nBe thorough.\r\n",
+    );
+    add("Plain notes", "Leave the verse alone.");
+    add("mix", "Replaces a built-in skill.");
+    add("blank", "---\nname: blank\n---\n");
+    add("huge", &"x".repeat(MAX_PERSONAL_BYTES as usize + 1));
+    std::fs::create_dir(dir.path().join("empty")).unwrap();
+    let found = load(dir.path());
+    let tokens: Vec<_> = found.iter().map(Guide::token).collect();
+    assert_eq!(tokens, ["$plain-notes", "$petty"]);
+    assert_eq!(found[1].when, "Only on request.");
+    assert_eq!(found[1].advice, "# Petty\nBe thorough.");
+    assert!(load(&dir.path().join("missing")).is_empty());
+    assert!(!library().contains("Petty"));
 }
 
 const fn guide(title: &'static str, when: &'static str, advice: &'static str) -> Guide {
@@ -94,7 +207,7 @@ const HARMONY: Guide = guide(
 const SAMPLES: Guide = guide(
     "Samples",
     "a part would sound better as a real recording (guitar, piano, acoustic drums, texture), or the musician asks for samples, organic or human sound",
-    "Choose recordings by role, not by name match: a sustained source for pads and swells, a sharp transient for rhythm, a low root for bass. Check the root note and transpose within about an octave so it stays natural. Cut, pitch, reverse and offset hits to make the source feel played and specific to this song. Combine one recorded layer with MIDI support rather than replacing everything. When a sampled part repeats, vary it: change an offset, a pitch, a dropped or added hit, or velocities, instead of pasting identical clips. Name what makes the chosen recording right.",
+    "Search the built-in library first, then online when it lacks the character the song needs. Choose recordings by role, not by name match: a sustained source for pads and swells, a sharp transient for rhythm, a low root for bass. Check the root note and transpose within about an octave so it stays natural. Cut, pitch, reverse and offset hits to make the source feel played and specific to this song. Combine one recorded layer with MIDI support rather than replacing everything. When a sampled part repeats, vary it: change an offset, a pitch, a dropped or added hit, or velocities, instead of pasting identical clips. Name what makes the chosen recording right.",
 );
 const TIME: Guide = guide(
     "Tempo & meter",

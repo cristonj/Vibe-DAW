@@ -18,7 +18,6 @@ pub enum Action {
     Thread(usize, u64),
     StopThread(usize, u64),
     Fork,
-    ForkResult,
     Demo,
     OpenCloud,
     Open,
@@ -33,9 +32,6 @@ pub enum Action {
     Revert(u64),
     Redo,
     Close,
-}
-pub(crate) enum ProducerSettings {
-    Account,
 }
 
 /// State shared by all editors and project tabs in one native window.
@@ -78,6 +74,7 @@ pub struct Studio {
     pub(crate) panes: panes::Panes,
     pub lane: crate::automation::LaneEditor,
     pub(super) recording: recording::Recorder,
+    pub(super) plugged: plugged::Plugged,
     pub(crate) inserts: inserts::Inserts,
     pub snap: f32,
     pub zoom: f32,
@@ -89,19 +86,24 @@ pub struct Studio {
     pub producer: Producer,
     pub show_producer: bool,
     pub producer_left: bool,
+    pub count_time: bool,
     pub(super) keys: super::shortcuts::KeyEditor,
     pub(super) settings_open: bool,
-    pub(crate) producer_settings: Option<ProducerSettings>,
+    pub(crate) book: super::settings::Book,
+    /// Tests open the account menu without aiming at it.
+    #[cfg(test)]
+    pub(crate) account_open: bool,
     pub(super) credits: bool,
     pub(crate) updates: crate::updates::Updates,
     pub(super) sounds: feedback::Sounds,
     pub focus_prompt: bool,
     pub levels: [f32; MAX_TRACKS],
     pub(crate) section: Option<super::playback::Section>,
-    pub auditioning: bool,
+    pub(crate) glow: super::glow::Glow,
     pub roll_focus: bool,
     pub drum_lanes: Vec<(u8, String)>,
     pub levels_master: f32,
+    pub(super) playhead: update::Playhead,
     pub(super) dropped: Option<PathBuf>,
     pub(super) capture: Option<PathBuf>,
     pub(super) frames: u32,
@@ -156,6 +158,7 @@ impl Studio {
             panes: panes::Panes::default(),
             lane: Default::default(),
             recording: Default::default(),
+            plugged: Default::default(),
             inserts: Default::default(),
             snap: 0.25,
             zoom: 1.,
@@ -171,9 +174,12 @@ impl Studio {
             },
             show_producer: true,
             producer_left: false,
+            count_time: false,
             keys: Default::default(),
             settings_open: false,
-            producer_settings: None,
+            book: Default::default(),
+            #[cfg(test)]
+            account_open: false,
             credits: false,
             updates: Default::default(),
             sounds: feedback::Sounds::default(),
@@ -181,10 +187,11 @@ impl Studio {
             levels: [0.; MAX_TRACKS],
             prompt: Default::default(),
             section: None,
-            auditioning: false,
+            glow: Default::default(),
             roll_focus: true,
             drum_lanes: vec![],
             levels_master: 0.,
+            playhead: Default::default(),
             dropped: None,
             wordmark: Wordmark::new(&cc.egui_ctx, capture.is_some()),
             #[cfg(windows)]
@@ -232,9 +239,16 @@ impl Studio {
                 Ok("auto") => s.producer.example_auto(),
                 Ok("samples") => s.library.example(),
                 Ok("mix") => s.mix.open = true,
-                Ok("draft" | "draft-hidden") => {
-                    s.producer.example_draft(&s.project);
-                    s.project.tracks.truncate(2);
+                Ok("landing") => {
+                    s.producer.example_busy();
+                    let mut song = s.project.clone();
+                    song.tracks[1].volume_db -= 4.;
+                    for n in song.tracks[0].clips[0].notes.iter_mut().skip(2).step_by(3) {
+                        n.pitch += 12;
+                    }
+                    song.tracks[3].clips.remove(0);
+                    s.glow.follow(&s.project, &song);
+                    s.project = song;
                     s.baseline = Some(s.project.clone());
                 }
                 Ok("busy") => s.producer.example_busy(),
@@ -273,18 +287,14 @@ impl Studio {
                 Ok("connect") => s.projects.open_cloud().expect("offline capture"),
                 Ok("cloud") => s.projects.example(),
                 Ok("sounds") => s.sounds.open = true,
-                Ok("keys") => {
-                    s.settings_open = true;
-                    s.keys.page = 2;
-                }
-                Ok("updates") => {
-                    s.settings_open = true;
-                    s.keys.page = 4;
-                    s.updates.example();
-                }
                 Ok("settings") => {
                     s.settings_open = true;
                     s.updates.example();
+                    s.producer.example_accounts();
+                    s.plugged.example();
+                    s.book.example();
+                    let page = std::env::var("VIBE_PAGE").unwrap_or_default();
+                    s.book.page = super::settings::Page::named(&page).unwrap_or_default();
                 }
                 Ok("folded") => {
                     s.panes.collapsed = true;
@@ -382,8 +392,8 @@ impl Studio {
             }
         }
         s.apply_prefs();
-        if s.capture.is_some() && std::env::var("VIBE_VIEW").as_deref() == Ok("draft-hidden") {
-            s.panes.tracks_hidden = true;
+        if s.capture.is_none() && !cfg!(test) {
+            s.plugged.start(&cc.egui_ctx);
         }
         if s.capture.is_some()
             && let Ok(zoom) = std::env::var("VIBE_ZOOM")
@@ -398,6 +408,9 @@ impl Studio {
             s.show_producer = false;
         }
         s.floating = Floating::new(&s.producer);
+        if s.capture.is_none() && !cfg!(test) {
+            s.apply_devices();
+        }
         let reopen = (s.capture.is_none() && s.producer.studio_prefs().reopen_last)
             .then(|| s.projects.recent.paths().first().cloned())
             .flatten()

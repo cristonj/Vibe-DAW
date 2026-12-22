@@ -74,6 +74,25 @@ impl Default for Mix {
     }
 }
 impl Mix {
+    /// Roughly how large the file will be. Compressed formats depend on the music:
+    /// FLAC shares and the encoders' drift from the asked bitrate are measured averages.
+    pub fn bytes(self, p: &Project) -> u64 {
+        let rate = f64::from(self.rate);
+        let end = p.clock().seconds(f64::from(p.beats()));
+        let seconds = end + live::tail(p, self.rate) as f64 / rate;
+        let channels = if self.mono { 1. } else { 2. };
+        let pcm = rate * channels * f64::from(self.bits) / 8.;
+        let coded = f64::from(self.kbps) * 125.;
+        let per_second = match self.format {
+            Format::Wav | Format::Aiff => pcm,
+            Format::Flac if self.bits == 16 => pcm * 0.4,
+            Format::Flac => pcm * 0.55,
+            Format::Opus => coded * 1.12,
+            Format::Vorbis => coded * 0.85,
+            Format::Mp3 | Format::Aac => coded,
+        };
+        (seconds * per_second) as u64
+    }
     pub fn export(self, p: &Project, path: &Path) -> Result<()> {
         use Format::*;
         ensure!(
@@ -152,5 +171,22 @@ impl Mix {
             ensure!(std::io::copy(&mut encoded, f)? > 0, "No encoded audio");
             Ok(())
         })
+    }
+}
+#[test]
+fn the_estimate_is_close_to_the_file_it_writes() {
+    let folder = tempfile::tempdir().unwrap();
+    let p = Project::default();
+    for (mono, bits, rate) in [(false, 24, 48000), (true, 16, 44100)] {
+        let mix = Mix {
+            mono,
+            bits,
+            rate,
+            ..Default::default()
+        };
+        let path = folder.path().join(format!("{bits}.wav"));
+        mix.export(&p, &path).unwrap();
+        let real = std::fs::metadata(path).unwrap().len() as f64;
+        assert!((mix.bytes(&p) as f64 / real - 1.).abs() < 0.03);
     }
 }

@@ -1,17 +1,18 @@
-//! Each live thread owns its transport, drafts and one proposal. Only the
+//! Each live thread owns its transport, drafts and the edits it is making. Only the
 //! foreground thread holds the preferences writer. Switching never drops a job.
 use super::*;
 use crate::model::{History, Selection};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Permission {
-    ReadOnly,
-    Review,
-    /// Applies edits as they arrive. Every edit stays undoable.
-    #[default]
-    AutoEdit,
+/// What the turn in progress already put in the song.
+pub(super) struct Landed {
+    turn: u64,
+    /// The song just before the turn's first edit.
+    start: Project,
+    /// The draft those edits came from. The next one lands by its difference.
+    pub(super) draft: Project,
+    conflicts: Vec<String>,
 }
 pub(crate) enum ThreadEdit {
     Rename(String),
@@ -54,7 +55,6 @@ impl Producer {
                 clip_only: false,
                 ..self.skills
             },
-            permission: self.permission,
             ..Self::default()
         }
     }
@@ -126,6 +126,15 @@ impl Producer {
             }
         }
     }
+    /// The song before the edits that just landed, from whichever thread made them.
+    pub(crate) fn take_replaced(&mut self) -> Option<Project> {
+        let newest = self.replaced.take();
+        self.chats
+            .iter_mut()
+            .filter_map(|a| a.replaced.take())
+            .last()
+            .or(newest)
+    }
     pub(crate) fn take_commands(&mut self) -> Vec<crate::producer::actions::Action> {
         let mut out = std::mem::take(&mut self.commands);
         for a in &mut self.chats {
@@ -166,12 +175,11 @@ impl Producer {
     }
     pub(super) fn revoke_session(&mut self) {
         self.approved_history = None;
+        self.restored = false;
         self.job = None;
         self.review = None;
         self.audio = false;
         self.chain = None;
-        self.remaining = 0;
-        self.passes = 1;
         self.restored_model = None;
         for turn in &mut self.history {
             turn.shared = true;
@@ -194,7 +202,7 @@ impl Producer {
                 self.job.as_ref().map_or("Working", |j| j.activity().stage),
                 MINT,
             ))
-        } else if self.review.is_some() || self.pending.is_some() {
+        } else if self.review.is_some() {
             Some(("Review", AMBER))
         } else if self.error.is_some() {
             Some(("Check", PINK))
@@ -224,7 +232,7 @@ impl Producer {
         self.sending
     }
     pub(crate) fn needs_attention(&self) -> bool {
-        self.pending.is_some() || self.review.is_some() || self.error.is_some() || self.unread
+        self.review.is_some() || self.error.is_some() || self.unread
     }
     pub(crate) fn stop_thread(&mut self, id: u64) {
         let a = if self.chat_id == id {
@@ -318,41 +326,10 @@ impl Producer {
         self.starred
     }
     pub(crate) fn detail(&self) -> String {
-        let model = self
-            .connection
+        self.connection
             .as_ref()
             .map(|c| picker::model_name(&c.model))
-            .unwrap_or_else(|| self.provider.title().into());
-        let scope = match self.permission {
-            Permission::AutoEdit => "Auto edit",
-            Permission::ReadOnly => "Read only",
-            Permission::Review => self.mode.name(),
-        };
-        format!("{scope} · {model}")
-    }
-    pub(super) fn set_permission(&mut self, permission: Permission) {
-        if self.pinned() {
-            return;
-        }
-        self.permission = permission;
-        if permission != Permission::AutoEdit {
-            self.passes = 1;
-        }
-        if permission == Permission::ReadOnly {
-            if self.mode == Mode::Edit {
-                self.mode = Mode::Ask;
-            }
-            self.skills.clip_only = false;
-        }
-    }
-    pub(super) fn solo_edit(&self) -> bool {
-        self.permission == Permission::AutoEdit
-            && self.mode == Mode::Edit
-            && !self.audio
-            && self.inputs.files.is_empty()
-            && !self.skills.clip_only
-            && !self.needs_review()
-            && self.followups.is_empty()
+            .unwrap_or_else(|| self.provider.title().into())
     }
     pub(super) fn chain_for(&self, r: &Request) -> Option<Chain> {
         (r.attachments.is_empty()
@@ -385,46 +362,24 @@ impl Producer {
     }
     pub(super) fn enqueue_followup(&mut self, selection: crate::producer::MessageFocus) {
         if self.can_chain() && !self.prompt.trim().is_empty() && self.followups.len() < MAX_DRAFTS {
-            self.remaining = 0;
             self.followups
                 .push((std::mem::take(&mut self.prompt), selection));
         }
     }
-    fn next_instruction(&mut self, changed: bool, scope: &mut Chain) -> Option<String> {
-        if !self.followups.is_empty() {
-            self.remaining = 0;
-            let (text, selection) = self.followups.remove(0);
-            scope.focus = selection.focus;
-            scope.track = selection.track;
-            scope.clip = selection.clip;
-            scope.note = selection.note;
-            scope.beat = selection.beat;
-            return Some(text);
-        }
-        if !changed || self.remaining == 0 {
-            self.remaining = 0;
-            return None;
-        }
-        self.remaining -= 1;
-        Some(if self.remaining>0 {
-            "Develop the previous edit toward my original goal. Look for a specific opportunity in phrasing, transitions or contrast. Preserve the parts that work. If there is no musical gain, return no edits."
-        }else{
-            "Check the result against my original request. Check note lengths, register, overlapping parts, transitions and balance using the current project. Fix only clear musical issues. If the result already works, return no edits."
-        }.into())
-    }
-    fn continue_chain(&mut self, project: &Project, changed: bool) {
+    fn continue_chain(&mut self, project: &Project) {
         let Some(mut scope) = self.chain.take() else {
             return;
         };
-        if self.pending.is_some() || self.needs_review() || self.connection.is_none() {
-            self.remaining = 0;
+        if self.needs_review() || self.connection.is_none() || self.followups.is_empty() {
             return;
         }
-        let Some(mut next) = self.next_instruction(changed, &mut scope) else {
-            return;
-        };
+        let (mut next, selection) = self.followups.remove(0);
+        scope.focus = selection.focus;
+        scope.track = selection.track;
+        scope.clip = selection.clip;
+        scope.note = selection.note;
+        scope.beat = selection.beat;
         let prompts = std::mem::take(&mut self.followups);
-        let remaining = self.remaining;
         std::mem::swap(&mut self.prompt, &mut next);
         let track = scope.track.min(project.tracks.len().saturating_sub(1));
         let clip = scope
@@ -448,9 +403,135 @@ impl Producer {
             history: vec![],
             conversation: None,
         });
-        self.remaining = remaining;
         self.followups = prompts;
         self.prompt = next;
+    }
+    /// The song with a draft's edits in it, given the draft or song they were made on.
+    fn merged(
+        &self,
+        base: &Project,
+        mut draft: Project,
+        project: &Project,
+    ) -> anyhow::Result<(Project, Vec<String>)> {
+        let mut conflicts = vec![];
+        if draft.name == base.name {
+            // It may have been renamed in the cloud meanwhile.
+            draft.name.clone_from(&project.name);
+        }
+        if self.outdated {
+            let mut base = base.clone();
+            base.name.clone_from(&project.name);
+            let (song, report) = crate::versions::land(&base, &draft, project);
+            draft = song;
+            conflicts = report.conflicts;
+        }
+        draft.validate()?;
+        crate::files::compact(&mut draft);
+        Ok((draft, conflicts))
+    }
+    /// Makes `song` the project, as part of this turn's one undo step.
+    fn place(
+        &mut self,
+        project: &mut Project,
+        history: &mut History,
+        selection: Selection,
+        song: Project,
+    ) -> &mut Landed {
+        let landed = self.landed.get_or_insert_with(|| {
+            history.finish();
+            history.versions.begin_turn(project);
+            Landed {
+                turn: crate::model::ObjectId::new().0,
+                start: project.clone(),
+                draft: Project::default(),
+                conflicts: vec![],
+            }
+        });
+        let old = std::mem::replace(project, song);
+        self.replaced = Some(old.clone());
+        history.record_turn(old, selection, landed.turn);
+        landed
+    }
+    /// Lands what Producer changed since the last time, while it keeps working.
+    fn land_draft(
+        &mut self,
+        project: &mut Project,
+        history: &mut History,
+        selection: Selection,
+        draft: Project,
+    ) -> bool {
+        let Some(base) = self
+            .landed
+            .as_ref()
+            .map(|l| &l.draft)
+            .or(self.asked.as_ref())
+        else {
+            return false;
+        };
+        if *base == draft {
+            return false;
+        }
+        // Anything wrong here comes up again, and is reported, when the reply is complete.
+        let Ok((song, conflicts)) = self.merged(base, draft.clone(), project) else {
+            return false;
+        };
+        if song == *project {
+            return false;
+        }
+        let landed = self.place(project, history, selection, song);
+        landed.draft = draft;
+        landed.conflicts.extend(conflicts);
+        let turn = landed.turn;
+        let author = self.author(turn);
+        let summary = "Edits in progress".into();
+        history.versions.land(author, summary, project);
+        true
+    }
+    /// Lands the rest of a finished turn and saves it as one version.
+    fn land_reply(
+        &mut self,
+        project: &mut Project,
+        history: &mut History,
+        selection: Selection,
+        mut proposal: Proposal,
+    ) -> anyhow::Result<bool> {
+        let base = self.landed.as_ref().map_or(&proposal.base, |l| &l.draft);
+        let (song, mut conflicts) = self.merged(base, proposal.project, project)?;
+        // The edits below belong to the reply's own version, on a branch it asked for.
+        history.versions.end_turn();
+        crate::producer::actions::branch_first(
+            &mut proposal.actions,
+            &mut history.versions,
+            project,
+        );
+        self.commands.append(&mut proposal.actions);
+        let changed = song != *project;
+        if changed {
+            self.place(project, history, selection, song);
+        }
+        let Some(mut landed) = self.landed.take() else {
+            return Ok(false);
+        };
+        if landed.start == *project {
+            // It staged its ideas as versions and left the song alone.
+            history.forget_turn(landed.turn);
+            return Ok(changed);
+        }
+        conflicts.splice(0..0, std::mem::take(&mut landed.conflicts));
+        let author = self.author(landed.turn);
+        history.versions.proposal = Some((author, proposal.message));
+        history.versions.edit(&landed.start, project, None);
+        if let Some(turn) = self.history.last_mut() {
+            turn.work.applied(&landed.start, project, landed.turn);
+            if let Some(first) = conflicts.first() {
+                let n = conflicts.len();
+                let s = if n == 1 { "" } else { "s" };
+                turn.answer.push_str(&format!(
+                    "\n\nCombined with the edits made meanwhile · {n} conflict{s} · {first}"
+                ));
+            }
+        }
+        Ok(changed)
     }
     fn poll_one(&mut self, ctx: &Context, visible: bool) -> bool {
         if !visible && self.inputs.recording() {
@@ -505,58 +586,32 @@ impl Producer {
                        project: &mut Project,
                        history: &mut History,
                        author: &mut Option<u64>| {
-            if !a.ready || author.is_some() {
+            if author.is_some() || !can_edit {
                 return;
             }
-            if !can_edit && a.permission == Permission::AutoEdit {
-                return;
-            }
-            a.ready = false;
-            if a.permission == Permission::AutoEdit
-                && a.mode == Mode::Edit
-                && let Some(mut proposal) = a.pending.take()
-            {
-                if proposal.project.name == proposal.base.name {
-                    // It may have been renamed in the cloud meanwhile.
-                    proposal.project.name.clone_from(&project.name);
-                }
-                if std::mem::take(&mut a.outdated) {
-                    proposal.rebase(project);
-                    if let Some(turn) = a.history.last_mut()
-                        && let Some(note) = proposal.checks.last()
-                    {
-                        turn.answer.push_str(&format!("\n\n{note}"));
-                    }
-                }
-                if let Err(e) = proposal.project.validate() {
-                    a.fail(format!("Could not apply changes · {e}"));
-                    return;
-                }
-                crate::files::compact(&mut proposal.project);
-                crate::producer::actions::branch_first(
-                    &mut proposal.actions,
-                    &mut history.versions,
-                    project,
-                );
-                a.commands.append(&mut proposal.actions);
-                if proposal.project != *project {
-                    a.checkpoint_turn(project, &proposal, history);
-                    history.versions.edit(project, &proposal.project, None);
-                    history.record(
-                        std::mem::replace(project, proposal.project),
-                        selection,
-                        false,
-                    );
+            if a.sending {
+                if let Some(draft) = a.draft.take()
+                    && a.land_draft(project, history, selection, draft)
+                {
                     *author = Some(a.chat_id);
                 }
-                if let Some(turn) = a.history.last_mut()
-                    && !proposal.changes.is_empty()
-                {
-                    turn.answer
-                        .push_str("\n\nApplied automatically · one undo step");
+                return;
+            }
+            if let Some(proposal) = a.pending.take() {
+                match a.land_reply(project, history, selection, proposal) {
+                    Ok(true) => *author = Some(a.chat_id),
+                    Ok(false) => {}
+                    Err(e) => a.fail(format!("Could not apply changes · {e}")),
                 }
             }
-            a.continue_chain(project, author.is_some());
+            if a.landed.take().is_some() {
+                // Stopped partway. What it finished stays, as a version of its own.
+                history.versions.flush();
+            }
+            if std::mem::take(&mut a.ready) {
+                a.outdated = false;
+                a.continue_chain(project);
+            }
         };
         process(self, project, history, &mut author);
         for a in &mut self.chats {
@@ -592,9 +647,9 @@ struct Saved {
     #[serde(default)]
     history_thread: Option<u64>,
     chat: Conversation,
-    read_only: bool,
+    /// Threads had permissions through 0.8. Those releases still need this key.
     #[serde(default)]
-    review: bool,
+    read_only: bool,
     #[serde(default)]
     starred: bool,
     #[serde(default)]
@@ -622,7 +677,6 @@ impl Producer {
             self.history.len(),
             self.starred,
             self.archived,
-            self.permission as u8,
             self.mode as u8,
             self.provider,
             self.skills.focus,
@@ -636,7 +690,6 @@ impl Producer {
             &self.chat_name,
             &self.sent,
             &self.failed_prompt,
-            self.pending.is_some(),
         )
             .hash(&mut h);
         for (text, _) in &self.followups {
@@ -655,41 +708,30 @@ impl Producer {
             version: 1,
             threads: self
                 .all()
-                .map(|a| {
-                    let mut chat = a.snapshot();
-                    if a.pending.is_some()
-                        && let Some(last) = chat.history.last_mut()
-                    {
-                        last.answer.push_str(
-                            "\n\nThe preview was not saved. Retry to generate a new one.",
-                        );
-                    }
-                    Saved {
-                        producer_notes: a.producer_notes.clone(),
-                        history_thread: a.history_thread,
-                        chat,
-                        read_only: a.permission == Permission::ReadOnly,
-                        review: a.permission == Permission::Review,
-                        starred: a.starred,
-                        archived: a.archived,
-                        updated: a.updated,
-                        unread: a.unread,
-                        provider: a.provider,
-                        mode: a.mode,
-                        route: a
-                            .connection
-                            .as_ref()
-                            .map(|c| (c.model.clone(), c.effort.clone()))
-                            .or_else(|| a.restored_model.clone()),
-                        focus: a.skills.focus,
-                        style: a.skills.style,
-                        stopped: if a.sending {
-                            Some(a.recovery_prompt())
-                        } else {
-                            a.failed_prompt.clone()
-                        },
-                        followups: a.followups.iter().map(|(s, _)| s.clone()).collect(),
-                    }
+                .map(|a| Saved {
+                    producer_notes: a.producer_notes.clone(),
+                    history_thread: a.history_thread,
+                    chat: a.snapshot(),
+                    read_only: false,
+                    starred: a.starred,
+                    archived: a.archived,
+                    updated: a.updated,
+                    unread: a.unread,
+                    provider: a.provider,
+                    mode: a.mode,
+                    route: a
+                        .connection
+                        .as_ref()
+                        .map(|c| (c.model.clone(), c.effort.clone()))
+                        .or_else(|| a.restored_model.clone()),
+                    focus: a.skills.focus,
+                    style: a.skills.style,
+                    stopped: if a.sending {
+                        Some(a.recovery_prompt())
+                    } else {
+                        a.failed_prompt.clone()
+                    },
+                    followups: a.followups.iter().map(|(s, _)| s.clone()).collect(),
                 })
                 .collect(),
         })
@@ -731,13 +773,6 @@ impl Producer {
             a.skills.focus = record.focus.filter(|i| *i < TASKS.len());
             a.skills.style = record.style.filter(|i| *i < STYLES.len());
             a.mode = record.mode;
-            a.set_permission(if record.read_only {
-                Permission::ReadOnly
-            } else if record.review {
-                Permission::Review
-            } else {
-                Permission::default()
-            });
             a.chat_name = record.chat.title;
             if a.chat_name.is_empty()
                 && let Some(first) = record.chat.history.first()
@@ -759,6 +794,7 @@ impl Producer {
                 turn.shared = true;
             }
             a.history = record.chat.history;
+            a.restored = true;
             loaded.push(a);
         }
         // The user may already have typed while the disk read was in flight.
@@ -776,7 +812,6 @@ impl Producer {
         let mut other = self.fresh();
         other.example_busy();
         other.chat_name = "Pocket for the second verse".into();
-        other.permission = Permission::AutoEdit;
         self.chats.push(other);
         let mut last = self.fresh();
         last.chat_name = "Where should the bridge go?".into();

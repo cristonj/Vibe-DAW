@@ -144,11 +144,9 @@ async fn serve(
                 .to_owned();
             match op {
                 "preview" => return library.preview(&id, &msg["revision"], &previews),
-                "snippet" if msg["version"] != "proposal" => {
-                    return library.snippet(&id, &msg, None, &previews);
-                }
+                "snippet" => return library.snippet(&id, &msg, &previews),
                 "song" => return library.song(&id),
-                "score" if msg["version"] != "proposal" => return library.execute(&mut msg),
+                "score" => return library.execute(&mut msg),
                 _ => {}
             }
             library.check(&id)?;
@@ -156,13 +154,11 @@ async fn serve(
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 let (reply, rx) = mpsc::sync_channel(1);
-                let (proposal, project) = mpsc::sync_channel(1);
                 let (dir, id, auth) = (library.0.clone(), id.clone(), host.clone());
                 let commit = host.clone();
                 let edit = (op == "song.edit").then(|| msg.clone());
                 remote
                     .try_send(Remote {
-                        proposal,
                         command: msg.clone(),
                         reply,
                         expires: deadline,
@@ -186,23 +182,6 @@ async fn serve(
                 match rx.recv_timeout(wait).context("Studio did not respond")? {
                     Err(e) if e.to_string() == super::OPENING && Instant::now() < deadline => {
                         std::thread::sleep(Duration::from_millis(300))
-                    }
-                    Ok(_) if op == "score" => {
-                        let tracks = library::score_tracks(&mut msg)?;
-                        return encode(score::ranged(
-                            &msg["proposal"],
-                            project.try_recv()?,
-                            tracks,
-                            &msg,
-                        )?);
-                    }
-                    Ok(_) if op == "snippet" => {
-                        return library.snippet(
-                            msg["id"].as_str().unwrap(),
-                            &msg,
-                            Some(project.try_recv()?),
-                            &previews,
-                        );
                     }
                     result => return encode(result?),
                 }

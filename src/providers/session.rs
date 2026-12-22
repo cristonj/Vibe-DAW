@@ -198,6 +198,27 @@ impl Session {
         expected: Option<&Connected>,
         options: Options,
     ) -> Result<Output> {
+        let started = Instant::now();
+        self.rpc.meter.take();
+        let output = self.answer(request, expected, options);
+        // A turn that failed halfway was used all the same.
+        let spent = ledger::Spent {
+            turns: 1,
+            seconds: started.elapsed().as_secs(),
+            ..self.rpc.meter.take()
+        };
+        if output.is_ok() || spent.tokens() > 0 {
+            let model = expected.map_or("", |c| c.model.as_str());
+            ledger::note(self.kind.0, model, spent);
+        }
+        output
+    }
+    fn answer(
+        &mut self,
+        request: Request,
+        expected: Option<&Connected>,
+        options: Options,
+    ) -> Result<Output> {
         match self.kind.0 {
             Provider::Claude => claude::turn(self, request, options),
             Provider::OpenAI => codex::turn(self, request, expected, options),
@@ -265,12 +286,17 @@ impl Session {
         let proposal = thread::scope(|scope| {
             let worker = scope.spawn(move || {
                 let cancel = || shared.cancel.load(SeqCst);
-                let stage = |s| lock(&shared.progress).stage(s);
+                // Vibe's own work counts as an update, whichever provider asked for it.
+                let signal = |event| lock(&shared.progress).event(event);
+                let stage = |s| signal(progress::Event::Stage(s));
                 let mut draft = prompt.workspace(r, options, hears, &cancel, &stage);
                 for item in work {
                     match item {
                         tools::Work::Call { tool, args, reply } => {
-                            let _ = reply.send(draft.call(&tool, &args));
+                            signal(progress::Event::Reply);
+                            let answer = draft.call(&tool, &args);
+                            signal(progress::Event::Reply);
+                            let _ = reply.send(answer);
                         }
                         tools::Work::Finish(text) => return Some(draft.finish(&text)),
                     }

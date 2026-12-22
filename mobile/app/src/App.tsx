@@ -45,7 +45,7 @@ import {
   IconUnlink,
 } from "./icons";
 import { ago, type Item } from "./state";
-import { Wordmark, Launch } from "./Brand";
+import { Wordmark, Launch, headerMark } from "./Brand";
 import * as SplashScreen from "expo-splash-screen";
 import { NewSong } from "./NewSong";
 import Song from "./Song";
@@ -397,22 +397,14 @@ export default function App() {
               component={Song}
               options={({ route }) => ({
                 title: route.params.name,
-                headerRight: () => (
-                  <View style={{ paddingRight: 16 }}>
-                    <Wordmark width={width < 360 ? 72 : 82} />
-                  </View>
-                ),
+                ...headerMark(width < 360 ? 72 : 82),
               })}
             />
             <Stack.Screen
               name="Score"
               options={({ route }) => ({
                 title: route.params.name,
-                headerRight: () => (
-                  <View style={{ paddingRight: 16 }}>
-                    <Wordmark width={width < 360 ? 72 : 82} />
-                  </View>
-                ),
+                ...headerMark(width < 360 ? 72 : 82),
               })}
             >
               {({ route }) => (
@@ -427,11 +419,7 @@ export default function App() {
               component={Thread}
               options={({ route }) => ({
                 title: route.params.title,
-                headerRight: () => (
-                  <View style={{ paddingRight: 16 }}>
-                    <Wordmark width={width < 360 ? 66 : 76} />
-                  </View>
-                ),
+                ...headerMark(width < 360 ? 66 : 76),
                 headerTitle: () => (
                   <View style={{ maxWidth: Math.min(240, width - 190) }}>
                     <Txt weight="bold" numberOfLines={1}>

@@ -31,8 +31,9 @@ The sample pipeline has two opt-in checks. `cargo test --locked live_sample_retr
 | `src/mixer.rs`, `src/skin.rs`, `src/skin/` | Mixer, shared controls and the animated logo |
 | `src/audio.rs`, `src/audio/` | Renderer, live playback and stress tests |
 | `src/model.rs`, `src/files.rs`, `src/midi.rs` | Project model, `.vibe` files, audio import, WAV export and MIDI |
-| `src/panel.rs`, `src/panel/`, `src/producer.rs`, `src/producer/` | Producer panel, proposals, instructions and skills |
-| `src/providers.rs`, `src/providers/` | Codex App Server and Antigravity ACP clients |
+| `src/panel.rs`, `src/panel/`, `src/producer.rs`, `src/producer/` | Producer panel, live edits, instructions and skills |
+| `src/providers.rs`, `src/providers/` | Codex App Server, Antigravity ACP and Claude Code clients, plan limits and the usage ledger |
+| `src/studio/settings.rs`, `src/studio/settings/` | Settings window, one file per larger page |
 | `site/` | Portal source. Netlify publishes only the allowlisted files in `dist-portal/` |
 | `scripts/` | Installer definition, packaging and brand tools |
 | `legal/` | Historical web policies, kept as records. They are not desktop policies |
@@ -43,7 +44,7 @@ CPAL handles audio output, Symphonia decodes imports, hound writes WAV and midly
 
 The foreground session supplies the editor and the only output device. Switching tabs moves project state, history, selection, local or cloud destination and the Producer into place. Inactive projects keep their request channels and undo stacks. They skip editor layout and audio rendering.
 
-Each thread owns its request, draft queues, permissions and proposal. The UI thread applies at most one reply per song per update. A new version marks other pending edits for review on an earlier take. An automatic continuation reads the updated song and checks its permission and sharing scope again. Closing the app never authorizes a future send.
+Each thread owns its request and draft queues. The provider worker publishes its draft after each batch of edits, and the UI thread lands at most one batch per song per update. `src/panel/threads.rs` lands a batch as its difference from the thread’s previous draft. When the musician or another thread changed the song in between, a three-way merge combines both. All batches of one turn share an undo step and a checkpoint. `src/studio/glow.rs` lights what changed. A queued follow-up reads the updated song and checks its sharing scope again. Closing the app never authorizes a future send.
 
 The provider worker allows 480 seconds for startup and request delivery. Once the writer flushes a Codex `turn/start` or Antigravity `session/prompt`, the request can run until it completes, fails or the user stops it. A lock on `.vibe-live` keeps cleanup from removing an active mix. The activity feed retains up to eight recent milestones and thirty two-second signal counts in memory. Repeated signals update the meter even when the current stage stays the same. The reply worker stamps completion before delivering its result so a minimized window cannot extend the duration. A turn stores optional `worked_secs` timing and up to 200 work rows (256 KiB). Old turns omit the duration. It uses provider events and recognized edits without displaying raw protocol messages or private reasoning. The deterministic `long_turns_outlive_setup_but_still_cancel_and_release_the_mix` test exercises the deadline and cleanup paths without sending a request.
 
@@ -57,7 +58,7 @@ Cloud projects keep their owner, song ID and revision through restarts. The brow
 
 The history writer serializes saves, loads and removals outside the UI thread in `~/.vibe/threads/`. A normalized local path or the pair of cloud user and song IDs identifies each archive. A record contains the identity so that a mismatched file is rejected. The archive limit is 16 MiB per project. The app flushes pending writes on shutdown.
 
-Run `cargo test --locked thread` for out-of-order replies, independent cancellation, branching, permissions, queueing, restore and stale edits. The scripted channels exercise the real application logic without calling a provider. Use `cargo test --locked studio::interaction` for keyboard input and control alignment at desktop scales.
+Run `cargo test --locked thread` for out-of-order replies, independent cancellation, branching, live edits, queueing, restore and stale edits. The scripted channels exercise the real application logic without calling a provider. Use `cargo test --locked studio::interaction` for keyboard input and control alignment at desktop scales.
 
 ## Package locally
 
@@ -94,7 +95,7 @@ The individual logo and glow share an alpha mask on the portal. A translated col
 
 The native control icons come from the `vibe-line` set in [Shared Icons](https://github.com/cristonj/shared-icons/tree/9b17ddae0930755e153e39b9e1205c6bcd86b15c), plus `mtw/Guitar`. Check that repository out next to this one or set `SHARED_ICONS_DIR` to its absolute path, then run `node scripts/native-icons.mjs`. It needs only Node. Look at the result at 18, 22, 26 and 35 pixels, the sizes used at 100%, 125%, 150% and 200% scaling. The generator produces both the desktop alpha sheets and the phone's vector paths in `mobile/app/src/glyphs.ts`. Run `node scripts/native-icons.mjs --check` to verify both against the drawings. Ordinary Cargo builds have no Node dependency.
 
-After installing, use `python scripts/screenshots.py` with Pillow and 125% Windows display scaling. It runs the installed executable in capture mode using only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows the studio, piano roll, drums, lyrics, automation, thread browser, sample activity, recording controls and project library. The guide also shows the multi-song thread browser, sample activity, Settings, project library and recording controls. For manual checks set `VIBE_SCREENSHOT` to a temporary PNG path and `VIBE_CAPTURE_SCALE` to 1, 1.25, 1.5 or 2 before starting Vibe. To check the minimum window, also set `VIBE_NARROW=1`. At 125% this captures an 800 × 620 point window at 1000 × 775 pixels. Use `VIBE_MENU=file` to inspect the full menu at that size. These overrides only affect captures. Capture mode uses a fictitious input and never opens the microphone. The crops keep native pixels, are saved as WebP at quality 90, and the script checks the dimensions before writing. The social preview `site/og.png` stays PNG because some link scrapers still reject WebP. Inspect them after layout changes.
+After installing, use `python scripts/screenshots.py` with Pillow. It draws at 125% scaling on any display and runs the installed executable in capture mode using only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows the studio, piano roll, drums, lyrics, automation, thread browser, sample activity, recording controls and project library. The guide also shows the multi-song thread browser, sample activity, Settings, project library and recording controls. For manual checks set `VIBE_SCREENSHOT` to a temporary PNG path and `VIBE_CAPTURE_SCALE` to 1, 1.25, 1.5 or 2 before starting Vibe. To check the minimum window, also set `VIBE_NARROW=1`. At 125% this captures an 800 × 620 point window at 1000 × 775 pixels. Use `VIBE_MENU=file` to inspect the full menu at that size. These overrides only affect captures. Capture mode uses a fictitious input and never opens the microphone. The crops keep native pixels, are saved as WebP at quality 90, and the script checks the dimensions before writing. The social preview `site/og.png` stays PNG because some link scrapers still reject WebP. Inspect them after layout changes.
 
 For a mixed-DPI check on Windows, start on a 125% display, drag the toolbar across a shared edge to a 100% display and return. Test both a wide window and the smallest one. Check that the interactive minimum changes from 1000 × 775 pixels to 800 × 620 and back. Moving a window with `SetWindowPos` alone can miss a stale minimum. Also check resizing by hand, or inspect `WM_GETMINMAXINFO` on each display.
 
@@ -133,6 +134,8 @@ Run each command separately on an otherwise idle machine.
 cargo test --release --locked studio_performance -- --ignored --nocapture
 cargo test --release --locked live_edit_stress -- --ignored --nocapture
 cargo test --release --locked silent_device_edits -- --ignored --nocapture
+cargo test --release --locked listening_performance -- --ignored --nocapture
+cargo test --release --locked hears_every_instrument -- --ignored --nocapture
 ```
 
 | Test | What it measures |
@@ -140,6 +143,21 @@ cargo test --release --locked silent_device_edits -- --ignored --nocapture
 | `studio_performance` | A demo, playback and Solo switching on 48 channels with 98,304 notes and effects, and a single 100,000-note piano roll |
 | `live_edit_stress` | A 48-track score with changing notes, mix and swing, drained on a clock with variable callback sizes |
 | `silent_device_edits` | Tempo changes and seeks on the default output device, with rendered samples replaced by silence |
+| `listening_performance` | Writing down a five-minute recording as a line and as chords, how soon it stops when cancelled, and the interface cost while and after it listens |
+| `hears_every_instrument` | The share of notes heard correctly from each built-in instrument and a synthetic voice |
+
+`src/dsp/transcribe.bin` holds the listener's 191,747 weights as little-endian 16-bit floats. `src/dsp/transcribe/ear.rs` measures the sound in four spectra at thirds of a semitone and `src/dsp/transcribe/net.rs` runs the network. Any change to what `ear.rs` measures needs a new training run. It learned only from rendered audio whose notes are known exactly: single notes from [NSynth](https://magenta.tensorflow.org/datasets/nsynth) (CC BY 4.0) arranged into lines and chords, plus drawn sung and bowed lines, played through random rooms, amplifiers and effects. Recordings labelled by people are used only for testing. `BAR` sets how sure Vibe must be to write a note and favors leaving one out over inventing one.
+
+These results count a note as right when its pitch is exact and its start is within 50 ms:
+
+| Test, none of it used in training | Notes found | Written notes that are right |
+| --- | --- | --- |
+| Rendered instruments with effects | 79% | 97% |
+| Real guitar solos (GuitarSet) | 87% | 87% |
+| Real strummed guitar (GuitarSet) | 74% | 89% |
+| Real solo singers (Vocadito) | 45% | 72% |
+
+Two people writing down the same singers agree with each other at an F of 0.70, so part of the singing gap is in the labels.
 
 Frame times include CPU layout and tessellation. Device latency, GPU presentation and OS scheduling require hardware testing. Each Mac runner must pass three consecutive live-edit runs. The two live tests fail if the application runs short of audio after playback starts. They cannot detect downstream driver faults or evaluate sound quality.
 

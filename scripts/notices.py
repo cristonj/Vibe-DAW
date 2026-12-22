@@ -25,6 +25,13 @@ Packages under the Mozilla Public License 2.0 are used without changes. Their so
 available at the address given for each one.
 
 VST is a registered trademark of Steinberg Media Technologies GmbH.
+
+Vibe writes down recordings with numbers fitted to these collections, all under CC BY 4.0,
+https://creativecommons.org/licenses/by/4.0/. No recording is included.
+NSynth by Engel, Resnick, Roberts, Dieleman, Eck, Simonyan and Norouzi, https://magenta.tensorflow.org/datasets/nsynth
+Expanded Groove MIDI Dataset by Callender, Hawthorne and Engel, https://magenta.tensorflow.org/datasets/e-gmd
+Groove MIDI Dataset by Gillick, Roberts, Engel, Eck and Bamman, https://magenta.tensorflow.org/datasets/groove
+DRSKit and MuldjordKit by the DrumGizmo project, https://drumgizmo.org/wiki/doku.php?id=kits
 """
 
 

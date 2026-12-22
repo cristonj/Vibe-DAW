@@ -14,10 +14,7 @@ impl Studio {
                 ui.data_mut(|d| d.insert_temp(Id::new(key), true));
             }
         }
-        let proposed = self
-            .producer
-            .preview()
-            .and_then(|p| p.tracks.get(self.track));
+        let glow = |t: &Track, target| self.glow.level(Mark::Lane(t.id.0, target)) > 0.;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 30.),
             Layout::left_to_right(Align::Center),
@@ -84,7 +81,7 @@ impl Studio {
                     p.galley(ink_origin(&label, face.center(), Align::Center), label, ink);
                     let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
                     let lane = t.automation.lane(target);
-                    let changed = proposed.is_some_and(|t| t.automation.lane(target) != lane);
+                    let changed = glow(t, target);
                     if lane.is_some() || changed {
                         let y = face.bottom() - 3.;
                         let tint = if changed {

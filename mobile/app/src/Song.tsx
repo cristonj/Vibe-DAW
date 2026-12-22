@@ -1,4 +1,4 @@
-import { Key, feel, Bevel } from "./Hardware";
+import { Key, feel, Bevel, edge } from "./Hardware";
 // Thread rows adapted from T3 Code mobile thread-list-items.tsx (ThreadRowLines,
 // ThreadRowStatus). See THIRD_PARTY.md.
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -21,6 +21,7 @@ import { call } from "./connect";
 import { ago, type SongEdit, type Song, type Row as ThreadRow } from "./state";
 import {
   Button,
+  EmptyState,
   IconButton,
   Notice,
   Row,
@@ -33,7 +34,7 @@ import {
 import { Arrange, Mixer } from "./Arrange";
 import { musicalPosition } from "./motion";
 import { createSignal, Monitor } from "./Signal";
-import { Wordmark } from "./Brand";
+import { headerMark } from "./Brand";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import ScoreScreen from "./score/ScoreScreen";
 import type { ScoreResult } from "./score/types";
@@ -87,14 +88,7 @@ function Studio({
   const { height, width } = useWindowDimensions();
   const [signal] = useState(createSignal);
   React.useLayoutEffect(
-    () =>
-      navigation.setOptions({
-        headerRight: () => (
-          <View style={{ paddingRight: 16 }}>
-            <Wordmark width={width < 360 ? 72 : 82} signal={signal} />
-          </View>
-        ),
-      }),
+    () => navigation.setOptions(headerMark(width < 360 ? 72 : 82, signal)),
     [navigation, width, signal],
   );
   const resume = useRef<{ at: number; play: boolean } | null>(null);
@@ -198,6 +192,9 @@ function Studio({
   const clip =
     selected?.clips.findIndex((v) => time >= v.start && time < v.end) ?? -1;
   const compact = height > 660 && song.tracks.length > 0;
+  const mixing =
+    song.tracks.length > 0 &&
+    (tab === "Mixer" || (tab === "Arrange" && compact));
   const proposal = () => {
     const { id, name, revision, bpm, updatedAt } = song;
     navigation.navigate("Thread", {
@@ -212,17 +209,14 @@ function Studio({
   };
   const key = {
     backgroundColor: "#2b3043",
-    borderRadius: 8,
-    borderTopWidth: 1,
-    borderTopColor: "#ffffff36",
-    borderBottomWidth: 2,
-    borderBottomColor: "#090a11",
+    borderRadius: 7,
+    boxShadow: edge,
   };
   return (
     <View
       style={{
         flex: 1,
-        paddingBottom: insets.bottom,
+        paddingBottom: mixing ? 0 : insets.bottom,
         paddingHorizontal: Math.max(insets.left, insets.right),
         backgroundColor: c.screen,
       }}
@@ -446,9 +440,15 @@ function Studio({
             </View>
           )}
           {compact && (
-            <View style={{ height: Math.min(246, Math.round(height * 0.25)) }}>
+            <View
+              style={{
+                height:
+                  Math.min(246, Math.round(height * 0.25)) + insets.bottom,
+              }}
+            >
               <Mixer
                 compact
+                inset={insets.bottom}
                 song={song}
                 signal={signal}
                 mix={mix}
@@ -461,6 +461,7 @@ function Studio({
       )}
       {tab === "Mixer" && (
         <Mixer
+          inset={insets.bottom}
           song={song}
           signal={signal}
           mix={mix}
@@ -562,25 +563,17 @@ function Threads({
           <View style={s.row}>
             <View
               accessibilityLabel={
-                r.pending
-                  ? "Approval"
-                  : r.busy
-                    ? "Working"
-                    : r.unread
-                      ? "Unread"
-                      : "Idle"
+                r.busy ? "Working" : r.unread ? "Unread" : "Idle"
               }
               style={{
                 width: 7,
                 height: 7,
                 borderRadius: 4,
-                backgroundColor: r.pending
-                  ? c.warning
-                  : r.busy
-                    ? c.sky
-                    : r.unread
-                      ? c.emerald
-                      : "#444854",
+                backgroundColor: r.busy
+                  ? c.sky
+                  : r.unread
+                    ? c.emerald
+                    : "#444854",
               }}
             />
             <Txt weight="medium" numberOfLines={1} style={s.fill}>
@@ -621,9 +614,10 @@ export default function SongScreen(props: Screen<"Song">) {
   );
   if (error)
     return (
-      <View style={s.page}>
-        <Notice message={error} />
-        <Button label="Retry" on={() => refresh(retry + 1)} />
+      <View style={[s.fill, { justifyContent: "center" }]}>
+        <EmptyState title="Couldn't open this song" detail={error}>
+          <Button light label="Retry" on={() => refresh(retry + 1)} />
+        </EmptyState>
       </View>
     );
   return song ? (

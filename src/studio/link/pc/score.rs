@@ -3,50 +3,66 @@
 use super::*;
 use crate::{
     model::Project,
-    studio::score::{Score, xml::write_score},
+    studio::score::{Score, readable, xml::write_score},
 };
 
-/// `tracks` holds project track indices; `None` selects every MIDI track. The
-/// response always lists every MIDI track, so a picker can offer the others.
+/// `tracks` holds project track indices. `None` selects every MIDI track, or in a
+/// song without any the first recording with clear notes. The response always
+/// lists every track that can be read, so a picker can offer the others.
 #[cfg(test)]
 fn score(revision: &Value, p: Project, tracks: Option<Vec<usize>>) -> Result<Value> {
     ranged(revision, p, tracks, &Value::Null)
 }
 pub(super) fn ranged(
     revision: &Value,
-    mut p: Project,
+    p: Project,
     tracks: Option<Vec<usize>>,
     cmd: &Value,
 ) -> Result<Value> {
-    let midi: Vec<usize> = (0..p.tracks.len())
-        .filter(|&i| p.tracks[i].clips.iter().any(|c| !c.notes.is_empty()))
+    let has_midi = |i: &usize| p.tracks[*i].clips.iter().any(|c| !c.notes.is_empty());
+    let all: Vec<usize> = (0..p.tracks.len())
+        .filter(|&i| readable(&p, &p.tracks[i]))
         .collect();
-    ensure!(!midi.is_empty(), "This song has no MIDI tracks to show.");
+    ensure!(
+        !all.is_empty(),
+        "This song has no notes or recordings to show."
+    );
     if let Some(chosen) = &tracks {
-        ensure!(!chosen.is_empty(), "Choose a MIDI track.");
+        ensure!(!chosen.is_empty(), "Choose a track.");
         ensure!(
-            chosen.iter().all(|i| midi.contains(i)),
+            chosen.iter().all(|i| all.contains(i)),
             "That track has no sheet music. Refresh the song."
         );
     }
-    let list: Vec<_> = midi
+    let list: Vec<_> = all
         .iter()
-        .map(|&i| json!({"index":i,"name":p.tracks[i].name}))
+        .map(|i| {
+            let mut track = json!({"index":i,"name":p.tracks[*i].name});
+            if !has_midi(i) {
+                track["audio"] = true.into();
+            }
+            track
+        })
         .collect();
-    // Measure the song before hiding parts, so every selection has the same bars.
+    // Hidden parts still count towards the bars, so every selection has the same ones.
     let mut options = Score::new(&p);
     options.sync(&p);
     if !cmd["from"].is_null() || !cmd["to"].is_null() {
         let (a, b) = library::beats(&p, cmd, false)?;
         options.range(&p, a, b);
     }
-    if let Some(chosen) = tracks {
-        for (i, track) in p.tracks.iter_mut().enumerate() {
-            if !chosen.contains(&i) {
-                track.clips = vec![].into();
-            }
-        }
-    }
+    let midi: Vec<_> = all.iter().copied().filter(|i| has_midi(i)).collect();
+    let shown = match tracks {
+        Some(chosen) => options.only(&p, &chosen).then_some(chosen),
+        None if !midi.is_empty() => options.only(&p, &midi).then_some(midi),
+        None => all
+            .iter()
+            .map(|&i| vec![i])
+            .find(|one| options.only(&p, one)),
+    };
+    let shown = shown.context(
+        "Vibe heard no clear notes in this recording. Noise and full mixes are hard to write down.",
+    )?;
     let mut xml = Vec::new();
     write_score(&mut xml, &p, &options)?;
     Ok(json!({
@@ -54,6 +70,7 @@ pub(super) fn ranged(
         "revision":revision,
         "musicxml":String::from_utf8(xml)?,
         "tracks":list,
+        "shown":shown,
     }))
 }
 
@@ -122,6 +139,57 @@ mod tests {
             (vec![p.tracks[1].name.clone()], parts(&all)?.1)
         );
         assert_eq!(one["tracks"], all["tracks"]);
+        Ok(())
+    }
+
+    #[test]
+    fn score_for_phone_reads_a_recording() -> Result<()> {
+        let mut p = Project::demo();
+        let rate = 16_000;
+        // Middle C, then the E above it, for half a second each.
+        let frames = (0..rate)
+            .map(|i| {
+                let hz = if i < rate / 2 { 261.63 } else { 329.63 };
+                let t = i as f32 / rate as f32;
+                let v = (1..5)
+                    .map(|h| (std::f32::consts::TAU * hz * h as f32 * t).sin() / h as f32)
+                    .sum::<f32>();
+                [v * 0.2; 2]
+            })
+            .collect();
+        p.samples = vec![crate::files::Sample::from_frames(frames, rate)?];
+        let mut clip = crate::model::Clip::new("Lead vocal", 0., 4.);
+        clip.sample = Some(0);
+        let mut track = crate::model::Track::new("Lead vocal", crate::model::Sound::Audio);
+        track.clips = vec![clip].into();
+        p.tracks.push(track);
+        let i = p.tracks.len() - 1;
+        // Everything else stays as it was until the recording is asked for.
+        let all = score(&Value::Null, p.clone(), None)?;
+        assert_eq!(
+            all["tracks"][i],
+            json!({"index":i,"name":"Lead vocal","audio":true})
+        );
+        assert_eq!(parts(&all)?.0.len(), i);
+        let steps = |r: &Value| {
+            let doc = roxmltree::Document::parse(r["musicxml"].as_str().unwrap()).unwrap();
+            let mut steps: Vec<_> = doc
+                .descendants()
+                .filter(|n| n.has_tag_name("step"))
+                .map(|n| n.text().unwrap().to_owned())
+                .collect();
+            steps.dedup();
+            steps
+        };
+        let one = score(&Value::Null, p.clone(), Some(vec![i]))?;
+        assert_eq!(parts(&one)?.0, ["Lead vocal"]);
+        assert_eq!(steps(&one), ["C", "E"]);
+        // Without MIDI, the first recording with notes opens by itself.
+        for t in &mut p.tracks[..i] {
+            t.clips = vec![].into();
+        }
+        let r = score(&Value::Null, p, None)?;
+        assert_eq!((&r["shown"], steps(&r)), (&json!([i]), steps(&one)));
         Ok(())
     }
 

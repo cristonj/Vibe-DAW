@@ -2,10 +2,12 @@ import { Key, feel, Bevel } from "./Hardware";
 // Shared controls. Adapted from T3 Code mobile components/ui: AppText, Button,
 // IconButton, ControlPill, GlassSurface, GlassBackdrop, EmptyState, Notice,
 // ListSection, ListRowLayout, Menu and Sheet. See THIRD_PARTY.md.
-import React, { useRef, useState, type ReactNode } from "react";
+import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
+  Animated,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
@@ -25,7 +27,7 @@ import {
 } from "expo-glass-effect";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
-import type { Item } from "./state";
+import { dismisses, friendly, type Item } from "./state";
 import { c, font, type } from "./theme";
 import { IconCheck, type Icon } from "./icons";
 export type Routes = {
@@ -70,7 +72,7 @@ export const s = StyleSheet.create({
 });
 /** An error as a sentence, without JavaScript's "Error: " prefix. */
 export const explain = (e: unknown) =>
-  e instanceof Error ? e.message : String(e);
+  friendly(e instanceof Error ? e.message : String(e));
 
 export function Txt({
   role = "body",
@@ -463,6 +465,8 @@ export function Menu({
   );
 }
 
+/** How far below its top edge a sheet can be grabbed. */
+const SHEET_GRIP = 84;
 export function Sheet({
   open,
   close,
@@ -473,6 +477,42 @@ export function Sheet({
   children: ReactNode;
 }) {
   const insets = useSafeAreaInsets();
+  const window = useWindowDimensions();
+  const [y] = useState(() => new Animated.Value(0));
+  const height = useRef(0);
+  const live = useRef({ close, window: window.height });
+  live.current = { close, window: window.height };
+  useEffect(() => {
+    if (open) y.setValue(0);
+  }, [open, y]);
+  const [pan] = useState(() => {
+    const native = Platform.OS !== "web";
+    const settle = () =>
+      Animated.spring(y, {
+        toValue: 0,
+        bounciness: 0,
+        useNativeDriver: native,
+      }).start();
+    return PanResponder.create({
+      // Only the handle and title drag, so lists inside keep scrolling.
+      onMoveShouldSetPanResponderCapture: (_, g) =>
+        g.dy > 5 &&
+        g.dy > Math.abs(g.dx) &&
+        g.y0 < live.current.window - height.current + SHEET_GRIP,
+      onPanResponderMove: (_, g) => y.setValue(Math.max(0, g.dy)),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderTerminate: settle,
+      onPanResponderRelease: (_, g) => {
+        if (!dismisses(g.dy, g.vy, height.current)) return settle();
+        feel("pick");
+        Animated.timing(y, {
+          toValue: height.current,
+          duration: 180,
+          useNativeDriver: native,
+        }).start(() => live.current.close());
+      },
+    });
+  });
   return (
     <Modal
       visible={open}
@@ -485,32 +525,39 @@ export function Sheet({
         style={[s.fill, { backgroundColor: c.backdrop }]}
         onPress={close}
       />
+      {/* The dim layer stays put while the sheet follows the finger. */}
       <View style={{ backgroundColor: c.backdrop }}>
-        <Glass
-          style={{
-            overflow: "hidden",
-            borderTopLeftRadius: 32,
-            borderTopRightRadius: 32,
-            borderWidth: 1,
-            borderBottomWidth: 0,
-            borderColor: c.border,
-            padding: 24,
-            paddingTop: 12,
-            paddingBottom: Math.max(24, insets.bottom + 8),
-          }}
+        <Animated.View
+          {...pan.panHandlers}
+          onLayout={(e) => (height.current = e.nativeEvent.layout.height)}
+          style={{ transform: [{ translateY: y }] }}
         >
-          <View
+          <Glass
             style={{
-              alignSelf: "center",
-              width: 36,
-              height: 5,
-              borderRadius: 3,
-              backgroundColor: "#3a3a3a",
-              marginBottom: 20,
+              overflow: "hidden",
+              borderTopLeftRadius: 32,
+              borderTopRightRadius: 32,
+              borderWidth: 1,
+              borderBottomWidth: 0,
+              borderColor: c.border,
+              padding: 24,
+              paddingTop: 12,
+              paddingBottom: Math.max(24, insets.bottom + 8),
             }}
-          />
-          {children}
-        </Glass>
+          >
+            <View
+              style={{
+                alignSelf: "center",
+                width: 36,
+                height: 5,
+                borderRadius: 3,
+                backgroundColor: "#3a3a3a",
+                marginBottom: 20,
+              }}
+            />
+            {children}
+          </Glass>
+        </Animated.View>
       </View>
     </Modal>
   );

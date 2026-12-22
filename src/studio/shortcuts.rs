@@ -83,7 +83,6 @@ commands! {
 }
 #[derive(Default)]
 pub(super) struct KeyEditor {
-    pub page: usize,
     search: String,
     pub recording: Option<usize>,
     pub error: String,
@@ -108,10 +107,7 @@ impl Studio {
             ));
             if ui.ink_button("Reset keys").clicked() {
                 self.producer.reset_keys();
-                self.keys = KeyEditor {
-                    page: self.keys.page,
-                    ..Default::default()
-                };
+                self.keys = KeyEditor::default();
             }
         });
         if let Some(i) = self.keys.recording

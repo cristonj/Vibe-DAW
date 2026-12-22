@@ -37,22 +37,33 @@ fn licenses() -> String {
     )
 }
 
+/// What Settings can show in the desktop's own apps.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Item {
+    Folder,
+    Skills,
+    Licenses,
+}
 /// Local files are opened by the desktop, never through the HTTP handler.
-pub fn open_settings_item(ctx: &Context, show_licenses: bool) {
+pub fn open_settings_item(ctx: &Context, item: Item) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        if let Err(err) = launch_item(show_licenses) {
+        if let Err(err) = launch_item(item) {
             ctx.data_mut(|d| d.insert_temp(Id::new("settings launch error"), err.to_string()));
             ctx.request_repaint();
         }
     });
 }
 
-fn launch_item(show_licenses: bool) -> std::io::Result<()> {
+fn launch_item(item: Item) -> std::io::Result<()> {
     let home =
         std::env::home_dir().ok_or_else(|| std::io::Error::other("Home folder unavailable"))?;
     let mut path = home.join(".vibe");
+    if item == Item::Skills {
+        path.push("skills");
+    }
     std::fs::create_dir_all(&path)?;
+    let show_licenses = item == Item::Licenses;
     if show_licenses {
         path.push("licenses.txt");
         std::fs::write(&path, licenses())?;

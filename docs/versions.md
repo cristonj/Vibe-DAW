@@ -52,7 +52,8 @@ permanent IDs at the boundary, so prompts stay compact.
 
 Vibe records a checkpoint:
 
-- After each Producer proposal is applied (one checkpoint per proposal).
+- Before a Producer turn's first edit, and again when the turn ends or stops. Its
+  edits land one batch at a time and share one checkpoint.
 - After a burst of musician edits settles. The undo history's existing grouping
   decides the boundary; a checkpoint is cut when there is a pause, or a switch of
   editor or tool, after editing. Fine-grained undo stays in memory as today.
@@ -62,11 +63,10 @@ Vibe records a checkpoint:
 - On save, locally or to the cloud.
 
 The summary for musician edits is generated locally from the diff
-("Edited Velvet keys · Fm7, 6 notes"). Producer checkpoints use the proposal's
-message.
+("Edited Velvet keys · Fm7, 6 notes"). Producer checkpoints use its reply.
 
 A 700 ms pause outside a pointer drag settles an edit burst. Changing editor,
-track, clip or project, applying a proposal, undoing and saving also separate
+track, clip or project, a Producer edit, undoing and saving also separate
 edits.
 
 ## Storage

@@ -579,11 +579,7 @@ impl Producer {
             };
             let mode = if use_plan { Mode::Edit } else { turn.mode };
             self.swap_thread(next);
-            self.mode = if self.permission == Permission::ReadOnly && mode == Mode::Edit {
-                Mode::Ask
-            } else {
-                mode
-            };
+            self.mode = mode;
             return true;
         }
         false

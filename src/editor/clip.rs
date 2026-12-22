@@ -6,7 +6,6 @@ use super::*;
 pub(super) enum ClipState {
     Normal,
     Selected,
-    Draft(Id),
 }
 
 pub(super) fn draw_clip(
@@ -22,30 +21,15 @@ pub(super) fn draw_clip(
         return;
     }
     let selected = matches!(state, ClipState::Selected);
-    let draft = matches!(state, ClipState::Draft(_));
-    let col = if muted {
-        DIM
-    } else if draft {
-        VIOLET
-    } else {
-        col
-    };
+    let col = if muted { DIM } else { col };
     let strength = if muted {
         0.10
-    } else if draft {
-        0.20
     } else if selected {
         0.50
     } else {
         0.30
     };
-    let outline = if selected {
-        ACCENT
-    } else if draft {
-        col
-    } else {
-        shade(col, 0.5)
-    };
+    let outline = if selected { ACCENT } else { shade(col, 0.5) };
     let radius = CornerRadius {
         nw: 4,
         ne: 4,
@@ -65,46 +49,24 @@ pub(super) fn draw_clip(
     let p = &p.with_clip_rect(p.clip_rect().intersect(r));
     let height = if r.height() < 47. { 15. } else { 18. };
     let head = Rect::from_min_size(r.min, vec2(r.width(), height));
-    if let ClipState::Draft(id) = state
-        && !muted
-    {
-        brand_face(p, id, head, 4., true, 0.13);
-    } else {
-        p.rect_filled(
-            head,
-            CornerRadius {
-                nw: 4,
-                ne: 4,
-                sw: 0,
-                se: 0,
-            },
-            col,
-        );
-    }
+    p.rect_filled(
+        head,
+        CornerRadius {
+            nw: 4,
+            ne: 4,
+            sw: 0,
+            se: 0,
+        },
+        col,
+    );
     // Keep the rounded cap uninterrupted. Reserve badge space before laying out
     // the name so the preview stays readable even on linked or very short clips.
-    let ink = if !draft && Rgba::from(col).intensity() < 0.19 {
+    let ink = if Rgba::from(col).intensity() < 0.19 {
         FG
     } else {
         BASE
     };
     let mut title = head.shrink2(vec2(5., 0.));
-    if draft {
-        if head.width() >= 90. {
-            let tag = p.layout_no_wrap("Draft".into(), bold(10.), FG);
-            let width = tag.size().x + 10.;
-            let badge = Rect::from_center_size(
-                title.right_center() - vec2(width / 2., 0.),
-                vec2(width, height - 3.),
-            );
-            p.rect_filled(badge, 3., BASE.gamma_multiply(0.83));
-            p.galley(ink_origin(&tag, badge.center(), Align::Center), tag, FG);
-            title.max.x = badge.left() - 4.;
-        } else if head.width() >= 14. {
-            p.circle_filled(head.right_center() - vec2(7., 0.), 2.5, BASE);
-            title.max.x = head.right() - 13.;
-        }
-    }
     if c.link.is_some() && title.width() >= 18. {
         for dx in [5., 11.] {
             p.rect_stroke(
