@@ -221,27 +221,37 @@ impl Chart {
     }
 }
 
-pub(super) fn reply(ui: &mut Ui, source: &str) -> Response {
+fn charts(source: &str) -> impl Iterator<Item = (std::ops::Range<usize>, Chart)> + '_ {
     use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
+    Parser::new(source)
+        .into_offset_iter()
+        .filter_map(move |(event, range)| {
+            if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) = event
+                && lang.as_ref() == "vibe-chart"
+            {
+                let (_, body) = source[range.clone()].split_once('\n')?;
+                Some((range, Chart::parse(body.trim_end().strip_suffix("```")?)?))
+            } else {
+                None
+            }
+        })
+}
+pub(super) fn phone_charts(source: &str) -> impl Iterator<Item = serde_json::Value> + '_ {
+    charts(source).map(|(_,c)|serde_json::json!({"kind":"chart","style":match c.kind {Kind::Bars=>"bars",Kind::Line=>"line"},"title":c.title,"unit":c.unit,"labels":c.labels,"values":c.values,"before":c.before}))
+}
+pub(super) fn reply(ui: &mut Ui, source: &str) -> Response {
     if !source.contains("vibe-chart") {
         return ui.add(markdown::reply(source));
     }
     ui.vertical(|ui| {
         let mut start = 0;
-        for (event, range) in Parser::new(source).into_offset_iter() {
-            if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang))) = event
-                && lang.as_ref() == "vibe-chart"
-                && let Some((_, body)) = source[range.clone()].split_once('\n')
-                && let Some(json) = body.trim_end().strip_suffix("```")
-                && let Some(chart) = Chart::parse(json)
-            {
-                let text = source[start..range.start].trim();
-                if !text.is_empty() {
-                    ui.add(markdown::reply(text));
-                }
-                chart.show(ui);
-                start = range.end;
+        for (range, chart) in charts(source) {
+            let text = source[start..range.start].trim();
+            if !text.is_empty() {
+                ui.add(markdown::reply(text));
             }
+            chart.show(ui);
+            start = range.end;
         }
         let tail = source[start..].trim();
         if !tail.is_empty() {

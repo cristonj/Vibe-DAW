@@ -305,6 +305,10 @@ impl Studio {
             .position(|s| s.memory.key.as_ref() == Some(key))
             .map(|n| n + usize::from(n >= self.project_index()))
     }
+    /// Saved threads for the current song are still being read.
+    pub(in crate::studio) fn restoring_threads(&self) -> bool {
+        self.workspace.memory.loading.is_some()
+    }
     pub(super) fn bind_threads(&mut self, key: ProjectKey, load: bool) {
         let w = &mut self.workspace;
         if w.memory.key.as_ref() == Some(&key) {

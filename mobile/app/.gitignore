@@ -1,0 +1,7 @@
+/ios/
+/android/
+.expo/
+node_modules/
+modules/vibe-connect/ios/lib/
+dist/
+.qa/

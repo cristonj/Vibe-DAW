@@ -1,0 +1,44 @@
+{
+  "name": "vibe",
+  "version": "2.0.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "test": "node --experimental-strip-types --test tests/*.mjs",
+    "eas-build-pre-install": "test -f modules/vibe-connect/ios/lib/libvibe_connect_core.a || bash ../core/build-ios.sh"
+  },
+  "dependencies": {
+    "@expo-google-fonts/dm-sans": "^0.4.2",
+    "@react-native-masked-view/masked-view": "^0.3.2",
+    "@react-navigation/native": "7",
+    "@react-navigation/native-stack": "7",
+    "@tabler/icons-react-native": "^3.61.0",
+    "@types/react": "~19.3.0",
+    "expo": "^58.1.4",
+    "expo-asset": "~58.0.21",
+    "expo-audio": "~58.0.12",
+    "expo-blur": "~58.0.7",
+    "expo-camera": "~58.0.15",
+    "expo-clipboard": "~58.0.4",
+    "expo-file-system": "~58.0.18",
+    "expo-font": "~58.0.12",
+    "expo-glass-effect": "~58.0.6",
+    "expo-haptics": "~58.0.8",
+    "expo-splash-screen": "~58.0.15",
+    "punycode": "^2.3.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-markdown-display": "^7.0.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-svg": "15.16.0",
+    "react-native-web": "^0.21.4",
+    "react-native-webview": "14.0.1",
+    "typescript": "~6.0.3"
+  },
+  "devDependencies": {
+    "opensheetmusicdisplay": "3.0.0"
+  }
+}

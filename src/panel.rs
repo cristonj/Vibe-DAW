@@ -20,6 +20,7 @@ mod conversations;
 mod ideas;
 mod markdown;
 mod picker;
+pub(crate) mod remote;
 mod settings;
 #[cfg(test)]
 mod thread_tests;
@@ -52,6 +53,11 @@ impl Mode {
         }
     }
 }
+struct ApprovedHistory {
+    provider: Provider,
+    sent: Vec<(String, String)>,
+}
+
 #[derive(Default)]
 pub struct Producer {
     preview_take: Option<usize>,
@@ -83,6 +89,9 @@ pub struct Producer {
     prefs: Preferences,
     settings: Option<Settings>,
     review: Option<Request>,
+    // Only the recent messages actually sent to this provider in this session.
+    approved_history: Option<ApprovedHistory>,
+    history_start: usize,
     // Only the selected thread owns the flat list of its siblings.
     chats: Vec<Producer>,
     permission: Permission,
@@ -332,6 +341,8 @@ impl Producer {
         self.reset_thread();
     }
     fn reset_thread(&mut self) {
+        self.approved_history = None;
+        self.history_start = 0;
         self.inputs = Default::default();
         self.chat_id = threads::next_id();
         self.history_thread = None;
@@ -433,6 +444,16 @@ impl Producer {
         }
         self.outdated = false;
         self.ready = false;
+        if request.history.is_empty() {
+            // Continue from here after "Send without chat history".
+            self.history_start = self.history.len();
+            self.approved_history = None;
+        } else if self.needs_review() {
+            self.approved_history = Some(ApprovedHistory {
+                provider: self.provider,
+                sent: request.history.clone(),
+            });
+        }
         self.chain = self.chain_for(&request);
         self.remaining = if self.chain.is_some()
             && self.mode == Mode::Edit
@@ -466,8 +487,8 @@ impl Producer {
             self.error = Some("Read only · Choose Ask or Plan.".into());
             return;
         }
-        let recent = &self.history[self.history.len().saturating_sub(3)..];
-        request.history = recent
+        request.history = self
+            .recent_history()
             .iter()
             .map(|t| (t.question.clone(), t.answer.clone()))
             .collect();
@@ -484,12 +505,21 @@ impl Producer {
             self.submit(request)
         }
     }
+    fn recent_history(&self) -> &[Turn] {
+        let n = self.history.len();
+        &self.history[self.history_start.min(n).max(n.saturating_sub(3))..]
+    }
     fn needs_review(&self) -> bool {
-        self.history
-            .iter()
-            .rev()
-            .take(3)
-            .any(|t| t.provider != self.provider || t.shared)
+        self.recent_history().iter().any(|t| {
+            (t.provider != self.provider || t.shared)
+                && !self.approved_history.as_ref().is_some_and(|review| {
+                    review.provider == self.provider
+                        && review
+                            .sent
+                            .iter()
+                            .any(|(q, a)| q == &t.question && a == &t.answer)
+                })
+        })
     }
     /// The parent of the first applied edit is the thread's untouched starting mix.
     pub(crate) fn thread_start(&self, history: &crate::versions::Timeline) -> Option<String> {
@@ -690,6 +720,7 @@ impl Producer {
     }
     fn switch_route(&mut self, p: Provider) {
         if p != self.provider {
+            self.approved_history = None;
             self.accounts[slot(self.provider)] = self.connection.take();
             self.connection = self.accounts[slot(p)].take();
             self.provider = p;
@@ -1198,50 +1229,53 @@ impl Studio {
             self.preview_changes(start)
         }
         if (apply && self.producer.permission != Permission::ReadOnly) || discard {
-            if self.auditioning {
-                self.preview_changes(false)
+            self.decide_proposal(apply);
+        }
+    }
+    fn decide_proposal(&mut self, apply: bool) {
+        if self.auditioning {
+            self.preview_changes(false)
+        }
+        if self.producer.pending.is_some()
+            && let Some(turn) = self.producer.history.last_mut()
+        {
+            turn.answer.push_str(if apply {
+                "\n\nChanges kept"
+            } else {
+                "\n\nProposal discarded"
+            });
+        }
+        let moved = std::mem::take(&mut self.producer.outdated);
+        if let Some(mut p) = self.producer.pending.take()
+            && apply
+        {
+            if moved {
+                p.rebase(&self.project)
             }
-            if self.producer.pending.is_some()
-                && let Some(turn) = self.producer.history.last_mut()
-            {
-                turn.answer.push_str(if apply {
-                    "\n\nChanges kept"
-                } else {
-                    "\n\nProposal discarded"
-                });
-            }
-            let moved = std::mem::take(&mut self.producer.outdated);
-            if let Some(mut p) = self.producer.pending.take()
-                && apply
-            {
-                if moved {
-                    p.rebase(&self.project)
-                }
-                // Producer edits music. A cloud copy may have acquired its
-                // new title while this request was running or under review.
-                if p.changes.is_empty() {
-                    self.producer.commands.extend(p.actions);
-                    return;
-                }
-                crate::producer::actions::branch_first(
-                    &mut p.actions,
-                    &mut self.history.versions,
-                    &self.project,
-                );
-                self.producer
-                    .checkpoint_turn(&self.project, &p, &mut self.history);
+            // Producer edits music. A cloud copy may have acquired its
+            // new title while this request was running or under review.
+            if p.changes.is_empty() {
                 self.producer.commands.extend(p.actions);
-                let focus = self.focused();
-                let mut song = p.project;
-                if song.name == p.base.name {
-                    song.name.clone_from(&self.project.name);
-                }
-                self.project = song;
-                self.refocus(focus);
-                self.status = shortcut!("Changes kept · ", "Z", " to undo all").into();
-                self.roll_focus = true;
-                self.note = None;
+                return;
             }
+            crate::producer::actions::branch_first(
+                &mut p.actions,
+                &mut self.history.versions,
+                &self.project,
+            );
+            self.producer
+                .checkpoint_turn(&self.project, &p, &mut self.history);
+            self.producer.commands.extend(p.actions);
+            let focus = self.focused();
+            let mut song = p.project;
+            if song.name == p.base.name {
+                song.name.clone_from(&self.project.name);
+            }
+            self.project = song;
+            self.refocus(focus);
+            self.status = shortcut!("Changes kept · ", "Z", " to undo all").into();
+            self.roll_focus = true;
+            self.note = None;
         }
     }
 }
@@ -1288,6 +1322,54 @@ mod tests {
         assert_eq!(a.provider, Provider::Google);
         assert!(a.invalidate() && a.review.is_none());
         assert!(!a.prompt.is_empty());
+    }
+    #[test]
+    fn sharing_review_covers_only_approved_history_for_this_session() {
+        let mut a = Producer::default();
+        a.example();
+        a.history[0].shared = true;
+        assert!(a.needs_review());
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.fixture = Some(tx);
+        a.connection = Some(Connected {
+            model: "test".into(),
+            ..Default::default()
+        });
+        let send = |a: &mut Producer| {
+            a.request(Request {
+                attachments: vec![],
+                focus: Default::default(),
+                project: Project::default(),
+                track: 0,
+                clip: None,
+                note: None,
+                beat: 0.,
+                ask: true,
+                audio: false,
+                history: vec![],
+                conversation: None,
+                prompt: "Next".into(),
+                skills: Skills::default(),
+            })
+        };
+        send(&mut a);
+        let req = a.review.take().unwrap();
+        a.submit(req);
+        assert_eq!(rx.try_recv().unwrap().0.history.len(), 1);
+        assert!(!a.needs_review());
+        a.history[0].answer.push('!');
+        assert!(a.needs_review());
+        a.history[0].answer.pop();
+        a.revoke_session();
+        assert!(a.needs_review());
+        a.sending = false;
+        send(&mut a);
+        let mut req = a.review.take().unwrap();
+        req.history.clear();
+        a.submit(req);
+        let req = rx.try_recv().unwrap().0;
+        assert!(req.history.is_empty() && req.conversation.is_none());
+        assert!(a.recent_history().is_empty() && !a.needs_review());
     }
     #[test]
     fn locked_edits_do_not_restrict_ask_or_plan() {

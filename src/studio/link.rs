@@ -32,7 +32,20 @@ const POLL: Duration = Duration::from_secs(12);
 
 type Commands = SyncSender<Result<Vec<u8>>>;
 
+/// A phone request the studio answers on the UI thread.
+pub(super) struct Remote {
+    pub command: Value,
+    pub proposal: SyncSender<crate::model::Project>,
+    pub reply: SyncSender<Result<Value>>,
+    pub expires: Instant,
+    pub load: Box<dyn Fn() -> Result<(Value, crate::model::Project)> + Send>,
+    /// Checks the device is still paired just before the studio acts.
+    pub allowed: Box<dyn Fn() -> bool + Send>,
+}
+/// The studio is restoring the song's threads. The host retries shortly.
+pub(super) const OPENING: &str = "Opening the song on the computer. Try again in a moment.";
 pub(super) struct Link {
+    pub(super) remote: Receiver<Remote>,
     pub(super) url: String,
     pub(super) code: String,
     pub(super) restoring: bool,
@@ -106,6 +119,7 @@ impl Link {
             code: secret[..6].to_ascii_uppercase(),
             commands: tx,
             events: rx,
+            remote: mpsc::sync_channel(1).1,
             busy: Cell::new(false),
         })
     }

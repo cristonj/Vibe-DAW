@@ -42,7 +42,7 @@ This page describes the latest work on `main`. See the [release notes](https://g
 
 **Deep audio editing.** Listen to selected clips once or loop them while you edit. Remap playback and editing keys in **Settings → Shortcuts**. Audio tools include warp markers, time-stretching, pitch and formant shifts, beat and key detection, vocal tuning, noise repair and estimated stem separation, all on your computer.
 
-**Vibe Connect.** Keep shared songs on your own computer. Pair another computer once with a private code, then open and edit shared copies over the internet while the host is running. This experimental mode needs no account, browser tab or Firebase storage. [Pair your devices](docs/guide.md#vibe-connect).
+**Vibe Connect.** Keep shared songs on your own computer. Pair another computer once with a private code, then open and edit shared copies over the internet while the host is running. This experimental mode needs no account, browser tab or Firebase storage. The [iPhone app](https://apps.apple.com/app/id6825012825) pairs the same way to play mixes, show lyrics and sheet music, and chat with Producer. [Pair your devices](docs/guide.md#vibe-connect).
 
 **Lyrics that sing.** A word lane with timing, "say it like" pronunciation, tap-along sync, a customizable teleprompter with syllable cues and rest markers, and quick retakes.
 

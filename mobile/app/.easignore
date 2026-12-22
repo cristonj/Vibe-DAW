@@ -1,0 +1,7 @@
+# Replaces .gitignore for EAS uploads. Keep the prebuilt Rust library.
+/ios/
+/android/
+.expo/
+node_modules/
+dist/
+.qa/

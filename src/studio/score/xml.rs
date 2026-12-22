@@ -17,7 +17,7 @@ pub(in crate::studio) fn save(path: &Path, p: &Project, o: &Score) -> Result<()>
         Ok(())
     })
 }
-fn write_score(w: &mut impl Write, p: &Project, o: &Score) -> Result<()> {
+pub(in crate::studio) fn write_score(w: &mut impl Write, p: &Project, o: &Score) -> Result<()> {
     writeln!(
         w,
         r#"<?xml version="1.0" encoding="UTF-8"?>

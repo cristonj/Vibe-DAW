@@ -12,10 +12,25 @@ fn capitalized(word: &str) -> String {
 }
 
 pub(super) fn model_name(id: &str) -> String {
+    if let Some(id) = id.strip_prefix("claude-") {
+        let mut parts = id.split('-');
+        let name = capitalized(parts.next().unwrap_or_default());
+        let mut label = format!("Claude {name}");
+        let mut numeric = false;
+        for part in parts {
+            let digit = part.len() == 1 && part.as_bytes()[0].is_ascii_digit();
+            label.push(if numeric && digit { '.' } else { ' ' });
+            label.push_str(part);
+            numeric = digit;
+        }
+        return label;
+    }
     match id {
-        "sonnet" => return "Claude Sonnet".into(),
-        "opus" => return "Claude Opus".into(),
-        "haiku" => return "Claude Haiku".into(),
+        "default" => return "Account default".into(),
+        "fable" => return "Claude Fable · latest".into(),
+        "sonnet" => return "Claude Sonnet · latest".into(),
+        "opus" => return "Claude Opus · latest".into(),
+        "haiku" => return "Claude Haiku · latest".into(),
         _ => {}
     }
     let mut words = id.split('-');

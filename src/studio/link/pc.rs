@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::Mutex};
 use tokio::time::timeout;
 
+mod edit;
 mod library;
+mod score;
 #[cfg(test)]
 mod tests;
 
@@ -61,6 +63,8 @@ fn parse(code: &str) -> Result<(EndpointId, String)> {
 }
 
 struct Host {
+    remote: SyncSender<Remote>,
+    previews: Arc<Mutex<library::Previews>>,
     device: Device,
     path: PathBuf,
     invite: Option<(String, Instant)>,
@@ -127,6 +131,83 @@ async fn serve(
             trusted && h.device.trusted.contains(&peer),
             "Device unlinked. Pair again."
         );
+        let op = msg["type"].as_str().unwrap_or_default();
+        let studio = op.starts_with("producer.") || op == "song.edit";
+        if studio || matches!(op, "preview" | "song" | "score" | "snippet") {
+            let library = library::Library(h.library.0.clone());
+            let previews = h.previews.clone();
+            let remote = h.remote.clone();
+            drop(h);
+            let id = msg["id"]
+                .as_str()
+                .context("Missing song identifier")?
+                .to_owned();
+            match op {
+                "preview" => return library.preview(&id, &msg["revision"], &previews),
+                "snippet" if msg["version"] != "proposal" => {
+                    return library.snippet(&id, &msg, None, &previews);
+                }
+                "song" => return library.song(&id),
+                "score" if msg["version"] != "proposal" => return library.execute(&mut msg),
+                _ => {}
+            }
+            library.check(&id)?;
+            // Opening a song restores its threads over a few frames.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let (reply, rx) = mpsc::sync_channel(1);
+                let (proposal, project) = mpsc::sync_channel(1);
+                let (dir, id, auth) = (library.0.clone(), id.clone(), host.clone());
+                let commit = host.clone();
+                let edit = (op == "song.edit").then(|| msg.clone());
+                remote
+                    .try_send(Remote {
+                        proposal,
+                        command: msg.clone(),
+                        reply,
+                        expires: deadline,
+                        load: Box::new(move || {
+                            if let Some(cmd) = &edit {
+                                let h = commit.lock().unwrap();
+                                ensure!(
+                                    h.device.trusted.contains(&peer),
+                                    "Device unlinked. Pair again."
+                                );
+                                return h.library.edit(&id, cmd, deadline);
+                            }
+                            library::Library(dir.clone()).load(&id)
+                        }),
+                        allowed: Box::new(move || {
+                            auth.lock().unwrap().device.trusted.contains(&peer)
+                        }),
+                    })
+                    .map_err(|_| anyhow::anyhow!("Studio busy. Try again shortly."))?;
+                let wait = deadline.saturating_duration_since(Instant::now());
+                match rx.recv_timeout(wait).context("Studio did not respond")? {
+                    Err(e) if e.to_string() == super::OPENING && Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(300))
+                    }
+                    Ok(_) if op == "score" => {
+                        let tracks = library::score_tracks(&mut msg)?;
+                        return encode(score::ranged(
+                            &msg["proposal"],
+                            project.try_recv()?,
+                            tracks,
+                            &msg,
+                        )?);
+                    }
+                    Ok(_) if op == "snippet" => {
+                        return library.snippet(
+                            msg["id"].as_str().unwrap(),
+                            &msg,
+                            Some(project.try_recv()?),
+                            &previews,
+                        );
+                    }
+                    result => return encode(result?),
+                }
+            }
+        }
         h.library.execute(&mut msg)
     })
     .await?;
@@ -153,7 +234,7 @@ async fn call(ep: &Endpoint, host: impl Into<iroh::EndpointAddr>, request: &[u8]
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-fn remote(
+fn call_remote(
     rt: &tokio::runtime::Runtime,
     ep: &Endpoint,
     host: EndpointId,
@@ -211,12 +292,13 @@ impl Link {
 
     fn computer(device: Device, ticket: Option<String>, restoring: bool) -> Result<Self> {
         let (commands, rx) = mpsc::sync_channel(1);
+        let (remote, inbox) = mpsc::sync_channel(8);
         let (events, out) = mpsc::sync_channel(8);
         let path = config()?;
         thread::Builder::new()
             .name("vibe-connect".into())
             .spawn(move || {
-                if let Err(e) = run(path, device, ticket, restoring, rx, &events) {
+                if let Err(e) = run(path, device, ticket, restoring, rx, &events, remote) {
                     let _ = events.send(json!({"type":"linkFailed","message":e.to_string()}));
                 }
             })?;
@@ -227,6 +309,7 @@ impl Link {
             desktop: true,
             commands: Arc::new(commands),
             events: out,
+            remote: inbox,
             busy: Cell::new(false),
         })
     }
@@ -239,6 +322,7 @@ fn run(
     restoring: bool,
     rx: Receiver<Result<Vec<u8>>>,
     events: &SyncSender<Value>,
+    remote: SyncSender<Remote>,
 ) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -259,7 +343,7 @@ fn run(
         Ok::<_, anyhow::Error>(builder.bind().await?)
     })?;
     if let (Some(host), Some(ticket)) = (target, ticket) {
-        remote(
+        call_remote(
             &rt,
             &ep,
             host,
@@ -277,6 +361,8 @@ fn run(
             device,
             path,
             invite: None,
+            remote,
+            previews: Default::default(),
             library,
         }));
         let (h, e, tx) = (host.clone(), ep.clone(), events.clone());
@@ -325,7 +411,7 @@ fn run(
                 }
                 return Ok(serde_json::from_slice(&h.library.execute(&mut request)?)?);
             }
-            remote(&rt, &ep, target.unwrap(), &bytes)
+            call_remote(&rt, &ep, target.unwrap(), &bytes)
         });
         let _ =
             events.send(result.unwrap_or_else(|e| json!({"type":"error","message":e.to_string()})));

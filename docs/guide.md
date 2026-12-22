@@ -379,6 +379,8 @@ If you or another thread change the song while a request is running, Vibe stops 
 
 ## Privacy and provider terms
 
+**The iPhone app collects nothing.** It has no account and no analytics. It talks only to the computer you pair it with, over the same encrypted Vibe Connect link, and keeps its device key and cached previews on the phone. Messages you send to Producer go to that computer, which sends them with the song's structure and recent conversation to the AI provider connected there. The camera scans the pairing code. The microphone is used when you start a vocal take. Takes are stored on the phone and you choose whether to share them. **Unlink this phone** in the app deletes its key.
+
 **Project sync is optional.** Vibe starts locally. Vibe Connect stores shared projects on the computer you choose. Paired devices use encrypted connections and retain local copies of open sessions. Discovery and relay services can see connection metadata such as IP addresses and device IDs. When you choose a cloud destination, that song and its audio sync automatically through the signed-in browser. Firebase sign-in stays in the browser. Producer chats, preferences and provider credentials stay out of cloud projects. Recent file paths live in `~/.vibe/recent.json`. See the [cloud terms](https://vibedaw.org/connect/terms.html) and [privacy policy](https://vibedaw.org/connect/privacy.html).
 
 **Sample downloads.** One electric guitar recording ships with Vibe. Other catalog sounds download in the background from pinned files on GitHub when a proposal needs them, including during Review. Vibe checks the starter set against SHA-256 digests and the extended collection against pinned Git blob IDs and caches them in `~/.vibe/samples/`. The request to GitHub identifies the recording. It carries no song, chat, or provider credentials. Producer can choose a catalog ID or audio already in the project. It cannot run a shell, open arbitrary URLs or browse local folders.
@@ -424,6 +426,16 @@ Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcu
 The host keeps the shared songs and audio in `~/Music/Vibe Connect`. Other songs stay private. Nothing in this flow uploads to Firebase. Each paired device can read and edit every song in that folder. Share the invitation privately. **Disconnect → Unlink** on the host revokes all pairings and leaves the files in place. Device identities are saved in `~/.vibe/connect.link` using the same file protections as browser pairing.
 
 Vibe remembers the link across restarts. The host must be online to open or sync a shared song. When you lose contact, save your edits locally before leaving. If another device saved first, keep a separate copy and reopen the latest revision to compare. The host does not combine simultaneous edits automatically.
+
+#### Vibe on your phone
+
+Choose **Pair a device** on the hosting computer and scan the code in Vibe on your iPhone. Keep Vibe running on the computer. Open a shared song and tap **Play** to hear the mix rendered there. Tap the arrangement to seek, adjust channel levels and pan in **Mixer**, or open **Score** to read the MIDI parts.
+
+Choose **New song** to start a shared project. In **Arrange**, choose **+ MIDI** to make a track. Tap a track name and choose **Piano roll** to edit the clip under the playhead or hold a clip to open it directly. **+ Clip** adds a new pattern to the selected MIDI track. Tap the grid to place notes, drag to move them, then audition, quantize or duplicate the pattern. Save writes the change to your computer. Save any desktop changes first. If the song changed elsewhere, reopen it before trying again.
+
+In **Lyrics**, use **+ Lyric** to write, paste or import timestamped lines. Tap **Edit** to set the singer, pronunciation, pitch, syllables and timing. In **Prompter**, tap a word to seek, loop a line or open **Display** to change the lead time and mirror the text. The record dot captures a local vocal take on iPhone. Use headphones and tap **Takes** to listen, share or delete it. Takes stay separate from the desktop arrangement.
+
+In **Producer**, open a thread or start a new one. Ask a question, request a plan or describe a change in the same message field. Producer runs on the computer using its AI connection and permissions. Use the model name above the keyboard to pick a model and reasoning effort offered by that connection. Use **@ Track** and **$ Skill** to add context. Tap a track name in a reply to find its lane, or switch between piano roll and sheet music. With review enabled, compare **A · Current** and **B · Edit** on supported changes, then choose **Keep** or **Discard** on either device. See the [protocol](connect-protocol.md) for details.
 
 This feature is experimental. It uses [iroh](https://docs.iroh.computer/add-a-relay) for discovery, direct connections and encrypted relay fallback. Default public relays are intended for development and testing. For a dedicated relay, set `VIBE_RELAY_URL` to your iroh relay URL on both computers before launching. Network transfers include the full project and audio.
 

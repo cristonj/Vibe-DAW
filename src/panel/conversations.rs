@@ -18,12 +18,15 @@ pub(super) struct Work {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
     pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<remote::Region>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint: Option<u64>,
 }
 impl Work {
     pub(super) fn applied(&mut self, old: &Project, new: &Project, turn: u64) {
         self.checkpoint = Some(turn);
+        self.regions = remote::regions(old, new);
         let mut tracks = 0;
         let mut clips = 0;
         let mut notes = 0;

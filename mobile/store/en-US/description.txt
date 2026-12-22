@@ -1,0 +1,36 @@
+Vibe on iPhone is a companion to Vibe, the free, open-source music studio for Windows, macOS and Linux. Pair it with your computer to hear your songs and work with Producer away from the desk.
+
+You need Vibe running on a computer to use your own songs. To look around first, tap Try the demo.
+
+HEAR THE MIX
+Your computer renders the song with its own instruments and plug-ins, then sends the mix to your phone.
+
+BUILD AN ARRANGEMENT
+Create songs, place MIDI notes, audition patterns and change the mix on your computer from your phone.
+
+WRITE AND REHEARSE
+Write lyrics, time syllables and follow the teleprompter. Record vocal takes on the phone and choose which to share.
+
+READ THE SCORE
+Open a shared song as sheet music.
+
+WORK WITH PRODUCER
+Producer is the optional AI assistant in Vibe. Ask a question, make a plan or describe an edit. When Producer proposes a change, choose Keep or Discard.
+
+Producer runs on your computer with the Codex, Antigravity or Claude Code client you connected there. It sends your message and details of the song to that provider. Your provider's limits, charges and terms apply. You can use the rest of the app without Producer.
+
+PAIR ONCE
+1. In Vibe on your computer, open Projects, then Connect, and choose Host on this computer.
+2. Choose Share this project for each song you want on your phone.
+3. Choose Pair a device and scan the code. Each code works once and expires after five minutes.
+
+PRIVATE BY DESIGN
+There is no account to create. Songs stay on your computer, and the connection to your phone is encrypted. When a direct connection is not possible, encrypted data passes through a relay. The camera is used only to scan the pairing code.
+
+GOOD TO KNOW
+- Your computer must be on, online and running Vibe.
+- Paired devices can access every song you share.
+- Recording and detailed editing happen on the computer.
+- Vibe Connect is experimental.
+
+Vibe is MIT licensed. Download the studio or read the source at vibedaw.org.

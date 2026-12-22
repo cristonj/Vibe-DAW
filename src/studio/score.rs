@@ -2,7 +2,7 @@
 use super::*;
 mod music;
 mod page;
-mod xml;
+pub(super) mod xml;
 use music::*;
 pub(super) use xml::save;
 const PAGE_BARS: u32 = 2048;
@@ -26,7 +26,7 @@ pub(super) struct Score {
     markers: bool,
 }
 impl Score {
-    fn new(p: &Project) -> Self {
+    pub(super) fn new(p: &Project) -> Self {
         Self {
             page: 0,
             open: true,
@@ -45,7 +45,7 @@ impl Score {
             markers: true,
         }
     }
-    fn sync(&mut self, p: &Project) {
+    pub(super) fn sync(&mut self, p: &Project) {
         if self.parts.len() != p.tracks.len()
             || self
                 .parts
@@ -76,7 +76,7 @@ impl Score {
             .zip(&p.tracks)
             .filter(|(part, t)| part.on && has_notes(t))
     }
-    fn range(&mut self, p: &Project, a: f32, b: f32) {
+    pub(super) fn range(&mut self, p: &Project, a: f32, b: f32) {
         self.first = p.meter.bar_at(a);
         self.last = p.meter.bar_before(b);
         self.sync(p)

@@ -203,9 +203,9 @@ h1 {
 .plan {color:var(--muted)}
 
 /* Alternating the full arrangement with one focused, inspectable editor. */
-.pitch,.features,.tools,.community,.closing {text-align:center;margin:0 auto var(--space);padding-inline:var(--gutter)}
+.pitch,.features,.tools,.community,.phone,.closing {text-align:center;margin:0 auto var(--space);padding-inline:var(--gutter)}
 .pitch .ink {letter-spacing:-.016em}
-.pitch p,.tools figcaption,.closing p {margin:24px auto 0;max-width:55ch}
+.pitch p,.tools figcaption,.phone p,.closing p {margin:24px auto 0;max-width:55ch}
 .studio,.editor {
   display:block;
   position:relative;

@@ -104,7 +104,7 @@ impl Projects {
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width());
                             ui.label(title(format!("Pair a device · {}:{:02}", left/60, left%60),15.));
-                            label(ui, "Paste the code in Projects → Connect on the other computer. Anyone with it can read and edit shared songs.");
+                            label(ui, "Scan with the Vibe app on your phone, or paste the code in Projects → Connect on another computer. Anyone with it can read and edit shared songs.");
                             if button(ui, "Copy code", ACCENT).clicked() {
                                 ui.ctx().copy_text(code.clone());
                                 self.notice = "Code copied".into();

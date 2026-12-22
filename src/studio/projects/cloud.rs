@@ -304,7 +304,151 @@ impl Studio {
         }
         Ok(())
     }
+    fn phone(&mut self, remote: super::super::link::Remote) -> Result<Value> {
+        let cmd = &remote.command;
+        let id = cmd["id"].as_str().unwrap_or_default();
+        ensure!((remote.allowed)(), "Device unlinked. Pair again.");
+        ensure!(
+            self.projects.uid.starts_with("pc-"),
+            "Connect is starting. Retry shortly."
+        );
+        let key = thread_store::Key::cloud(&self.projects.uid, id);
+        let previous = self.project_index();
+        if cmd["type"] == "song.edit" {
+            let open = self.key_in_use(&key);
+            if let Some(index) = open {
+                ensure!(
+                    !self.recording.open
+                        && self.file_job.is_none()
+                        && !self.projects.busy()
+                        && self.pending.is_none()
+                        && !self.auditioning
+                        && !self.restoring_threads(),
+                    "Studio busy. Try again shortly."
+                );
+                self.switch_project(index);
+            }
+            // For edits the host callback verifies the revision and commits under
+            // the same lock as regular Connect saves. Never open a closed song.
+            let result = (|| {
+                if open.is_some() {
+                    ensure!(
+                        !self.dirty
+                            && self.baseline.as_ref() == Some(&self.project)
+                            && !self.projects.saving()
+                            && !self.auditioning
+                            && self
+                                .projects
+                                .linked
+                                .as_ref()
+                                .is_some_and(|s| s.id == id && cmd["revision"] == s.revision),
+                        "Save or reopen this song on the computer before editing."
+                    );
+                }
+                let (head, project) = (remote.load)()?;
+                let song: Song = serde_json::from_value(head.clone())?;
+                let response = Link::phone_summary(&head, &project);
+                if open.is_some() {
+                    if self.project != project {
+                        self.history.versions.edit(&self.project, &project, None);
+                        self.history
+                            .record(self.project.clone(), self.editor_selection(), false);
+                        self.project = project;
+                        self.baseline = Some(self.project.clone());
+                        self.changed();
+                        self.history.versions.cloud_saved(&self.project);
+                    }
+                    self.projects.linked = Some(song.clone());
+                }
+                self.projects.items.retain(|s| s.id != id);
+                self.projects.items.insert(0, song);
+                Ok(response)
+            })();
+            if self.project_index() != previous {
+                self.switch_project(previous);
+            }
+            return result;
+        }
+        let index = if let Some(i) = self.key_in_use(&key) {
+            i
+        } else {
+            ensure!(
+                !self.recording.open
+                    && self.file_job.is_none()
+                    && !self.projects.saving()
+                    && self.pending.is_none()
+                    && !self.auditioning,
+                "Studio busy. Try again shortly."
+            );
+            let (head, p) = (remote.load)()?;
+            ensure!(Instant::now() < remote.expires, "Request expired");
+            let song: Song = serde_json::from_value(head)?;
+            song.check()?;
+            self.open_project(p, None);
+            self.bind_threads(key, true);
+            self.projects.linked = Some(song);
+            self.project_index()
+        };
+        // Stay on a newly opened song until its saved threads are restored.
+        if index == self.project_index() && self.restoring_threads() {
+            bail!(super::super::link::OPENING);
+        }
+        if matches!(
+            cmd["type"].as_str(),
+            Some("producer.thread" | "producer.threads" | "producer.options" | "snippet" | "score")
+        ) {
+            if cmd["type"] == "producer.threads" {
+                self.thread_owner_mut(index).assign_phone_ids();
+            }
+            let (project, producer, _) = self.project_at(index);
+            let result = if cmd["type"] == "snippet" || cmd["type"] == "score" {
+                producer.phone_proposal(cmd).and_then(|p| {
+                    remote
+                        .proposal
+                        .try_send(p)
+                        .map_err(|_| anyhow::anyhow!("Request expired"))?;
+                    Ok(Value::Null)
+                })
+            } else {
+                producer.phone_read(cmd, project)
+            };
+            if previous != self.project_index() {
+                self.switch_project(previous);
+            }
+            return result;
+        }
+        if index != self.project_index() {
+            ensure!(
+                !self.recording.open
+                    && self.file_job.is_none()
+                    && !self.projects.saving()
+                    && self.pending.is_none()
+                    && !self.auditioning,
+                "Studio busy. Try again shortly."
+            );
+            self.switch_project(index);
+        }
+        let before = (cmd["type"] == "producer.decide").then(|| self.project.clone());
+        let result = self.phone_write(cmd);
+        if before.is_some_and(|p| p != self.project) {
+            self.changed();
+        }
+        self.mark_threads();
+        result
+    }
+
     pub(in crate::studio) fn poll_projects(&mut self, ctx: &Context) {
+        while let Some(remote) = self
+            .projects
+            .link
+            .as_ref()
+            .and_then(|l| l.remote.try_recv().ok())
+        {
+            if Instant::now() < remote.expires {
+                let reply = remote.reply.clone();
+                let _ = reply.send(self.phone(remote));
+            }
+        }
         if let Some(retry) = self.projects.retry_link {
             if retry <= Instant::now() {
                 self.projects.restore_link();
@@ -407,4 +551,43 @@ impl Studio {
         self.queue(Action::OpenCloud);
         Ok(())
     }
+}
+
+#[test]
+fn phone_edits_protect_dirty_tabs_and_allow_undo() -> Result<()> {
+    use super::super::link::Remote;
+    use std::sync::mpsc::sync_channel;
+    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(Context::default()));
+    let original = Project::default();
+    s.reset(original.clone(), None);
+    s.projects.uid = "pc-test".into();
+    s.bind_threads(thread_store::Key::cloud(&s.projects.uid, "id"), false);
+    let head = json!({"id":"id","name":"Untitled","bpm":100,"revision":"a","legacy":false});
+    s.projects.linked = Some(serde_json::from_value(head.clone())?);
+    let request = || {
+        let mut next = head.clone();
+        next["revision"] = json!("b");
+        let mut p = original.clone();
+        p.bpm = 120.;
+        Remote {
+            command: json!({"type":"song.edit","id":"id","revision":"a"}),
+            proposal: sync_channel(1).0,
+            reply: sync_channel(1).0,
+            expires: Instant::now() + Duration::from_secs(10),
+            allowed: Box::new(|| true),
+            load: Box::new(move || Ok((next.clone(), p.clone()))),
+        }
+    };
+    s.dirty = true;
+    assert!(s.phone(request()).is_err());
+    assert_eq!(s.project.bpm, 100.);
+    s.dirty = false;
+    assert_eq!(s.phone(request())?["song"]["revision"], "b");
+    assert!(!s.dirty);
+    assert_eq!(s.project.bpm, 120.);
+    assert!(s.phone(request()).is_err());
+    s.perform(Action::Undo)?;
+    assert_eq!(s.project.bpm, 100.);
+    assert!(s.dirty);
+    Ok(())
 }

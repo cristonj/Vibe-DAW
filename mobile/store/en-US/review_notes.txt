@@ -1,0 +1,20 @@
+Vibe is a companion to a free desktop music studio. Normally it pairs with a computer running Vibe. You do not need a computer, account or pairing code to review it.
+
+1. Open the app and tap "Try the demo" on the pairing screen.
+2. Open "Last Light" and tap Play. Tap Lyrics and then Prompter to follow the audio. The record button asks for microphone access and saves a vocal take locally. Recording is optional.
+3. Tap Score to see the sheet music.
+4. Tap Producer, then New thread. Send "Lower the bass by 2 dB in the verse".
+5. After about five seconds, tap Sheet music inside the proposal, compare A and B, then tap Keep or Discard.
+6. To leave, open the menu on the song list and tap "Exit demo".
+
+To try the editors, tap New song, enter a title and choose Create song. Tap + MIDI, place notes on the grid and tap Save. Tap Lyrics and then + Lyric to enter text. Demo edits last for this session.
+
+The demo runs on the device with sample songs and scripted Producer replies. It contacts no AI service.
+
+With a real computer, Producer runs in the desktop app through the AI client the user installed and signed in to there. The phone sends messages only to the paired computer. The app sells nothing and has no accounts.
+
+The camera scans the pairing QR code. Local network access connects directly to the user's computer. Connections use standard TLS 1.3 over QUIC.
+
+To test real pairing, install Vibe from https://vibedaw.org/, open Projects > Connect > Host on this computer, share a project and choose Pair a device.
+
+Version 2.0 replaces the earlier app, which opened a web studio that has since retired.

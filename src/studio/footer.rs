@@ -40,7 +40,9 @@ impl Studio {
                 ui.allocate_exact_size(vec2(width.unwrap_or(g.size().x), 20.), Sense::hover());
             hit.widget_info(|| WidgetInfo::labeled(WidgetType::Label, ui.is_enabled(), g.text()));
             if g.mesh_bounds.is_positive() {
-                let (at, align) = if width.is_some() {
+                let (at, align) = if width.is_some() && ui.layout().prefer_right_to_left() {
+                    (r.right_center(), Align::Max)
+                } else if width.is_some() {
                     (r.left_center(), Align::Min)
                 } else {
                     (r.center(), Align::Center)
@@ -171,7 +173,8 @@ impl Studio {
                 } else {
                     "— dBFS".into()
                 };
-                readout(ui, meter, mono, DIM, None);
+                // Keep the update button anchored through silence and digit changes.
+                readout(ui, meter, mono, DIM, Some(82.));
                 if update {
                     ui.separator();
                     self.update_badge(ui);

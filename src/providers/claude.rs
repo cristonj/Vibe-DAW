@@ -10,7 +10,28 @@ fn executable() -> Result<PathBuf> {
         .ok_or_else(|| SignInRequired("Install Claude Code and run claude auth login.").into())
 }
 
-pub(super) fn connect() -> Result<Connected> {
+fn cli(cmd: &mut Command) {
+    cmd.args([
+        "--print",
+        "--verbose",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--no-session-persistence",
+        "--disable-slash-commands",
+        "--strict-mcp-config",
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+        "--tools",
+        "",
+        "--permission-mode",
+        "dontAsk",
+    ])
+    .env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
+}
+
+fn identity() -> Result<String> {
     let dir = tempfile::tempdir()?;
     let out = command(Provider::Claude, &executable()?, dir.path(), false)?
         .args(["auth", "status", "--json"])
@@ -35,22 +56,93 @@ pub(super) fn connect() -> Result<Connected> {
             .to_string()
         )
     );
-    Ok(Connected {
-        identity,
+    Ok(identity)
+}
+
+// Claude Code includes secondary versions (overflow rows) and exact IDs in
+// its SDK handshake. No song, user message, MCP server or tool is supplied.
+fn discover() -> Result<Connected> {
+    let dir = tempfile::tempdir()?;
+    let mut cmd = command(Provider::Claude, &executable()?, dir.path(), false)?;
+    cli(&mut cmd);
+    let mut rpc = Rpc::launch(cmd, dir, Arc::default())?;
+    rpc.deadline = Instant::now() + Duration::from_secs(10);
+    rpc.send(json!({"type":"control_request","request_id":"vibe-models","request":{"subtype":"initialize"}}))?;
+    loop {
+        let msg = rpc.receive()?;
+        if msg["type"] == "control_response" && msg["response"]["request_id"] == "vibe-models" {
+            return catalog(&msg["response"]["response"]["models"]);
+        }
+    }
+}
+
+fn catalog(rows: &Value) -> Result<Connected> {
+    let mut out = Connected::default();
+    for row in rows
+        .as_array()
+        .context("Claude Code did not report models")?
+    {
+        let Some(value) = row["value"].as_str() else {
+            continue;
+        };
+        let levels: Vec<String> = row["supportedEffortLevels"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|s| matches!(*s, "low" | "medium" | "high" | "xhigh" | "max"))
+            .map(str::to_string)
+            .collect();
+        // Keep the moving aliases available to existing chats, and let the
+        // musician choose the exact version independently of future updates.
+        for id in [row["resolvedModel"].as_str(), Some(value)]
+            .into_iter()
+            .flatten()
+        {
+            if id.is_empty()
+                || id.starts_with('-')
+                || id.len() > 256
+                || id.contains(char::is_control)
+                || out.models.iter().any(|(v, _)| v == id)
+            {
+                continue;
+            }
+            if !levels.is_empty() && row["supportsEffort"] != false {
+                out.efforts.push((id.to_owned(), levels.clone()));
+            }
+            out.models.push((id.to_owned(), false));
+        }
+    }
+    let first = out.models.first().context("No Claude Code models")?;
+    out.model = out
+        .models
+        .iter()
+        .find(|(id, _)| id == "sonnet")
+        .unwrap_or(first)
+        .0
+        .clone();
+    Ok(out)
+}
+
+pub(super) fn connect() -> Result<Connected> {
+    let identity = identity()?;
+    let mut account = discover().unwrap_or_else(|_| Connected {
         model: "sonnet".into(),
         models: ["sonnet", "opus", "haiku"]
-            .map(|name| (name.to_owned(), false))
+            .map(|s| (s.to_string(), false))
             .into(),
         efforts: ["sonnet", "opus"]
-            .map(|name| {
+            .map(|s| {
                 (
-                    name.to_owned(),
+                    s.to_string(),
                     vec!["low".into(), "medium".into(), "high".into()],
                 )
             })
             .into(),
         ..Default::default()
-    })
+    });
+    account.identity = identity;
+    Ok(account)
 }
 
 pub(super) fn send(
@@ -63,17 +155,17 @@ pub(super) fn send(
         !r.audio,
         "Listening is disabled for Claude. Remove the mix before sending."
     );
-    let mut account = connect()?;
+    let current = identity()?;
     let selected = expected.context("Connect Claude Code first")?;
     ensure!(
-        account.identity == selected.identity,
+        current == selected.identity,
         "Claude Code account changed. Reconnect before sharing this song."
     );
     ensure!(
-        account.select_model(&selected.model),
+        selected.models.iter().any(|(id, _)| id == &selected.model),
         "Choose an available Claude model"
     );
-    account.effort.clone_from(&selected.effort);
+
     let server = tools::Server::open()?;
     let dir = tempfile::Builder::new().prefix(SESSION).tempdir()?;
     let relay = dir.path().join("relay.json");
@@ -90,31 +182,16 @@ pub(super) fn send(
         .map(|t| format!("mcp__{}__{}", tools::NAME, t["name"].as_str().unwrap()))
         .collect::<Vec<_>>()
         .join(",");
+    cli(&mut cmd);
     cmd.args([
-        "--print",
-        "--verbose",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--no-session-persistence",
-        "--disable-slash-commands",
-        "--strict-mcp-config",
-        "--settings",
-        r#"{"disableAllHooks":true}"#,
-        "--tools",
-        "",
-        "--permission-mode",
-        "dontAsk",
         "--allowedTools",
         &allowed,
         "--model",
-        &account.model,
+        &selected.model,
         "--mcp-config",
     ])
-    .arg(&relay)
-    .env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
-    if let Some(level) = account.checked_effort()? {
+    .arg(&relay);
+    if let Some(level) = selected.checked_effort()? {
         cmd.args(["--effort", level]);
     }
     let rpc = Rpc::launch(cmd, dir, shared)?;
@@ -169,4 +246,37 @@ pub(super) fn turn(s: &mut Session, r: Request, mut options: Options) -> Result<
             }
         }
     })
+}
+
+#[test]
+fn claude_versions_and_effort_follow_cli() -> Result<()> {
+    let mut c = catalog(&json!([
+        {"value":"default","resolvedModel":"claude-opus-5-6","supportedEffortLevels":["high","xhigh","max"]},
+        {"value":"opus","resolvedModel":"claude-opus-5-6","supportedEffortLevels":["high","xhigh","max"]},
+        {"value":"claude-opus-5-5","overflow":true,"supportedEffortLevels":["low","high"]},
+        {"value":"haiku","resolvedModel":"claude-haiku-4-5","supportsEffort":false},
+        {"value":"--bad"}
+    ]))?;
+    assert_eq!(c.models.len(), 6);
+    assert!(c.select_model("claude-opus-5-6"));
+    assert_eq!(c.available_efforts(), ["high", "xhigh", "max"]);
+    assert!(c.select_model("claude-opus-5-5"));
+    assert_eq!(c.available_efforts(), ["low", "high"]);
+    assert!(c.select_model("claude-haiku-4-5"));
+    assert!(c.available_efforts().is_empty());
+    assert!(!c.select_model("--bad"));
+    assert!(catalog(&json!([])).is_err());
+    Ok(())
+}
+#[test]
+#[ignore = "requires local Claude Code"]
+fn local_claude_model_handshake() -> Result<()> {
+    let c = discover()?;
+    println!(
+        "{} Claude model choices, {} with effort control",
+        c.models.len(),
+        c.efforts.len()
+    );
+    assert!(c.models.iter().any(|(k, _)| k.starts_with("claude-")));
+    Ok(())
 }

@@ -165,6 +165,7 @@ impl Producer {
         std::mem::take(&mut self.reset_accounts)
     }
     pub(super) fn revoke_session(&mut self) {
+        self.approved_history = None;
         self.job = None;
         self.review = None;
         self.audio = false;
