@@ -63,12 +63,12 @@ impl Mix {
         rate: u32,
         clock: Clock,
         audible: bool,
-        was_wet: bool,
+        previous: Option<&Track>,
     ) -> Self {
         let base = AutomationTarget::ALL.map(|target| target.base(t));
         // The maximum tap is three quarters of a beat at 30 BPM. Reserve
         // once when an effect is enabled. No resizing during tempo drags.
-        let buffer = if wet(t) && !was_wet {
+        let buffer = if wet(t) && !previous.is_some_and(wet) {
             vec![[0.; 2]; rate as usize * 3 / 2 + 1]
         } else {
             Vec::new()
@@ -77,10 +77,13 @@ impl Mix {
             strip: if t.disabled || t.frozen.is_some() {
                 None
             } else {
-                strip::prepare(
+                strip::change(
                     &t.fx,
                     rate,
                     t.automation.active().any(|l| l.target.basic().is_none()),
+                    previous
+                        .filter(|p| !p.disabled && p.frozen.is_none())
+                        .map(|p| &p.fx),
                 )
             },
             frozen: t.frozen.is_some(),
@@ -258,6 +261,7 @@ mod tests {
 struct TrackEdit {
     index: usize,
     score: Option<Vec<Event>>,
+    refined: bool,
     rack: rack::Update,
     mix: Mix,
 }
@@ -267,7 +271,7 @@ pub(super) struct Edit {
     exact_end: Option<u64>,
     end: u64,
     cycle: Option<(u64, u64)>,
-    graph: Vec<(usize, Routing, f32)>,
+    graph: Option<Vec<(usize, Routing, f32)>>,
     master: f32,
     changes: Vec<TrackEdit>,
     // New channels go in, retired ones come out via the same allocation. It
@@ -304,15 +308,36 @@ fn survivors(before: &[Track], after: &[Track]) -> [Option<usize>; MAX_TRACKS] {
 // property per score until its clips change, including across rapid drags.
 pub(super) struct Compiler {
     swing: [Option<bool>; MAX_TRACKS],
+    // Without drafts, treated recordings are rendered in full before use.
+    drafts: Option<drafts::Drafts>,
 }
 impl Default for Compiler {
     fn default() -> Self {
         Self {
             swing: [None; MAX_TRACKS],
+            drafts: None,
         }
     }
 }
 impl Compiler {
+    /// For live playback, where a long render must never hold up an edit.
+    pub(super) fn live(beat: f32) -> Self {
+        Self {
+            drafts: Some(drafts::Drafts::new(beat)),
+            ..Self::default()
+        }
+    }
+    fn aim(&mut self, beat: f32, song: &Project) {
+        if let Some(drafts) = &mut self.drafts {
+            drafts.beat = beat;
+            drafts.cycle = song.repeat.then_some((song.loop_start, song.loop_end));
+        }
+    }
+    fn due(&self, song: &Project) -> bool {
+        self.drafts
+            .as_ref()
+            .is_some_and(|d| !d.is_empty() && d.any_due(&song.clock()))
+    }
     pub(super) fn prepare(&mut self, before: &Project, after: &Project, rate: u32) -> Edit {
         let clock = after.clock();
         let frame = |beat: f32| (clock.seconds(beat as f64) * rate as f64).round() as u64;
@@ -323,10 +348,20 @@ impl Compiler {
         let samples_changed = before.samples != after.samples;
         let from = survivors(&before.tracks, &after.tracks);
         self.swing = from.map(|old| old.and_then(|i| self.swing[i]));
+        let structural = before.tracks.len() != after.tracks.len()
+            || (0..after.tracks.len()).any(|i| from[i] != Some(i));
+        if structural && let Some(drafts) = &mut self.drafts {
+            drafts.follow(&from[..after.tracks.len()]);
+        }
         for (index, t) in after.tracks.iter().enumerate() {
             let audible = active[index];
+            let mut drafts = self.drafts.as_mut();
+            if let Some(drafts) = &mut drafts {
+                drafts.track = index;
+            }
             let Some(old) = from[index].map(|i| &before.tracks[i]) else {
-                channels.push((index, Channel::new(t, after, rate, clock.clone(), audible)));
+                let channel = Channel::new(t, after, rate, clock.clone(), audible, drafts);
+                channels.push((index, channel));
                 continue;
             };
             let changed_clips = old.clips != t.clips;
@@ -355,7 +390,9 @@ impl Compiler {
                 && (before.bpm != after.bpm
                     || before.tempo != after.tempo
                     || before.meter != after.meter);
-            if score_changed
+            let refined = !score_changed && drafts.as_ref().is_some_and(|d| d.due(index, &clock));
+            if refined
+                || score_changed
                 || old != t
                 || previous[from[index].unwrap()] != audible
                 || plugin_clock_changed
@@ -370,13 +407,13 @@ impl Compiler {
                         clock.clone(),
                         plugin_clock_changed,
                     ),
-                    score: score_changed.then(|| Channel::score(t, after, rate, clock.clone())),
-                    mix: Mix::prepare(t, rate, clock.clone(), audible, wet(old)),
+                    score: (score_changed || refined)
+                        .then(|| Channel::score(t, after, rate, clock.clone(), drafts)),
+                    refined,
+                    mix: Mix::prepare(t, rate, clock.clone(), audible, Some(old)),
                 });
             }
         }
-        let structural = before.tracks.len() != after.tracks.len()
-            || (0..after.tracks.len()).any(|i| from[i] != Some(i));
         let moves = structural.then(|| {
             channels.reserve(before.tracks.len());
             let added = channels.len();
@@ -396,14 +433,20 @@ impl Compiler {
         });
         let tail = tail(after, rate);
         Edit {
-            strip: strip::prepare(&after.master_fx, rate, false),
+            strip: strip::change(&after.master_fx, rate, false, Some(&before.master_fx)),
             clock: clock.clone(),
             exact_end: None,
             end: frame(after.beats()) + tail,
             cycle: after
                 .repeat
                 .then(|| (frame(after.loop_start), frame(after.loop_end))),
-            graph: graph(after, rate),
+            graph: (structural
+                || before
+                    .tracks
+                    .iter()
+                    .zip(&after.tracks)
+                    .any(|(a, b)| a.routing != b.routing || a.disabled != b.disabled))
+            .then(|| graph(after, rate)),
             master: db(after.master_db),
             changes,
             channels,
@@ -426,7 +469,10 @@ impl Edit {
         }
         engine.cycle = self.cycle;
         engine.end = self.end;
-        std::mem::swap(&mut engine.graph, &mut self.graph);
+        if let Some(graph) = &mut self.graph {
+            engine.direct = direct_mix(graph);
+            std::mem::swap(&mut engine.graph, graph);
+        }
         strip::install(&mut engine.strip, &mut self.strip);
         engine.master.set([self.master], rate);
         // Put channels in their new order first. Changes use the new indices.
@@ -457,7 +503,7 @@ impl Edit {
                     .bpm_at(engine.clock.beat(engine.position as f64 / engine.rate)))
                 as usize;
             if let Some(events) = &mut e.score {
-                ch.install_score(events, engine.position, waking);
+                ch.install_score(events, engine.position, waking, e.refined);
             } else if waking {
                 ch.seek(engine.position, true);
             }
@@ -509,6 +555,26 @@ struct Ready {
     update: Update,
 }
 
+/// False once the renderer is gone.
+fn hand_over(
+    ready: Ready,
+    incoming: &mut rtrb::Producer<Ready>,
+    returned: &mut rtrb::Consumer<Ready>,
+    renderer: &thread::Thread,
+) -> bool {
+    if incoming.push(ready).is_err() {
+        return false;
+    }
+    renderer.unpark();
+    while returned.pop().is_err() {
+        if returned.is_abandoned() {
+            return false;
+        }
+        audio_wait(Duration::from_micros(200));
+    }
+    true
+}
+
 pub(super) fn launch(
     send: rtrb::Producer<Block>,
     rate: u32,
@@ -524,6 +590,7 @@ pub(super) fn launch(
     // waits for the compiler or drops the old project, even when overloaded.
     let (mut incoming, ready) = rtrb::RingBuffer::new(1);
     let (retire, mut returned) = rtrb::RingBuffer::new(1);
+    let position = meter.clone();
     let worker = thread::Builder::new()
         .name("Vibe audio".into())
         .spawn(move || render(send, ready, retire, meter, rate))?;
@@ -535,15 +602,48 @@ pub(super) fn launch(
             mac_timing::editing();
             let mut previous: Option<Command> = None;
             let mut compiler = Compiler::default();
-            while requests.recv().is_ok() {
-                let Some(command) = pending.lock().unwrap().take() else {
+            loop {
+                let drafting = compiler.drafts.as_ref().is_some_and(|d| !d.is_empty());
+                let signal = if drafting && previous.is_some() {
+                    requests.recv_timeout(drafts::POLL)
+                } else {
+                    requests.recv().map_err(Into::into)
+                };
+                if signal == Err(mpsc::RecvTimeoutError::Disconnected) {
+                    break;
+                }
+                // A clip audition stops on the musical boundary, without the song's FX tail.
+                let exact_end = |c: &Command| {
+                    c.exact_end
+                        .map(|b| (c.project.clock().seconds(b as f64) * rate as f64).round() as u64)
+                };
+                let heard = f32::from_bits(position.beat.load(Relaxed));
+                let command = pending.lock().unwrap().take();
+                let Some(command) = command else {
+                    // No edit is waiting. Swap in whatever finished rendering.
+                    let Some(old) = &previous else { continue };
+                    compiler.aim(heard, &old.project);
+                    if old.generation != position.generation.load(Relaxed)
+                        || !compiler.due(&old.project)
+                    {
+                        continue;
+                    }
+                    let mut edit = compiler.prepare(&old.project, &old.project, rate);
+                    edit.exact_end = exact_end(old);
+                    let refined = Ready {
+                        generation: old.generation,
+                        epoch: old.epoch,
+                        update: Update::Change(edit, None),
+                    };
+                    if !hand_over(refined, &mut incoming, &mut returned, &render_thread) {
+                        return;
+                    }
                     continue;
                 };
-                // A clip audition stops on the musical boundary, without the song's FX tail.
-                let exact_end = command.exact_end.map(|b| {
-                    (command.project.clock().seconds(b as f64) * rate as f64).round() as u64
-                });
+                let exact_end = exact_end(&command);
+                let beat = if command.jump { command.beat } else { heard };
                 let update = if !command.playing {
+                    compiler = Compiler::default();
                     Update::Replace(None)
                 } else if let Some(old) = &previous
                     && old.generation == command.generation
@@ -551,6 +651,7 @@ pub(super) fn launch(
                 {
                     Update::Change(
                         {
+                            compiler.aim(beat, &command.project);
                             let mut edit = compiler.prepare(&old.project, &command.project, rate);
                             edit.exact_end = exact_end;
                             edit
@@ -558,8 +659,11 @@ pub(super) fn launch(
                         command.jump.then_some(command.beat),
                     )
                 } else {
-                    compiler = Compiler::default();
-                    let mut player = Box::new(Renderer::new(&command.project, rate, true));
+                    compiler = Compiler::live(command.beat);
+                    compiler.aim(command.beat, &command.project);
+                    let drafts = compiler.drafts.as_mut();
+                    let mut player =
+                        Box::new(Renderer::prepare(&command.project, rate, true, drafts));
                     if let Some(end) = exact_end {
                         player.end = end;
                     }
@@ -569,22 +673,13 @@ pub(super) fn launch(
                 let generation = command.generation;
                 let epoch = command.epoch;
                 previous = command.playing.then_some(command);
-                if incoming
-                    .push(Ready {
-                        generation,
-                        epoch,
-                        update,
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                render_thread.unpark();
-                while returned.pop().is_err() {
-                    if returned.is_abandoned() {
-                        return;
-                    }
-                    audio_wait(Duration::from_micros(200));
+                let ready = Ready {
+                    generation,
+                    epoch,
+                    update,
+                };
+                if !hand_over(ready, &mut incoming, &mut returned, &render_thread) {
+                    return;
                 }
             }
             drop(incoming);
@@ -789,4 +884,45 @@ mod priority {
             }
         }
     }
+}
+
+#[test]
+fn live_preview_tracks_seeks_and_yields_to_the_full_render() {
+    let mut song = Project::default();
+    let frames = (0..48000 * 6)
+        .map(|i| [(TAU * 220. * i as f32 / 48000.).sin() * 0.4; 2])
+        .collect();
+    song.samples.push(Sample::transient(frames, 48000));
+    let mut t = Track::new("audio", Sound::Audio);
+    let mut c = Clip::new("recording", 0., 10.);
+    c.sample = Some(0);
+    t.clips.push(c);
+    song.tracks.push(t);
+    let old = song.clone();
+    let mut live = Renderer::new(&old, 48000, true);
+    live.seek(2.);
+    song.tracks[0].clips[0].time.pitch = 4.;
+    let mut compiler = Compiler::live(2.);
+    compiler.prepare(&old, &song, 48000).apply(&mut live);
+    let check = |r: &mut Renderer| {
+        let peak = (0..2048)
+            .map(|_| r.next().unwrap()[0].abs())
+            .skip(512)
+            .fold(0f32, f32::max);
+        assert!(peak > 0.01);
+    };
+    check(&mut live);
+    compiler.aim(7., &song);
+    compiler.prepare(&song, &song, 48000).apply(&mut live);
+    live.seek(7.);
+    check(&mut live);
+    let exact =
+        crate::dsp::stretch::prepared(&song.samples[0], &song.tracks[0].clips[0], &song.clock());
+    compiler.aim(live.beat(), &song);
+    compiler.prepare(&song, &song, 48000).apply(&mut live);
+    let recording = live.tracks[0].1.events[0].recording.as_ref().unwrap();
+    assert!(recording.windows.is_none());
+    assert!(Arc::ptr_eq(&recording.sample, &exact.sample));
+    assert!(!compiler.due(&song));
+    check(&mut live);
 }

@@ -1,6 +1,37 @@
 use super::*;
+/// An interval overlaps an earlier clip iff its start is before the
+/// farthest end so far. Only the next start can be the first later overlap.
+fn overlaps(t: &Track) -> Vec<bool> {
+    let mut intervals: Vec<_> = t
+        .clips
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.sample.is_some() && !c.muted)
+        .map(|(i, c)| (c.start, c.end(), i))
+        .collect();
+    if intervals.len() < 2 {
+        return Vec::new();
+    }
+    intervals.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut result = vec![false; t.clips.len()];
+    let mut far = f32::NEG_INFINITY;
+    for (j, &(start, end, i)) in intervals.iter().enumerate() {
+        result[i] = start < far || intervals.get(j + 1).is_some_and(|next| next.0 < end);
+        far = far.max(end);
+    }
+    result
+}
 impl Channel {
-    pub(super) fn score(t: &Track, p: &Project, sr: u32, clock: Clock) -> Vec<Event> {
+    pub(super) fn score(
+        t: &Track,
+        p: &Project,
+        sr: u32,
+        clock: Clock,
+        mut drafts: Option<&mut drafts::Drafts>,
+    ) -> Vec<Event> {
+        if let Some(d) = &mut drafts {
+            d.retain_clips(t);
+        }
         if t.disabled {
             return vec![];
         }
@@ -33,18 +64,22 @@ impl Channel {
                 .sum(),
         );
         let frame = |beat: f32| (clock.seconds(beat as f64) * sr as f64).round() as u64;
-        for c in t.clips.iter().filter(|c| !c.muted) {
+        let instrument = t.inserts.iter().any(|s| s.instrument && !s.bypass);
+        let overlaps = if t.sound == Sound::Audio {
+            overlaps(t)
+        } else {
+            Vec::new()
+        };
+        for (clip_index, c) in t.clips.iter().enumerate().filter(|(_, c)| !c.muted) {
             if let Some(i) = c.sample {
                 let sample = p.samples[i].clone();
-                let mut recording =
-                    Recording::prepared(crate::dsp::stretch::prepared(&sample, c, &clock), c);
-                recording.equal = t.clips.iter().any(|d| {
-                    !std::ptr::eq(c, d)
-                        && !d.muted
-                        && d.sample.is_some()
-                        && d.start < c.end()
-                        && c.start < d.end()
-                });
+                let mut recording = match &mut drafts {
+                    Some(drafts) => drafts.recording(&sample, c, &clock),
+                    None => {
+                        Recording::prepared(crate::dsp::stretch::prepared(&sample, c, &clock), c)
+                    }
+                };
+                recording.equal = overlaps.get(clip_index).copied().unwrap_or(false);
                 events.push(Event {
                     performance: None,
                     midi: None,
@@ -58,10 +93,13 @@ impl Channel {
                     through: 0,
                 });
             }
-            let instrument = t.inserts.iter().any(|s| s.instrument && !s.bypass);
             if instrument {
                 rack::controls(&mut events, c, &frame);
             }
+            if c.notes.is_empty() {
+                continue;
+            }
+            let index = performance::Index::new(c);
             for n in &c.notes {
                 let swing = if swung(n.start) {
                     t.swing.unwrap_or(p.swing) * 0.12
@@ -69,7 +107,7 @@ impl Channel {
                     0.
                 };
                 let start = frame(c.start + n.start + swing);
-                let duration = performance::duration(c, n);
+                let duration = index.duration(c, n);
                 let dur = if t.sound == Sound::Drums && t.sampler.is_none() {
                     sr as u64
                 } else if clock.constant() {
@@ -113,7 +151,7 @@ impl Channel {
                         });
                     }
                 } else {
-                    performance::Performance::compile(&mut event, t, p, c, n, sr, &clock)
+                    performance::Performance::compile(&mut event, t, p, c, &index, n, sr, &clock)
                 }
                 events.push(event)
             }
@@ -143,8 +181,15 @@ impl Channel {
         }
         events
     }
-    pub(super) fn new(t: &Track, p: &Project, sr: u32, clock: Clock, audible: bool) -> Self {
-        let events = Self::score(t, p, sr, clock.clone());
+    pub(super) fn new(
+        t: &Track,
+        p: &Project,
+        sr: u32,
+        clock: Clock,
+        audible: bool,
+        drafts: Option<&mut drafts::Drafts>,
+    ) -> Self {
+        let events = Self::score(t, p, sr, clock.clone(), drafts);
         let mut channel = Self {
             strip: None,
             bpm: clock.bpm_at(0.) as f32,
@@ -154,6 +199,7 @@ impl Channel {
             cursor: 0,
             active: Vec::with_capacity(128),
             next_frame: 0,
+            next_source: 0,
             rate: sr as f64,
             splice: vec![[0.; 2]; (sr / 250).max(1) as usize],
             fade: 0,
@@ -171,7 +217,7 @@ impl Channel {
             early: (sr as f32 * 0.037) as usize,
             late: (sr as f32 * 0.073) as usize,
         };
-        channel.mix(&mut Mix::prepare(t, sr, clock.clone(), audible, false), sr);
+        channel.mix(&mut Mix::prepare(t, sr, clock.clone(), audible, None), sr);
         channel.gain = Gain::new(channel.gain.target);
         channel.fx = Gain::new(channel.fx.target);
         channel.locate_motion(0);
@@ -213,6 +259,7 @@ impl Channel {
         }
         self.active.clear();
         self.next_frame = f;
+        self.next_source = f;
         self.fade = 0;
         self.cursor = self.events.partition_point(|e| e.start <= f);
         for (i, e) in self.events[..self.cursor].iter().enumerate().rev() {
@@ -236,7 +283,38 @@ impl Channel {
             self.index = 0;
         }
     }
-    pub(super) fn install_score(&mut self, events: &mut Vec<Event>, position: u64, waking: bool) {
+    /// `refined` replaces drafts with the same recordings, rendered further.
+    pub(super) fn install_score(
+        &mut self,
+        events: &mut Vec<Event>,
+        position: u64,
+        waking: bool,
+        refined: bool,
+    ) {
+        if refined && !waking && events.len() == self.events.len() {
+            // A rack may already have consumed several frames of input. Blend
+            // at the next source frame without resetting voices or plug-ins.
+            if self.audible
+                && self.fade != self.splice.len()
+                && self
+                    .active
+                    .iter()
+                    .any(|v| self.events[v.event].recording != events[v.event].recording)
+            {
+                for (n, out) in self.splice.iter_mut().enumerate() {
+                    *out = Self::voices(
+                        &self.events,
+                        &self.active,
+                        self.next_source + n as u64,
+                        self.rate,
+                        self.sound,
+                    );
+                }
+                self.fade = self.splice.len();
+            }
+            std::mem::swap(events, &mut self.events);
+            return;
+        }
         if self.rack.is_some() {
             // A plug-in may already have consumed the next input quantum.
             // Its active voices do not describe the frame at the playhead.
@@ -332,6 +410,7 @@ impl Channel {
         mix
     }
     pub(super) fn source(&mut self, f: u64, sr: f64) -> Frame {
+        self.next_source = f + 1;
         self.active.retain(|v| self.events[v.event].end > f);
         while self.events.get(self.cursor).is_some_and(|e| e.start <= f) {
             if self.active.len() == 128 {
@@ -446,4 +525,22 @@ impl Channel {
         let gain = self.gain.next();
         [(mix[0] + wet[0]) * gain[0], (mix[1] + wet[1]) * gain[1]]
     }
+}
+
+#[test]
+fn unsorted_audio_overlaps_ignore_contacts_and_muted_clips() {
+    let mut t = Track::new("takes", Sound::Audio);
+    for (start, length, muted) in [
+        (2., 1., false),
+        (4., 1., false),
+        (1., 3., false),
+        (3., 0.5, false),
+        (0., 6., true),
+    ] {
+        let mut c = Clip::new("take", start, length);
+        c.sample = Some(0);
+        c.muted = muted;
+        t.clips.push(c);
+    }
+    assert_eq!(overlaps(&t), [true, false, true, true, false]);
 }

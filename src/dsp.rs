@@ -29,43 +29,63 @@ struct Bank {
     inv: Arc<dyn Fft<f32>>,
 }
 impl Bank {
-    fn new(rate: u32, ms: usize) -> Self {
+    fn new(rate: u32, ms: usize) -> Arc<Self> {
         let n = (rate as usize * ms / 1000).max(32).next_power_of_two();
-        let mut p = FftPlanner::new();
-        Self {
-            n,
-            w: (0..n)
-                .map(|i| 0.5 - 0.5 * (TAU * i as f32 / n as f32).cos())
-                .collect(),
-            fft: p.plan_fft_forward(n),
-            inv: p.plan_fft_inverse(n),
-        }
+        // Window and forward/inverse FFT plans depend only on the power-of-two size.
+        static BANKS: [std::sync::OnceLock<Arc<Bank>>; usize::BITS as usize] =
+            [const { std::sync::OnceLock::new() }; usize::BITS as usize];
+        BANKS[n.trailing_zeros() as usize]
+            .get_or_init(|| {
+                let mut p = FftPlanner::new();
+                Arc::new(Self {
+                    n,
+                    w: (0..n)
+                        .map(|i| 0.5 - 0.5 * (TAU * i as f32 / n as f32).cos())
+                        .collect(),
+                    fft: p.plan_fft_forward(n),
+                    inv: p.plan_fft_inverse(n),
+                })
+            })
+            .clone()
     }
     fn read(&self, x: &[Frame], center: isize) -> [Vec<C>; 2] {
-        std::array::from_fn(|c| {
-            let mut v: Vec<_> = self
-                .w
-                .iter()
-                .enumerate()
-                .map(|(i, w)| {
-                    C::new(
-                        *w * x
-                            .get((center + i as isize - self.n as isize / 2) as usize)
-                            .map_or(0., |f| f[c]),
-                        0.,
-                    )
-                })
-                .collect();
-            self.fft.process(&mut v);
-            v
-        })
+        let mut bins = std::array::from_fn(|_| vec![C::default(); self.n]);
+        self.read_into(x, center, &mut bins, &mut self.scratch());
+        bins
+    }
+    fn scratch(&self) -> Vec<C> {
+        let n = self
+            .fft
+            .get_inplace_scratch_len()
+            .max(self.inv.get_inplace_scratch_len());
+        vec![C::default(); n]
+    }
+    fn read_into(&self, x: &[Frame], center: isize, bins: &mut [Vec<C>; 2], scratch: &mut [C]) {
+        let start = center - self.n as isize / 2;
+        for (c, v) in bins.iter_mut().enumerate() {
+            for (i, (z, w)) in v.iter_mut().zip(&self.w).enumerate() {
+                *z = C::new(
+                    *w * x.get((start + i as isize) as usize).map_or(0., |f| f[c]),
+                    0.,
+                )
+            }
+            self.fft.process_with_scratch(v, scratch);
+        }
     }
     fn add(&self, y: &mut [Frame], center: usize, mut bins: [Vec<C>; 2]) {
-        for (c, v) in bins.iter_mut().enumerate() {
+        self.invert(&mut bins, &mut self.scratch());
+        self.overlap(y, center, &bins)
+    }
+    fn invert(&self, bins: &mut [Vec<C>; 2], scratch: &mut [C]) {
+        for v in bins {
             for k in 1..self.n / 2 {
                 v[self.n - k] = v[k].conj()
             }
-            self.inv.process(v);
+            self.inv.process_with_scratch(v, scratch);
+        }
+    }
+    fn overlap(&self, y: &mut [Frame], center: usize, bins: &[Vec<C>; 2]) {
+        for (c, v) in bins.iter().enumerate() {
             for (i, z) in v.iter().enumerate() {
                 if let Some(f) = y.get_mut((center + i).wrapping_sub(self.n / 2)) {
                     f[c] += z.re * self.w[i] / (1.5 * self.n as f32)

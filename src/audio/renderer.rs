@@ -1,6 +1,14 @@
 use super::*;
 impl Renderer {
     pub fn new(p: &Project, sr: u32, live: bool) -> Self {
+        Self::prepare(p, sr, live, None)
+    }
+    pub(super) fn prepare(
+        p: &Project,
+        sr: u32,
+        live: bool,
+        mut drafts: Option<&mut drafts::Drafts>,
+    ) -> Self {
         let clock = p.clock();
         let active = audibility(p);
         let mut tracks = Vec::with_capacity(MAX_TRACKS);
@@ -12,15 +20,24 @@ impl Renderer {
                 // should never rebuild the entire song or cut an unrelated tail.
                 .map(|(i, t)| {
                     let audible = active[i];
-                    (i, Channel::new(t, p, sr, clock.clone(), audible))
+                    if let Some(drafts) = &mut drafts {
+                        drafts.track = i;
+                    }
+                    let drafts = drafts.as_deref_mut();
+                    (i, Channel::new(t, p, sr, clock.clone(), audible, drafts))
                 }),
         );
         let frame = |beat: f32| (clock.seconds(beat as f64) * sr as f64).round() as u64;
         let tail = live::tail(p, sr);
+        let mut graph = graph(p, sr);
+        if !live {
+            graph.retain(|&(i, ..)| active[i]);
+        }
         let mut engine = Self {
             tracks,
             strip: strip::prepare(&p.master_fx, sr, false),
-            graph: graph(p, sr),
+            direct: direct_mix(&graph),
+            graph,
             env: [0.; MAX_TRACKS],
             dry: false,
             peaks: [0.; MAX_TRACKS],
@@ -56,6 +73,13 @@ impl Renderer {
         let mut patch = live::Compiler::default().prepare(before, after, self.rate as u32);
         patch.apply(self);
     }
+    #[cfg(test)]
+    pub(crate) fn refresh_live(&mut self, before: &Project, after: &Project) {
+        let mut compiler = live::Compiler::live(self.beat());
+        compiler
+            .prepare(before, after, self.rate as u32)
+            .apply(self);
+    }
     pub(super) fn beat(&self) -> f32 {
         (self.clock.beat(self.position as f64 / self.rate)) as f32
     }
@@ -71,18 +95,20 @@ impl Renderer {
                 fed[i] = true
             }
         }
+        let mut used = [false; MAX_TRACKS];
+        for &(i, ..) in &self.graph {
+            used[i] = true;
+        }
         self.ahead.resize_with(self.tracks.len(), Vec::new);
         self.ahead_from = self.position;
         self.ahead_to = self.position + frames;
         let (from, rate, clock) = (self.position, self.rate, &self.clock);
         let ready = |t: &Channel| (t.audible || t.gain.left > 0) && t.rack.is_none();
-        let graph = &self.graph;
         let tracks = self.tracks.iter_mut().zip(&mut self.ahead).enumerate();
         let work = tracks
             .filter_map(|(i, ((_, t), buffer))| {
                 buffer.clear();
-                let used = graph.iter().any(|(j, ..)| *j == i);
-                (used && !fed[i] && ready(t)).then_some((t, buffer))
+                (used[i] && !fed[i] && ready(t)).then_some((t, buffer))
             })
             .collect();
         crate::parallel::map(work, |(t, buffer): (&mut Channel, &mut Vec<Frame>)| {
@@ -91,22 +117,15 @@ impl Renderer {
     }
     /// `next` for work that is not live, on several cores.
     pub(super) fn next_offline(&mut self) -> Option<Frame> {
-        if self.position >= self.ahead_to {
+        // No parallel work for a single channel. Stream it directly.
+        if self.graph.len() > 1 && self.position >= self.ahead_to {
             self.look_ahead()
         }
         self.next()
     }
-    pub fn next(&mut self) -> Option<Frame> {
-        if let Some((start, end)) = self.cycle {
-            if self.position >= end {
-                self.position = start;
-                for (_, t) in &mut self.tracks {
-                    t.seek(start, false)
-                }
-            }
-        } else if self.position >= self.end {
-            return None;
-        }
+    // Specialize once for direct-to-master songs. In that case there are no
+    // send targets, detector levels or bus accumulators to clear per frame.
+    fn mix<const ROUTED: bool>(&mut self) -> Frame {
         let mut out = [0.; 2];
         let mut inputs = [[0.; 2]; MAX_TRACKS];
         let mut levels = [0.; MAX_TRACKS];
@@ -117,10 +136,22 @@ impl Renderer {
             let mut x = if let Some(x) = known {
                 *x
             } else if t.audible || t.gain.left > 0 {
-                voice(t, self.position, self.rate, &self.clock, inputs[idx])
+                voice(
+                    t,
+                    self.position,
+                    self.rate,
+                    &self.clock,
+                    if ROUTED { inputs[idx] } else { [0.; 2] },
+                )
             } else {
                 continue;
             };
+            if !ROUTED {
+                self.peaks[*i] = self.peaks[*i].max(x[0].abs()).max(x[1].abs());
+                out[0] += x[0];
+                out[1] += x[1];
+                continue;
+            }
             if let Some(j) = r.duck {
                 let g = duck(&mut self.env[idx], levels[j], release, r.amount);
                 x = x.map(|v| v * g);
@@ -150,6 +181,24 @@ impl Renderer {
             dest[0] += x[0];
             dest[1] += x[1];
         }
+        out
+    }
+    pub fn next(&mut self) -> Option<Frame> {
+        if let Some((start, end)) = self.cycle {
+            if self.position >= end {
+                self.position = start;
+                for (_, t) in &mut self.tracks {
+                    t.seek(start, false)
+                }
+            }
+        } else if self.position >= self.end {
+            return None;
+        }
+        let out = if self.direct {
+            self.mix::<false>()
+        } else {
+            self.mix::<true>()
+        };
         self.position += 1;
         if self.dry {
             return Some(out);
@@ -190,4 +239,17 @@ fn voice(t: &mut Channel, position: u64, rate: f64, clock: &Clock, input: Frame)
         }
     }
     t.frame(position, rate, input)
+}
+
+#[test]
+fn direct_and_routed_mixers_agree_on_every_sample() {
+    let song = Project::demo();
+    let mut a = Renderer::new(&song, 48000, true);
+    let mut b = Renderer::new(&song, 48000, true);
+    assert!(a.direct);
+    b.direct = false;
+    for _ in 0..24000 {
+        assert_eq!(a.next(), b.next());
+    }
+    assert_eq!(a.peaks, b.peaks);
 }

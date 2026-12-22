@@ -49,6 +49,42 @@ impl Library {
         ))
     }
 
+    // Only list responses may reuse metadata. Opening and writing a song
+    // always verify its revision against the actual bytes on disk.
+    fn listing(&self, id: &str) -> Result<Value> {
+        use std::{
+            collections::HashMap,
+            sync::{LazyLock, Mutex},
+            time::SystemTime,
+        };
+        type Entries = HashMap<PathBuf, ((u64, SystemTime, Option<SystemTime>), Value)>;
+        static HEADS: LazyLock<Mutex<Entries>> = LazyLock::new(Default::default);
+        let path = self.path(id)?;
+        let stamp = || -> Result<_> {
+            let m = fs::symlink_metadata(&path)?;
+            ensure!(m.is_file(), "Expected a shared project");
+            Ok((m.len(), m.modified()?, m.created().ok()))
+        };
+        let before = stamp()?;
+        if let Some((_, head)) = HEADS
+            .lock()
+            .unwrap()
+            .get(&path)
+            .filter(|(s, _)| *s == before)
+        {
+            return Ok(head.clone());
+        }
+        let (head, _) = self.read(id)?;
+        if stamp()? == before {
+            let mut cache = HEADS.lock().unwrap();
+            if cache.len() >= 2000 {
+                cache.clear();
+            }
+            cache.insert(path, (before, head.clone()));
+        }
+        Ok(head)
+    }
+
     pub(super) fn execute(&self, cmd: &mut Value) -> Result<Vec<u8>> {
         let id = cmd["id"].as_str().unwrap_or_default().to_owned();
         let revision = cmd["revision"].clone();
@@ -59,7 +95,7 @@ impl Library {
                     let path = entry.path();
                     if path.extension().is_some_and(|ext| ext == "vibe")
                         && let Some(id) = path.file_stem().and_then(|s| s.to_str())
-                        && let Ok((item, _)) = self.read(id)
+                        && let Ok(item) = self.listing(id)
                     {
                         items.push(item);
                         ensure!(items.len() <= 1000, "Too many shared projects");
@@ -103,4 +139,26 @@ impl Library {
             _ => bail!("Unsupported Connect operation"),
         }
     }
+}
+
+#[test]
+#[ignore = "performance test, run separately in release mode"]
+fn listing_songs_with_recordings() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let library = Library(tmp.path().into());
+    let mut p = crate::model::Project::default();
+    let frames = (0..48_000 * 60)
+        .map(|i: i32| [(i % 977) as f32 / 977., (i % 613) as f32 / 613.])
+        .collect();
+    let audio = files::Sample::from_frames(frames, 48_000)?;
+    files::add_sample(&mut p, "Vocal", audio, 0.)?;
+    for i in 0..10 {
+        files::save(&p, &library.path(&format!("{i:032x}"))?)?;
+    }
+    for pass in 0..3 {
+        let now = std::time::Instant::now();
+        library.execute(&mut json!({"type":"list"}))?;
+        println!("List {pass} of 10 one-minute songs: {:.2?}", now.elapsed());
+    }
+    Ok(())
 }

@@ -6,6 +6,8 @@ use crate::{
 };
 use std::sync::Arc;
 
+pub(crate) use super::cache::Plan;
+
 /// A clip's recording after its `Treatment`, ready to play at normal speed.
 /// The clip's varispeed `semitones`, gain, fades and repeat still apply on top.
 #[derive(Clone)]
@@ -22,12 +24,18 @@ pub struct Prepared {
 /// Untreated clips return at once. Treated audio comes from a bounded cache
 /// shared by playback, export and the editor. Blocks while rendering.
 pub fn prepared(sample: &Arc<Sample>, clip: &Clip, clock: &Clock) -> Prepared {
-    cache::get(sample, clip, clock, true).unwrap_or_else(|| untreated(sample, clip))
+    match Plan::new(sample, clip, clock) {
+        Some(plan) => plan.with(plan.wait()),
+        None => untreated(sample, clip),
+    }
 }
 /// Like `prepared`, but starts a background render and returns None until it
 /// is done. The interface uses this to draw waveforms.
 pub fn ready(sample: &Arc<Sample>, clip: &Clip, clock: &Clock) -> Option<Prepared> {
-    cache::get(sample, clip, clock, false)
+    match Plan::new(sample, clip, clock) {
+        Some(plan) => Some(plan.with(plan.poll()?)),
+        None => Some(untreated(sample, clip)),
+    }
 }
 pub(super) fn untreated(sample: &Arc<Sample>, clip: &Clip) -> Prepared {
     Prepared {
@@ -77,8 +85,167 @@ pub(super) fn interp(m: &[(f64, f64)], t: f64) -> f64 {
     let (c, d) = m[j];
     b + (t - a) * (d - b) / (c - a)
 }
+/// One analysis window, moved to its output phase and back to audio.
+struct Grain {
+    center: usize,
+    /// Output seconds before pitch shifting.
+    time: f64,
+    ratio: f64,
+    /// The source frame under the window's center.
+    pos: isize,
+    bins: [Vec<C>; 2],
+    mag: Vec<f32>,
+    energy: f32,
+    /// The louder channel of each bin, and its turn since the last window.
+    loud: Vec<C>,
+    turn: Vec<f32>,
+    phase: Vec<f32>,
+}
+impl Grain {
+    fn new(n: usize) -> Self {
+        let count = n / 2 + 1;
+        Self {
+            center: 0,
+            time: 0.,
+            ratio: 1.,
+            pos: 0,
+            bins: [vec![C::default(); n], vec![C::default(); n]],
+            mag: vec![0.; count],
+            energy: 0.,
+            loud: vec![C::default(); count],
+            turn: vec![0.; count],
+            phase: vec![0.; count],
+        }
+    }
+    fn analyse(&mut self, b: &Bank, x: &[Frame], scratch: &mut [C]) {
+        b.read_into(x, self.pos, &mut self.bins, scratch);
+        let [left, right] = &self.bins;
+        for (k, (mag, loud)) in self.mag.iter_mut().zip(&mut self.loud).enumerate() {
+            let (l, r) = (left[k].norm_sqr(), right[k].norm_sqr());
+            *mag = (l + r).sqrt();
+            *loud = if l >= r { left[k] } else { right[k] };
+        }
+        self.energy = self.mag.iter().sum::<f32>();
+    }
+    fn follow(&mut self, last: &[C]) {
+        for ((turn, v), last) in self.turn.iter_mut().zip(&self.loud).zip(last) {
+            *turn = (v * last.conj()).arg();
+        }
+    }
+    fn synthesize(&mut self, b: &Bank, width: usize, formant: Option<f64>, scratch: &mut [C]) {
+        let count = self.mag.len();
+        let mut sums = Vec::new();
+        if formant.is_some() {
+            sums.reserve_exact(count + 1);
+            sums.push(0.);
+            let mut sum = 0.;
+            sums.extend(self.mag.iter().map(|m| {
+                sum += m;
+                sum
+            }));
+        }
+        let env = |k: usize| {
+            let a = k.saturating_sub(width);
+            let e = (k + width + 1).min(count);
+            (sums[e] - sums[a]) / (e - a) as f32 + 1e-7
+        };
+        let mut rotation = C::default();
+        let mut last = None;
+        for (k, &phase) in self.phase.iter().enumerate() {
+            let gain = formant.map_or(1., |f| {
+                let dest = (k as f64 * self.ratio / f).round() as usize;
+                (env(dest.min(count - 1)) / env(k)).clamp(0.08, 12.)
+            });
+            if last != Some(phase.to_bits()) {
+                rotation = C::from_polar(1., phase);
+                last = Some(phase.to_bits());
+            }
+            let a = rotation * gain;
+            for channel in &mut self.bins {
+                channel[k] *= a
+            }
+        }
+        b.invert(&mut self.bins, scratch);
+    }
+}
+/// Windows handled together. Enough to keep every core busy, few enough to
+/// stop within milliseconds.
+const GRAINS: usize = 192;
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn process(
+    x: &[Frame],
+    rate: u32,
+    map: &[(f64, f64)],
+    len: usize,
+    ratios: &[f64],
+    formant: Option<f32>,
+    mode: StretchMode,
+    cancel: Cancel,
+) -> Option<Vec<Frame>> {
+    let mut out = vocode(x, rate, map, len, ratios, formant, mode, cancel)?;
+    level(x, &mut out);
+    Some(out)
+}
+fn level(x: &[Frame], out: &mut [Frame]) {
+    let power = |s: &[Frame]| {
+        s.iter().flatten().map(|&v| (v * v) as f64).sum::<f64>() / s.len().max(1) as f64
+    };
+    let gain = (power(x) / power(out).max(1e-20)).sqrt().min(10.) as f32;
+    for v in out.iter_mut().flatten() {
+        *v *= gain
+    }
+}
+/// Only the output frames in `range`, without waiting for the rest. Phases
+/// start fresh, so this stands in for the full render rather than joining it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn excerpt(
+    source: &[Frame],
+    reverse: bool,
+    rate: u32,
+    map: &[(f64, f64)],
+    range: std::ops::Range<usize>,
+    pitch: f32,
+    formant: Option<f32>,
+    mode: StretchMode,
+) -> Option<Vec<Frame>> {
+    let r = rate as f64;
+    // Windows overlap, so the first few need a lead-in before they are whole.
+    let lead = range.start.min(rate as usize / 8);
+    let from = (range.start - lead) as f64 / r;
+    let at = |t: f64| (interp(map, t) * r).round() as isize;
+    let pad = rate as isize / 6;
+    let clamp = |v: isize| v.clamp(0, source.len() as isize) as usize;
+    let (first, last) = (at(from), at(range.end as f64 / r));
+    let (lo, hi) = (clamp(first - pad), clamp(last + pad));
+    if hi <= lo {
+        return Some(vec![[0.; 2]; range.len()]);
+    }
+    let reversed;
+    let x = if reverse {
+        let n = source.len();
+        reversed = source[n - hi..n - lo]
+            .iter()
+            .rev()
+            .copied()
+            .collect::<Vec<_>>();
+        &reversed[..]
+    } else {
+        &source[lo..hi]
+    };
+    let map: Vec<_> = map
+        .iter()
+        .map(|&(t, s)| (t - from, s - lo as f64 / r))
+        .collect();
+    let ratio = 2f64.powf(pitch as f64 / 12.);
+    let len = range.len() + lead;
+    let mut out = vocode(x, rate, &map, len, &[ratio], formant, mode, &|| false)?;
+    level(&x[clamp(first) - lo..clamp(last) - lo], &mut out);
+    out.drain(..lead);
+    Some(out)
+}
+#[allow(clippy::too_many_arguments)]
+fn vocode(
     x: &[Frame],
     rate: u32,
     map: &[(f64, f64)],
@@ -123,138 +290,157 @@ pub(super) fn process(
     let mut anchor = None;
     let inverse: Vec<_> = map.iter().map(|&(a, b)| (b, a)).collect();
     let envelope_ratio = formant.map(|f| 2f64.powf(f as f64 / 12.));
-    for i in b.centers(size) {
+    let width = (180. * n as f64 / r) as usize + 2;
+    let centers: Vec<_> = b.centers(size).collect();
+    let mut grains: Vec<_> = (0..centers.len().min(GRAINS))
+        .map(|_| Grain::new(n))
+        .collect();
+    let mut peaks = Vec::new();
+    // Transforms are independent, so they share the cores. Only the running
+    // phase has to be followed in order.
+    const RUN: usize = 12;
+    for centers in centers.chunks(GRAINS) {
         if cancel() {
             return None;
         }
-        let t = interp(&curve, i as f64);
-        let ratio = ratios[((t * 100. / r) as usize).min(ratios.len() - 1)];
-        let pos = (interp(map, t / r) * r).round() as isize;
-        let mut z = b.read(x, pos);
-        let mag: Vec<_> = (0..count)
-            .map(|k| (z[0][k].norm_sqr() + z[1][k].norm_sqr()).sqrt())
-            .collect();
-        let energy = mag.iter().sum::<f32>();
-        let delta = (pos - last) as f32;
-        if energy > old_energy * if drums { 1.35 } else { 1.85 } && energy > 1e-6 {
-            // Pin the strongest leading edge to its mapped output time.
-            let lo = (pos - n as isize / 2).max(0) as usize;
-            let hi = ((pos + n as isize / 2).max(0) as usize).min(x.len());
-            if let Some(slice) = x.get(lo..hi) {
-                let mx = slice.iter().copied().map(peak).fold(0., f32::max);
-                if let Some(j) = slice.iter().position(|&f| peak(f) > mx * 0.65) {
-                    let at = (lo + j) as f64;
-
-                    let target = interp(&inverse, at / r) * r;
-                    anchor = Some((at, (i as f64 + (target - t) * ratio).round()));
+        let grains = &mut grains[..centers.len()];
+        for (g, &i) in grains.iter_mut().zip(centers) {
+            g.center = i;
+            g.time = interp(&curve, i as f64);
+            g.ratio = ratios[((g.time * 100. / r) as usize).min(ratios.len() - 1)];
+            g.pos = (interp(map, g.time / r) * r).round() as isize;
+        }
+        crate::parallel::map(grains.chunks_mut(RUN).collect(), |run: &mut [Grain]| {
+            let mut scratch = b.scratch();
+            for i in 0..run.len() {
+                let (before, rest) = run.split_at_mut(i);
+                rest[0].analyse(&b, x, &mut scratch);
+                if let Some(before) = before.last() {
+                    rest[0].follow(&before.loud)
                 }
             }
+        });
+        for i in (0..grains.len()).step_by(RUN) {
+            let (before, rest) = grains.split_at_mut(i);
+            rest[0].follow(before.last().map_or(&prev, |g| &g.loud));
         }
-        old_energy = energy;
-        let lock = anchor.filter(|(a, _)| (*a - pos as f64).abs() < n as f64 * 0.5);
-        let mut peaks = Vec::new();
-        for k in 0..count {
-            let c = if z[0][k].norm_sqr() >= z[1][k].norm_sqr() {
-                0
-            } else {
-                1
-            };
-            let v = z[c][k];
-            let omega = TAU * k as f32 / n as f32;
-            if let Some((a, out)) = lock {
-                rot[k] = omega * ((a - pos as f64) - (out - i as f64)) as f32
-            } else if delta > 0. {
-                let error = (v * prev[k].conj()).arg() - omega * delta;
-                rot[k] +=
-                    (omega + (error - TAU * (error / TAU).round()) / delta) * (h as f32 - delta);
-                rot[k] %= TAU;
-            }
-            prev[k] = v;
-            if (k == 0 || mag[k] > mag[k - 1]) && (k + 1 == count || mag[k] >= mag[k + 1]) {
-                peaks.push(k)
-            }
-        }
-        last = pos;
-        let mut sums = vec![0.];
-        if formant.is_some() {
-            for &m in &mag {
-                sums.push(sums.last()? + m)
-            }
-        }
-        let width = (180. * n as f64 / r) as usize + 2;
-        let env = |k: usize| {
-            let a = k.saturating_sub(width);
-            let e = (k + width + 1).min(count);
-            (sums[e] - sums[a]) / (e - a) as f32 + 1e-7
-        };
-        // A peak and its neighbours share the same phase correction.
-        let mut j = 0;
-        let mut rotation = C::default();
-        let mut previous_peak = usize::MAX;
-        for k in 0..count {
-            while j + 1 < peaks.len() && 2 * k > peaks[j] + peaks[j + 1] {
-                j += 1
-            }
-            let phase = if lock.is_some() {
-                rot[k]
-            } else {
-                rot[peaks[j]]
-            };
-            let gain = envelope_ratio.map_or(1., |f| {
-                let dest = (k as f64 * ratio / f).round() as usize;
-                (env(dest.min(count - 1)) / env(k)).clamp(0.08, 12.)
-            });
-            if lock.is_some() || previous_peak != j {
-                rotation = C::from_polar(1., phase);
-                previous_peak = j;
-            }
-            rot[k] = phase;
-            let a = rotation * gain;
-            for channel in &mut z {
-                channel[k] *= a
-            }
-        }
-        b.add(&mut y, i, z);
-    }
-    let mut out = if ratios == [1.] {
-        y
-    } else if ratios.len() == 1 {
-        resample(&y, len, ratios[0], cancel)?
-    } else {
-        let mut out = vec![[0.; 2]; len];
-        let mut pos = 0f64;
-        for (i, f) in out.iter_mut().enumerate() {
-            if i % 4096 == 0 && cancel() {
-                return None;
-            }
-            let p = ratios[((i as f64 * 100. / r) as usize).min(ratios.len() - 1)];
-            let cut = 1. / p.max(1.) as f32;
-            let mut total = 0.;
-            for j in -15..=16 {
-                let d = j as f32 - pos.fract() as f32;
-                let a = PI * d * cut;
-                let w = if a.abs() < 1e-6 { 1. } else { a.sin() / a }
-                    * (0.5 + 0.5 * (PI * d / 16.).cos());
-                if let Some(v) = y.get((pos as isize + j) as usize) {
-                    for c in 0..2 {
-                        f[c] += v[c] * w
+        prev.copy_from_slice(&grains[grains.len() - 1].loud);
+        for g in grains.iter_mut() {
+            let (i, t, pos, energy) = (g.center, g.time, g.pos, g.energy);
+            let mag = &g.mag;
+            let delta = (pos - last) as f32;
+            if energy > old_energy * if drums { 1.35 } else { 1.85 } && energy > 1e-6 {
+                // Pin the strongest leading edge to its mapped output time.
+                let lo = (pos - n as isize / 2).max(0) as usize;
+                let hi = ((pos + n as isize / 2).max(0) as usize).min(x.len());
+                if let Some(slice) = x.get(lo..hi) {
+                    let mx = slice.iter().copied().map(peak).fold(0., f32::max);
+                    if let Some(j) = slice.iter().position(|&f| peak(f) > mx * 0.65) {
+                        let at = (lo + j) as f64;
+                        let target = interp(&inverse, at / r) * r;
+                        anchor = Some((at, (i as f64 + (target - t) * g.ratio).round()));
                     }
                 }
-                total += w;
             }
-            for v in f {
-                *v /= total
+            old_energy = energy;
+            let lock = anchor.filter(|(a, _)| (*a - pos as f64).abs() < n as f64 * 0.5);
+            peaks.clear();
+            for k in 0..count {
+                let omega = TAU * k as f32 / n as f32;
+                if let Some((a, out)) = lock {
+                    rot[k] = omega * ((a - pos as f64) - (out - i as f64)) as f32
+                } else if delta > 0. {
+                    let error = g.turn[k] - omega * delta;
+                    rot[k] += (omega + (error - TAU * (error / TAU).round()) / delta)
+                        * (h as f32 - delta);
+                    rot[k] %= TAU;
+                }
+                if (k == 0 || mag[k] > mag[k - 1]) && (k + 1 == count || mag[k] >= mag[k + 1]) {
+                    peaks.push(k)
+                }
             }
-            pos += p;
+            if peaks.is_empty() {
+                peaks.push(0)
+            }
+            last = pos;
+            if lock.is_none() {
+                // A peak and its neighbours share the same phase correction.
+                let mut j = 0;
+                for (k, phase) in g.phase.iter_mut().take(count).enumerate() {
+                    while j + 1 < peaks.len() && 2 * k > peaks[j] + peaks[j + 1] {
+                        j += 1
+                    }
+                    *phase = rot[peaks[j]];
+                }
+                rot.copy_from_slice(&g.phase);
+            } else {
+                g.phase.copy_from_slice(&rot);
+            }
         }
-        out
-    };
-    let power = |s: &[Frame]| {
-        s.iter().flatten().map(|&v| (v * v) as f64).sum::<f64>() / s.len().max(1) as f64
-    };
-    let gain = (power(x) / power(&out).max(1e-20)).sqrt().min(10.) as f32;
-    for v in out.iter_mut().flatten() {
-        *v *= gain
+        crate::parallel::map(grains.chunks_mut(RUN).collect(), |run: &mut [Grain]| {
+            let mut scratch = b.scratch();
+            for g in run {
+                g.synthesize(&b, width, envelope_ratio, &mut scratch)
+            }
+        });
+        for g in grains.iter() {
+            b.overlap(&mut y, g.center, &g.bins)
+        }
+    }
+    if ratios == [1.] {
+        return Some(y);
+    }
+    if ratios.len() == 1 {
+        return resample(&y, len, ratios[0], cancel);
+    }
+    // Keep only the starting phase of each chunk. Preserve the original
+    // order of additions so tuning remains identical across chunk seams.
+    const CHUNK: usize = 16384;
+    let ratio_at = |i: usize| ratios[((i as f64 * 100. / r) as usize).min(ratios.len() - 1)];
+    let mut from = 0f64;
+    let mut out = vec![[0.; 2]; len];
+    for (block, part) in out.chunks_mut(CHUNK * 16).enumerate() {
+        if cancel() {
+            return None;
+        }
+        let parts = part
+            .chunks_mut(CHUNK)
+            .enumerate()
+            .map(|(j, frames)| {
+                let start = (block * 16 + j) * CHUNK;
+                let at = from;
+                for i in start..start + frames.len() {
+                    from += ratio_at(i);
+                }
+                (frames, start, at)
+            })
+            .collect();
+        crate::parallel::map(
+            parts,
+            |(out, start, mut pos): (&mut [Frame], usize, f64)| {
+                for (i, f) in out.iter_mut().enumerate() {
+                    let p = ratio_at(start + i);
+                    let cut = 1. / p.max(1.) as f32;
+                    let mut total = 0.;
+                    for j in -15..=16 {
+                        let d = j as f32 - pos.fract() as f32;
+                        let a = PI * d * cut;
+                        let w = if a.abs() < 1e-6 { 1. } else { a.sin() / a }
+                            * (0.5 + 0.5 * (PI * d / 16.).cos());
+                        if let Some(v) = y.get((pos as isize + j) as usize) {
+                            for c in 0..2 {
+                                f[c] += v[c] * w
+                            }
+                        }
+                        total += w;
+                    }
+                    for v in f {
+                        *v /= total
+                    }
+                    pos += p;
+                }
+            },
+        );
     }
     Some(out)
 }
@@ -283,20 +469,17 @@ fn resample(input: &[Frame], len: usize, ratio: f64, cancel: Cancel) -> Option<V
         if cancel() {
             return None;
         }
-        std::thread::scope(|scope| {
-            for (chunk, slice) in part.chunks_mut(65536).enumerate() {
-                scope.spawn(move || {
-                    for (i, f) in slice.iter_mut().enumerate() {
-                        let pos = (block * 262144 + chunk * 65536 + i) as f64 * ratio;
-                        let weights = &table[(pos.fract() * 1024.).round() as usize];
-                        for (j, w) in weights.iter().enumerate() {
-                            if let Some(v) = input.get((pos as usize + j).wrapping_sub(15)) {
-                                f[0] += v[0] * w;
-                                f[1] += v[1] * w
-                            }
-                        }
+        let chunks = part.chunks_mut(65536).enumerate().collect();
+        crate::parallel::map(chunks, |(chunk, slice): (usize, &mut [Frame])| {
+            for (i, f) in slice.iter_mut().enumerate() {
+                let pos = (block * 262144 + chunk * 65536 + i) as f64 * ratio;
+                let weights = &table[(pos.fract() * 1024.).round() as usize];
+                for (j, w) in weights.iter().enumerate() {
+                    if let Some(v) = input.get((pos as usize + j).wrapping_sub(15)) {
+                        f[0] += v[0] * w;
+                        f[1] += v[1] * w
                     }
-                });
+                }
             }
         });
     }

@@ -32,6 +32,7 @@ mod channel;
 #[cfg(test)]
 mod continuity_tests;
 mod delivery;
+mod drafts;
 #[cfg(test)]
 mod engine_tests;
 mod feedback;
@@ -147,8 +148,10 @@ fn synth(sound: Sound, phase: f32, t: f32, remaining: f32) -> f32 {
         * (t / attack).min(1.)
         * (remaining / if sound == Sound::Pad { 0.24 } else { 0.028 }).min(1.)
 }
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Recording {
+    // Drafts pack just the requested windows into sample.frames.
+    windows: Option<Arc<drafts::Windows>>,
     sample: Arc<Sample>,
     rate: f64,
     offset: f64,
@@ -239,6 +242,7 @@ struct Channel {
     cursor: usize,
     active: Vec<Voice>,
     next_frame: u64,
+    next_source: u64,
     rate: f64,
     splice: Vec<Frame>,
     fade: usize,
@@ -263,6 +267,12 @@ fn swung(beat: f32) -> bool {
 fn audibility(p: &Project) -> [bool; MAX_TRACKS] {
     let solo = p.tracks.iter().any(|t| t.solo && !t.disabled);
     let mut active = [false; MAX_TRACKS];
+    if !solo {
+        for (i, t) in p.tracks.iter().enumerate() {
+            active[i] = !t.disabled && !t.mute;
+        }
+        return active;
+    }
     for i in p.order().unwrap_or_default().into_iter().rev() {
         let t = &p.tracks[i];
         let r = t.routing;
@@ -297,7 +307,13 @@ fn duck(env: &mut f32, peak: f32, release: f32, amount: f32) -> f32 {
     *env = peak.max(*env * release);
     1. - amount * (*env * 4.).min(1.)
 }
+fn direct_mix(graph: &[(usize, Routing, f32)]) -> bool {
+    graph.iter().all(|(_, r, _)| {
+        r.output.is_none() && r.duck.is_none() && r.sends.iter().all(|(to, _)| to.is_none())
+    })
+}
 pub struct Renderer {
+    direct: bool,
     strip: Option<Box<strip::Strip>>,
     graph: Vec<(usize, Routing, f32)>,
     env: [f32; MAX_TRACKS],

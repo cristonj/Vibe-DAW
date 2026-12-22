@@ -89,13 +89,34 @@ struct Memory {
     blend: u32,
     anchor: Frame,
 }
+#[derive(Default)]
+struct Coefficients {
+    gate_threshold: f32,
+    gate_floor: f32,
+    gate_attack: f32,
+    gate_release: f32,
+    comp_attack: f32,
+    comp_release: f32,
+    echo_low: f32,
+    echo_high: f32,
+    room_low: f32,
+    lengths: [usize; 8],
+    feedback: [f32; 8],
+    ceiling: f32,
+    limit_release: f32,
+}
 pub(super) struct Strip {
+    coeff: Coefficients,
     pub(super) cfg: ChannelFx,
     sr: f32,
     m: Memory,
 }
 type Unit = Option<Box<Strip>>;
 pub(super) fn prepare(cfg: &ChannelFx, sr: u32, force: bool) -> Unit {
+    change(cfg, sr, force, None)
+}
+/// Retain delay lines in the playing strip. Only newly enabled effects need storage.
+pub(super) fn change(cfg: &ChannelFx, sr: u32, force: bool, previous: Option<&ChannelFx>) -> Unit {
     if !force && cfg.is_default() {
         return None;
     }
@@ -103,18 +124,19 @@ pub(super) fn prepare(cfg: &ChannelFx, sr: u32, force: bool) -> Unit {
         limit: 1.,
         ..Memory::default()
     };
-    if cfg.echo.is_some() {
+    if cfg.echo.is_some() && previous.is_none_or(|p| p.echo.is_none()) {
         m.echo = vec![[0.; 2]; 16 * sr as usize + 1]
     }
-    if cfg.reverb.is_some() {
+    if cfg.reverb.is_some() && previous.is_none_or(|p| p.reverb.is_none()) {
         m.pre = vec![[0.; 2]; sr as usize / 4 + 1];
         m.room = std::array::from_fn(|_| vec![0.; sr as usize / 10 + 1]);
     }
-    if cfg.limiter_db.is_some() {
+    if cfg.limiter_db.is_some() && previous.is_none_or(|p| p.limiter_db.is_none()) {
         m.look = vec![[0.; 2]; (sr as usize / 1000).max(1)]
     }
     let mut unit = Box::new(Strip {
         cfg: cfg.clone(),
+        coeff: Default::default(),
         sr: sr as f32,
         m,
     });
@@ -138,13 +160,44 @@ pub(super) fn install(current: &mut Unit, new: &mut Unit) {
         if a.m.look.is_empty() {
             std::mem::swap(&mut a.m.look, &mut b.m.look)
         }
-        a.configure()
+        std::mem::swap(&mut a.coeff, &mut b.coeff);
+        for (filter, update) in a.m.filters.iter_mut().zip(&b.m.filters) {
+            filter.c = update.c;
+        }
     } else {
         std::mem::swap(current, new)
     }
 }
 impl Strip {
     fn configure(&mut self) {
+        let sr = self.sr;
+        let a = &mut self.coeff;
+        let slew = |ms: f32| 1. - (-1000. / (sr * ms.max(0.01))).exp();
+        let alpha = |hz: f32| 1. - (-TAU * hz / sr).exp();
+        if let Some(g) = self.cfg.gate {
+            a.gate_threshold = db(g.threshold_db);
+            a.gate_floor = db(g.floor_db);
+            a.gate_attack = slew(g.attack_ms);
+            a.gate_release = slew(g.release_ms);
+        }
+        if let Some(g) = self.cfg.compressor {
+            a.comp_attack = slew(g.attack_ms);
+            a.comp_release = slew(g.release_ms);
+        }
+        if let Some(e) = self.cfg.echo {
+            a.echo_low = alpha(e.low_cut);
+            a.echo_high = alpha(e.high_cut);
+        }
+        if let Some(r) = self.cfg.reverb {
+            a.room_low = alpha(r.low_cut);
+            a.lengths = [29, 31, 37, 41, 43, 47, 53, 59]
+                .map(|ms| (((ms as f32 * sr * 0.001) * (0.45 + r.size)) as usize).max(1));
+            a.feedback = a.lengths.map(|d| db(-60. * d as f32 / (sr * r.decay)));
+        }
+        if let Some(db_limit) = self.cfg.limiter_db {
+            a.ceiling = db(db_limit);
+            a.limit_release = alpha(3.);
+        }
         if let Some(freq) = self.cfg.high_pass {
             self.m.filters[0].set(
                 Band {
@@ -166,10 +219,24 @@ impl Strip {
             let v = l.at(beat);
             match l.target {
                 Width => self.cfg.width = v,
-                HighPass => self.cfg.high_pass = Some(v),
+                HighPass if self.cfg.high_pass != Some(v) => {
+                    self.cfg.high_pass = Some(v);
+                    self.m.filters[0].set(
+                        Band {
+                            kind: BandKind::HighPass,
+                            freq: v,
+                            gain_db: 0.,
+                            q: 0.707,
+                        },
+                        self.sr,
+                    );
+                }
                 EqGain(i) => {
-                    if let Some(b) = self.cfg.eq.get_mut(i as usize) {
-                        b.gain_db = v
+                    if let Some(b) = self.cfg.eq.get_mut(i as usize)
+                        && b.gain_db != v
+                    {
+                        b.gain_db = v;
+                        self.m.filters[i as usize + 1].set(*b, self.sr);
                     }
                 }
                 CompThreshold => {
@@ -183,14 +250,19 @@ impl Strip {
                     }
                 }
                 ReverbDecay => {
-                    if let Some(r) = &mut self.cfg.reverb {
-                        r.decay = v
+                    if let Some(r) = &mut self.cfg.reverb
+                        && r.decay != v
+                    {
+                        r.decay = v;
+                        self.coeff.feedback = self
+                            .coeff
+                            .lengths
+                            .map(|d| db(-60. * d as f32 / (self.sr * v)));
                     }
                 }
                 _ => (),
             }
         }
-        self.configure()
     }
     pub(super) fn before(&mut self, mut x: Frame) -> Frame {
         let c = &self.cfg;
@@ -208,19 +280,18 @@ impl Strip {
             x = f.run(x)
         }
         let peak = x[0].abs().max(x[1].abs());
-        let slew = |ms: f32| 1. - (-1000. / (self.sr * ms.max(0.01))).exp();
+        let a = &self.coeff;
         if let Some(g) = c.gate {
-            if peak >= db(g.threshold_db) {
+            if peak >= a.gate_threshold {
                 m.hold = (g.hold_ms * self.sr / 1000.) as usize + 1
             }
-            let open = m.hold > 0;
-            m.hold = m.hold.saturating_sub(1);
-            let (target, ms) = if open {
-                (1., g.attack_ms)
+            let (target, coeff) = if m.hold > 0 {
+                (1., a.gate_attack)
             } else {
-                (db(g.floor_db), g.release_ms)
+                (a.gate_floor, a.gate_release)
             };
-            m.gate += (target - m.gate) * slew(ms);
+            m.hold = m.hold.saturating_sub(1);
+            m.gate += (target - m.gate) * coeff;
             x = x.map(|v| v * m.gate)
         }
         if let Some(g) = c.compressor {
@@ -232,11 +303,11 @@ impl Strip {
                 over.max(0.)
             } * (1. - 1. / g.ratio);
             m.compression += (reduction - m.compression)
-                * slew(if reduction > m.compression {
-                    g.attack_ms
+                * if reduction > m.compression {
+                    a.comp_attack
                 } else {
-                    g.release_ms
-                });
+                    a.comp_release
+                };
             x = x.map(|v| v * (1. + g.mix * (db(g.makeup_db - m.compression) - 1.)))
         }
         x
@@ -246,15 +317,15 @@ impl Strip {
         let m = &mut self.m;
         let i = m.index;
         m.index = i.wrapping_add(1);
-        let alpha = |hz: f32| 1. - (-TAU * hz / self.sr).exp();
+        let a = &self.coeff;
         if let Some(e) = c.echo {
             let n = m.echo.len();
             let d = ((self.sr * 60. * e.beats / bpm) as usize).clamp(1, n - 1);
             let tap = m.echo[(i + n - d) % n];
             for k in 0..2 {
                 let v = tap[if e.ping_pong { 1 - k } else { k }];
-                m.low[k] += alpha(e.low_cut) * (v - m.low[k]);
-                m.high[k] += alpha(e.high_cut) * (v - m.low[k] - m.high[k]);
+                m.low[k] += a.echo_low * (v - m.low[k]);
+                m.high[k] += a.echo_high * (v - m.low[k] - m.high[k]);
                 m.echo[i % n][k] = x[k] + e.feedback * m.high[k];
                 x[k] += delay * m.high[k];
             }
@@ -264,22 +335,19 @@ impl Strip {
             m.pre[i % n] = x;
             let mut input = m.pre[(i + n - (self.sr * r.predelay_ms / 1000.) as usize) % n];
             for (v, b) in input.iter_mut().zip(&mut m.bass) {
-                *b += alpha(r.low_cut) * (*v - *b);
+                *b += a.room_low * (*v - *b);
                 *v -= *b
             }
-            let lengths = [29, 31, 37, 41, 43, 47, 53, 59]
-                .map(|ms| ((ms as f32 * self.sr * 0.001) * (0.45 + r.size)) as usize);
             for (j, line) in m.room.iter().enumerate() {
-                let d = lengths[j].max(1);
+                let d = a.lengths[j];
                 let v = line[i % d];
                 m.damped[j] += (v - m.damped[j]) * (1. - 0.95 * r.damping);
                 x[j % 2] += space * v * 0.25;
             }
             let reflected = m.damped.iter().sum::<f32>() * 0.25;
             for (j, line) in m.room.iter_mut().enumerate() {
-                let d = lengths[j].max(1);
-                line[i % d] = input[j % 2]
-                    + (m.damped[j] - reflected) * db(-60. * d as f32 / (self.sr * r.decay));
+                let d = a.lengths[j];
+                line[i % d] = input[j % 2] + (m.damped[j] - reflected) * a.feedback[j];
             }
         }
         let side = (x[0] - x[1]) * 0.5 * (c.width - 1.);
@@ -291,8 +359,8 @@ impl Strip {
             m.blend -= 1;
         }
         m.last = x;
-        if let Some(ceiling) = c.limiter_db {
-            let ceiling = db(ceiling);
+        if c.limiter_db.is_some() {
+            let ceiling = a.ceiling;
             let n = m.look.len();
             let target = (ceiling / x[0].abs().max(x[1].abs()).max(1e-9)).min(1.);
             if target <= m.limit {
@@ -301,7 +369,7 @@ impl Strip {
             } else if m.wait > 0 {
                 m.wait -= 1
             } else {
-                m.limit += (1. - m.limit) * alpha(3.)
+                m.limit += (1. - m.limit) * a.limit_release
             }
             std::mem::swap(&mut x, &mut m.look[i % n]);
             x = x.map(|v| (v * m.limit).clamp(-ceiling, ceiling))

@@ -225,6 +225,7 @@ struct Last {
     copy: u64,
 }
 struct Disk {
+    audio: files::SaveCache,
     root: PathBuf,
     library: PathBuf,
     _guard: fs::File,
@@ -248,6 +249,7 @@ impl Disk {
             root,
             library,
             _guard: guard,
+            audio: Default::default(),
             last: HashMap::new(),
             committed: vec![],
             stale: vec![],
@@ -391,6 +393,10 @@ impl Disk {
             let local = !matches!(t.key, Some(ProjectKey::Cloud { .. }));
             let title = if local { self.titled_path(t) } else { None };
             let write = local && (title.is_some() || t.dirty || (t.path.is_none() && t.has_chat));
+            let unchanged = prev.filter(|v| v.project == t.song);
+            let image = (write || unchanged.is_none())
+                .then(|| self.audio.prepare(&t.song))
+                .transpose()?;
             if write {
                 t.conflict = t
                     .path
@@ -406,7 +412,7 @@ impl Disk {
                 }
                 let p = t.path.as_deref().unwrap();
                 ensure!(valid_file(p), "Invalid save path");
-                files::save_checked(&t.song, p, || {
+                image.as_ref().unwrap().write(p, || {
                     ensure!(
                         if t.promoted {
                             !p.try_exists()? && t.previous.as_deref().and_then(stamp) == t.stamp
@@ -422,11 +428,14 @@ impl Disk {
                 t.key = Some(ProjectKey::local(p));
                 t.dirty = false;
             }
-            t.copy = if let Some(old) = prev.filter(|v| v.project == t.song) {
+            t.copy = if let Some(old) = unchanged {
                 old.copy
             } else {
                 let n = token()?;
-                files::save(&t.song, &copy_path(&self.root, n))?;
+                image
+                    .as_ref()
+                    .unwrap()
+                    .write(&copy_path(&self.root, n), || Ok(()))?;
                 n
             };
             next.insert(
@@ -959,6 +968,45 @@ mod tests {
         let backup = disk(&tmp)?.read()?.unwrap();
         assert_eq!(backup.tabs[0].song.bpm, 172.);
         assert!(backup.tabs[0].path.is_none());
+        Ok(())
+    }
+    #[test]
+    #[ignore = "performance test, run separately in release mode"]
+    fn autosaving_a_song_with_recordings() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut local = disk(&tmp)?;
+        let mut app = studio();
+        let frames = (0..48_000 * 180)
+            .map(|i: i32| [(i % 977) as f32 / 977., (i % 613) as f32 / 613.])
+            .collect();
+        let audio = files::Sample::from_frames(frames, 48_000)?;
+        files::add_sample(&mut app.project, "Vocal", audio, 0.)?;
+        app.changed();
+        for edit in 0..4 {
+            app.project.tracks[0].volume_db = -(edit as f32);
+            app.changed();
+            let now = Instant::now();
+            app.accept_saved(local.write(Window::snapshot(&app))?);
+            println!(
+                "Autosave {edit} with 3 minutes of audio: {:.2?}",
+                now.elapsed()
+            );
+        }
+        let size = |dir: &Path| -> u64 {
+            fs::read_dir(dir)
+                .map(|d| {
+                    d.flatten()
+                        .filter_map(|f| f.metadata().ok())
+                        .map(|m| m.len())
+                        .sum()
+                })
+                .unwrap_or(0)
+        };
+        println!(
+            "{} MB of recovery files, {} MB song",
+            size(&local.root) >> 20,
+            size(&local.library) >> 20
+        );
         Ok(())
     }
 }

@@ -214,3 +214,85 @@ fn silent_device_edits() -> Result<()> {
     assert_eq!(misses, 0, "output starved");
     Ok(())
 }
+
+/// Include the compiler, renderer, safety queue and callback. Detect the
+/// octave in the delivered waveform, without relying on an edit counter.
+#[test]
+#[ignore = "timing-sensitive, run alone in the optimized profile"]
+fn pitch_edit_to_output() {
+    const RATE: u32 = 48000;
+    let mut song = Project::default();
+    let cycle: Vec<_> = (0..240)
+        .map(|i| [(TAU * i as f32 / 240.).sin() * 0.35; 2])
+        .collect();
+    song.samples
+        .push(Sample::transient(cycle.repeat(180 * 200), RATE));
+    let mut t = Track::new("sine", Sound::Audio);
+    let mut c = Clip::new("take", 0., 300.);
+    c.sample = Some(0);
+    t.clips.push(c);
+    song.tracks.push(t);
+    let meter = Arc::new(Meter::default());
+    meter.beat.store(100f32.to_bits(), Relaxed);
+    meter.period.store(480, Relaxed);
+    let (send, recv) = rtrb::RingBuffer::new(queue_capacity(RATE));
+    let (control, worker) = live::launch(send, RATE, meter.clone()).unwrap();
+    let submit = |p: &Project| {
+        control
+            .send(Command {
+                project: p.clone(),
+                generation: 0,
+                epoch: 0,
+                playing: true,
+                beat: 100.,
+                jump: false,
+                exact_end: None,
+            })
+            .unwrap()
+    };
+    submit(&song);
+    let start = Instant::now();
+    while recv.slots() < queue_target(RATE, 480) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(1));
+    }
+    let mut fill = device_writer(2, recv, meter.clone());
+    let mut buf = [0f32; 960];
+    let mut elapsed = None;
+    let mut edit = None;
+    let begin = Instant::now();
+    for i in 0..300 {
+        let deadline = begin + Duration::from_millis(i * 10);
+        while Instant::now() < deadline {
+            std::hint::spin_loop();
+        }
+        if i == 5 {
+            song.tracks[0].clips[0].time.pitch = 12.;
+            edit = Some(Instant::now());
+            submit(&song);
+        }
+        fill(&mut buf);
+        let crossings = buf
+            .windows(3)
+            .step_by(2)
+            .filter(|s| s[0] <= 0. && s[2] > 0.)
+            .count();
+        if i < 5 {
+            assert!(crossings <= 3);
+        }
+        if let Some(at) = edit
+            && crossings >= 4
+        {
+            elapsed = Some(at.elapsed());
+            break;
+        }
+    }
+    drop(fill);
+    drop(control);
+    worker.join().unwrap();
+    println!(
+        "Octave detected at the simulated 10 ms callback after {:.2?}",
+        elapsed.expect("pitch did not change")
+    );
+    assert_eq!(meter.missing.load(Relaxed), 0);
+}

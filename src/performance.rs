@@ -144,3 +144,238 @@ fn measuring_a_passage_after_an_edit() {
     );
     assert!(measured < rendered);
 }
+
+/// A recorded mod wheel is thousands of points, and every one shapes every note.
+#[test]
+#[ignore = "performance test, run separately in release mode"]
+fn compiling_a_recorded_performance() {
+    let mut song = Project::default();
+    let mut t = Track::new("Strings", Sound::Pad);
+    let mut c = Clip::new("Take", 0., 256.);
+    for i in 0..256 {
+        c.add(48 + (i % 24) as u8, i as f32, 1., 0.7);
+    }
+    for i in 0..4096 {
+        c.controls.push(ControlPoint {
+            beat: i as f32 / 16.,
+            control: Control::Modulation,
+            value: (i % 100) as f32 / 100.,
+            glide: true,
+        });
+    }
+    t.clips.push(c);
+    song.tracks.push(t);
+    song.validate().unwrap();
+    let now = Instant::now();
+    black_box(Renderer::new(&song, 48000, true));
+    println!("256 notes under 4,096 controls: {:.2?}", now.elapsed());
+    let c = &mut song.tracks[0].clips[0];
+    c.controls.clear();
+    c.notes = (0..10_000)
+        .map(|i| {
+            let mut n = Note::new(48 + (i % 24) as u8, i as f32 / 40., 0.02, 0.7);
+            n.expression.articulation = Articulation::Legato;
+            n
+        })
+        .collect::<Vec<_>>()
+        .into();
+    song.validate().unwrap();
+    let now = Instant::now();
+    black_box(Renderer::new(&song, 48000, true));
+    println!("10,000 legato notes: {:.2?}", now.elapsed());
+}
+
+#[test]
+#[ignore = "performance test, run separately in release mode"]
+fn exporting_stems() {
+    let song = std::path::Path::new("examples/last-light/last-light.vibe");
+    let (mut p, _) = crate::files::load(song).unwrap();
+    // A verse is long enough to compare. Every track still gets its own file.
+    for t in &mut p.tracks {
+        let clips: Vec<_> = t.clips.iter().filter(|c| c.end() <= 64.).cloned().collect();
+        t.clips = clips.into();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for normalize in [false, true] {
+        let now = Instant::now();
+        let stems = crate::audio::Stems {
+            normalize,
+            ..Default::default()
+        };
+        let done = stems.export(&p, dir.path()).unwrap();
+        println!(
+            "{:.2?}, normalize {normalize}: {}",
+            now.elapsed(),
+            &done[..18]
+        );
+    }
+}
+
+fn fingerprint(frames: &[[f32; 2]]) -> String {
+    let hash = frames.iter().flatten().fold(0xcbf29ce484222325u64, |h, v| {
+        (h ^ v.to_bits() as u64).wrapping_mul(0x100000001b3)
+    });
+    format!("{} frames, {hash:016x}", frames.len())
+}
+// Chords, a drum hit every half second and a little noise.
+fn recording(seconds: usize) -> Vec<[f32; 2]> {
+    let mut noise = 42u32;
+    (0..seconds * 48_000)
+        .map(|i| {
+            let t = i as f32 / 48_000.;
+            let root = [110., 146.83, 164.81, 98.][i / 96_000 % 4];
+            let chord: f32 = [1., 1.26, 1.5, 2.01, 3.02]
+                .map(|k| (std::f32::consts::TAU * (root * k * t).fract()).sin())
+                .iter()
+                .sum();
+            noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let hiss = noise as f32 / u32::MAX as f32 - 0.5;
+            let hit = hiss * (-((i % 24_000) as f32) / 900.).exp();
+            [
+                chord * 0.08 + hit * 0.7 + hiss * 0.01,
+                chord * 0.07 - hit * 0.5,
+            ]
+        })
+        .collect()
+}
+
+/// Compare the printed lines before and after an optimization of the engine.
+#[test]
+#[ignore = "prints fingerprints, run separately in release mode"]
+fn sound_fingerprints() {
+    use crate::dsp::{stretch, tune};
+    let x = recording(8);
+    let maps: [&[(f64, f64)]; 2] = [&[(0., 0.), (11.2, 8.)], &[(0., 0.), (3., 4.), (7., 6.)]];
+    for (i, mode) in [StretchMode::Music, StretchMode::Voice, StretchMode::Drums]
+        .into_iter()
+        .enumerate()
+    {
+        for (map, pitch, formant) in [
+            (maps[0], 0., None),
+            (maps[1], 0., None),
+            (maps[1], 3., Some(0.)),
+            (&[][..], -5., Some(2.)),
+        ] {
+            let y = stretch::render(&x, 48000, map, 8., pitch, formant, mode, &|| false).unwrap();
+            println!("stretch {i} {pitch}: {}", fingerprint(&y));
+        }
+    }
+    let y = tune::tune(&x, 48000, &Default::default(), &|| false).unwrap();
+    println!("tune: {}", fingerprint(&y));
+    use Control::*;
+    let mut song = Project::default();
+    for (i, sound) in Sound::SYNTHS.into_iter().enumerate() {
+        let mut t = Track::new("Take", sound);
+        let mut c = Clip::new("Take", 0.5, 16.);
+        for j in 0..64 {
+            let mut n = Note::new(
+                40 + (j * 7 % 30) as u8,
+                (j / 2) as f32 * 0.5,
+                0.3 + (j % 3) as f32 * 0.3,
+                0.7,
+            );
+            use Articulation::*;
+            n.expression.articulation = [
+                Normal, Staccato, Legato, Slide, Legato, Accent, Mute, Slide, Trill, Tremolo,
+                Pizzicato,
+            ][j % 11];
+            c.notes.push(n);
+        }
+        for j in 0..600 {
+            c.controls.push(ControlPoint {
+                beat: (j / 3) as f32 * 0.08,
+                control: [
+                    PitchBend,
+                    Modulation,
+                    Expression,
+                    Sustain,
+                    Pressure,
+                    Cc(1),
+                    Cc(7),
+                    Cc(11),
+                ][(j * 5 + i) % 8],
+                value: (j * 37 % 100) as f32 / 100.,
+                glide: j % 4 != 0,
+            });
+        }
+        t.clips.push(c);
+        song.tracks.push(t);
+    }
+    song.validate().unwrap();
+    let y = crate::audio::render_range(&song, 0., 18., None, true, &|| false).unwrap();
+    println!("expression: {}", fingerprint(&y));
+    let fx = ChannelFx {
+        high_pass: Some(60.),
+        gate: Some(Default::default()),
+        compressor: Some(Compressor {
+            threshold_db: -30.,
+            ..Default::default()
+        }),
+        echo: Some(Default::default()),
+        reverb: Some(Default::default()),
+        limiter_db: Some(-3.),
+        eq: vec![Band {
+            kind: BandKind::Peak,
+            freq: 900.,
+            gain_db: 4.,
+            q: 1.,
+        }],
+        ..Default::default()
+    };
+    for t in &mut song.tracks {
+        t.fx = fx.clone();
+        t.delay = 0.3;
+        t.space = 0.3;
+    }
+    let y = crate::audio::render_range(&song, 0., 18., None, true, &|| false).unwrap();
+    println!("strip: {}", fingerprint(&y));
+    for (target, a, b) in [
+        (AutomationTarget::ReverbDecay, 0.5, 3.),
+        (AutomationTarget::EchoFeedback, 0.1, 0.7),
+        (AutomationTarget::CompThreshold, -40., -5.),
+    ] {
+        for t in &mut song.tracks {
+            t.automation.0.push(AutomationLane {
+                id: ObjectId::new(),
+                target,
+                bypass: false,
+                points: vec![AutomationPoint::new(0., a), AutomationPoint::new(16., b)].into(),
+            });
+        }
+    }
+    let now = Instant::now();
+    let y = crate::audio::render_range(&song, 0., 18., None, true, &|| false).unwrap();
+    println!("automated strip: {}", fingerprint(&y));
+    println!("Six full channel strips, 18 beats: {:.2?}", now.elapsed());
+}
+
+/// The wait between moving a pitch knob on a long take and having the result.
+#[test]
+#[ignore = "performance test, run separately in release mode"]
+fn treating_a_long_recording() {
+    let mut song = Project::default();
+    song.samples
+        .push(crate::files::Sample::transient(recording(180), 48_000));
+    let mut t = Track::new("Vocal", Sound::Audio);
+    let mut c = Clip::new("Take", 0., 300.);
+    c.sample = Some(0);
+    t.clips.push(c);
+    song.tracks.push(t);
+    let mut live = Renderer::new(&song, 48000, true);
+    live.seek(100.);
+    for pitch in [2., 3.] {
+        let old = song.clone();
+        song.tracks[0].clips[0].time.pitch = pitch;
+        let now = Instant::now();
+        live.refresh_live(&old, &song);
+        println!(
+            "Playhead preview, 3 minute take, {pitch} semitones: {:.2?}",
+            now.elapsed()
+        );
+        let peak = (0..2048)
+            .map(|_| live.next().unwrap()[0].abs())
+            .skip(512)
+            .fold(0., f32::max);
+        assert!(peak > 0.01);
+    }
+}

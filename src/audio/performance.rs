@@ -14,48 +14,99 @@ pub(super) struct Performance {
     adsr: [f32; 4],
     expression: Expression,
 }
-fn value(c: &Clip, key: Control, b: f32, default: f32) -> f32 {
-    let mut prev = None;
-    let mut next = None;
-    for p in c.controls.iter().filter(|p| p.control == key) {
-        if p.beat <= b {
-            if prev.is_none_or(|q: &ControlPoint| q.beat < p.beat) {
-                prev = Some(p)
+/// Build once per clip. Point order on equal beats matters (first wins),
+/// as does note order within a chord (slides use the last note).
+pub(super) struct Index {
+    lanes: [Vec<ControlPoint>; 8],
+    releases: Vec<f32>,
+    starts: Vec<(f32, u8)>,
+}
+
+impl Index {
+    fn lane(key: Control) -> Option<usize> {
+        Some(match key {
+            Control::PitchBend => 0,
+            Control::Modulation => 1,
+            Control::Expression => 2,
+            Control::Sustain => 3,
+            Control::Pressure => 4,
+            Control::Cc(1) => 5,
+            Control::Cc(7) => 6,
+            Control::Cc(11) => 7,
+            _ => return None,
+        })
+    }
+    pub(super) fn new(c: &Clip) -> Self {
+        let mut lanes: [Vec<ControlPoint>; 8] = Default::default();
+        let mut releases = Vec::new();
+        for &p in &c.controls {
+            if let Some(i) = Self::lane(p.control) {
+                lanes[i].push(p);
             }
-        } else if next.is_none_or(|q: &ControlPoint| q.beat > p.beat) {
-            next = Some(p)
+            if p.control == Control::Sustain && p.value < 0.5 {
+                releases.push(p.beat);
+            }
+        }
+        for lane in &mut lanes {
+            lane.sort_by(|a, b| a.beat.total_cmp(&b.beat));
+            lane.dedup_by(|a, b| a.beat == b.beat);
+        }
+        releases.sort_unstable_by(f32::total_cmp);
+        let mut starts = Vec::new();
+        if c.notes
+            .iter()
+            .any(|n| matches!(n.expression.articulation, Legato | Slide))
+        {
+            starts.extend(c.notes.iter().map(|n| (n.start, n.pitch)));
+            starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        Self {
+            lanes,
+            releases,
+            starts,
         }
     }
-    let Some(p) = prev else { return default };
-    if p.glide
-        && let Some(q) = next
-    {
-        return p.value + (q.value - p.value) * (b - p.beat) / (q.beat - p.beat);
+
+    fn value(&self, key: Control, b: f32, default: f32) -> f32 {
+        let Some(lane) = Self::lane(key).map(|i| &self.lanes[i]) else {
+            return default;
+        };
+        Self::at(lane, lane.partition_point(|p| p.beat <= b), b, default)
     }
-    p.value
-}
-pub(super) fn duration(c: &Clip, n: &Note) -> f32 {
-    let mut d = match n.expression.articulation {
-        Staccato => n.duration * 0.45,
-        Mute => n.duration.min(0.12),
-        Legato => c
-            .notes
-            .iter()
-            .filter(|q| q.start > n.start)
-            .map(|q| q.start - n.start)
-            .min_by(f32::total_cmp)
-            .unwrap_or(n.duration),
-        _ => n.duration,
-    };
-    if value(c, Control::Sustain, n.start + d, 0.) >= 0.5 {
-        d = c
-            .controls
-            .iter()
-            .filter(|p| p.control == Control::Sustain && p.beat > n.start + d && p.value < 0.5)
-            .map(|p| p.beat - n.start)
-            .fold(c.length - n.start, f32::min)
+    fn at(lane: &[ControlPoint], i: usize, b: f32, default: f32) -> f32 {
+        if i == 0 {
+            return default;
+        }
+        let p = lane[i - 1];
+        if p.glide
+            && let Some(q) = lane.get(i)
+        {
+            return p.value + (q.value - p.value) * (b - p.beat) / (q.beat - p.beat);
+        }
+        p.value
     }
-    d
+
+    pub(super) fn duration(&self, c: &Clip, n: &Note) -> f32 {
+        let d = match n.expression.articulation {
+            Staccato => n.duration * 0.45,
+            Mute => n.duration.min(0.12),
+            Legato => self
+                .starts
+                .get(self.starts.partition_point(|q| q.0 <= n.start))
+                .map_or(n.duration, |q| q.0 - n.start),
+            _ => n.duration,
+        };
+        if self.value(Control::Sustain, n.start + d, 0.) < 0.5 {
+            return d;
+        }
+        let i = self.releases.partition_point(|&b| b <= n.start + d);
+        self.releases
+            .get(i)
+            .copied()
+            .unwrap_or(c.length)
+            .min(c.length)
+            - n.start
+    }
 }
 impl Performance {
     #[allow(clippy::too_many_arguments)]
@@ -64,6 +115,7 @@ impl Performance {
         t: &Track,
         p: &Project,
         c: &Clip,
+        index: &Index,
         n: &Note,
         sr: u32,
         clock: &Clock,
@@ -73,13 +125,10 @@ impl Performance {
         }
         let mut exp = n.expression;
         if exp.articulation == Slide
-            && let Some(last) = c
-                .notes
-                .iter()
-                .filter(|q| q.start < n.start)
-                .max_by(|a, b| a.start.total_cmp(&b.start))
+            && let Some((_, pitch)) =
+                index.starts[..index.starts.partition_point(|q| q.0 < n.start)].last()
         {
-            exp.bend_from += last.pitch as f32 - n.pitch as f32
+            exp.bend_from += *pitch as f32 - n.pitch as f32
         }
         let mut adsr = [0., 0., 1., 0.];
         let layers = t.sampler.as_ref().map(|s| {
@@ -131,21 +180,39 @@ impl Performance {
         });
         let length = e.end - e.start;
         let stride = 64.max(length.div_ceil(65536));
-        let mut table = Vec::new();
+        let mut table = Vec::with_capacity(length.div_ceil(stride) as usize + 1);
+        // A note's control samples advance monotonically. Seek once per lane,
+        // then visit only points actually crossed by this note.
+        let mut cursors = [0usize; 8];
         let mut phase = 0.;
         for i in 0..=length.div_ceil(stride) {
             let age = i * stride;
             let time = age as f64 / sr as f64;
             let b = clock.beat(e.start as f64 / sr as f64 + time) as f32 - c.start;
-            let read = |k, d| value(c, k, b, d);
+            let mut read = |k, d| {
+                let id = Index::lane(k).unwrap();
+                let lane = &index.lanes[id];
+                if lane.is_empty() {
+                    return d;
+                }
+                let cursor = &mut cursors[id];
+                if i == 0 {
+                    *cursor = lane.partition_point(|p| p.beat <= b);
+                } else {
+                    while lane.get(*cursor).is_some_and(|p| p.beat <= b) {
+                        *cursor += 1;
+                    }
+                }
+                Index::at(lane, *cursor, b, d)
+            };
             let progress = (age as f32 / length.max(1) as f32).min(1.);
             let mut bend = exp.bend_from
                 + (exp.bend_to - exp.bend_from) * progress
                 + read(Control::PitchBend, 0.);
-            bend += read(Control::Modulation, read(Control::Cc(1), 0.))
-                * 0.5
-                * (TAU * 5. * time as f32).sin();
-            let mut gain = read(Control::Expression, read(Control::Cc(11), 1.))
+            let wheel = read(Control::Cc(1), 0.);
+            bend += read(Control::Modulation, wheel) * 0.5 * (TAU * 5. * time as f32).sin();
+            let expression = read(Control::Cc(11), 1.);
+            let mut gain = read(Control::Expression, expression)
                 * read(Control::Cc(7), 1.)
                 * (1. + 0.5 * (exp.pressure + read(Control::Pressure, 0.)));
             match exp.articulation {
@@ -232,4 +299,28 @@ impl Performance {
         }
         pan(mix.map(|v| v * gain), exp.pan)
     }
+}
+
+#[test]
+fn index_handles_unsorted_chords_duplicate_points_and_pedal_release() {
+    let mut c = Clip::new("take", 0., 8.);
+    for b in [4., 0., 0., 2.] {
+        c.add(60, b, 0.5, 0.7);
+    }
+    for (beat, value) in [(3., 0.), (1., 1.), (1., 0.)] {
+        c.controls.push(ControlPoint {
+            control: Control::Sustain,
+            beat,
+            value,
+            glide: false,
+        });
+    }
+    let mut n = Note::new(60, 0., 0.5, 0.7);
+    n.expression.articulation = Legato;
+    c.notes.push(n);
+    let index = Index::new(&c);
+    assert_eq!(index.value(Control::Sustain, 1., 0.), 1.);
+    assert_eq!(index.duration(&c, &n), 3.);
+    c.controls.clear();
+    assert_eq!(Index::new(&c).duration(&c, &n), 2.);
 }

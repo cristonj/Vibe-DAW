@@ -7,17 +7,18 @@ impl Recording {
         )
     }
     pub(crate) fn prepared(data: crate::dsp::stretch::Prepared, c: &Clip) -> Self {
+        let count = data.sample.frames.len();
+        Self::with_length(data, c, count)
+    }
+    pub(super) fn with_length(data: crate::dsp::stretch::Prepared, c: &Clip, count: usize) -> Self {
         let sample = data.sample;
         let rate = sample.rate as f64;
-        let self_sample = &sample;
-        let looped = data.looped.map(|(a, b, x)| {
-            (
-                a * rate,
-                (b * rate).min(self_sample.frames.len() as f64),
-                x * rate,
-            )
-        });
+
+        let looped = data
+            .looped
+            .map(|(a, b, x)| (a * rate, (b * rate).min(count as f64), x * rate));
         Self {
+            windows: None,
             sample,
             rate: rate * 2f64.powf(c.semitones as f64 / 12.),
             offset: data.offset * rate,
@@ -30,6 +31,11 @@ impl Recording {
             looped,
             repeat: c.repeat,
         }
+    }
+    fn count(&self) -> usize {
+        self.windows
+            .as_ref()
+            .map_or(self.sample.frames.len(), |w| w.count)
     }
     pub(super) fn position(&self, time: f64) -> f64 {
         let pos = self.offset + time * self.rate;
@@ -44,11 +50,40 @@ impl Recording {
                     pos
                 }
             } else {
-                pos % self.sample.frames.len() as f64
+                pos % self.count() as f64
             }
         } else {
             pos
         }
+    }
+    /// The recorded frames heard from `from` to `to`, in clip seconds.
+    pub(super) fn heard(&self, from: f64, to: f64) -> Vec<std::ops::Range<usize>> {
+        let count = self.count();
+        let (lo, end, fade) = self
+            .looped
+            .filter(|&(a, b, _)| self.repeat && b > a)
+            .map_or((0., count as f64, 0.), |(a, b, x)| {
+                (a, b, x.min((b - a) * 0.5))
+            });
+        let mut parts = vec![];
+        let mut add = |start: f64, stop: f64| {
+            // Include the second interpolation frame and the loop's crossfade head.
+            parts.push(start as usize..((stop + 2.) as usize).min(count));
+            if fade > 0. && stop > end - fade {
+                let first = lo + (start - end + fade).max(0.);
+                parts.push(first as usize..((lo + stop - end + fade + 2.) as usize).min(count));
+            }
+        };
+        let start = self.position(from).max(0.);
+        let stop = start + (to - from) * self.rate;
+        if start < end {
+            add(start, stop.min(end));
+            if self.repeat && stop > end {
+                // Once a full cycle is included, further wraps add no frames.
+                add(lo + fade, (lo + fade + (stop - end)).min(end));
+            }
+        }
+        parts
     }
     pub(super) fn envelope(&self, time: f64, remaining: f32) -> f32 {
         if self.raw {
@@ -85,7 +120,7 @@ impl Recording {
         peak * self.envelope((from + to) / 2., (end - (from + to) / 2.) as f32)
     }
     pub(super) fn frame(&self, time: f64, remaining: f32) -> Frame {
-        let count = self.sample.frames.len();
+        let count = self.count();
         let pos = self.position(time);
         if pos >= count as f64 {
             return [0.; 2];
@@ -93,6 +128,9 @@ impl Recording {
         let i = pos as usize;
         let frac = pos.fract() as f32;
         let read = |index| {
+            if let Some(w) = &self.windows {
+                return w.read(&self.sample.frames, index);
+            }
             self.sample.frames[if self.reverse {
                 count - 1 - index
             } else {

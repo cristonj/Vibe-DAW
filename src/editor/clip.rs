@@ -144,14 +144,17 @@ pub(super) fn draw_clip(
         let first = (p.clip_rect().left() - area.left()).max(0.) as usize;
         let last = ((p.clip_rect().right() - area.left()).ceil() as usize).min(pixels);
         let duration = clock.span(c.start as f64, c.end() as f64);
+        let time = |i: usize| {
+            clock.span(
+                c.start as f64,
+                c.start as f64 + i as f64 * c.length as f64 / pixels as f64,
+            )
+        };
+        let mut from = time(first);
         for i in first..last {
-            let time = |i: usize| {
-                clock.span(
-                    c.start as f64,
-                    c.start as f64 + i as f64 * c.length as f64 / pixels as f64,
-                )
-            };
-            let peak = recording.peak(time(i), time(i + 1), duration).min(1.);
+            let to = time(i + 1);
+            let peak = recording.peak(from, to, duration).min(1.);
+            from = to;
             let x = area.left() + i as f32 * area.width() / pixels as f32;
             let amp = area.height() * 0.5 * peak;
             line(
@@ -161,13 +164,20 @@ pub(super) fn draw_clip(
                 col,
             )
         }
-    } else {
-        let lo = c.notes.iter().map(|n| n.pitch).min().unwrap_or(0);
-        let hi = c.notes.iter().map(|n| n.pitch).max().unwrap_or(127);
+    } else if !c.notes.is_empty() {
         let step = area.width() / c.length;
         let start = (p.clip_rect().left() - area.left() - 2.) / step;
         let end = (p.clip_rect().right() - area.left()) / step;
-        for n in &c.notes {
+        let ((lo, hi), visible) = if c.notes.len() >= 512 {
+            let index = super::roll::expression::Index::cached(p.ctx(), c);
+            (index.pitches, index.visible(start, end, 0.))
+        } else {
+            let pitches = c.notes.iter().fold((127u8, 0u8), |(lo, hi), n| {
+                (lo.min(n.pitch), hi.max(n.pitch))
+            });
+            (pitches, 0..c.notes.len())
+        };
+        for n in &c.notes[visible] {
             if n.start > end || n.start + n.duration < start {
                 continue;
             }

@@ -82,7 +82,7 @@ impl Cache {
                 missing.push(*passage)
             }
         }
-        let fresh = parallel::map(missing.iter().collect(), |x: &Passage| {
+        let fresh = parallel::passages(missing.iter().collect(), |x: &Passage| {
             ensure!(!cancel(), "Cancelled");
             let song = if x.original { old } else { draft };
             let frames = render(song, x.from, x.to, x.track.as_slice(), cancel)?;

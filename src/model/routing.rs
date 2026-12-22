@@ -40,7 +40,8 @@ impl Project {
         if n > MAX_TRACKS {
             return None;
         }
-        let mut deps = vec![0u64; n];
+        let mut deps = [0u64; MAX_TRACKS];
+        let mut feeds = [0u64; MAX_TRACKS];
         for (i, t) in self.tracks.iter().enumerate() {
             let r = t.routing;
             if (t.bus && !t.clips.is_empty())
@@ -58,19 +59,40 @@ impl Project {
                         return None;
                     }
                     deps[j] |= 1 << i;
+                    feeds[i] |= 1 << j;
                 }
             }
             if let Some(j) = r.duck {
                 self.tracks.get(j)?;
                 deps[i] |= 1 << j;
+                feeds[j] |= 1 << i;
             }
         }
-        let mut done = 0u64;
-        let mut order = Vec::new();
-        while order.len() < n {
-            let i = (0..n).find(|&i| done & (1 << i) == 0 && deps[i] & !done == 0)?;
+        // Kahn's algorithm. Always take the lowest available track so
+        // summation order stays identical, including after reordering buses.
+        let mut ready = 0u64;
+        for (i, &incoming) in deps[..n].iter().enumerate() {
+            if incoming == 0 {
+                ready |= 1 << i;
+            }
+        }
+        let mut order = Vec::with_capacity(n);
+        while ready != 0 {
+            let i = ready.trailing_zeros() as usize;
+            ready &= ready - 1;
             order.push(i);
-            done |= 1 << i;
+            let mut out = feeds[i];
+            while out != 0 {
+                let j = out.trailing_zeros() as usize;
+                out &= out - 1;
+                deps[j] &= !(1 << i);
+                if deps[j] == 0 {
+                    ready |= 1 << j;
+                }
+            }
+        }
+        if order.len() != n {
+            return None;
         }
         Some(order)
     }

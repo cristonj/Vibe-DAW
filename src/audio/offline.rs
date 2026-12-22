@@ -157,33 +157,59 @@ impl Stems {
                 sample_format: hound::SampleFormat::Float,
             },
         )?;
+        let mut engine = Renderer::new(song, EXPORT_RATE, false);
+        engine.dry = !self.master;
+        engine.end = (engine.clock.seconds(song.beats() as f64) * engine.rate).round() as u64
+            + (self.tail.clamp(0., 10.) * EXPORT_RATE as f32).round() as u64;
+        engine.check_plugins()?;
+        let progress = |frac: f64| -> Result<()> {
+            ensure!(!self.cancel.load(Relaxed), "Stem export cancelled");
+            self.progress.store(
+                (100. * (number as f64 + frac) / total as f64) as u32,
+                Relaxed,
+            );
+            Ok(())
+        };
+        // Measure and write exactly the same performance, even with an
+        // instrument that varies between passes. Spill long takes to disk.
+        let mut spool = self
+            .normalize
+            .then(|| std::io::BufWriter::new(tempfile::spooled_tempfile(32 << 20)));
         let mut peak = 0f32;
-        let passes = if self.normalize { 2 } else { 1 };
-        for pass in 0..passes {
-            let mut engine = Renderer::new(song, EXPORT_RATE, false);
-            engine.dry = !self.master;
-            engine.end = (engine.clock.seconds(song.beats() as f64) * engine.rate).round() as u64
-                + (self.tail.clamp(0., 10.) * EXPORT_RATE as f32).round() as u64;
-            engine.check_plugins()?;
-            while let Some(frame) = engine.next_offline() {
-                if engine.position % 1024 == 1 {
-                    ensure!(!self.cancel.load(Relaxed), "Stem export cancelled");
-                    let frac = engine.position as f64 / engine.end as f64;
-                    self.progress.store(
-                        (100. * (number as f64 + (pass as f64 + frac) / passes as f64)
-                            / total as f64) as u32,
-                        Relaxed,
-                    );
-                }
+        while let Some(frame) = engine.next_offline() {
+            if engine.position % 1024 == 1 {
+                let frac = engine.position as f64 / engine.end as f64;
+                progress(if self.normalize { frac * 0.9 } else { frac })?;
+            }
+            if let Some(raw) = &mut spool {
                 for v in frame {
-                    if pass + 1 < passes {
-                        peak = peak.max(v.abs())
-                    } else {
-                        writer.write_sample(if peak > 0. { v / peak } else { v })?;
-                    }
+                    peak = peak.max(v.abs());
+                    raw.write_all(&v.to_ne_bytes())?;
+                }
+            } else {
+                for v in frame {
+                    writer.write_sample(v)?;
                 }
             }
-            engine.check_plugins()?;
+        }
+        engine.check_plugins()?;
+        if let Some(mut raw) = spool {
+            use std::io::Read;
+            raw.flush()?;
+            let mut raw = raw.into_inner().map_err(|e| e.into_error())?;
+            raw.rewind()?;
+            let mut reader = std::io::BufReader::new(raw);
+            for i in 0..engine.position {
+                if i % 4096 == 0 {
+                    progress(0.9 + 0.1 * i as f64 / engine.position as f64)?;
+                }
+                for _ in 0..2 {
+                    let mut bytes = [0; 4];
+                    reader.read_exact(&mut bytes)?;
+                    let v = f32::from_ne_bytes(bytes);
+                    writer.write_sample(if peak > 0. { v / peak } else { v })?;
+                }
+            }
         }
         writer.finalize()?;
         Ok(())
@@ -204,6 +230,8 @@ impl Stems {
             for (j, ch) in song.tracks.iter_mut().enumerate() {
                 ch.solo = i == j;
                 ch.mute = i != j && !ch.bus;
+                // Disabled channels require no score or plug-in preparation.
+                ch.disabled = p.tracks[j].disabled || ch.mute;
             }
             let name = t
                 .name
@@ -282,4 +310,35 @@ fn routing_and_stems() {
             (p.beats() as f64 * 48000. * 60. / p.bpm as f64).round() as u32 + 24000
         );
     }
+}
+
+#[test]
+fn normalized_stem_is_the_original_divided_by_its_peak() -> Result<()> {
+    let mut p = Project::default();
+    let mut track = Track::new("piano", Sound::Keys);
+    let mut c = Clip::new("chord", 0., 1.);
+    c.add(60, 0., 0.5, 0.7);
+    track.clips.push(c);
+    p.tracks.push(track);
+    let render = |normalize| -> Result<Vec<f32>> {
+        let mut data = Cursor::new(Vec::new());
+        Stems {
+            normalize,
+            ..Default::default()
+        }
+        .write_stem(&mut data, &p, 0, 1)?;
+        data.rewind()?;
+        Ok(hound::WavReader::new(data)?
+            .into_samples::<f32>()
+            .collect::<std::result::Result<_, _>>()?)
+    };
+    let original = render(false)?;
+    let peak = original.iter().map(|v| v.abs()).fold(0f32, f32::max);
+    assert!(peak > 0.);
+    assert!(
+        render(true)?
+            .into_iter()
+            .eq(original.iter().map(|v| v / peak))
+    );
+    Ok(())
 }

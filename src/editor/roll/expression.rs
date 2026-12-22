@@ -72,28 +72,36 @@ pub(in crate::editor) fn apply(s: &mut Studio, old: Expression, new: Expression)
 /// Cache against a shared note snapshot. Holding the Arc keeps pointer identity
 /// reliable even if the editor swaps clips or an undo restores older content.
 #[derive(Clone)]
-pub(super) struct Index {
+pub(in crate::editor) struct Index {
     notes: SharedList<Note>,
     longest: Option<f32>,
+    pub pitches: (u8, u8),
     pub slides: std::sync::Arc<[(f32, u8)]>,
 }
 impl Index {
     pub fn get(ui: &Ui, c: &Clip) -> Self {
-        let id = Id::new("roll note index");
-        if let Some(index) = ui.data(|d| d.get_temp::<Self>(id))
+        Self::cached(ui.ctx(), c)
+    }
+    pub fn cached(ctx: &Context, c: &Clip) -> Self {
+        let id = Id::new(("clip note index", c.id.0));
+        if let Some(index) = ctx.data(|d| d.get_temp::<Self>(id))
             && std::ptr::eq(index.notes.as_slice(), c.notes.as_slice())
         {
             return index;
         }
         let index = Self {
             notes: c.notes.clone(),
+            pitches: c
+                .notes
+                .iter()
+                .fold((127, 0), |(lo, hi), n| (lo.min(n.pitch), hi.max(n.pitch))),
             longest: c
                 .notes
                 .is_sorted_by(|a, b| a.start <= b.start)
                 .then(|| c.notes.iter().map(|n| n.duration).fold(0., f32::max)),
             slides: slides(c).into(),
         };
-        ui.data_mut(|d| d.insert_temp(id, index.clone()));
+        ctx.data_mut(|d| d.insert_temp(id, index.clone()));
         index
     }
     pub fn visible(&self, left: f32, right: f32, min_duration: f32) -> std::ops::Range<usize> {

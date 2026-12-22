@@ -100,6 +100,16 @@ impl Sample {
             frames,
         })
     }
+    /// Playback-only excerpt. No waveform peaks or encoded source are needed.
+    pub(crate) fn sparse(frames: Vec<[f32; 2]>, rate: u32) -> Arc<Self> {
+        Arc::new(Self {
+            peaks: vec![],
+            source: Arc::new([]),
+            source_hash: Default::default(),
+            rate,
+            frames,
+        })
+    }
     pub(crate) fn decode(data: Vec<u8>, limit: usize) -> Result<Arc<Self>> {
         ensure!(
             !data.is_empty() && data.len() as u64 <= MAX_FILE / 2,
@@ -229,13 +239,8 @@ struct Document {
     insert_ids: Vec<Vec<crate::model::ObjectId>>,
     samples: Vec<String>,
 }
-fn document(p: &Project) -> Result<Document> {
+fn header(p: &Project) -> Result<Document> {
     p.validate()?;
-    let samples = p
-        .samples
-        .iter()
-        .map(|s| STANDARD.encode(&s.source))
-        .collect();
     Ok(Document {
         format: FORMAT.into(),
         version: if p.modern() {
@@ -258,12 +263,18 @@ fn document(p: &Project) -> Result<Document> {
             vec![]
         },
         project: p.clone(),
-        samples,
+        samples: Vec::new(),
     })
 }
 
 pub fn cloud_file(p: &Project) -> Result<Value> {
-    Ok(serde_json::to_value(document(p)?)?)
+    let mut doc = header(p)?;
+    doc.samples = p
+        .samples
+        .iter()
+        .map(|s| STANDARD.encode(&s.source))
+        .collect();
+    Ok(serde_json::to_value(doc)?)
 }
 
 pub fn save(p: &Project, path: &Path) -> Result<()> {
@@ -274,15 +285,72 @@ pub(crate) fn save_checked(
     path: &Path,
     check: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    let doc = document(p)?;
-    atomic(path, |f| {
-        let mut writer = std::io::BufWriter::with_capacity(128 * 1024, &mut *f);
-        serde_json::to_writer(&mut writer, &doc)?;
-        writer.flush()?;
-        drop(writer);
-        ensure!(f.metadata()?.len() <= MAX_FILE, "Project exceeds 256 MiB");
-        check()
-    })
+    SaveCache::default().prepare(p)?.write(path, check)
+}
+
+/// Only the autosave worker retains this cache between writes. Weak keys
+/// never keep a deleted recording alive. Limit retained base64 to 128 MiB.
+#[derive(Default)]
+pub(crate) struct SaveCache {
+    entries: std::collections::HashMap<usize, (std::sync::Weak<[u8]>, Arc<String>)>,
+}
+pub(crate) struct SaveImage {
+    prefix: Vec<u8>,
+    samples: Vec<Arc<String>>,
+}
+impl SaveCache {
+    pub(crate) fn prepare(&mut self, p: &Project) -> Result<SaveImage> {
+        let mut prefix = serde_json::to_vec(&header(p)?)?;
+        // "samples" is the last field. Standard base64 never needs JSON escaping.
+        ensure!(
+            prefix.ends_with(br#""samples":[]}"#),
+            "Invalid project header"
+        );
+        prefix.truncate(prefix.len() - 2);
+        self.entries.retain(|_, (key, _)| key.strong_count() != 0);
+        let mut bytes = self.entries.values().map(|(_, s)| s.len()).sum::<usize>();
+        let mut samples = Vec::with_capacity(p.samples.len());
+        let mut size = prefix.len() + 2;
+        for sample in &p.samples {
+            // The weak reference prevents address reuse until removal.
+            let key = sample.source.as_ptr() as usize;
+            let encoded = if let Some((_, text)) = self.entries.get(&key) {
+                text.clone()
+            } else {
+                let text = Arc::new(STANDARD.encode(&sample.source));
+                if bytes + text.len() <= 128 << 20 {
+                    bytes += text.len();
+                    self.entries
+                        .insert(key, (Arc::downgrade(&sample.source), text.clone()));
+                }
+                text
+            };
+            size += encoded.len() + 2 + usize::from(!samples.is_empty());
+            ensure!(size as u64 <= MAX_FILE, "Project exceeds 256 MiB");
+            samples.push(encoded);
+        }
+        ensure!(size as u64 <= MAX_FILE, "Project exceeds 256 MiB");
+        Ok(SaveImage { prefix, samples })
+    }
+}
+impl SaveImage {
+    pub(crate) fn write(&self, path: &Path, check: impl FnOnce() -> Result<()>) -> Result<()> {
+        atomic(path, |f| {
+            let mut writer = std::io::BufWriter::with_capacity(128 * 1024, f);
+            writer.write_all(&self.prefix)?;
+            for (i, s) in self.samples.iter().enumerate() {
+                if i > 0 {
+                    writer.write_all(b",")?;
+                }
+                writer.write_all(b"\"")?;
+                writer.write_all(s.as_bytes())?;
+                writer.write_all(b"\"")?;
+            }
+            writer.write_all(b"]}")?;
+            writer.flush()?;
+            check()
+        })
+    }
 }
 pub fn load(path: &Path) -> Result<(Project, bool)> {
     let data = read_limited(path, MAX_FILE)?;
@@ -523,4 +591,32 @@ mod tests {
         }
         Ok(())
     }
+}
+
+#[test]
+fn cached_saves_follow_sample_order_and_keep_original_json() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("audio.vibe");
+    let mut p = Project::default();
+    for level in [0.2, 0.7] {
+        add_sample(
+            &mut p,
+            "take",
+            Sample::from_frames(vec![[level; 2]; 4800], 48000)?,
+            0.,
+        )?;
+    }
+    let mut cache = SaveCache::default();
+    for _ in 0..2 {
+        cache.prepare(&p)?.write(&path, || Ok(()))?;
+        let mut expected = header(&p)?;
+        expected.samples = p
+            .samples
+            .iter()
+            .map(|s| STANDARD.encode(&s.source))
+            .collect();
+        assert_eq!(fs::read(&path)?, serde_json::to_vec(&expected)?);
+        p.samples.reverse();
+    }
+    Ok(())
 }
