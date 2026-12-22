@@ -6,7 +6,6 @@ Parts of this app are adapted from T3 Code mobile (https://github.com/pingdotgg/
 | --- | --- |
 | `src/theme.ts` | `generated-uniwind-themes.css`, `global.css`, `src/lib/typography.ts`, `src/lib/designTokens.ts` |
 | `src/ui.tsx` | `src/components/ui/`: `AppText`, `Button`, `IconButton`, `ControlPill`, `GlassSurface`, `GlassBackdrop`, `EmptyState`, `Notice`, `ListRowLayout`, `Menu`, `Sheet`; section dividers from `src/features/threads/thread-list-items.tsx` |
-| `src/icons.ts` | Icon choices from `src/components/ui/AppSymbol.android.tsx` |
 | `src/Composer.tsx` | `src/components/ComposerSurface.tsx`, `ComposerToolbar.tsx`, `ComposerModelControl.tsx`; `src/features/threads/ThreadComposer.tsx`, `ThreadQueueControl.tsx`, `floating-working-control.tsx` |
 | `src/Feed.tsx` | `src/features/threads/ThreadFeed.tsx`, `thread-work-log.tsx`, `work-log-layout.tsx`, `CollapsibleUserMessageBody.tsx`, `PendingApprovalCard.tsx`; `src/native/CodeBlockFrame.tsx` |
 | `src/Shimmer.tsx` | `src/features/threads/thread-work-log.tsx`, `work-shimmer-steps.ts` |
@@ -36,6 +35,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+# VibeScore
+
+The viewer embeds the desktop VibeScore glyphs, a subset of Bravura from MusicTheory.Work. Copyright © 2021 Steinberg Media Technologies GmbH. [SIL Open Font License 1.1](../../src/studio/score/OFL.txt) is included in the offline page.
+
 # OpenSheetMusicDisplay
 
 The score viewer bundles OpenSheetMusicDisplay 3.0.0 (https://github.com/opensheetmusicdisplay/opensheetmusicdisplay), BSD 3-Clause License.
@@ -62,9 +65,11 @@ OpenSheetMusicDisplay includes these MIT-licensed libraries:
 
 The MIT License text above applies to each of them, with its own copyright notice.
 
-# Tabler Icons
+# Control icons
 
-The interface icons come from Tabler Icons (https://github.com/tabler/tabler-icons).
+Desktop control and instrument drawings come from [Shared Icons](https://github.com/cristonj/shared-icons), copyright © 2026 Criston Jackson.
+
+Phone-specific QR, external link, logout and unlink icons come from Tabler Icons (https://github.com/tabler/tabler-icons).
 
 MIT License
 

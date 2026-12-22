@@ -126,23 +126,23 @@ export function Drift({
 export function Ink({
   text,
   style,
-  palette,
-  motion,
+  stops,
 }: {
   text: string;
   style: TextStyle;
-  palette: number;
-  motion: boolean;
+  stops: { color: string; offset: number }[];
 }) {
-  const [a, b, d] = palettes[palette] ?? palettes[0];
-  if (Platform.OS === "web")
+  const id = idOf(useId());
+  if (Platform.OS === "web") {
+    const ramp = stops
+      .map((s) => s.color + " " + s.offset * 100 + "%")
+      .join(",");
     return (
       <Text
         style={[
           style,
           {
-            backgroundImage:
-              "linear-gradient(100deg," + a + "," + b + "," + d + ")",
+            backgroundImage: "linear-gradient(90deg," + ramp + ")",
             backgroundClip: "text",
             color: "transparent",
           } as TextStyle,
@@ -151,19 +151,33 @@ export function Ink({
         {text}
       </Text>
     );
-
+  }
+  // Keep the shadow outside the alpha mask. Masking the glow blurs the letters.
+  const { opacity, textShadowColor, textShadowRadius, ...face } = style;
   return (
-    <View>
-      <Text style={[style, { color: "transparent" }]}>{text}</Text>
+    <View style={{ opacity }}>
+      <Text
+        style={[
+          face,
+          { color: "transparent", textShadowColor, textShadowRadius },
+        ]}
+      >
+        {text}
+      </Text>
       <MaskedView
         style={StyleSheet.absoluteFill}
-        maskElement={
-          <Text style={[style, { color: "white", textShadowRadius: 0 }]}>
-            {text}
-          </Text>
-        }
+        maskElement={<Text style={[face, { color: "white" }]}>{text}</Text>}
       >
-        <Drift palette={palette} motion={motion} />
+        <Svg width="100%" height="100%">
+          <Defs>
+            <LinearGradient id={id} x1="0%" y1="0%" x2="100%" y2="0%">
+              {stops.map((stop, i) => (
+                <Stop key={i} offset={stop.offset} stopColor={stop.color} />
+              ))}
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill={"url(#" + id + ")"} />
+        </Svg>
       </MaskedView>
     </View>
   );

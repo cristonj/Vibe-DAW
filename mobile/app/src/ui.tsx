@@ -132,7 +132,11 @@ export function Button({
         {loading ? (
           <ActivityIndicator size="small" color={color} />
         ) : (
-          Glyph && <Glyph size={compact ? 18 : 21} color={color} />
+          Glyph && (
+            <View pointerEvents="none">
+              <Glyph size={compact ? 18 : 21} color={color} />
+            </View>
+          )
         )}
         <Txt
           role={compact ? "footnote" : "body"}

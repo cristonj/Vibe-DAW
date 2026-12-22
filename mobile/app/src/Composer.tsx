@@ -9,8 +9,8 @@ import { c, font, type } from "./theme";
 import {
   IconArrowUp,
   IconChevronDown,
-  IconListNumbers,
-  IconPlayerStopFilled,
+  icons,
+  IconStop,
   type Icon,
 } from "./icons";
 
@@ -61,7 +61,6 @@ function Action({
         {!danger && !disabled && <BrandFill />}
         <Glyph
           size={danger ? 20 : 23}
-          strokeWidth={2.5}
           color={danger ? c.onDanger : disabled ? c.muted : c.onPrimary}
         />
       </View>
@@ -166,7 +165,7 @@ export default function Composer({
           {busy && (
             <Action
               danger
-              icon={IconPlayerStopFilled}
+              icon={IconStop}
               label="Stop Producer"
               disabled={sending}
               on={stop}
@@ -263,7 +262,7 @@ export function Floating({
                   opacity: pressed ? 0.7 : 1,
                 })}
               >
-                <IconListNumbers size={19} color={c.foreground} />
+                <icons.Layers size={19} color={c.foreground} />
                 <Txt role="label" weight="medium">
                   {queue.length} queued
                 </Txt>

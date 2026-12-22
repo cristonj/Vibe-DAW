@@ -1,3 +1,4 @@
+import { instrument } from "./icons";
 import { feel, Bevel } from "./Hardware";
 import React, { memo, useEffect, useRef, useState } from "react";
 import {
@@ -291,10 +292,16 @@ export function Arrange({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={"Select " + t.name}
+                style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
                 onPress={() => select(i)}
                 hitSlop={{ top: 3, right: 3, left: 4 }}
               >
+                {React.createElement(
+                  instrument(t.sound ?? (t.kind === "audio" ? t.kind : t.name)),
+                  { size: 17, color: t.color },
+                )}
                 <Txt
+                  style={{ flexShrink: 1 }}
                   numberOfLines={1}
                   weight="bold"
                   role="caption"
@@ -736,8 +743,17 @@ export function Mixer({
               backgroundColor: focus === i ? t.color + "1c" : c.card,
             }}
           >
-            <Pressable onPress={() => select(i)}>
+            <Pressable
+              style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+              onPress={() => select(i)}
+            >
+              {!compact &&
+                React.createElement(
+                  instrument(t.sound ?? (t.kind === "audio" ? t.kind : t.name)),
+                  { size: 18, color: t.color },
+                )}
               <Txt
+                style={{ flexShrink: 1 }}
                 numberOfLines={1}
                 role="caption"
                 weight="bold"

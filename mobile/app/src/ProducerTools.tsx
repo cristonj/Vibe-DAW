@@ -1,3 +1,4 @@
+import { icons } from "./icons";
 import React, { useEffect, useState } from "react";
 import {
   Keyboard,
@@ -73,9 +74,15 @@ export function ProducerTools({
           </Txt>
         </Pressable>
         {data.tracks.length > 0 && (
-          <Pressable hitSlop={5} onPress={() => open("Track")}>
+          <Pressable
+            accessibilityLabel="@ Track"
+            style={[s.row, { gap: 3 }]}
+            hitSlop={5}
+            onPress={() => open("Track")}
+          >
+            <icons.AtSign size={17} />
             <Txt role="label" weight="medium">
-              @ Track
+              Track
             </Txt>
           </Pressable>
         )}

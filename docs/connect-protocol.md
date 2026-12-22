@@ -158,9 +158,16 @@ written by the same exporter as the desktop Sheet music view:
   section markers. Muted clips are left out.
 - An empty list, an index without notes or a song without MIDI returns an error.
 
-The phone draws the score offline with the copy of OpenSheetMusicDisplay
-bundled in `mobile/app/src/score/osmdHtml.ts`. Rebuild that file with
-`node scripts/build-score-html.mjs` in `mobile/app` after updating the library.
+The score viewer and inline chat use the same offline OpenSheetMusicDisplay
+page in `mobile/app/src/score/osmdHtml.ts`. Its VexFlow renderer uses glyphs
+from the desktop VibeScore font. The renderer keeps its own spacing, beams
+and line breaks for the phone viewport.
+
+After updating OpenSheetMusicDisplay or `src/studio/score/notation.ttf`,
+run `node scripts/build-score-html.mjs` in `mobile/app` with the app dependencies
+installed. Regeneration requires Python 3 with `fonttools`. The script checks
+every desktop glyph against the VexFlow mapping and embeds the font license.
+Commit the generated page so regular app builds need no Python packages.
 
 ### Limits
 

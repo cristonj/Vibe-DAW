@@ -1,3 +1,4 @@
+import { lineRamp } from "./lyrics/gradient";
 import { Key, feel, Ink, Drift, Bevel } from "./Hardware";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -31,10 +32,14 @@ import {
   spread,
   type Word,
 } from "./lyrics/model";
-import IconPlayerSkipBack from "@tabler/icons-react-native/IconPlayerSkipBack";
-import IconPlayerSkipForward from "@tabler/icons-react-native/IconPlayerSkipForward";
-import IconRepeat from "@tabler/icons-react-native/IconRepeat";
-import { IconPlayerPlayFilled, IconPlayerPauseFilled } from "./icons";
+import {
+  icons,
+  IconSkipBack,
+  IconSkipForward,
+  IconRepeat,
+  IconPlay,
+  IconPause,
+} from "./icons";
 
 type Props = {
   song: Song;
@@ -107,6 +112,10 @@ function Button({
       brand={active && ["+ Lyric", "Save", "Done"].includes(label)}
       tone={label === "Play" ? c.emerald : undefined}
     >
+      {label === "+ Lyric" && <icons.Plus size={19} color={c.onPrimary} />}
+      {label === "‹ Studio" && (
+        <icons.ChevronLeft size={19} color={c.foreground} />
+      )}
       <Text
         style={[
           s.label,
@@ -116,7 +125,7 @@ function Button({
           },
         ]}
       >
-        {label}
+        {label.replace(/^[+‹] /, "")}
       </Text>
     </Key>
   );
@@ -224,12 +233,10 @@ function Stage({
     beat = 60 / song.bpm;
   const { index, rest } = cue(lines, now, beat),
     line = lines[index];
-  const [past, live] = [
-    ["#ab79fa", "#ff9e30"],
-    ["#588ef5", "#52f7ee"],
-    ["#c3c6d1", "#ffffff"],
-  ][d.palette];
   const reduced = useReducedMotion();
+  const ramp = lineRamp(d.palette, d.motion && !reduced ? time : 0);
+  const live = ramp(0, 1).at(-1)!.color;
+  const [widths, measure] = useState<Record<string, number>>({});
   const lift = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     lift.setValue(d.motion && !reduced ? 12 : 0);
@@ -254,20 +261,33 @@ function Stage({
       Math.max(5, ...line.text.split(/\s+/).map((w) => w.length * 0.72 + 1)),
   );
   const gap = Math.max(8, Math.min(42, height * 0.045)) * d.spacing;
+  const tokens = groups(line.words.length ? line.words : spread(line).words);
+  // Measure with the actual selected font. Use estimated advances only until
+  // the first layout pass, and retain widths for this cue alone.
+  let advance = 0;
+  const spans = tokens.map((g, i) => {
+    if (i) advance += size * 0.27;
+    return g.map((w, j) => {
+      const key = [index, size, d.weight, i, j].join(":");
+      const start = advance;
+      advance += widths[key] || Math.max(1, w.text.length) * size * 0.55;
+      return { key, start, end: advance };
+    });
+  });
   const controls = [
     {
       name: "Previous line",
-      Icon: IconPlayerSkipBack,
+      Icon: IconSkipBack,
       on: () => jump(lines[Math.max(0, index - 1)].start),
     },
     {
       name: playing ? "Pause" : "Play",
-      Icon: playing ? IconPlayerPauseFilled : IconPlayerPlayFilled,
+      Icon: playing ? IconPause : IconPlay,
       on: toggle,
     },
     {
       name: "Next line",
-      Icon: IconPlayerSkipForward,
+      Icon: IconSkipForward,
       on: () => jump(lines[Math.min(lines.length - 1, index + 1)].start),
     },
     {
@@ -413,59 +433,62 @@ function Stage({
                   rowGap: 12,
                 }}
               >
-                {groups(
-                  line.words.length ? line.words : spread(line).words,
-                ).map((g, i) => (
+                {tokens.map((g, i) => (
                   <View key={i} style={{ flexDirection: "row" }}>
                     {g.map((w, j) => {
-                      const active = now >= w.start && now < w.end,
-                        color = active ? live : now >= w.end ? past : "#f6f7ff",
-                        pct =
-                          `${100 * Math.max(0, Math.min(1, (now - w.start) / Math.max(0.001, w.end - w.start)))}%` as const;
+                      const { key, start, end } = spans[i][j];
+                      const stops = ramp(start / advance, end / advance);
+                      const active = now >= w.start && now < w.end;
+                      const color = stops[0].color;
+                      const pct =
+                        `${100 * Math.max(0, Math.min(1, (now - w.start) / Math.max(0.001, w.end - w.start)))}%` as const;
                       return (
-                        <Pressable key={j} onPress={() => jump(w.start)}>
-                          {now >= w.start ? (
-                            <Ink
-                              palette={d.palette}
-                              motion={d.motion && active}
-                              text={w.text}
-                              style={{
-                                fontSize: size,
-                                fontFamily: w.stress
-                                  ? font.bold
-                                  : [font.regular, font.medium, font.bold][
-                                      d.weight
-                                    ],
-                                color,
-                                opacity: active ? 1 : 0.78,
-                                textShadowColor: d.glow
-                                  ? color + "80"
-                                  : "transparent",
-                                textShadowRadius: d.glow ? 12 : 0,
-                              }}
-                            />
-                          ) : (
-                            <Text
-                              style={{
-                                fontSize: size,
-                                fontFamily: w.stress
-                                  ? font.bold
-                                  : [font.regular, font.medium, font.bold][
-                                      d.weight
-                                    ],
-                                color,
-                              }}
-                            >
-                              {w.text}
-                            </Text>
-                          )}
+                        <Pressable
+                          key={key}
+                          onPress={() => jump(w.start)}
+                          onLayout={(e) => {
+                            const width = e.nativeEvent.layout.width;
+                            if (width > 0)
+                              measure((prev) =>
+                                prev[key] === width
+                                  ? prev
+                                  : {
+                                      ...(Object.keys(prev)[0]?.startsWith(
+                                        index + ":",
+                                      )
+                                        ? prev
+                                        : {}),
+                                      [key]: width,
+                                    },
+                              );
+                          }}
+                        >
+                          <Ink
+                            stops={stops}
+                            text={w.text}
+                            style={{
+                              fontSize: size,
+                              fontFamily: w.stress
+                                ? font.bold
+                                : [font.regular, font.medium, font.bold][
+                                    d.weight
+                                  ],
+                              opacity: active || !line.words.length ? 1 : 0.86,
+                              textShadowColor: d.glow
+                                ? color + (active ? "80" : "40")
+                                : "transparent",
+                              textShadowRadius: d.glow
+                                ? Math.min(18, size * 0.32)
+                                : 0,
+                            }}
+                          />
                           {d.timing && (
                             <View
                               style={{
                                 height: 2,
                                 marginTop: 4,
                                 backgroundColor:
-                                  now >= w.end ? past : "#34394a",
+                                  now >= w.end ? color : "#34394a",
                               }}
                             >
                               {active && (
@@ -473,7 +496,7 @@ function Stage({
                                   style={{
                                     width: pct,
                                     height: 2,
-                                    backgroundColor: live,
+                                    backgroundColor: color,
                                   }}
                                 />
                               )}

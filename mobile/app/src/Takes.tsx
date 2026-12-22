@@ -1,3 +1,4 @@
+import { icons } from "./icons";
 import React, { useEffect, useRef, useState } from "react";
 import { Alert, AppState, ScrollView, Share, Text, View } from "react-native";
 import {
@@ -200,7 +201,7 @@ export default function Takes({ id, busy, playing, toggle }: Props) {
                   ])
                 }
               >
-                <Txt color={c.onDanger}>×</Txt>
+                <icons.Trash size={21} color={c.foreground} />
               </Key>
             </View>
           ))}

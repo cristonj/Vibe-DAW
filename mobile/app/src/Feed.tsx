@@ -15,6 +15,7 @@ import * as Haptics from "expo-haptics";
 import Markdown, { type RenderRules } from "react-native-markdown-display";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { Button, IconButton, Txt } from "./ui";
+import { feel } from "./Hardware";
 import { c, font, tabular, type } from "./theme";
 import Shimmer, { useReducedMotion } from "./Shimmer";
 import type { Thread, Turn, Part } from "./state";
@@ -23,9 +24,8 @@ import {
   IconCheck,
   IconChevronRight,
   IconCopy,
-  IconEdit,
-  IconEye,
-  IconTool,
+  icons,
+  IconX,
   type Icon,
 } from "./icons";
 
@@ -327,14 +327,14 @@ function glyph(step: string): Icon {
       step,
     )
   )
-    return IconEye;
+    return icons.Search;
   if (
     /^(edit|add|chang|lower|rais|remov|mov|set|wrote|writ|adjust|creat|updat|cut)/i.test(
       step,
     )
   )
-    return IconEdit;
-  return IconTool;
+    return icons.Pencil;
+  return icons.Settings;
 }
 function Step({ text, icon: Glyph }: { text: string; icon: Icon }) {
   return (
@@ -501,21 +501,51 @@ export function Approval({
         </Txt>
       </ScrollView>
       {children}
-      <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
-        <Button
-          compact
-          light
-          label="Keep"
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          gap: 10,
+          marginTop: 4,
+        }}
+      >
+        <View style={{ flex: 1, minWidth: 112 }}>
+          <Button
+            full
+            light
+            icon={IconCheck}
+            label="Keep"
+            disabled={disabled}
+            on={() => decide(true)}
+          />
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Discard"
+          accessibilityState={{ disabled }}
           disabled={disabled}
-          on={() => decide(true)}
-        />
-        <Button
-          compact
-          danger
-          label="Discard"
-          disabled={disabled}
-          on={() => decide(false)}
-        />
+          onPress={() => {
+            feel();
+            decide(false);
+          }}
+          style={({ pressed }) => ({
+            flex: 1,
+            minWidth: 112,
+            minHeight: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 6,
+            borderRadius: 8,
+            backgroundColor: pressed ? c.muted : c.primary,
+            opacity: disabled ? 0.43 : 1,
+          })}
+        >
+          <IconX size={20} color={c.onPrimary} />
+          <Txt weight="medium" color={c.onPrimary}>
+            Discard
+          </Txt>
+        </Pressable>
       </View>
     </View>
   );

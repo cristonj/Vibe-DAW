@@ -37,7 +37,7 @@ import {
 import { c, font, type } from "./theme";
 import {
   IconChevronRight,
-  IconDots,
+  icons,
   IconExternalLink,
   IconLogout,
   IconMusic,
@@ -218,6 +218,16 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                 },
               },
               {
+                id: "icons",
+                title: "Icon credits",
+                icon: IconExternalLink,
+                on: () => {
+                  Linking.openURL(
+                    "https://github.com/cristonj/shared-icons",
+                  ).catch((e) => fail(explain(e)));
+                },
+              },
+              {
                 id: "leave",
                 title: demo ? "Exit demo" : "Unlink this phone",
                 icon: demo ? IconLogout : IconUnlink,
@@ -235,7 +245,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
           >
             {(open) => (
               <IconButton
-                icon={IconDots}
+                icon={icons.Ellipsis}
                 label="Song menu"
                 size={36}
                 on={open}

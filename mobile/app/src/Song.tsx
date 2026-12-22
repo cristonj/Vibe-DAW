@@ -34,23 +34,30 @@ import { Arrange, Mixer } from "./Arrange";
 import { musicalPosition } from "./motion";
 import { createSignal, Monitor } from "./Signal";
 import { Wordmark } from "./Brand";
-import IconRepeat from "@tabler/icons-react-native/IconRepeat";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import ScoreScreen from "./score/ScoreScreen";
 import type { ScoreResult } from "./score/types";
 import { c, font, tabular } from "./theme";
 import {
-  IconEdit,
-  IconPlayerStopFilled,
-  IconPlayerPauseFilled,
-  IconPlayerPlayFilled,
+  icons,
+  IconSkipBack,
+  IconRepeat,
+  IconStop,
+  IconPause,
+  IconPlay,
 } from "./icons";
-import IconPlayerSkipBackFilled from "@tabler/icons-react-native/IconPlayerSkipBackFilled";
 import Lyrics from "./Lyrics";
 import Midi from "./Midi";
 function clock(n: number) {
   return Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
 }
+const tabIcons = {
+  Arrange: icons.PanelLeft,
+  Mixer: icons.SlidersHorizontal,
+  Lyrics: icons.Mic,
+  Score: icons.Music,
+  Producer: icons.Message,
+};
 const tabs = ["Arrange", "Mixer", "Lyrics", "Score", "Producer"] as const;
 function Studio({
   song,
@@ -238,7 +245,7 @@ function Studio({
         ]}
       >
         <IconButton
-          icon={IconPlayerSkipBackFilled}
+          icon={IconSkipBack}
           label="Return to start"
           size={35}
           glyph={23}
@@ -246,7 +253,7 @@ function Studio({
           on={() => seek(0)}
         />
         <IconButton
-          icon={IconPlayerStopFilled}
+          icon={IconStop}
           label="Stop"
           size={35}
           glyph={23}
@@ -257,7 +264,7 @@ function Studio({
           }}
         />
         <IconButton
-          icon={state.playing ? IconPlayerPauseFilled : IconPlayerPlayFilled}
+          icon={state.playing ? IconPause : IconPlay}
           label={state.playing ? "Pause" : "Play"}
           size={37}
           glyph={25}
@@ -334,7 +341,8 @@ function Studio({
             style={[
               {
                 flexGrow: 1,
-                height: 36,
+                height: 52,
+                gap: 2,
                 alignItems: "center",
                 justifyContent: "center",
               },
@@ -342,6 +350,10 @@ function Studio({
             ]}
           >
             {tab === name && <Bevel />}
+            {React.createElement(tabIcons[name], {
+              size: 22,
+              color: tab === name ? c.foreground : c.muted,
+            })}
             <Txt
               numberOfLines={1}
               role={width < 355 ? "caption" : "label"}
@@ -383,16 +395,22 @@ function Studio({
                 on={action}
                 brand={label === "+ MIDI"}
                 style={{
-                  paddingHorizontal: width < 365 ? 5 : 10,
+                  paddingHorizontal: width < 365 ? 5 : 8,
                   minHeight: 31,
                 }}
               >
+                {label.startsWith("+ ") && (
+                  <icons.Plus
+                    size={17}
+                    color={label === "+ MIDI" ? c.onPrimary : c.foreground}
+                  />
+                )}
                 <Txt
                   role="caption"
                   weight="bold"
                   color={label === "+ MIDI" ? c.onPrimary : c.foreground}
                 >
-                  {label}
+                  {label.replace(/^\+ /, "")}
                 </Txt>
               </Key>
             ))}
@@ -532,7 +550,7 @@ function Threads({
         <Button
           compact
           light
-          icon={IconEdit}
+          icon={icons.MessageSquarePlus}
           label="New thread"
           on={() => open()}
         />

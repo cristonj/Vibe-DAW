@@ -1,3 +1,4 @@
+import { icons, type Icon } from "./icons";
 import { Key, feel } from "./Hardware";
 import React, { useRef, useState } from "react";
 import {
@@ -39,6 +40,15 @@ const drums: Record<number, string> = {
   46: "Open",
   49: "Crash",
 };
+const commands: Record<string, Icon> = {
+  Undo: icons.Undo,
+  Redo: icons.Redo,
+  "‹": icons.ChevronLeft,
+  "›": icons.ChevronRight,
+  "↓": icons.ChevronDown,
+  "↑": icons.ChevronUp,
+  "+": icons.Plus,
+};
 function Btn({
   label,
   action,
@@ -52,6 +62,7 @@ function Btn({
   disabled?: boolean;
   hint?: string;
 }) {
+  const Glyph = commands[label];
   return (
     <Key
       label={hint ?? label}
@@ -62,11 +73,20 @@ function Btn({
       brand={label === "Save"}
       tone={label === "Play" ? c.emerald : undefined}
     >
-      <Text
-        style={[s.text, (active || label === "Play") && { color: c.onPrimary }]}
-      >
-        {label}
-      </Text>
+      {Glyph ? (
+        <Glyph size={21} color={active ? c.onPrimary : c.foreground} />
+      ) : (
+        <Text
+          style={[
+            s.text,
+            (active || label === "Play" || label === "Save") && {
+              color: c.onPrimary,
+            },
+          ]}
+        >
+          {label}
+        </Text>
+      )}
     </Key>
   );
 }

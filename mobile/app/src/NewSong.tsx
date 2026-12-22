@@ -1,3 +1,4 @@
+import { icons } from "./icons";
 import React, { useState } from "react";
 import { View, TextInput } from "react-native";
 import { Txt, Button, Notice, explain, s, Sheet, type Screen } from "./ui";
@@ -57,7 +58,8 @@ export function NewSong({
       </Txt>
       <Button
         compact
-        label="+ New song"
+        label="New song"
+        icon={icons.Plus}
         on={() => {
           fail("");
           show(true);

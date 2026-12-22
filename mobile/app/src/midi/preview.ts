@@ -45,7 +45,11 @@ export function usePreview(onError: (message: string) => void) {
         );
         const audio = new Audio(url);
         cleanup.current = () => {
+          audio.onended = audio.onerror = null;
           audio.pause();
+          // Cancel an in-flight fetch before releasing a rapidly retriggered note.
+          audio.removeAttribute("src");
+          audio.load();
           URL.revokeObjectURL(url);
         };
         audio.onended = () => {

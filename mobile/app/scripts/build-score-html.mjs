@@ -4,15 +4,20 @@
 import {readFileSync,writeFileSync} from 'node:fs'
 import {dirname,join,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {execFileSync} from 'node:child_process'
 const app=join(dirname(fileURLToPath(import.meta.url)),'..')
 const lib=process.argv[2]?resolve(process.argv[2]):join(app,'node_modules/opensheetmusicdisplay')
 const {version}=JSON.parse(readFileSync(join(lib,'package.json'),'utf8'))
 // Inside <script>, these sequences would end or change the element.
 const inline=code=>code.replace(/<\/script/gi,'<\\/script').replace(/<!--/g,'<\\!--')
-const osmd=inline(readFileSync(join(lib,'build/opensheetmusicdisplay.min.js'),'utf8'))
+const osmd=inline(execFileSync(process.env.PYTHON || (process.platform==='win32'?'python':'python3'),
+  [join(app,'scripts/score-glyphs.py'),join(lib,'build/opensheetmusicdisplay.min.js')],
+  {encoding:'utf8',maxBuffer:16*1024*1024}))
+const license=readFileSync(join(app,'../../src/studio/score/OFL.txt'),'utf8').replaceAll('\r','')
 const page=inline(readFileSync(join(app,'scripts/score-page.js'),'utf8'))
 const html=`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
+<!-- ${license} -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=6, user-scalable=yes">
 <style>

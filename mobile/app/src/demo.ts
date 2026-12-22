@@ -51,6 +51,7 @@ const tracks: Track[] = [
 ].map((name, i) => ({
   name,
   kind: i === 0 || i === 1 || i === 7 ? "audio" : "midi",
+  sound: ["audio", "audio", "bass", "keys", "drums", "drums", "drums", "audio"][i],
   color: trackColor(i),
   muted: i === 7,
   solo: false,
