@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   changeSummary,
   effectAmount,
-  flipStep,
   speechProgress,
   usageTotals,
   passage,
@@ -13,6 +12,44 @@ import {
   threadResults,
   visibleRange,
 } from "../src/state.ts";
+import { applied, rackChanges, toggleStep } from "../src/rackEdits.ts";
+import {
+  draftKey,
+  openingText,
+  readDrafts,
+  withDraft,
+} from "../src/drafts.ts";
+import { anchorScroll, headInView, laneWidth } from "../src/view.ts";
+
+test("unsent messages survive by song and thread, and the oldest go first", () => {
+  let all = withDraft({}, draftKey("a", null), "Make it darker");
+  all = withDraft(all, draftKey("a", "t1"), "Louder");
+  assert.equal(all["a/new"], "Make it darker");
+  assert.deepEqual(Object.keys(withDraft(all, "a/new", "  ")), ["a/t1"]);
+  for (let i = 0; i < 60; i++) all = withDraft(all, "b/" + i, "x");
+  assert.equal(Object.keys(all).length, 40);
+  assert.ok(!("a/new" in all) && "b/59" in all);
+  assert.deepEqual(readDrafts({ a: "x", b: 4 }), { a: "x" });
+  assert.deepEqual(readDrafts("broken"), {});
+  assert.equal(openingText("", "@Bass "), "@Bass ");
+  assert.equal(openingText("Make it darker"), "Make it darker");
+  assert.equal(openingText("Fix this", "@Bass "), "Fix this @Bass ");
+  assert.equal(openingText("Fix @Bass now", "@Bass "), "Fix @Bass now");
+});
+
+test("a pinch keeps the bar between the fingers in place", () => {
+  const old = laneWidth(300, 100, 1),
+    wide = laneWidth(300, 100, 2);
+  assert.deepEqual([old, wide], [1800, 3600]);
+  const scroll = anchorScroll(120, old, wide, 500);
+  assert.equal((scroll + 120) / wide, (500 + 120) / old);
+  // The fingers also slid 40 points to the right.
+  assert.equal(anchorScroll(120, old, wide, 500, 160), scroll - 40);
+  assert.equal(anchorScroll(10, wide, old, 0), 0);
+  assert.equal(anchorScroll(290, old, wide, 1500, 290, 300), 3290);
+  assert.equal(anchorScroll(290, wide, old, 3300, 290, 300), 1500);
+  assert.ok(headInView(100, 0, 300) && !headInView(301, 0, 300));
+});
 
 test("1,000 songs keep duplicate names distinct and sort without changing the host list", () => {
   const songs = Array.from({ length: 1000 }, (_, i) => ({
@@ -99,10 +136,24 @@ test("usage counts cached input once", () => {
 });
 
 test("two taps on a rack step cancel each other without shifting adjacent notes", () => {
-  const draft = [5, 10];
-  assert.deepEqual(flipStep(flipStep(draft, 0), 0), draft);
-  assert.deepEqual(flipStep(draft, 5), [10]);
-  assert.deepEqual(draft, [5, 10]);
+  const hits = Array(16).fill(false);
+  hits[5] = true;
+  const row = { track: 0, pitch: 36, name: "Kick", hits };
+  const tap = (edits, step) => toggleStep(edits, row, "Drums", step);
+  const steps = (edits, names = ["Drums"]) =>
+    rackChanges(edits, [row], names, 2).map((e) => e.steps);
+  const draft = tap(tap({}, 5), 10);
+  assert.deepEqual(steps(draft), [[5, 10]]);
+  assert.deepEqual(steps(tap(tap(draft, 0), 0)), [[5, 10]]);
+  assert.deepEqual(steps(tap(draft, 5)), [[10]]);
+  // The track at this place is a different one now.
+  assert.deepEqual(steps(draft, ["Bass"]), []);
+  // Once saved, nothing is left to send.
+  const [edit] = rackChanges(draft, [row], ["Drums"], 2);
+  const saved = applied([row], edit);
+  assert.equal(saved[0].hits[5], false);
+  assert.equal(saved[0].hits[10], true);
+  assert.deepEqual(rackChanges(draft, saved, ["Drums"], 2), []);
 });
 
 test("speech distinguishes the model download from listening and a zero percent start", () => {

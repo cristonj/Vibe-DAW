@@ -172,6 +172,101 @@ fn dragging_tabs_preserves_the_active_song() {
     assert_eq!(h.studio.workspace.id, id);
 }
 
+/// The demo in the first tab, changed and saved at `path`, and a new song in front.
+fn dirty_background_tab(path: &std::path::Path) -> (Harness, u64) {
+    let mut h = Harness::new(1200., 1.);
+    files::save(&h.studio.project, path).unwrap();
+    h.studio.path = Some(path.to_owned());
+    h.studio.project.bpm += 1.;
+    h.studio.changed();
+    assert!(h.studio.dirty);
+    h.studio.workspace_action(Action::New);
+    h.tick(vec![]);
+    let front = h.studio.workspace.id;
+    (h, front)
+}
+fn middle_click(h: &mut Harness, caption: &str) {
+    let out = h.tick(vec![]);
+    h.pointer_click(Harness::ink(&out, caption).center(), PointerButton::Middle);
+    for _ in 0..4 {
+        h.tick(vec![]);
+    }
+}
+
+#[test]
+fn closing_a_background_tab_asks_about_it_and_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    for answer in ["Cancel", "Discard changes", "Save"] {
+        let path = dir.path().join(format!("{answer}.vibe"));
+        let (mut h, front) = dirty_background_tab(&path);
+        let bpm = h.studio.project_at(0).0.bpm;
+        middle_click(&mut h, "Afterglow");
+        // The song in question is the one on screen.
+        assert!(h.studio.pending.is_some(), "{answer}");
+        assert_eq!(h.studio.project.name, "Afterglow");
+        // The toolbar has a Save of its own. The prompt is drawn after it.
+        let out = h.tick(vec![]);
+        let at = out
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|shape| match &shape.shape {
+                Shape::Text(t) if t.galley.text() == answer => {
+                    Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            });
+        h.click_at(at.unwrap());
+        for _ in 0..2000 {
+            h.tick(vec![]);
+            if h.studio.workspace.id == front && h.studio.file_job.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(h.studio.workspace.id, front, "{answer}");
+        assert!(h.studio.pending.is_none() && h.studio.error.is_none());
+        if answer == "Cancel" {
+            assert_eq!(h.studio.project_count(), 2);
+            let (song, _, dirty) = h.studio.project_at(0);
+            assert!(dirty && song.name == "Afterglow");
+        } else {
+            assert_eq!(h.studio.project_count(), 1);
+        }
+        let saved = files::load(&path).unwrap().0.bpm;
+        assert_eq!(saved == bpm, answer == "Save", "{answer}");
+    }
+}
+
+#[test]
+fn every_tab_has_a_close_button_and_middle_click_closes() {
+    let mut h = Harness::new(1200., 1.);
+    h.studio.workspace_action(Action::New);
+    h.studio.workspace_action(Action::New);
+    let last = h.studio.workspace.id;
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let name = Harness::ink(&out, "Untitled 2");
+    h.studio.switch_project(0);
+    let front = h.studio.workspace.id;
+    h.tick(vec![]);
+    // The button sits at the right of the last tab, past its name.
+    for x in (0..20).rev() {
+        h.click_at(name.right_center() + vec2(x as f32 * 6., 0.));
+        h.tick(vec![]);
+        h.tick(vec![]);
+        if h.studio.project_count() == 2 {
+            break;
+        }
+    }
+    assert_eq!(h.studio.project_count(), 2);
+    assert!((0..2).all(|i| h.studio.tab_id(i) != last));
+    assert_eq!(h.studio.workspace.id, front);
+    middle_click(&mut h, "Untitled");
+    assert_eq!(h.studio.project_count(), 1);
+    assert_eq!(h.studio.workspace.id, front);
+}
+
 #[test]
 fn a_single_project_tab_accepts_rename_without_a_save_dialog() {
     let mut h = Harness::new(1320., 1.25);

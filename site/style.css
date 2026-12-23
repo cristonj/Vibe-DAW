@@ -11,7 +11,8 @@
   --glaze:linear-gradient(105deg,#a567fff2 0%,#ff3d93f2 50%,#ffa119f2 100%);
   --depth:inset 0 1px 0 #ffffff70,inset 0 -2px 0 #1b0f2e42,0 3px 0 #411a42,0 10px 32px #ff4b9029;
 }
-* {box-sizing:border-box;-webkit-user-select:none;user-select:none}
+* {box-sizing:border-box}
+button,summary,.ink-letter {-webkit-user-select:none;user-select:none}
 html,body {overflow-x:clip;background:#080811}
 body {margin:0;min-height:100svh}
 h1,h2,p,figure {margin:0}

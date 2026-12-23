@@ -6,6 +6,7 @@ import { Key, feel, Bevel, edge } from "./Hardware";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   ScrollView,
   Modal,
@@ -37,6 +38,13 @@ import {
   type Screen,
 } from "./ui";
 import { Arrange, Mixer } from "./Arrange";
+import {
+  editQueue,
+  overlay,
+  SongChanged,
+  type MixPatch,
+  type Pending,
+} from "./mixQueue";
 import { musicalPosition } from "./motion";
 import { createSignal, Monitor } from "./Signal";
 import { headerMark } from "./Brand";
@@ -75,7 +83,16 @@ function Studio({
   save,
   verified,
   reload,
+  moves,
+  mix,
+  mixError,
+  mixFail,
 }: {
+  /** Mixer moves still on their way to the computer. */
+  moves: Pending;
+  mix: (track: number, patch: MixPatch) => void;
+  mixError: string;
+  mixFail: (message: string) => void;
   reload: () => void;
   verified: boolean;
   song: Song;
@@ -133,22 +150,8 @@ function Studio({
   );
   const duration = song.duration;
   const position = musicalPosition(song, time);
-  const [mixError, mixFail] = useState("");
-  const mix = useCallback(
-    function mix(
-      track: number,
-      patch: Partial<
-        Pick<Song["tracks"][number], "pan" | "muted" | "solo" | "volumeDb">
-      >,
-    ) {
-      const { pan, muted, solo, volumeDb } = song.tracks[track];
-      mixFail("");
-      save({ kind: "mix", track, pan, muted, solo, volumeDb, ...patch }).catch(
-        (e) => mixFail(explain(e)),
-      );
-    },
-    [song, save],
-  );
+  // Playback keeps the confirmed song. Only the controls show pending moves.
+  const shown = React.useMemo(() => overlay(song, moves), [song, moves]);
   function piano(track: number | null, clip: number | null) {
     pause();
     edit({ track, clip });
@@ -398,8 +401,9 @@ function Studio({
           </ScrollView>
           {song.tracks.length ? (
             <Arrange
-              song={song}
+              song={shown}
               time={time}
+              playing={playing}
               follow={follow}
               setFollow={setFollow}
               seek={seek}
@@ -439,7 +443,7 @@ function Studio({
               <Mixer
                 compact
                 inset={insets.bottom}
-                song={song}
+                song={shown}
                 signal={signal}
                 mix={mix}
                 focus={index}
@@ -453,7 +457,7 @@ function Studio({
         <Mixer
           save={save}
           inset={insets.bottom}
-          song={song}
+          song={shown}
           signal={signal}
           mix={mix}
           focus={index}
@@ -485,7 +489,6 @@ function Studio({
       )}
       {rack && (
         <Rack
-          key={song.revision}
           song={song}
           save={save}
           close={() => setRack(false)}
@@ -671,12 +674,62 @@ export default function SongScreen(props: Screen<"Song">) {
 }
 function OpenSong(props: Screen<"Song">) {
   const { id, name, bpm, revision } = props.route.params;
-  const saving = useRef(false),
-    generation = useRef(0);
+  const generation = useRef(0);
   const [song, set] = useState<Song | undefined>(() => cachedSong(id)),
     [error, fail] = useState(""),
     [verified, verify] = useState(false),
     [retry, refresh] = useState(0);
+  const [pending, move] = useState<Pending>(new Map()),
+    [mixError, mixFail] = useState("");
+  // Keyed by song, so one queue lasts as long as the screen.
+  const [edits] = useState(() => {
+    const queue = editQueue({
+      send: async (revision, edit) => {
+        try {
+          const r = await call<{ song: Song }>({
+            type: "song.edit",
+            id,
+            revision,
+            edit,
+          });
+          return r.song;
+        } catch (e) {
+          if (/song changed|changed this song/i.test(explain(e)))
+            throw new SongChanged(
+              "The mix changed on the computer. Adjust again to apply.",
+            );
+          throw e;
+        }
+      },
+      open: async () =>
+        refreshedSong(undefined, await call<{ song?: Song }>({ type: "song", id })),
+      confirmed(next) {
+        remember(next);
+        set(next);
+      },
+      moved: move,
+      failed(e) {
+        feel("error");
+        mixFail(explain(e));
+      },
+    });
+    const cached = cachedSong(id);
+    if (cached) queue.accept(cached);
+    return queue;
+  });
+  const mix = useCallback(
+    (track: number, patch: MixPatch) => {
+      mixFail("");
+      edits.mix(track, patch);
+    },
+    [edits],
+  );
+  useEffect(() => {
+    const listener = AppState.addEventListener("change", (state) => {
+      if (state !== "active") void edits.flush();
+    });
+    return () => listener.remove();
+  }, [edits]);
   useFocusEffect(
     useCallback(() => {
       const token = ++generation.current;
@@ -686,13 +739,21 @@ function OpenSong(props: Screen<"Song">) {
       async function load() {
         let cached = cachedSong(id);
         const disk = cached ? undefined : diskSong(id).catch(() => undefined);
-        const response = call<{ song?: Song; unchanged?: boolean }>({
-          type: "song",
-          id,
-          knownRevision:
-            supports("inserts") && cached?.tracks.some((t) => !t.effects)
-              ? undefined
-              : cached?.revision,
+        // Edits still on their way finish first, so this never brings back an
+        // older song.
+        const response = edits.turn(async () => {
+          const known = (cached = cachedSong(id) ?? cached);
+          const r = await call<{ song?: Song; unchanged?: boolean }>({
+            type: "song",
+            id,
+            knownRevision:
+              supports("inserts") && known?.tracks.some((t) => !t.effects)
+                ? undefined
+                : known?.revision,
+          });
+          const next = refreshedSong(cached, r);
+          edits.accept(next);
+          return next;
         });
         // The network and protected local storage race. A late read must never replace fresh data.
         let finished = false;
@@ -703,9 +764,8 @@ function OpenSong(props: Screen<"Song">) {
           }
         });
         try {
-          const r = await response;
+          const next = await response;
           if (!live()) return;
-          const next = refreshedSong(cached, r);
           finished = true;
           remember(next);
           set(next);
@@ -717,8 +777,9 @@ function OpenSong(props: Screen<"Song">) {
       void load();
       return () => {
         generation.current++;
+        void edits.flush();
       };
-    }, [id, retry]),
+    }, [id, retry, edits]),
   );
   const save = useCallback(
     async (edit: SongEdit) => {
@@ -730,39 +791,21 @@ function OpenSong(props: Screen<"Song">) {
             : "Refreshing the song. Try saving again in a moment.",
         );
       }
-      if (saving.current) throw Error("Wait for the current change to save.");
-      saving.current = true;
-      const token = generation.current;
       try {
-        const r = await call<{ song: Song }>({
-          type: "song.edit",
-          id,
-          revision: song.revision,
-          edit,
-        });
-        if (token !== generation.current) return;
-        remember(r.song);
-        set(r.song);
-        if (edit.kind !== "mix") feel("success");
+        await edits.run(edit);
+        feel("success");
       } catch (e) {
         feel("error");
-        if (
-          token === generation.current &&
-          /song changed|changed this song/i.test(explain(e))
-        ) {
+        if (e instanceof SongChanged) {
           refresh((n) => n + 1);
           throw Error(
-            edit.kind === "mix"
-              ? "The mix changed. Refreshing levels. Adjust again to apply."
-              : "The song changed. Refreshing now. Your draft is still here.",
+            "The song changed. Refreshing now. Your draft is still here.",
           );
         }
         throw e;
-      } finally {
-        saving.current = false;
       }
     },
-    [id, song, verified, error],
+    [song, verified, error, edits],
   );
   return (
     <View style={s.fill}>
@@ -795,6 +838,10 @@ function OpenSong(props: Screen<"Song">) {
           verified={verified}
           reload={() => refresh((n) => n + 1)}
           save={save}
+          moves={pending}
+          mix={mix}
+          mixError={mixError}
+          mixFail={mixFail}
         />
       )}
     </View>

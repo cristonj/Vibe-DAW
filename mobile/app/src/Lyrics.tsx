@@ -26,11 +26,13 @@ import { c, font } from "./theme";
 import {
   cue,
   groups,
+  holdWord,
   parse,
   retime,
   rewrite,
   split,
   spread,
+  tapWord,
   type Word,
 } from "./lyrics/model";
 import {
@@ -50,7 +52,7 @@ type Props = {
   seek: (seconds: number) => void;
   save: (edit: SongEdit) => Promise<void>;
 };
-import { pitchName } from "./midi/model";
+import { flatKey, pitchName } from "./midi/model";
 const s = StyleSheet.create({
   fill: { flex: 1 },
   row: { flexDirection: "row", alignItems: "center", gap: 7, flexWrap: "wrap" },
@@ -94,12 +96,15 @@ const s = StyleSheet.create({
 });
 function Button({
   label,
+  spoken = label,
   on,
   active,
   emphasis = false,
   disabled = false,
 }: {
   label: string;
+  /** What VoiceOver says when the label alone is not enough. */
+  spoken?: string;
   on: () => void;
   active?: boolean;
   emphasis?: boolean;
@@ -115,7 +120,7 @@ function Button({
         : c.foreground;
   return (
     <Key
-      label={label}
+      label={spoken}
       disabled={disabled}
       on={on}
       style={s.btn}
@@ -163,6 +168,7 @@ function Step({
       <View style={s.row}>
         <Button
           label="−"
+          spoken={"Less " + name.toLowerCase()}
           disabled={value <= min}
           on={() => on(Math.max(min, value - step))}
         />
@@ -179,6 +185,7 @@ function Step({
         </Text>
         <Button
           label="+"
+          spoken={"More " + name.toLowerCase()}
           disabled={value >= max}
           on={() => on(Math.min(max, value + step))}
         />
@@ -313,6 +320,7 @@ function Stage({
     return lines[i] ? (
       <Text
         numberOfLines={2}
+        accessibilityRole="button"
         onPress={() => jump(lines[i].start)}
         style={{
           fontFamily: font.medium,
@@ -598,7 +606,7 @@ function Stage({
             </Key>
           ))}
           {Platform.OS === "ios" && (
-            <Takes id={song.id} busy={lock} playing={playing} toggle={toggle} />
+            <Takes {...{ song, time, playing, toggle }} busy={lock} />
           )}
         </View>
       </View>
@@ -625,7 +633,9 @@ export default function Lyrics({
     [busy, saving] = useState(false),
     [bars, count] = useState(2);
   const [tap, tapping] = useState<number | null>(null),
-    [offset, nudge] = useState(0);
+    [offset, nudge] = useState(0),
+    [single, choose] = useState(false);
+  const touched = useRef(false);
   const held = useRef<number | null>(null),
     history = useRef<Line[]>([]);
   const safe = useSafeAreaInsets();
@@ -710,26 +720,16 @@ export default function Lyrics({
     if (tap === null || held.current === null) return;
     const start = held.current;
     held.current = null;
-    const end = Math.max(start + 0.04, time + offset / 1000);
-    const words = draft.words.slice();
     history.current.push(draft);
-    if (tap > 0)
-      words[tap - 1] = {
-        ...words[tap - 1],
-        end: Math.min(words[tap - 1].end, start),
-      };
-    words[tap] = { ...words[tap], start, end };
-    const limit = Math.max(draft.end, end + (words.length - tap - 1) * 0.1);
-    if (words[tap + 1]?.start < end) {
-      const rest = spread({
-        ...draft,
-        start: end,
-        end: limit,
-        words: words.slice(tap + 1),
-      });
-      words.splice(tap + 1, rest.words.length, ...rest.words);
-    }
-    set({ ...draft, start: Math.min(start, draft.start), end: limit, words });
+    set(holdWord(draft, tap, start, time + offset / 1000));
+    tapping(tap + 1);
+  }
+  // One tap per word, for anyone who can't press and hold.
+  function tapNow() {
+    if (tap === null || tap > draft.words.length) return;
+    feel("pick");
+    history.current.push(draft);
+    set(tapWord(draft, tap, Math.max(0, time + offset / 1000)));
     tapping(tap + 1);
   }
   const current = lines.length ? cue(lines, time, beat).index : -1;
@@ -767,6 +767,9 @@ export default function Lyrics({
             ]}
           >
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={"Go to " + stamp(l.start) + ", " + l.text}
+              accessibilityState={{ selected: i === current }}
               onPress={() => seek(l.start)}
               style={{ flex: 1, gap: 4, paddingVertical: 6 }}
             >
@@ -785,7 +788,11 @@ export default function Lyrics({
                 {l.text}
               </Text>
             </Pressable>
-            <Button label="Edit" on={() => begin(i)} />
+            <Button
+              label="Edit"
+              spoken={"Edit " + l.text}
+              on={() => begin(i)}
+            />
           </View>
         ))}
         {!!lines.length && (
@@ -854,11 +861,44 @@ export default function Lyrics({
             {tap !== null ? (
               <View style={s.card}>
                 <Text style={s.label}>
-                  Hold each word while singing · {stamp(time)}
+                  {single
+                    ? "Tap as each word starts, then once at the end"
+                    : "Hold each word while singing"}{" "}
+                  · {stamp(time)}
                 </Text>
+                <View style={s.row}>
+                  {["Hold", "Tap"].map((name, i) => (
+                    <Button
+                      key={name}
+                      label={name}
+                      active={single === !!i}
+                      on={() => choose(!!i)}
+                    />
+                  ))}
+                </View>
                 <Pressable
-                  disabled={!draft.words[tap]}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    draft.words[tap]
+                      ? "Time " + draft.words[tap].text
+                      : single && tap === draft.words.length
+                        ? "End the last word"
+                        : "Complete"
+                  }
+                  disabled={
+                    single ? tap > draft.words.length : !draft.words[tap]
+                  }
+                  // VoiceOver sends a press without the touch before it.
+                  onPress={() => {
+                    if (single && !touched.current) tapNow();
+                    touched.current = false;
+                  }}
                   onPressIn={() => {
+                    if (single) {
+                      touched.current = true;
+                      tapNow();
+                      return;
+                    }
                     feel("pick");
                     held.current = Math.max(
                       0,
@@ -866,7 +906,7 @@ export default function Lyrics({
                       (draft.words[tap - 1]?.start ?? -0.04) + 0.04,
                     );
                   }}
-                  onPressOut={release}
+                  onPressOut={single ? undefined : release}
                   style={({ pressed }) => [
                     s.btn,
                     {
@@ -879,7 +919,10 @@ export default function Lyrics({
                   <Drift />
                   <Bevel />
                   <Text style={[s.title, { fontSize: 30, color: "#100b18" }]}>
-                    {draft.words[tap]?.text ?? "Complete"}
+                    {draft.words[tap]?.text ??
+                      (single && tap === draft.words.length
+                        ? "End"
+                        : "Complete")}
                   </Text>
                 </Pressable>
                 <Text style={s.label}>
@@ -1061,7 +1104,7 @@ export default function Lyrics({
                             label={
                               word.pitch == null
                                 ? "Set melody"
-                                : "Clear " + pitchName(word.pitch)
+                                : "Clear " + pitchName(word.pitch, flatKey(song.key))
                             }
                             on={() =>
                               change({ pitch: word.pitch == null ? 60 : null })

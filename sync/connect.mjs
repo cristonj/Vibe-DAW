@@ -1,9 +1,12 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, OAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
+import {
+  browserSessionPersistence, getAuth, GoogleAuthProvider, indexedDBLocalPersistence, OAuthProvider,
+  setPersistence, signInWithPopup, signOut,
+} from 'firebase/auth';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { doc, getDoc, getFirestore, serverTimestamp, setDoc, setLogLevel } from 'firebase/firestore/lite';
 import { parseLink, exchange, execute } from './channel.mjs';
-import { rememberDevice, forgetDevice, readDevice, resumeLink } from './pairing.mjs';
+import { persistenceFor, rememberDevice, forgetDevice, readDevice, resumeLink } from './pairing.mjs';
 import { projectStore } from './store.mjs';
 import * as browser from './legacy.mjs';
 
@@ -142,6 +145,9 @@ async function connect(provider) {
   try {
     let user;
     if (provider) {
+      // This also moves a session that is already signed in.
+      await setPersistence(auth, persistenceFor(el('remember').checked,
+        { local: indexedDBLocalPersistence, session: browserSessionPersistence }));
       user = provider === 'resume' ? auth.currentUser : (await signInWithPopup(auth,
         provider === 'apple' ? new OAuthProvider('apple.com') : new GoogleAuthProvider())).user;
       if (!user) throw new Error('Choose an account to continue.');

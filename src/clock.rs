@@ -119,6 +119,17 @@ pub(crate) fn upcoming(stamp: i64) -> Option<String> {
     })
 }
 
+/// When a file was last written, such as "today, 4:50 PM" or "Dec 3, 4:50 PM".
+pub(crate) fn written(at: std::time::SystemTime) -> Option<String> {
+    let t = local(at.into())?;
+    let day = match (today()? - t.date()).whole_days() {
+        0 => "today".into(),
+        1 => "yesterday".into(),
+        _ => day(t.date(), today()?),
+    };
+    Some(format!("{day}, {}", twelve(t, false)))
+}
+
 /// Compact time for a timeline row. Today's rows need only the clock.
 pub(crate) fn short(stamp: &str) -> String {
     let Some((_, t, today)) = parse(stamp) else {
@@ -162,6 +173,8 @@ fn readable_times() {
     let zone = local(now).unwrap().assume_utc() - now.replace_nanosecond(0).unwrap();
     assert!(zone.whole_hours().abs() <= 14 && zone.whole_seconds() % 900 == 0);
     assert_eq!(short("not a time"), "not a time");
+    let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(86400 * 60);
+    assert!(written(old).unwrap().contains(", 1970, "));
 }
 #[test]
 fn a_reset_reads_like_a_plan() {

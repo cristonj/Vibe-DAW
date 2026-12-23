@@ -1,6 +1,27 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
-import { initial, repeat, quantize, wav } from "../src/midi/model.ts";
+import {
+  flatKey,
+  initial,
+  isBlack,
+  pitchName,
+  quantize,
+  repeat,
+  wav,
+} from "../src/midi/model.ts";
+test("flat keys name black keys with flats and stay black", () => {
+  for (const key of ["F minor", "Fm", "F min.", "Bb major", "E♭", "D minor", "G dorian", "C harmonic minor"])
+    assert.ok(flatKey(key), key);
+  for (const key of ["C major", "A minor", "D", "F# minor", "D dorian", "F lydian", "Cb7", "", "?"])
+    assert.ok(!flatKey(key), key);
+  assert.equal(pitchName(63, true), "E♭4");
+  assert.equal(pitchName(63), "D♯4");
+  assert.equal(pitchName(60, true), "C4");
+  assert.deepEqual(
+    Array.from({ length: 12 }, (_, i) => i + 60).filter(isBlack),
+    [61, 63, 66, 68, 70],
+  );
+});
 const song = {
   bpm: 120,
   meter: [6, 8],

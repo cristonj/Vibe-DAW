@@ -44,28 +44,36 @@ export function useMix(song: Song, verified: boolean, loop: boolean) {
   const token = useRef(0);
   const wantsPlay = useRef(false);
   const inPassage = start !== undefined;
+  // A new revision is on its way and the mix before it is still playing.
+  const swapping =
+    !ready &&
+    !inPassage &&
+    state.playing &&
+    !!loadedRevision &&
+    loadedRevision !== song.revision;
   const time = inPassage
     ? Math.min(duration, start + (short.currentTime || 0))
-    : ready
+    : ready || swapping
       ? state.currentTime || 0
       : cursor;
   const playing = inPassage ? short.playing : state.playing;
+  // Keep a seek target even when neither audio source has loaded yet.
+  const position = useRef(0);
   const pause = useCallback(() => {
     ++token.current;
     wantsPlay.current = false;
     mark(false);
+    move(position.current);
     player.pause();
     excerpt.pause();
   }, [player, excerpt]);
   useEffect(() => {
     player.loop = loop;
   }, [loop, player]);
-  // Keep a seek target even when neither audio source has loaded yet.
-  const position = useRef(0);
   const lastSongId = useRef(song.id);
   useEffect(() => {
-    if (inPassage || ready) position.current = time;
-  }, [time, inPassage, ready]);
+    if (inPassage || ready || swapping) position.current = time;
+  }, [time, inPassage, ready, swapping]);
   // Only pause and reset when switching to a different song. When the same song
   // gets a new revision (e.g. a fader move), keep playing the current mix until
   // the refreshed mix finishes downloading and hot-swaps in seamlessly.
@@ -107,6 +115,7 @@ export function useMix(song: Song, verified: boolean, loop: boolean) {
     const forced = retry !== lastRetry.current;
     lastRetry.current = retry;
     if (loadedRevision === song.revision && !forced) return;
+    move(position.current);
     let active = true,
       current = true;
     const transfer = ++transferId;
@@ -133,6 +142,8 @@ export function useMix(song: Song, verified: boolean, loop: boolean) {
     })
       .then(({ path }) => {
         if (active) {
+          // The handoff below resumes the new mix from here.
+          move(position.current);
           player.replace(source(path));
           loaded(song.revision);
         }

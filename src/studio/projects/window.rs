@@ -381,6 +381,7 @@ fn recent_list(
     let focus = ui.memory(|m| m.focused().is_none()) && !Popup::is_any_open(ui.ctx());
     let (submit, changed) = search(ui, &mut state.query, focus, "Search songs or folders");
     let query = state.query.trim().to_lowercase();
+    let edited = &state.recent.edited;
     let paths: Vec<_> = state
         .recent
         .paths()
@@ -434,13 +435,18 @@ fn recent_list(
                     .and_then(|p| p.file_name())
                     .unwrap_or_default()
                     .to_string_lossy();
-                let (name, detail) = match stem.rsplit_once(" - ") {
+                // New songs are saved as "Name - 82307770". Leave the code out.
+                let name = match stem.rsplit_once(" - ") {
                     Some((name, suffix))
                         if suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_hexdigit()) =>
                     {
-                        (name, format!("{folder}  ·  {suffix}"))
+                        name
                     }
-                    _ => (stem.as_ref(), folder.into_owned()),
+                    _ => stem.as_ref(),
+                };
+                let detail = match edited.get(path) {
+                    Some(at) => format!("{folder}  ·  Edited {at}"),
+                    None => folder.into_owned(),
                 };
                 let name = titles
                     .get(path)

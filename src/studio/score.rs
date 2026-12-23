@@ -1,6 +1,7 @@
 //! Parts, transposition and reading options belong to a project tab, never to the mix.
 use super::*;
 mod chords;
+mod follow;
 mod hands;
 mod layout;
 mod listen;

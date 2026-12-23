@@ -4,8 +4,46 @@ import type { MidiEdit, Song } from "../state";
 export type Tone = MidiEdit["notes"][number];
 export const clamp = (v: number, min: number, max: number) =>
   Math.max(min, Math.min(max, v));
-export const pitchName = (p: number) =>
-  "C C♯ D D♯ E F F♯ G G♯ A A♯ B".split(" ")[p % 12] + (Math.floor(p / 12) - 1);
+const sharps = "C C♯ D D♯ E F F♯ G G♯ A A♯ B".split(" "),
+  flats = "C D♭ D E♭ E F G♭ G A♭ A B♭ B".split(" ");
+export const pitchName = (p: number, flat = false) =>
+  (flat ? flats : sharps)[p % 12] + (Math.floor(p / 12) - 1);
+export const isBlack = (p: number) => [1, 3, 6, 8, 10].includes(p % 12);
+
+const modes: Record<string, number> = {
+  "": 0,
+  M: 0,
+  maj: 0,
+  major: 0,
+  ionian: 0,
+  lydian: 1,
+  mixolydian: -1,
+  dorian: -2,
+  m: -3,
+  min: -3,
+  minor: -3,
+  aeolian: -3,
+  phrygian: -4,
+  locrian: -5,
+};
+/** Whether a key is written with flats. Names Vibe can't read use sharps. */
+export function flatKey(key: string) {
+  const [, root, accidental, name] =
+    /^\s*([A-Ga-g])([#♯b♭]?)\s*(.*?)\.?\s*$/.exec(key) ?? [];
+  // "Harmonic minor" and "major pentatonic" are written like their parent.
+  const mode =
+    modes[name] ??
+    modes[
+      name
+        ?.toLowerCase()
+        .replace(/harmonic|melodic|natural|pentatonic/g, "")
+        .trim()
+    ];
+  if (!root || mode === undefined) return false;
+  // Steps along the circle of fifths from C major.
+  const sharp = accidental ? (/[#♯]/.test(accidental) ? 7 : -7) : 0;
+  return "FCGDAEB".indexOf(root.toUpperCase()) - 1 + sharp + mode < 0;
+}
 
 export function initial(
   song: Song,

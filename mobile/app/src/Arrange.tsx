@@ -3,7 +3,13 @@ import { supports } from "./connect";
 import { useReducedMotion } from "./Shimmer";
 import { instrument } from "./icons";
 import { feel, Bevel, edge } from "./Hardware";
-import React, { memo, useEffect, useRef, useState } from "react";
+import React, {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Animated,
   Easing,
@@ -14,7 +20,9 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { timeline } from "./motion";
+import { barBeat, beatTime, musicalPosition, timeline } from "./motion";
+import { trackLabel } from "./spoken";
+import { anchorScroll, headInView, laneWidth } from "./view";
 import type { Signal } from "./Signal";
 import Svg, { Rect, Path } from "react-native-svg";
 import {
@@ -222,11 +230,10 @@ function Flags({
   compact?: boolean;
 }) {
   return (
-    <View style={{ flexDirection: "row", gap: compact ? 4 : 5 }}>
+    <View style={{ flexDirection: "row" }}>
       {(["muted", "solo"] as const).map((field, k) => (
         <Pressable
           key={field}
-          hitSlop={{ top: 8, bottom: 8, left: 3, right: 3 }}
           accessibilityRole="button"
           accessibilityLabel={(k ? "Solo " : "Mute ") + t.name}
           accessibilityState={{ selected: t[field] }}
@@ -235,30 +242,43 @@ function Flags({
             mix(i, { [field]: !t[field] });
           }}
           style={({ pressed }) => ({
-            width: compact ? 28 : 38,
-            height: compact ? 22 : 28,
+            width: 44,
+            height: 44,
             alignItems: "center",
             justifyContent: "center",
-            borderRadius: compact ? 5 : 6,
-            boxShadow: edge,
             opacity: pressed ? 0.65 : 1,
-            backgroundColor: t[field] ? (k ? "#1f4a4c" : "#4b3d33") : c.subtle,
           })}
         >
-          <Bevel />
-          <Txt
-            role="micro"
-            weight="bold"
-            color={t[field] ? (k ? c.emerald : c.warning) : c.muted}
+          <View
+            style={{
+              width: compact ? 30 : 38,
+              height: compact ? 24 : 28,
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: compact ? 5 : 6,
+              boxShadow: edge,
+              backgroundColor: t[field]
+                ? k
+                  ? "#1f4a4c"
+                  : "#4b3d33"
+                : c.subtle,
+            }}
           >
-            {k ? "S" : "M"}
-          </Txt>
+            <Bevel />
+            <Txt
+              role="micro"
+              weight="bold"
+              color={t[field] ? (k ? c.emerald : c.warning) : c.muted}
+            >
+              {k ? "S" : "M"}
+            </Txt>
+          </View>
         </Pressable>
       ))}
     </View>
   );
 }
-const label = 118,
+const label = 126,
   row = 68;
 export function Arrange({
   song,
@@ -268,9 +288,11 @@ export function Arrange({
   select,
   mix,
   piano,
+  playing,
   follow,
   setFollow,
 }: Select & {
+  playing: boolean;
   follow: boolean;
   setFollow: (on: boolean) => void;
   piano: (track: number, clip: number) => void;
@@ -281,10 +303,7 @@ export function Arrange({
   const { width } = useWindowDimensions();
   const visible = Math.max(120, width - label);
   const [zoom, setZoom] = useState(1);
-  const length = Math.max(
-    visible,
-    Math.min(14000, Math.max(visible, song.duration * 18) * zoom),
-  );
+  const length = laneWidth(visible, song.duration, zoom);
   const { x, seconds, bars } = React.useMemo(
     () => timeline(song, length),
     [song, length],
@@ -303,8 +322,34 @@ export function Arrange({
   );
   const vertical = useRef<React.ComponentRef<typeof ScrollView>>(null),
     horizontal = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const scale = useRef(1),
-    offset = useRef(0);
+  const offset = useRef(0),
+    labels = useRef<React.ComponentRef<typeof View>>(null),
+    laneLeft = useRef(label);
+  const pinch = useRef<{
+    distance: number;
+    zoom: number;
+    length: number;
+    scroll: number;
+    x: number;
+  } | null>(null);
+  const anchor = useRef<number | null>(null);
+  const [pinching, hold] = useState(false);
+  // Scroll in the same update as the new width, so nothing slides away.
+  useLayoutEffect(() => {
+    if (anchor.current === null) return;
+    offset.current = anchor.current;
+    horizontal.current?.scrollTo({ x: anchor.current, animated: false });
+    anchor.current = null;
+  }, [length]);
+  function letGo(touches: number) {
+    if (touches > 1 || !pinch.current) return;
+    pinch.current = null;
+    hold(false);
+  }
+  // Someone scrolled away from the playhead. Follow itself stays on.
+  const [away, leave] = useState(false),
+    dragging = useRef(false);
+  const following = follow && !away;
   useEffect(() => {
     if (focus != null)
       vertical.current?.scrollTo({
@@ -312,7 +357,7 @@ export function Arrange({
         animated: false,
       });
   }, [focus]);
-  const labels = React.useMemo(
+  const names = React.useMemo(
     () =>
       song.tracks.map((t, i) =>
         !visibleTrack(i) ? (
@@ -323,9 +368,8 @@ export function Arrange({
             style={{
               height: row,
               paddingLeft: 8,
-              paddingRight: 7,
+              paddingRight: 5,
               justifyContent: "center",
-              gap: 6,
               borderLeftColor: t.color,
               borderLeftWidth: 3,
               borderRightWidth: 1,
@@ -337,7 +381,8 @@ export function Arrange({
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={"Select " + t.name}
+              accessibilityLabel={trackLabel(t.name, t.clips.length)}
+              accessibilityState={{ selected: i === focus }}
               style={{ flexDirection: "row", alignItems: "center", gap: 5 }}
               onPress={() => select(i)}
               hitSlop={{ top: 6, right: 4, left: 4, bottom: 2 }}
@@ -361,6 +406,8 @@ export function Arrange({
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
+                // Line the drawn buttons up with the name above them.
+                marginLeft: -7,
               }}
             >
               <Flags track={t} mix={mix} i={i} compact />
@@ -488,7 +535,8 @@ export function Arrange({
       length,
     ],
   );
-  const head = x(time);
+  const head = x(time),
+    bar = musicalPosition(song, time + 1e-6).bar;
   const reduced = useReducedMotion();
   const cursor = useRef(new Animated.Value(head)).current;
   const previous = useRef(head);
@@ -510,13 +558,24 @@ export function Arrange({
     return () => move.stop();
   }, [head, reduced, cursor]);
   useEffect(() => {
-    if (!follow) return;
+    if (playing) leave(false);
+  }, [playing]);
+  useEffect(() => {
+    if (
+      away &&
+      !dragging.current &&
+      headInView(head, offset.current, visible)
+    )
+      leave(false);
+  }, [away, head, visible]);
+  useEffect(() => {
+    if (!following || pinch.current) return;
     if (head > offset.current + visible || head < offset.current - 2)
       horizontal.current?.scrollTo({
         x: Math.max(0, head - visible * 0.2),
         animated: false,
       });
-  }, [head, visible, follow]);
+  }, [head, visible, following]);
   return (
     <ScrollView
       ref={vertical}
@@ -537,12 +596,23 @@ export function Arrange({
           minHeight: tall,
         }}
       >
-        <View style={{ width: label, backgroundColor: c.screen }}>
+        <View
+          ref={labels}
+          onLayout={() =>
+            labels.current?.measureInWindow((x, _, w) => {
+              laneLeft.current = x + w;
+            })
+          }
+          style={{ width: label, backgroundColor: c.screen }}
+        >
           <Pressable
             accessibilityRole="switch"
-            accessibilityState={{ checked: follow }}
+            accessibilityState={{ checked: following }}
             accessibilityLabel="Follow playhead"
-            onPress={() => setFollow(!follow)}
+            onPress={() => {
+              setFollow(!following);
+              leave(false);
+            }}
             style={{
               height: ruler,
               flexDirection: "row",
@@ -562,8 +632,8 @@ export function Arrange({
                 height: 13,
                 borderRadius: 8,
                 padding: 2,
-                backgroundColor: follow ? c.emerald : c.border,
-                alignItems: follow ? "flex-end" : "flex-start",
+                backgroundColor: following ? c.emerald : c.border,
+                alignItems: following ? "flex-end" : "flex-start",
               }}
             >
               <View
@@ -571,88 +641,148 @@ export function Arrange({
                   width: 9,
                   height: 9,
                   borderRadius: 5,
-                  backgroundColor: follow ? c.foreground : c.muted,
+                  backgroundColor: following ? c.foreground : c.muted,
                 }}
               />
             </View>
             <Txt
               role="caption"
               weight="medium"
-              color={follow ? c.foreground : c.muted}
+              color={following ? c.foreground : c.muted}
             >
               Follow
             </Txt>
           </Pressable>
-          {labels}
+          {names}
         </View>
         <ScrollView
           ref={horizontal}
           horizontal
           nestedScrollEnabled
           scrollEventThrottle={32}
-          onScrollBeginDrag={() => setFollow(false)}
+          scrollEnabled={!pinching}
+          onScrollBeginDrag={() => {
+            if (pinch.current) return;
+            dragging.current = true;
+            leave(true);
+          }}
+          onScrollEndDrag={() => {
+            dragging.current = false;
+          }}
+          onMomentumScrollBegin={() => {
+            dragging.current = true;
+          }}
+          onMomentumScrollEnd={() => {
+            dragging.current = false;
+          }}
           onScroll={(e) => {
             offset.current = e.nativeEvent.contentOffset.x;
             moveX((Math.floor((offset.current * 2) / visible) * visible) / 2);
           }}
-          onTouchStart={(e) => {
-            const [a, b] = e.nativeEvent.touches;
-            if (b)
-              scale.current = zoom / Math.max(1, Math.abs(a.pageX - b.pageX));
-          }}
-          onTouchMove={(e) => {
-            const [a, b] = e.nativeEvent.touches;
-            if (b)
-              setZoom(
-                Math.min(
-                  6,
-                  Math.max(0.25, Math.abs(a.pageX - b.pageX) * scale.current),
+        >
+          {/* On a child: the web scroller drops moves while it is locked. */}
+          <View
+            onTouchStart={(e) => {
+              const [a, b] = e.nativeEvent.touches;
+              if (!b) return;
+              pinch.current = {
+                distance: Math.max(1, Math.abs(a.pageX - b.pageX)),
+                zoom,
+                length,
+                scroll: offset.current,
+                x: (a.pageX + b.pageX) / 2 - laneLeft.current,
+              };
+              hold(true);
+            }}
+            onTouchEnd={(e) => letGo(e.nativeEvent.touches.length)}
+            onTouchCancel={() => letGo(0)}
+            onTouchMove={(e) => {
+              const [a, b] = e.nativeEvent.touches,
+                start = pinch.current;
+              if (!b || !start) return;
+              const next = Math.min(
+                6,
+                Math.max(
+                  0.25,
+                  (start.zoom * Math.abs(a.pageX - b.pageX)) / start.distance,
                 ),
               );
-          }}
-        >
-          <Pressable
-            accessibilityLabel="Seek in arrangement"
-            onPress={(e) => {
-              const at = seconds(e.nativeEvent.locationX),
-                i = Math.floor((e.nativeEvent.locationY - ruler) / row);
-              if (song.tracks[i]) select(i);
-              seek(at);
-            }}
-            onLongPress={(e) => {
-              const at = seconds(e.nativeEvent.locationX),
-                i = Math.floor((e.nativeEvent.locationY - ruler) / row);
-              const t = song.tracks[i];
-              if (t?.kind !== "midi") return;
-              const clip = t.clips.findIndex(
-                (v) => v.start <= at && v.end > at,
+              const wide = laneWidth(visible, song.duration, next);
+              if (wide === length) return;
+              anchor.current = anchorScroll(
+                start.x,
+                start.length,
+                wide,
+                start.scroll,
+                (a.pageX + b.pageX) / 2 - laneLeft.current,
+                visible,
               );
-              if (clip >= 0) {
-                select(i);
-                piano(i, clip);
-              }
+              setZoom(next);
             }}
-            style={{ width: length, minHeight: tall, overflow: "hidden" }}
           >
-            <View pointerEvents="none" style={{ minHeight: tall }}>
-              {grid}
-              <Animated.View
-                style={{
-                  position: "absolute",
-                  top: strip,
-                  bottom: 0,
-                  width: 1.5,
-                  left: 0,
-                  transform: [{ translateX: cursor }],
-                  backgroundColor: "#fff",
-                }}
-              >
-                <Svg width={12} height={9} style={{ left: -5 }}>
-                  <Path d="M0 0 H12 L6 9Z" fill="white" />
-                </Svg>
-              </Animated.View>
-            </View>
-          </Pressable>
+            <Pressable
+              accessibilityRole="adjustable"
+              accessibilityLabel="Playhead"
+              accessibilityValue={{ text: "Bar " + bar }}
+              accessibilityActions={[
+                { name: "increment" },
+                { name: "decrement" },
+              ]}
+              onAccessibilityAction={(e) =>
+                seek(
+                  beatTime(
+                    song,
+                    barBeat(
+                      song,
+                      Math.max(
+                        1,
+                        bar + (e.nativeEvent.actionName === "increment" ? 1 : -1),
+                      ),
+                    ),
+                  ),
+                )
+              }
+              onPress={(e) => {
+                const at = seconds(e.nativeEvent.locationX),
+                  i = Math.floor((e.nativeEvent.locationY - ruler) / row);
+                if (song.tracks[i]) select(i);
+                seek(at);
+              }}
+              onLongPress={(e) => {
+                const at = seconds(e.nativeEvent.locationX),
+                  i = Math.floor((e.nativeEvent.locationY - ruler) / row);
+                const t = song.tracks[i];
+                if (t?.kind !== "midi") return;
+                const clip = t.clips.findIndex(
+                  (v) => v.start <= at && v.end > at,
+                );
+                if (clip >= 0) {
+                  select(i);
+                  piano(i, clip);
+                }
+              }}
+              style={{ width: length, minHeight: tall, overflow: "hidden" }}
+            >
+              <View pointerEvents="none" style={{ minHeight: tall }}>
+                {grid}
+                <Animated.View
+                  style={{
+                    position: "absolute",
+                    top: strip,
+                    bottom: 0,
+                    width: 1.5,
+                    left: 0,
+                    transform: [{ translateX: cursor }],
+                    backgroundColor: "#fff",
+                  }}
+                >
+                  <Svg width={12} height={9} style={{ left: -5 }}>
+                    <Path d="M0 0 H12 L6 9Z" fill="white" />
+                  </Svg>
+                </Animated.View>
+              </View>
+            </Pressable>
+          </View>
         </ScrollView>
       </View>
       {song.truncated && (
@@ -980,11 +1110,15 @@ export const Mixer = memo(function Mixer({
               }}
             >
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={"Select " + t.name}
+                accessibilityState={{ selected: focus === i }}
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 4,
                   maxWidth: "100%",
+                  minHeight: compact ? 24 : 44,
                 }}
                 onPress={() => select(i)}
               >

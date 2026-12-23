@@ -64,6 +64,7 @@ class PublicPortal(TestCase):
             self.assertIn("Save to cloud", connection)
             self.assertIn("sync edits and audio automatically", connection)
             self.assertIn("Remember this computer", connection)
+            self.assertNotRegex(connection, r"<input[^>]*\schecked")
             self.assertIn('href="mailto:jacksoncris44@gmail.com?subject=Delete%20my%20Vibe%20account"', connection)
             self.assertNotIn("connect.js", html)
             self.assertNotIn("firebase", html.lower())
@@ -83,6 +84,15 @@ class PortalTest(TestCase):
         ids = re.findall(r'\sid="([^"]+)"', html)
         self.assertEqual(len(ids), len(set(ids)))
         self.assertLessEqual(set(re.findall(r"url\(#([^)]+)\)", html)), set(ids))
+
+    def test_text_can_be_selected_and_blocked_storage_is_harmless(self):
+        css = (brand.SITE / "style.css").read_text(encoding="utf-8")
+        for selector in re.findall(r"([^{}]+){[^{}]*user-select:none", css):
+            for part in selector.split(","):
+                self.assertIn(part.strip(), {"button", "summary", ".ink-letter"})
+        script = (brand.SITE / "landing.js").read_text(encoding="utf-8")
+        for access in re.finditer(r"localStorage", script):
+            self.assertIn("try {", script[max(0, access.start() - 80):access.start()])
 
     def test_every_picture_in_a_tour_has_a_part_to_frame_and_a_caption(self):
         html = (brand.SITE / "index.html").read_text(encoding="utf-8")

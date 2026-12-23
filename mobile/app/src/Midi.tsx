@@ -18,12 +18,15 @@ import type { Song, SongEdit, MidiEdit } from "./state";
 import {
   initial,
   clamp,
+  flatKey,
+  isBlack,
   pitchName,
   quantize,
   repeat,
   type Tone,
 } from "./midi/model";
 import { usePreview } from "./midi/preview";
+import { noteLabel } from "./spoken";
 
 const accent = c.sky,
   keyWidth = 50;
@@ -131,6 +134,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
   const velocityWidth = useRef(1);
   const drag = useRef<Drag | null>(null),
     [ghost, setGhost] = useState<Tone | null>(null);
+  const flat = flatKey(song.key);
   const bar = (song.meter[0] * 4) / song.meter[1],
     cols = 8,
     span = step * cols;
@@ -465,8 +469,8 @@ export default function Midi({ song, track, clip, save, close }: Props) {
             >
               {Array.from({ length: rows }, (_, i) => {
                 const pitch = top - i,
-                  label = pitchName(pitch),
-                  black = label.includes("♯");
+                  label = pitchName(pitch, flat),
+                  black = isBlack(pitch);
                 return (
                   <View
                     key={i}
@@ -554,6 +558,37 @@ export default function Midi({ song, track, clip, save, close }: Props) {
                   {visible.map(({ n, i }) => (
                     <View
                       key={i}
+                      accessible
+                      accessibilityRole="adjustable"
+                      accessibilityLabel={noteLabel(
+                        (sound === "drums" && drums[n.pitch]) ||
+                          pitchName(n.pitch, flat),
+                        location(startBeat + n.start),
+                        n.duration,
+                      )}
+                      accessibilityState={{ selected: i === selected }}
+                      accessibilityActions={[
+                        { name: "activate", label: "Select" },
+                        { name: "increment", label: "Up a semitone" },
+                        { name: "decrement", label: "Down a semitone" },
+                        { name: "delete", label: "Delete" },
+                      ]}
+                      onAccessibilityAction={(e) => {
+                        const action = e.nativeEvent.actionName;
+                        if (action === "delete") return erase(i);
+                        if (action === "activate") {
+                          select(i);
+                          return audition(n.pitch, n.velocity);
+                        }
+                        replace(i, {
+                          ...n,
+                          pitch: clamp(
+                            n.pitch + (action === "increment" ? 1 : -1),
+                            0,
+                            127,
+                          ),
+                        });
+                      }}
                       style={{
                         position: "absolute",
                         left: (n.start - from) * unit,
@@ -571,7 +606,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
                         numberOfLines={1}
                         style={[s.small, { color: "#151123", paddingLeft: 3 }]}
                       >
-                        {pitchName(n.pitch)}
+                        {pitchName(n.pitch, flat)}
                       </Text>
                       {i === selected && (
                         <View
@@ -627,7 +662,27 @@ export default function Midi({ song, track, clip, save, close }: Props) {
                 Velocity {Math.round(127 * (current?.velocity ?? velocity))}
               </Text>
               <Pressable
-                accessibilityLabel="Set velocity"
+                accessibilityRole="adjustable"
+                accessibilityLabel="Velocity"
+                accessibilityValue={{
+                  min: 1,
+                  max: 127,
+                  now: Math.round(127 * (current?.velocity ?? velocity)),
+                }}
+                accessibilityActions={[
+                  { name: "increment" },
+                  { name: "decrement" },
+                ]}
+                onAccessibilityAction={(e) => {
+                  const v = clamp(
+                    (current?.velocity ?? velocity) +
+                      (e.nativeEvent.actionName === "increment" ? 8 : -8) / 127,
+                    1 / 127,
+                    1,
+                  );
+                  setVelocity(v);
+                  if (current) replace(selected, { ...current, velocity: v });
+                }}
                 style={{ flex: 1, height: 36, justifyContent: "center" }}
                 onPress={(e) => {
                   const v = clamp(
@@ -691,7 +746,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
               {current ? (
                 <>
                   <Text style={[s.small, { flex: 1, textAlign: "center" }]}>
-                    {pitchName(current.pitch)} ·{" "}
+                    {pitchName(current.pitch, flat)} ·{" "}
                     {Number(current.duration.toFixed(2))} bt
                   </Text>
                   <Btn
@@ -751,6 +806,6 @@ const s = StyleSheet.create({
     justifyContent: "center",
   },
   text: { fontFamily: font.bold, fontSize: 13, color: c.foreground },
-  small: { fontFamily: font.medium, fontSize: 11, color: c.muted },
+  small: { fontFamily: font.medium, fontSize: 12, color: c.muted },
   error: { fontFamily: font.medium, fontSize: 13, color: c.onDanger },
 });

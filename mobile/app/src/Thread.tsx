@@ -15,10 +15,13 @@ import { usePlayback } from "./Playback";
 import { musicalPosition } from "./motion";
 import { IconPause, IconPlay } from "./icons";
 import { tabular } from "./theme";
+import { clockLabel } from "./spoken";
 import { useIsFocused } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { call } from "./connect";
+import { openingText } from "./drafts";
+import * as drafts from "./savedDrafts";
 import Consent from "./Consent";
 import { Parts } from "./Parts";
 import { Microphone } from "./Voice";
@@ -57,12 +60,18 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
     [state, set] = useState<Thread>(),
     [version, bump] = useState(0);
   const [audio, attach] = useState<string>();
-  const [draft, type] = useState(route.params.draft ?? ""),
+  const [draft, type] = useState(
+      () => openingText(drafts.read(id, thread), route.params.draft),
+    ),
     [sending, wait] = useState(false),
     [error, fail] = useState(""),
     [network, offline] = useState(""),
     [dock, measure] = useState(96),
     [typing, keyboard] = useState(false);
+  useEffect(() => {
+    // A mention nobody wrote around isn't worth keeping.
+    drafts.write(id, thread, draft === route.params.draft ? "" : draft);
+  }, [id, thread, draft, route.params.draft]);
   const [away, mark] = useState(false),
     scroll = useRef<React.ComponentRef<typeof ScrollView>>(null),
     previous = useRef<Thread | undefined>(undefined);
@@ -153,6 +162,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           () => {},
         );
         type("");
+        drafts.write(id, thread, "");
         attach(undefined);
         mark(false);
         scroll.current?.scrollToEnd();
@@ -220,9 +230,9 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
                 accessibilityLabel={playback.playing ? "Pause song" : "Play song"}
                 onPress={playback.toggle}
                 style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 17,
+                  width: 44,
+                  height: 44,
+                  borderRadius: 22,
                   backgroundColor: playback.playing ? c.primary : c.subtle,
                   alignItems: "center",
                   justifyContent: "center",
@@ -246,6 +256,24 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
                   </Txt>
                 </View>
                 <Pressable
+                  accessibilityRole="adjustable"
+                  accessibilityLabel="Playhead"
+                  accessibilityValue={{
+                    text:
+                      clockLabel(playback.time) +
+                      " of " +
+                      clockLabel(activeSong.duration),
+                  }}
+                  accessibilityActions={[
+                    { name: "increment" },
+                    { name: "decrement" },
+                  ]}
+                  onAccessibilityAction={(e) =>
+                    playback.seek(
+                      playback.time +
+                        (e.nativeEvent.actionName === "increment" ? 5 : -5),
+                    )
+                  }
                   onLayout={(e) => setBarWidth(Math.max(1, e.nativeEvent.layout.width))}
                   onPress={(e) => {
                     const ratio = Math.max(
@@ -255,7 +283,10 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
                     playback.seek(ratio * activeSong.duration);
                   }}
                   style={{
-                    height: 16,
+                    // A full-size target that reaches into the space around it.
+                    height: 44,
+                    marginTop: -12,
+                    marginBottom: -10,
                     justifyContent: "center",
                   }}
                 >
@@ -284,42 +315,21 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
               contentContainerStyle={{ gap: 6 }}
             >
               {pos && (
-                <Pressable
-                  onPress={() => insertContext(`at bar ${pos.bar}`)}
-                  style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    borderRadius: 999,
-                    backgroundColor: c.subtle,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                  }}
-                >
-                  <Txt role="micro" weight="bold" color={c.primary}>
-                    {`+ Bar ${pos.bar}`}
-                  </Txt>
-                </Pressable>
+                <Chip
+                  bold
+                  label={`Mention bar ${pos.bar}`}
+                  text={`+ Bar ${pos.bar}`}
+                  on={() => insertContext(`at bar ${pos.bar}`)}
+                />
               )}
               {activeSong.tracks.slice(0, 8).map((track, ti) => (
-                <Pressable
+                <Chip
                   key={ti}
-                  onPress={() =>
-                    insertContext(`@${track.name} (track ID ${ti})`)
-                  }
-                  onLongPress={() => context.jump(ti)}
-                  style={{
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    borderRadius: 999,
-                    backgroundColor: c.subtle,
-                    borderWidth: 1,
-                    borderColor: c.border,
-                  }}
-                >
-                  <Txt role="micro" color={c.foreground} numberOfLines={1}>
-                    {`@${track.name}`}
-                  </Txt>
-                </Pressable>
+                  label={"Mention " + track.name}
+                  text={`@${track.name}`}
+                  on={() => insertContext(`@${track.name} (track ID ${ti})`)}
+                  hold={() => context.jump(ti)}
+                />
               ))}
             </ScrollView>
           </View>
@@ -476,6 +486,49 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
   );
 }
 
+function Chip({
+  label,
+  text,
+  on,
+  hold,
+  bold = false,
+}: {
+  label: string;
+  text: string;
+  on: () => void;
+  hold?: () => void;
+  bold?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={on}
+      onLongPress={hold}
+      style={{ minHeight: 44, minWidth: 44, justifyContent: "center" }}
+    >
+      <View
+        style={{
+          paddingHorizontal: 10,
+          paddingVertical: 5,
+          borderRadius: 999,
+          backgroundColor: c.subtle,
+          borderWidth: 1,
+          borderColor: c.border,
+        }}
+      >
+        <Txt
+          role="micro"
+          numberOfLines={1}
+          weight={bold ? "bold" : undefined}
+          color={bold ? c.primary : c.foreground}
+        >
+          {text}
+        </Txt>
+      </View>
+    </Pressable>
+  );
+}
 const Message = React.memo(function Message({
   turn,
   context,

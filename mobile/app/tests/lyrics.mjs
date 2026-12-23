@@ -6,8 +6,7 @@ import {
   rewrite,
   split,
   retime,
-  groups,
-} from "../src/lyrics/model.ts";
+  groups, holdWord, tapWord } from "../src/lyrics/model.ts";
 test("plain paste and LRC use absolute seconds", () => {
   const lines = parse("[Verse]\nhello there\nagain", 4, 3);
   assert.deepEqual(
@@ -40,4 +39,47 @@ test("rests count down to the next syllable or line", () => {
   assert.equal(cue(lines, 4, 0.5).rest, 0);
   assert.equal(cue(lines, 5.5, 0.5).rest, 1);
   assert.equal(cue(lines, 6, 0.5).index, 1);
+});
+
+test("one tap per word ends the word before and starts the next", () => {
+  const words = ["One", "more", "side"].map((text, i) => ({
+    text,
+    start: 4 + i,
+    end: 5 + i,
+  }));
+  let line = { start: 4, end: 7, text: "One more side", words };
+  const times = () => line.words.map((w) => [w.start, w.end]);
+  line = tapWord(line, 0, 4.2);
+  assert.equal(line.words[0].start, 4.2);
+  line = tapWord(line, 1, 4.8);
+  line = tapWord(line, 2, 5.5);
+  assert.deepEqual(times(), [
+    [4.2, 4.8],
+    [4.8, 5.5],
+    [5.5, 7],
+  ]);
+  line = tapWord(line, 3, 6.4);
+  assert.deepEqual(times()[2], [5.5, 6.4]);
+  // Late taps push the line out, and a double tap still leaves a word.
+  line = tapWord(tapWord(line, 1, 8), 2, 8);
+  assert.ok(line.words.every((w) => w.end > w.start));
+  assert.ok(line.end >= line.words[2].end);
+});
+test("holding a word keeps its timing and moves only what it covers", () => {
+  const line = {
+    start: 0,
+    end: 3,
+    text: "a b c",
+    words: [0, 1, 2].map((n) => ({ text: "abc"[n], start: n, end: n + 1 })),
+  };
+  const next = holdWord(line, 1, 0.8, 1.6);
+  assert.deepEqual(
+    next.words.map((w) => [w.start, w.end]),
+    [
+      [0, 0.8],
+      [0.8, 1.6],
+      [2, 3],
+    ],
+  );
+  assert.equal(holdWord(line, 1, 1, 2.5).words[2].start, 2.5);
 });

@@ -235,25 +235,30 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | --- | --- |
 | **Space** / **Home** | Play or pause / stop |
 | **R** / **C** | Record / turn the loop on or off |
-| **Page Up** / **Page Down** | Back / forward one bar (**Shift** for one section) |
+| **PageUp** / **PageDown** | Back / forward one bar |
+| **Shift+PageUp** / **Shift+PageDown** | Previous / next section |
+| **Shift+Space** | Listen to the selection |
+| **Ctrl+Shift+Space** | Loop the selection |
+| **Ctrl+Space** | Suggest what comes next |
 | **Ctrl+,** | Open Settings |
 | **Ctrl+L** | Follow the playhead |
 | **Ctrl+N** / **Ctrl+O** | New / open project |
 | **Ctrl+Shift+O** | Projects, sync and web recovery |
 | **Ctrl+Tab** / **Ctrl+Shift+Tab** | Next / previous project |
 | **Ctrl+Shift+N** / **Ctrl+W** | Fork / close the current project |
+| **Middle-click** a tab | Close that project |
 | **Ctrl+P** / **Ctrl+T** | Find threads in open and recent projects / new thread |
 | **Ctrl+Shift+P** | Find any action, setting, thread or project by name |
 | **F2** | Rename the active project |
 | **Ctrl+S** / **Ctrl+Shift+S** | Save immediately / choose a new local file |
 | **Ctrl+I** / **Ctrl+E** | Import / export audio |
-| **Ctrl+Z** / **Ctrl+Y** | Undo / redo |
+| **Ctrl+Z** / **Ctrl+Y** | Undo / redo (**Ctrl+Shift+Z** also redoes) |
 | **Ctrl+C** / **Ctrl+X** / **Ctrl+V** | Copy / cut / paste clips or notes |
 | **S** | Split selected clips at the playhead |
 | **M** / **Shift+S** | Mute / solo the selected tracks |
 | **Ctrl+Shift+T** | Add a track |
 | **Ctrl+=** / **Ctrl+-** / **Ctrl+0** | Zoom in / out / to fit |
-| **Alt+1** to **Alt+5** | Notes, rack, mixer, automation, lyrics |
+| **Alt+1** / **Alt+2** / **Alt+3** / **Alt+4** / **Alt+5** | Notes / rack / mixer / automation / lyrics |
 | **L** | Teleprompter |
 | **Ctrl+F** | Find and replace names, lyrics or pitches |
 | **Shift+drag** on the ruler | Select whole bars across tracks |
@@ -289,8 +294,9 @@ Select an audio clip and open **Audio**. Use the magnifiers or drag the percenta
 
 | Area | Support |
 | --- | --- |
-| Import | WAV, FLAC, MP3, OGG, M4A, MID and MIDI |
-| Song | One tempo from 30 to 300 BPM, up to 48 tracks and 4,096 quarter notes (1,024 bars in 4/4) |
+| Import | WAV, FLAC, MP3, OGG, M4A, AIF, AIFF, MID and MIDI. MP4, M4V and MOV bring in their soundtrack |
+| Open | VIBE, DAWPROJECT, ALS, RPP, MMP and MMPZ projects |
+| Song | Tempo from 30 to 300 BPM, with changes and ramps. Up to 48 tracks and 4,096 quarter notes (1,024 bars in 4/4) |
 | Time signatures | 1–32 beats per bar, with a denominator of 1, 2, 4, 8 or 16. Changes start on a bar line |
 | Automation | Six lanes per track, up to 4,096 points per lane |
 | Audio | 8 to 192 kHz. Mono or stereo, with surround folded to stereo. Up to ten minutes of total decoded audio at 48 kHz |
@@ -308,7 +314,7 @@ Open **File → Sheet music** or use the button in **Notes & lyrics**. In a comp
 
 Vibe can also write down recordings. Audio tracks are on from the start. Vibe listens to them in the background, then adds their notes to the page. Switch off any you do not want written down. The notes follow the clip's trim, loop, stretch and pitch, and the recording stays unchanged. It works best on one voice or instrument at a time, playing a line or simple chords. A recorded drum kit is written on a percussion staff: kick, snare, hats, toms and cymbals. Noise and full mixes have no clear notes to write. Vibe leaves out what it is not sure about. Check fast runs, dense chords and quiet notes by ear.
 
-**Section** offers the whole song, current clip, loop, selected bars and named markers. You can also enter inclusive start and end bars. Click a bar to seek. Display options control paper color, note labels, playback following, markers and muted clips. The clef, key and meter stay at the left edge while the music slides under them. Zoom from 25% to 200%.
+**Section** offers the whole song, current clip, loop, selected bars and named markers. You can also enter inclusive start and end bars. Click a bar to seek. Display options control paper color, note labels, playback following, markers and muted clips. During playback the marker glides from note to note while the page stays still, then the page moves ahead when the next bar needs room. The clef, key and meter stay at the left edge. Zoom from 25% to 200%.
 
 **Grid** sets the shortest note Vibe writes. With **Triplets** on, beats played in thirds are written as triplets.
 
@@ -404,7 +410,7 @@ Producer can write tracks, sampled audio clips, MIDI clips, note changes, drum p
 
 **Scripts.** For repetitive or measured work Producer can write a short script: change every clip that matches, balance a track until it reaches a level, or build a sound from raw audio such as a plucked string, a room's echo or a riser. Scripts run inside Vibe in a closed engine with no files, network or other programs. They can only read and change this song, and a script that fails changes nothing. Open the step in the thread to read the script.
 
-**Measurements and scripts.** Try ?Match the level of each backing vocal to the first one? or ?Make a glass bell and put it on beat four.? Producer can measure several passages in parallel and run JavaScript locally to process samples and edit the song in one step. The script runs without file or network access.
+**Measurements and scripts.** Try “Match the level of each backing vocal to the first one” or “Make a glass bell and put it on beat four.” Producer can measure several passages in parallel and run JavaScript locally to process samples and edit the song in one step. The script runs without file or network access.
 
 **Learning from edits.** Producer can save a useful, verified technique, revise it after a correction and undo a revision. Ask “What skills have you learned?” or “Undo the last revision of the drum-room skill.” It keeps up to eight revisions of each of 64 learned procedures in `~/.vibe/producer-skills.json` on the host. Ask mode and clip lock disable these writes. Your own skill files and built-in procedures are protected.
 
@@ -464,7 +470,7 @@ Vibe is an independent project. OpenAI, Google, Anthropic and Steinberg do not m
 
 ## Projects and sync
 
-Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. Search by song title, filename or folder. Drag project tabs to reorder them without switching songs. **Remove from recents** removes a shortcut and leaves the file alone.
+Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 50 local files and shows when each was last edited. Search by song title, filename or folder. Drag project tabs to reorder them without switching songs. Close any tab with its **×** or a middle-click. Tabs with the same name also show their folder. **Remove from recents** removes a shortcut and leaves the file alone.
 
 ### Vibe Connect
 
@@ -486,15 +492,15 @@ Vibe remembers the link across restarts. The host must be online to open or sync
 
 The iPhone app is in testing and not on the App Store yet. Choose **Pair a device** on the hosting computer and scan the code in Vibe on your iPhone. Keep Vibe running on the computer. **Songs** lists projects on the computer, newest first. Search by name or tap **Recent** to sort alphabetically. Pull down to refresh.
 
-Open a song to see its arrangement. The phone can show a saved copy while it checks for changes. Once the arrangement is current you can edit while the computer prepares the mix. Tap **Play** at any time after that check. If the mix is still loading, the phone asks for a short passage from the playhead and switches to the full mix when it arrives. Tap the arrangement to seek or turn off **Follow** to look ahead. Adjust levels, pan, mute and solo in **Mixer**. Open **Score** to read MIDI or choose a recording to have the computer write out the notes. The magnifiers zoom from 25% to 200%.
+Open a song to see its arrangement. The phone can show a saved copy while it checks for changes. Once the arrangement is current you can edit while the computer prepares the mix. Tap **Play** at any time after that check. If the mix is still loading, the phone asks for a short passage from the playhead and switches to the full mix when it arrives. Tap the arrangement to seek. Drag it to look ahead. **Follow** picks up again when you press Play or bring the playhead back into view. Adjust levels, pan, mute and solo in **Mixer**. Open **Score** to read MIDI or choose a recording to have the computer write out the notes. The magnifiers zoom from 25% to 200%.
 
 Choose **New song** to start a project. In **Arrange**, choose **+ MIDI** to make a track. Tap a track name and choose **Piano roll** to edit the clip under the playhead or hold a clip to open it directly. **+ Clip** adds a new pattern to the selected MIDI track. Tap the grid to place notes, drag to move them, then audition, quantize or duplicate the pattern. Save writes the change to your computer. Save any desktop changes first. If a save conflicts with a computer edit, the phone refreshes the song and keeps your draft open. If the same MIDI clip changed, choose **Save copy** to keep your version on a new track.
 
-In **Arrange**, open **Rack**, choose an instrument or drum, and tap sixteenth notes to switch them on or off. **Save steps** writes one bar of changes to the same notes you see in the piano roll. In **Mixer**, tap **Inserts** to adjust Drive, Delay, Space or an existing compressor’s mix. Tap the effect name to bypass it. Open plug-in windows on the computer.
+In **Arrange**, open **Rack**, choose an instrument or drum, and tap sixteenth notes to switch them on or off. You can change several instruments before saving. **Save steps** writes one bar of changes to the same notes you see in the piano roll. In **Mixer**, tap **Inserts** to adjust Drive, Delay, Space or an existing compressor’s mix. Tap the effect name to bypass it. Open plug-in windows on the computer.
 
 In **Score**, tap a measure to seek. Choose **Focus** for more room or open **Score settings** for light paper, playback following and section jumps. With a current desktop host, select a bar range, grid and triplets, concert or written pitch, note names, fingering, markers and muted clips. Each part can use its own instrument, clef and transposition. String parts also offer staff, tab and tuning choices. These settings change the page without editing the performance. Turn on **Chords** to see names by bar. Guitar parts include fingerings, with the bass string on the left. A repeated shape within eight bars shows just its name.
 
-In **Lyrics**, use **+ Lyric** to write, paste or import timestamped lines. Tap **Edit** to set the singer, pronunciation, pitch, syllables and timing. In **Prompter**, tap a word to seek, loop a line or open **Display** to change the lead time and mirror the text. The record dot captures a local vocal take on iPhone. Use headphones and tap **Takes** to listen, share or delete it. Takes stay separate from the desktop arrangement.
+In **Lyrics**, use **+ Lyric** to write, paste or import timestamped lines. Tap **Edit** to set the singer, pronunciation, pitch, syllables and timing. **Tap along** times words as the song plays: hold each one, or choose **Tap** to tap once as each word starts. In **Prompter**, tap a word to seek, loop a line or open **Display** to change the lead time and mirror the text. The record dot captures a local vocal take on iPhone, after a one-bar count-in you can switch off under **Takes**. Use headphones. Open **Takes** to play, share or delete them, tap a name to rename one, or bookmark the ones to keep. Each take notes the bar where it starts. That position is approximate, because phones and Bluetooth headphones add delay. Takes stay separate from the desktop arrangement.
 
 Choose **Write lyrics from vocal** and pick a recorded voice track up to ten minutes long. The computer writes timed lines where there’s room, keeping existing lyrics. If the song is open on the computer you can undo the edit there.
 
@@ -510,14 +516,14 @@ This feature is experimental. It uses [iroh](https://docs.iroh.computer/add-a-re
 
 ![A demo account with desktop songs and original web projects](../site/cloud.webp)
 
-1. Choose **Connect → Use existing Vibe cloud**. Match the code on `vibedaw.org`, sign in and approve the connection. On a personal device, leave **Remember this computer** checked. Approve once after upgrading from a version before 0.4.0.
+1. Choose **Connect → Use existing Vibe cloud**. Match the code on `vibedaw.org`, sign in and approve the connection. On a personal device, check **Remember this computer**. Approve once after upgrading from a version before 0.4.0.
 2. Open a song or choose **Save to cloud** to link the current project and its audio. Your original local file stays where it was. Edits to the linked copy sync after a short pause.
 3. Keep the connection tab open in the background. Vibe reconnects on launch. If you closed the tab, choose **Resume in browser** in the same browser profile. Vibe keeps your open projects locally while sync is paused.
 4. On a second computer, open **Projects → Refresh** to see the latest version. If someone edited the song first, sync pauses. Keep your version with **Save as** or create a separate cloud copy before reopening theirs.
 
 Vibe waits up to 10 minutes for the browser to confirm a transfer. If your browser stops responding, choose **File → Projects → Stop waiting** or use **Save as** to save locally. An upload already sent may still finish. Check the cloud copy before retrying.
 
-**Forget browser** removes the desktop pairing. **Disconnect** on the browser page also clears its pairing. On a shared computer, turn off **Remember this computer** and sign out before leaving. The desktop pairing lives in `~/.vibe/browser.link`, protected by your Windows user account or a file readable only by your account on macOS and Linux. Changing browser profiles, clearing site data or signing out can require another approval.
+**Forget browser** removes the desktop pairing. **Disconnect** on the browser page also clears its pairing. On a shared computer, leave **Remember this computer** unchecked and sign out before leaving. The desktop pairing lives in `~/.vibe/browser.link`, protected by your Windows user account or a file readable only by your account on macOS and Linux. Changing browser profiles, clearing site data or signing out can require another approval.
 
 Vibe does not merge simultaneous edits. The cloud limit is about 900 KB of project metadata, with larger recordings stored separately. Older or interrupted uploads may leave audio in the account.
 
