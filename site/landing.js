@@ -289,7 +289,7 @@ const swarm = shot => {
         edge.style.transform = `translateX(${lane.left + (lane.right - lane.left) * done[i]}px)`;
         edge.style.opacity = done[i] > 0 && done[i] < 1 ? 1 : 0;
       });
-      const at = (x, y) => `${x.toFixed(1)}px ${y.toFixed(1)}px`;
+      const at = (x, y) => `${(x / 12.8).toFixed(3)}% ${(y / 7.68).toFixed(3)}%`;
       const rows = count ? row.top + row.height * count : 236;
       song.style.clipPath = done.every(part => part === 1) ? '' : `polygon(${[
         ...done.flatMap((part, i) => [0, 1].map(edge => at(lane.left + (lane.right - lane.left + 1) * part, lane.top + lane.height * (i + edge)))),
@@ -304,217 +304,102 @@ const swarm = shot => {
   };
 };
 
-// Keep the app's window in place and move a camera through it as the page
-// scrolls. The stylesheet says what each picture frames. Without motion, the
-// same pictures follow each other down the page.
+// Natural vertical scroll with clear, clickable steps for multi-part stories,
+// plus the live 8-agent merge animation when it scrolls into view.
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
 const ease = t => t * t * (3 - 2 * t);
 (() => {
-  const still = matchMedia('(prefers-reduced-motion: reduce), (max-height: 479px)');
-  const wide = matchMedia('(min-width: 761px)');
-  const lerp = (a, b, t) => a + (b - a) * t;
-  for (const track of document.querySelectorAll('.track')) {
-    const stage = track.firstElementChild;
-    const make = (name, className, parent = stage) => {
-      const element = parent.appendChild(document.createElement(name));
-      element.className = className;
-      return element;
-    };
-    const ghosts = make('div', 'ghosts'), halo = make('div', 'halo');
-    ghosts.setAttribute('aria-hidden', 'true');
-    stage.prepend(ghosts, halo);
-    const area = make('div', 'area'), pen = make('i', 'pen'), ruler = make('nav', 'ruler');
-    ruler.setAttribute('aria-label', 'Parts of this tour');
-    const shots = [...track.querySelectorAll('figure')].map(figure => {
-      const shot = figure.querySelector('.shot');
-      const scene = figure.classList.contains('swarm') && swarm(shot);
-      const ghost = ghosts.appendChild(shot.querySelector('img:last-of-type').cloneNode());
-      ghost.alt = '';
-      return {figure, shot, scene, ghost, stop: figure.closest('li'), text: figure.querySelector('figcaption'),
-        layers: [...shot.querySelectorAll('img, .wires')], images: [...shot.querySelectorAll('img')], source: ghost.src};
-    });
-    const stops = [...track.querySelectorAll('li')].map(stop => {
-      const button = make('button', '', ruler);
-      button.type = 'button';
-      button.textContent = stop.dataset.mark;
-      button.title = stop.querySelector('h3').textContent;
-      const own = shots.filter(shot => shot.stop === stop);
-      button.addEventListener('click', () => {
-        const before = shots[shots.indexOf(own[0]) - 1];
-        const at = own[0].start + (before ? before.move / 2 + 2 : 0);
-        scrollTo({top: scrollY + track.getBoundingClientRect().top + at * unit, behavior: 'smooth'});
-      });
-      return {stop, button, own, title: stop.querySelector('h3')};
-    });
-    make('i', 'loop', ruler);
-    const head = make('i', 'head', ruler);
-    let moving, box, unit, length, run, active, shown = 0, last = 0, frame = 0, near = false;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const stepNames = {
+    'live-all': '1 · Studio',
+    'live-panel': '2 · Producer',
+    'live-mixer': '3 · Mixer',
+    suggest: '1 · Suggestion',
+    accepted: '2 · Press Tab',
+    providers: '1 · Plans',
+    usage: '2 · Usage',
+    history: '1 · History',
+    restore: '2 · Restore',
+    take: '1 · Recording',
+    notation: '2 · Sheet music',
+  };
+  const clipNames = ['1 · Original', '2 · Your edit', '3 · Producer', '4 · Merged'];
 
-    function measure() {
-      moving = !still.matches;
-      track.classList.toggle('moving', moving);
-      if (!moving) {
-        track.style.height = stage.style.transform = '';
-        for (const shot of shots) {
-          shot.on = false;
-          shot.shot.classList.remove('on');
-          shot.ghost.classList.remove('on');
-          for (const element of [shot.shot, ...shot.layers]) element.removeAttribute('style');
-          shot.scene && shot.scene.draw();
-        }
+  for (const figure of document.querySelectorAll('figure.swarm')) {
+    const shot = figure.querySelector('.shot');
+    const scene = swarm(shot);
+    if (reduced.matches) {
+      scene.draw();
+      continue;
+    }
+    scene.draw(0);
+    let played = false;
+    new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) {
+        scene.stop();
         return;
       }
-      length = 0;
-      for (const shot of shots) {
-        const style = getComputedStyle(shot.figure);
-        for (const name of ['x', 'y', 'w', 'h', 'hold', 'wipe']) shot[name] = parseFloat(style.getPropertyValue('--' + name)) || 0;
-        shot.start = length;
-        shot.end = length += shot.hold;
-      }
-      shots.forEach((shot, i) => {
-        const next = shots[i + 1];
-        const steady = !!next && ['x', 'y', 'w', 'h'].every(name => shot[name] === next[name]);
-        // The camera moves within one picture. A playhead sweeps in a new one.
-        shot.sweep = !!next && (!!next.wipe || !steady && shot.source !== next.source);
-        shot.back = steady ? 0 : .14;
-        shot.move = !next ? 0 : shot.sweep ? 32 : steady ? 20 : 34;
-      });
-      for (const {button, own} of stops) button.style.flexGrow = own.at(-1).end - own[0].start;
-      track.style.height = `${length + 100}svh`;
-      unit = stage.clientHeight / 100;
-      box = {x: area.offsetLeft, y: area.offsetTop, w: area.clientWidth, h: area.clientHeight};
-      stage.style.setProperty('--floor', `${box.y + box.h}px`);
-      run = ruler.clientWidth;
-      shown = goal();
-      draw(shown);
-    }
-    const goal = () => clamp(-track.getBoundingClientRect().top / unit, 0, length);
+      if (played) return;
+      played = true;
+      const start = performance.now();
+      const duration = 2600;
+      const tick = now => {
+        const p = clamp((now - start) / duration);
+        scene.draw(p < 1 ? p : undefined);
+        if (p < 1) requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }, {threshold: .35}).observe(shot);
+  }
 
-    function draw(at) {
-      let i = shots.findIndex(shot => at < shot.end + shot.move / 2);
-      if (i < 0) i = shots.length - 1;
-      const from = shots[i], to = shots[i + 1];
-      const travel = to ? clamp((at - from.end) / from.move + .5) : 0;
-      const t = ease(travel);
-      const next = to || from;
-      const fit = (w, h) => Math.min(box.w / w, box.h / h, 2.3);
-      let width, height, view;
-      if (from.sweep) {
-        // Both pictures hold still while the frame takes its new shape.
-        const scales = [from, next].map(({w, h}) => fit(w, h));
-        width = lerp(from.w * scales[0], next.w * scales[1], t);
-        height = lerp(from.h * scales[0], next.h * scales[1], t);
-        view = shot => [shot.x + shot.w / 2, shot.y + shot.h / 2, scales[+(shot !== from)]];
-      } else {
-        // Step back a little on the way from one part of the window to another.
-        const back = to ? 1 + from.back * Math.sin(Math.PI * t) : 1;
-        const w = Math.min(1280, lerp(from.w, next.w, t) * back), h = Math.min(768, lerp(from.h, next.h, t) * back);
-        const x = clamp(lerp(from.x + from.w / 2, next.x + next.w / 2, t), w / 2, 1280 - w / 2);
-        const y = clamp(lerp(from.y + from.h / 2, next.y + next.h / 2, t), h / 2, 768 - h / 2);
-        const scale = fit(w, h);
-        width = w * scale;
-        height = h * scale;
-        view = () => [x, y, scale];
-      }
-      const left = box.x + (box.w - width) / 2, top = box.y + (box.h - height) / 2;
-      stage.style.setProperty('--lift', `${top - box.y > 1 ? box.y - top : 0}px`);
-      shots.forEach((shot, k) => {
-        const on = near && (k === i ? t < 1 : k === i + 1 && t > 0);
-        if (on !== shot.on) {
-          shot.on = on;
-          shot.shot.classList.toggle('on', on);
-          shot.ghost.classList.toggle('on', on);
-          if (on) {
-            for (const image of [...shot.images, shot.ghost]) image.loading = 'eager';
-          }
-        }
-        if (shot.scene && near) shot.scene.draw(clamp((at - shot.start - 12) / (shot.hold - 60)));
-        if (!on) return;
-        const incoming = k !== i;
-        const {style} = shot.shot;
-        const [x, y, scale] = view(shot);
-        const dx = width / 2 - x * scale, dy = height / 2 - y * scale;
-        style.width = `${width}px`;
-        style.height = `${height}px`;
-        style.transform = `translate(${left}px,${top}px)`;
-        style.opacity = incoming && !from.sweep ? clamp((t - .15) / .7) : 1;
-        style.clipPath = incoming && from.sweep ? `inset(0 ${(1 - travel) * 100}% 0 0)` : '';
-        for (const layer of shot.layers) layer.style.transform = `translate(${dx}px,${dy}px) scale(${scale})`;
-        shot.ghost.style.transform = `translate(${left + dx}px,${top + dy}px) scale(${scale})`;
-        shot.ghost.style.opacity = .13 * (incoming ? t : 1 - t);
+  for (const stop of document.querySelectorAll('.stops li')) {
+    const figures = [...stop.querySelectorAll('figure')];
+    if (figures.length < 2) continue;
+    stop.classList.add('deck');
+    const nav = document.createElement('div');
+    nav.className = 'steps';
+    nav.setAttribute('role', 'group');
+    nav.setAttribute('aria-label', stop.querySelector('h3')?.textContent || 'Steps');
+    let index = 0;
+    let manual = false;
+    let timer = 0;
+    let visible = false;
+    const buttons = figures.map((figure, i) => {
+      const button = nav.appendChild(document.createElement('button'));
+      button.type = 'button';
+      const key = figure.classList[0];
+      button.textContent = key === 'clip'
+        ? (clipNames[i] || `Step ${i + 1}`)
+        : (stepNames[key] || `Step ${i + 1}`);
+      button.addEventListener('click', () => {
+        manual = true;
+        clearInterval(timer);
+        select(i);
       });
-      halo.style.transform = `translate(${left + width / 2 - width * .85}px,${top + height / 2 - height * .95}px) scale(${width * 1.7 / 1000},${height * 1.9 / 640})`;
-      const sweeping = from.sweep && travel > 0 && travel < 1;
-      pen.style.opacity = +sweeping;
-      if (sweeping) {
-        pen.style.height = `${height}px`;
-        pen.style.transform = `translate(${left + width * travel}px,${top}px)`;
-      }
-      head.style.transform = `translateX(${at / length * (run - 2)}px)`;
-      show(t > .5 ? i + 1 : i);
-    }
-    function show(index) {
-      if (index === active) return;
-      shots[active]?.scene && shots[active].scene.stop();
-      active = index;
-      shots.forEach(({text}, k) => text.classList.toggle('on', k === index));
-      for (const {stop, button, title} of stops) {
-        const on = stop === shots[index].stop;
-        title.classList.toggle('on', on);
-        if (on) button.setAttribute('aria-current', 'step');
-        else button.removeAttribute('aria-current');
-      }
-      if (near) {
-        for (const shot of shots.slice(index, index + 2)) {
-          for (const image of [...shot.images, shot.ghost]) image.loading = 'eager';
+      return button;
+    });
+    const select = next => {
+      index = next;
+      figures.forEach((figure, i) => {
+        const on = i === index;
+        figure.classList.toggle('active', on);
+        if (on) {
+          for (const img of figure.querySelectorAll('img')) img.loading = 'eager';
         }
-      }
-    }
-    // Follow the scroll position with a little inertia.
-    function follow(now) {
-      const top = track.getBoundingClientRect().top;
-      const target = goal();
-      shown += (target - shown) * (1 - Math.exp(-Math.min(64, now - last) / 85));
-      if (Math.abs(target - shown) < .03) shown = target;
-      last = now;
-      draw(shown);
-      // The window stands up as it arrives.
-      const rise = wide.matches ? clamp(top / stage.clientHeight) : 0;
-      halo.style.opacity = 1 - rise;
-      stage.style.transform = rise ? `perspective(1600px) rotateX(${rise * 26}deg) scale(${1 - rise * .16})` : '';
-      frame = shown === target ? 0 : requestAnimationFrame(follow);
-    }
-    function wake() {
-      if (!moving || !near || frame) return;
-      last = performance.now() - 16;
-      frame = requestAnimationFrame(follow);
-    }
-    addEventListener('scroll', wake, {passive: true});
-    new IntersectionObserver(([entry]) => {
-      near = entry.isIntersecting;
-      if (!moving) return;
-      if (near) {
-        draw(shown);
-        if (active !== undefined) {
-          for (const shot of shots.slice(active, active + 2)) {
-            for (const image of [...shot.images, shot.ghost]) image.loading = 'eager';
-          }
+      });
+      buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
+    };
+    stop.querySelector('h3').after(nav);
+    select(0);
+    if (!reduced.matches) {
+      new IntersectionObserver(([entry]) => {
+        visible = entry.isIntersecting;
+        clearInterval(timer);
+        if (visible && !manual) {
+          timer = setInterval(() => select((index + 1) % figures.length), 3600);
         }
-        wake();
-      } else {
-        for (const shot of shots) {
-          if (!shot.on) continue;
-          shot.on = false;
-          shot.shot.classList.remove('on');
-          shot.ghost.classList.remove('on');
-        }
-      }
-    }, {rootMargin: '80% 0px'}).observe(track);
-    still.addEventListener('change', measure);
-    const resized = new ResizeObserver(measure);
-    resized.observe(area);
-    resized.observe(stage);
-    measure();
+      }, {threshold: .35}).observe(stop);
+    }
   }
 })();
 

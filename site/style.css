@@ -323,23 +323,25 @@ kbd {
   .automation {--x:110;--y:380;--w:500;--h:330}
 }
 
-/* Without scripts or motion, the crops follow each other down the page. */
+/* Each stop scrolls naturally down the page. Multi-step stops let you tap or
+   watch through each step in place without hijacking the scroll. */
 .track {margin-top:clamp(40px,5vw,64px)}
-.stops {display:grid;gap:clamp(76px,9vw,128px);max-width:calc(1160px + 2 * var(--gutter));margin:0 auto;padding:0 var(--gutter);list-style:none;text-align:center}
-.stops h3 {margin:0 auto;font-size:clamp(23px,2.2vw,34px);font-weight:650;line-height:1.2;letter-spacing:-.03em;text-wrap:balance}
+.stops {display:grid;gap:clamp(76px,9vw,128px);max-width:calc(1040px + 2 * var(--gutter));margin:0 auto;padding:0 var(--gutter);list-style:none;text-align:center}
+.stops h3 {margin:0 auto;font-size:clamp(24px,2.4vw,36px);font-weight:650;line-height:1.2;letter-spacing:-.03em;text-wrap:balance}
 .stops figcaption {margin:18px auto 0;max-width:62ch;color:var(--muted)}
 .stops figure + figure {margin-top:52px}
 .shot {
   position:relative;
-  width:min(100%,calc(var(--w) * 1.6px));
+  width:min(100%,calc(var(--w) * 1.45px));
   aspect-ratio:calc(var(--w) / var(--h));
-  margin:26px auto 0;
+  margin:24px auto 0;
   overflow:hidden;
   border-radius:14px;
   background:#0b0b14;
+  box-shadow:0 24px 70px #0009;
 }
 .shot::after {content:"";position:absolute;inset:0;z-index:2;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff2e;pointer-events:none}
-.shot > img {
+.shot > :is(img,.wires) {
   position:absolute;
   left:calc(-100% * var(--x) / var(--w));
   top:calc(-100% * var(--y) / var(--h));
@@ -360,77 +362,41 @@ kbd {
 .listen:hover {filter:brightness(1.15)}
 .listen:focus-visible {outline:3px solid #ccb5ff;outline-offset:3px}
 
-/* The window stays in place and a camera moves through it. */
-.track:not(.moving) :is(.ghosts,.halo,.area,.pen,.ruler) {display:none}
-.moving .stage {
-  position:sticky;
-  top:0;
-  display:grid;
-  grid-template:minmax(0,1fr) auto auto auto / minmax(0,1fr);
-  height:100vh;
-  height:100svh;
-  padding:clamp(16px,4svh,40px) var(--gutter) clamp(12px,2.4svh,24px);
-  text-align:center;
+/* Step switcher for before/after and multi-step stops. */
+.deck figure {margin-top:0}
+.deck figure:not(.active) {display:none}
+.deck figure.active {animation:step-in .32s cubic-bezier(.2,.8,.2,1)}
+.steps {
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:center;
+  gap:8px;
+  margin:18px auto 0;
 }
-.moving :is(.stops,.stops li,.stops figure) {display:contents}
-.moving .area {grid-area:1 / 1}
-.moving h3,.moving figcaption {
-  z-index:3;
-  opacity:0;
-  transform:translateY(14px);
-  transition:opacity .13s,transform .13s;
-  pointer-events:none;
-}
-.moving :is(h3,figcaption) {translate:0 var(--lift,0)}
-.moving .on {opacity:1;transform:none;transition:opacity .3s .1s,transform .5s .1s cubic-bezier(.2,.8,.2,1);pointer-events:auto}
-.moving h3 {grid-area:2 / 1;align-self:end;margin-top:clamp(16px,3svh,30px)}
-.moving figcaption {grid-area:3 / 1;max-width:92ch;margin-top:clamp(5px,.9svh,9px)}
-.moving .shot {position:absolute;left:0;top:0;width:0;height:0;margin:0;aspect-ratio:auto;display:none;box-shadow:0 30px 90px #000a}
-.moving .shot > :is(img,.wires),.ghosts img {position:absolute;left:0;top:0;width:1280px;height:768px;max-width:none;transform-origin:0 0}
-.moving .shot.on,.ghosts img.on {display:block}
-.moving .shot.on > :is(img,.wires),.ghosts img.on {will-change:transform}
-/* The rest of the window fades out before the caption. */
-.ghosts {--foot:calc(var(--floor,70vh) + var(--lift,0px));position:absolute;inset:0;overflow:clip;-webkit-mask:linear-gradient(#0000,#000 12%,#000 calc(var(--foot) * .66),#0000 var(--foot));mask:linear-gradient(#0000,#000 12%,#000 calc(var(--foot) * .66),#0000 var(--foot))}
-.ghosts img {display:none}
-.halo {
-  position:absolute;
-  left:0;
-  top:0;
-  width:1000px;
-  height:640px;
-  transform-origin:0 0;
-  background:radial-gradient(closest-side at 34% 46%,#7a3cff57,transparent),radial-gradient(closest-side at 66% 54%,#ff3d9333,transparent);
-  pointer-events:none;
-}
-.pen {position:absolute;z-index:3;left:-1px;top:0;width:2px;background:#fff;box-shadow:0 0 14px 1px #ff3d93b0,0 0 46px 6px #ff3d9359;opacity:0;pointer-events:none}
-.pen::before {content:"";position:absolute;left:-7px;top:-3px;border:8px solid transparent;border-top:11px solid #fff;border-bottom:0}
-/* The markers, loop bar and playhead of the arrangement, one marker per stop. */
-.ruler {grid-area:4 / 1;z-index:3;position:relative;display:flex;width:min(820px,100%);margin:clamp(12px,2.4svh,24px) auto 0;padding-bottom:7px}
-.ruler button {
-  flex:1 1 0;
-  min-width:0;
-  height:34px;
-  padding:0 10px;
+.steps button {
+  position:relative;
   overflow:hidden;
-  border-left:3px solid var(--accent);
-  border-radius:1px 5px 5px 1px;
-  background:#ffffff0f;
+  min-height:38px;
+  padding:0 16px;
+  border-radius:999px;
+  background:#ffffff10;
+  border:1px solid #ffffff1c;
   color:var(--muted);
-  font-size:13.5px;
+  font-size:14px;
   font-weight:600;
-  text-align:left;
-  text-overflow:ellipsis;
-  white-space:nowrap;
+  letter-spacing:-.01em;
+  transition:background .15s,color .15s,border-color .15s;
 }
-.ruler button:hover,.ruler [aria-current] {background:#ffffff21;color:#fff}
-.ruler button:focus-visible {outline:2px solid #ccb5ff;outline-offset:2px}
-.ruler .loop {position:absolute;inset:auto 0 0;height:4px;border-radius:2px;background:var(--glaze)}
-.ruler .head {position:absolute;left:0;top:-5px;bottom:-4px;width:2px;background:#fff;pointer-events:none}
-.ruler .head::before {content:"";position:absolute;left:-5px;top:-3px;border:6px solid transparent;border-top:8px solid #fff;border-bottom:0}
-@media(max-width:760px) {
-  .moving .stage {padding-inline:12px}
-  .moving figcaption {font-size:16px;line-height:1.45}
-  .ruler button {height:24px;padding:0;font-size:0}
+.steps button:hover {background:#ffffff1c;color:#fff}
+.steps button[aria-pressed="true"] {
+  background:#ffffff24;
+  border-color:#ff6fae99;
+  color:#fff;
+}
+.steps button:focus-visible {outline:2px solid #ccb5ff;outline-offset:2px}
+@keyframes step-in {from {opacity:.2;transform:translateY(6px)} to {opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce) {
+  .deck figure.active {animation:none}
 }
 .wires {fill:none;overflow:visible;pointer-events:none}
 .wires path {stroke-width:2;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1}
