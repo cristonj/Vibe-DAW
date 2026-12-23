@@ -203,9 +203,9 @@ h1 {
 .plan {color:var(--muted)}
 
 /* Alternating the full arrangement with one focused, inspectable editor. */
-.pitch,.proof,.features,.tools,.community,.phone,.closing {text-align:center;margin:0 auto var(--space);padding-inline:var(--gutter)}
+.pitch,.vision,.proof,.features,.tools,.community,.phone,.closing {text-align:center;margin:0 auto var(--space);padding-inline:var(--gutter)}
 .pitch .ink {letter-spacing:-.016em}
-.pitch p,.tools figcaption,.phone p,.closing p {margin:24px auto 0;max-width:55ch}
+.pitch p,.vision p,.tools figcaption,.phone p,.closing p {margin:24px auto 0;max-width:55ch}
 .studio,.editor {
   display:block;
   position:relative;
@@ -232,13 +232,9 @@ h1 {
   }
   .pitch h2 {font-size:clamp(44px,4.45vw,62px)}
   .pitch h2 + p {margin:0;text-wrap:pretty}
-  .pitch .studio,.pitch .plan,.pitch .prompt {grid-column:1 / -1;text-align:center}
+  .pitch .studio,.pitch .prompt {grid-column:1 / -1;text-align:center}
 }
-.vision {grid-column:1 / -1;max-width:60ch;margin:clamp(48px,7vw,92px) auto 0;text-align:left}
-.vision h3 {margin:0;font-size:clamp(28px,3.2vw,42px);line-height:1.12;letter-spacing:-.04em;text-wrap:balance}
-.vision .ink {white-space:nowrap}
-.pitch .vision p {max-width:none;margin:1em 0 0;text-wrap:pretty}
-.pitch .plan {margin-top:36px;max-width:70ch;font-size:15px}
+.vision .plan {margin-top:36px;max-width:70ch;font-size:15px}
 .views {display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(15px,3vw,46px);margin-top:34px}
 .views a {
   display:flex;
