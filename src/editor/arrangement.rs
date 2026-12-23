@@ -65,7 +65,6 @@ impl Studio {
     }
 
     pub fn arrangement(&mut self, ui: &mut Ui) {
-        audio::jobs::poll(ui, self);
         let mut menu = context::Menus::default();
         let meter = self.project.meter.clone();
         lanes::windows(ui, self);

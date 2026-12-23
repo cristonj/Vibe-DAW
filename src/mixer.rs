@@ -12,7 +12,7 @@ mod graph;
 mod panel;
 mod strip_menu;
 pub(crate) use effects::{PRESETS, preset};
-pub(crate) use panel::Panel;
+pub(crate) use panel::{Loudness, Panel};
 fn toggle(
     ui: &mut Ui,
     id: Id,

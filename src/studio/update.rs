@@ -81,34 +81,9 @@ impl Studio {
         if !self.playing {
             self.levels.fill(0.);
             self.levels_master = 0.;
-            self.heard.clear();
             self.playhead = Playhead::default();
         }
-        if let Some(job) = &self.stems {
-            egui::Window::new("Exporting stems")
-                .collapsible(false)
-                .show(ctx, |ui| {
-                    use std::sync::atomic::Ordering::Relaxed;
-                    ui.add(
-                        egui::ProgressBar::new(job.progress.load(Relaxed) as f32 / 100.)
-                            .show_percentage(),
-                    );
-                    if ui.button("Cancel").clicked() {
-                        job.cancel.store(true, Relaxed);
-                    }
-                });
-        }
-        if let Some(rx) = &self.exporting {
-            ctx.request_repaint_after(Duration::from_millis(100));
-            if let Ok(result) = rx.try_recv() {
-                self.stems = None;
-                self.exporting = None;
-                match result {
-                    Ok(s) => self.status = s,
-                    Err(e) => self.error = Some(e.to_string()),
-                }
-            }
-        }
+        self.poll_export(ctx);
         if self.playing
             && let Some(p) = &self.player
         {
@@ -233,7 +208,7 @@ impl eframe::App for Studio {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             } else if self.autosaving()
                 || self.closing_work(true)
-                || self.exporting.is_some()
+                || self.exports.busy()
                 || self.file_job.is_some()
                 || self.projects.saving()
             {
@@ -385,8 +360,8 @@ impl eframe::App for Studio {
                         self.dropped = None;
                         self.projects.show_pending_save();
                     }
-                } else if matches!(a, Action::Close) && self.exporting.is_some() {
-                    self.error = Some("Wait for the export to finish before closing.".into())
+                } else if matches!(a, Action::Close) && self.exports.busy() {
+                    self.exports.leaving = true;
                 } else if self.sync_before_switch(a) || self.wait_for_save(ctx, a) {
                     // The worker will requeue this action after saving.
                 } else if matches!(a, Action::Save)
@@ -442,6 +417,7 @@ impl eframe::App for Studio {
         self.mix_window(ctx);
         self.store_prefs();
         self.dialogs(ctx);
+        self.leave_export(ctx);
         self.sync_panel_defaults(auto_panels);
         self.play_control_sound(ctx);
         self.capture(ctx);

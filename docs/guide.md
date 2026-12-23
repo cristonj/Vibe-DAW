@@ -140,11 +140,11 @@ Each channel has level, pan, mute and solo, plus low pass, drive, echo and space
 
 Choose **File → Control sounds…** to adjust the clicks for switches and keys and the ticks as a dial or fader moves. Use **Test click** to hear the level. They start at 42% and stay quiet during playback and auditions unless you enable **Also during playback**. Control sounds go only to your speakers or headphones. They stay out of exports and the audio you attach to a Producer message.
 
-Open **Effects** on a track, bus or master. Start with a preset or double-click the EQ to add a band. Drag a node to change frequency and gain, scroll over it to change Q, or right-click for filter type, reset and removal. **Refresh spectrum** renders up to the first 16 beats. The response line shows the EQ and high pass at the 48 kHz export rate.
+Open **Effects** on a track, bus or master. Start with a preset or double-click the EQ to add a band. Drag a node to change frequency and gain, scroll over it to change Q, or right-click for filter type, reset and removal. Press Play to see the spectrum. It stays after you stop. The response line shows the EQ and high pass at the 48 kHz export rate.
 
 Switch the compressor, gate, echo, reverb or limiter on to reveal its settings. Drag a number or click to type. On tracks, set **Wet** above zero for audible echo or reverb. **Copy** and **Paste** transfer the channel effects. Track wet levels and routing stay local. On the master, choose **Measure loudness** to render the song and compare integrated LUFS against -14 or -9. The peak reading is in dBTP. Measure again after changing the mix.
 
-Right-click a strip name for **Channel** to disable it, label its folder or override swing. **Freeze** renders a track in the background and keeps the original clips for **Unfreeze**. **Bounce to audio** creates an audio track. Wait for the render to finish before editing the song. Vibe discards a render if the source project changes.
+Right-click a strip name for **Channel** to disable it, label its folder or override swing. **Freeze** renders a track in the background and keeps the original clips for **Unfreeze**. **Bounce to audio** creates an audio track. You can keep editing while it renders, and **Cancel** stops it. Fader and pan moves never cost you a freeze. If you change the notes or effects it is made from, Vibe asks whether to use the result anyway or run it again.
 
 ### Build a sampler
 
@@ -207,6 +207,8 @@ Press **L** outside a text field or choose **Prompter** in the lyrics dock. Drag
 ![Notes and lyrics pane with a timed verse](../site/lyrics.webp)
 
 ### Export
+
+The footer shows the format and percentage of a running export, with **Cancel**. When it is done, **Show in folder** opens the place. You can keep working meanwhile.
 
 - **Export audio** defaults to 48 kHz, 24-bit stereo WAV. Choose mono or stereo, 44.1–96 kHz and 16-bit, 24-bit or 32-bit float for WAV. FLAC, AIFF, MP3, AAC, Opus and Vorbis require an installed FFmpeg with the corresponding encoder on PATH. Rate, depth and bitrate options depend on the format. The window shows about how large the file will be.
 - **Vibe project** writes a separate `.vibe` copy with its audio included. You keep working in the original, unlike **Save as**. In compact windows use **File / Arrangement / Export Vibe project**.
@@ -275,7 +277,7 @@ Select an audio clip and open **Audio**. Use the magnifiers or drag the percenta
 
 **Match song tempo** lets you correct detected BPM, halve or double it, follow tempo changes, or fit a bar count. Stretch preserves pitch. Varispeed changes pitch and speed together. Enable **Keep voice character** to adjust formants independently. While processing, the raw waveform remains visible.
 
-**Audio tools** includes repair, tuning, alignment, estimated stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal. Repair and tuning use the original recording and preserve timing edits. Undo restores the previous recording. Alignment needs recordings with the same sample rate. A background result is discarded if the song changes while it runs.
+**Audio tools** includes repair, tuning, alignment, estimated stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal. Repair and tuning use the original recording and preserve timing edits. Undo restores the previous recording. Alignment works between recordings with different sample rates. You can keep editing while a tool runs. Its result lands next to your edits. If you change the clip it is working on, Vibe asks whether to use the result anyway or run it again.
 
 ### Formats and limits
 

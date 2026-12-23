@@ -12,7 +12,7 @@ pub fn supports(path: &Path) -> bool {
         .and_then(|s| s.to_str())
         .is_some_and(|ext| EXTENSIONS.iter().any(|s| s.eq_ignore_ascii_case(ext)))
 }
-pub use dawproject::write;
+pub(crate) use dawproject::write;
 const XML_LIMIT: u64 = 32 * 1024 * 1024;
 fn bounded(reader: impl Read, max: u64) -> Result<Vec<u8>> {
     let mut bytes = vec![];
@@ -247,7 +247,7 @@ fn roundtrip_tracks_and_embedded_media() -> Result<()> {
         )?,
         0.,
     )?;
-    write(&p, &path)?;
+    write(&p, &path, &Default::default())?;
     let (copy, _) = read(&path)?;
     assert_eq!(copy.tracks.len(), 2);
     assert_eq!(copy.samples.len(), 1);

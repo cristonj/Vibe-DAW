@@ -6,7 +6,7 @@ use eframe::egui::*;
 
 mod arrangement;
 #[path = "editor/audio/mod.rs"]
-mod audio;
+pub(crate) mod audio;
 mod clip;
 pub(crate) mod context;
 pub(crate) mod cues;

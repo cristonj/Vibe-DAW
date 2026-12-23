@@ -1,5 +1,6 @@
 //! Render settings stay available between exports in this session.
 use super::*;
+use crate::work::Progress;
 use audio::Format;
 #[derive(Default)]
 pub(super) struct MixDialog {
@@ -9,23 +10,19 @@ pub(super) struct MixDialog {
 impl Studio {
     fn write_export(
         &mut self,
+        label: &str,
         path: PathBuf,
-        write: impl FnOnce(&Project, &Path) -> Result<()> + Send + 'static,
+        write: impl FnOnce(&Project, &Path, &Progress) -> Result<()> + Send + 'static,
     ) {
-        if self.exporting.is_some() {
-            self.status = "Finish the current export first".into();
-            return;
-        }
-        let song = self.project.clone();
-        let (tx, rx) = mpsc::channel();
-        self.exporting = Some(rx);
-        std::thread::spawn(move || {
-            let _ = tx.send(write(&song, &path).map(|_| format!("Exported · {}", path.display())));
+        self.start_export(label, path, move |song, path, progress| {
+            write(song, path, progress)?;
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            Ok(format!("Exported {name}"))
         });
     }
     pub(super) fn export_exchange(&mut self) {
         if let Some(path) = dialog("DAWproject", "dawproject", &self.project.name) {
-            self.write_export(path, files::exchange::write);
+            self.write_export("DAWproject", path, files::exchange::write);
         }
     }
     pub(super) fn mix_window(&mut self, ctx: &Context) {
@@ -99,9 +96,7 @@ impl Studio {
                 label(ui, &format!("≈ {}", file_size(m.bytes(&self.project))));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     export = ui
-                        .add_enabled_ui(self.exporting.is_none(), |ui| {
-                            button(ui, "Choose file…", MINT)
-                        })
+                        .add_enabled_ui(!self.exports.busy(), |ui| button(ui, "Choose file…", MINT))
                         .inner
                         .clicked();
                 });
@@ -128,7 +123,9 @@ impl Studio {
         });
         let options = *m;
         if export && let Some(path) = dialog(m.format.label(), m.format.ext(), &self.project.name) {
-            self.write_export(path, move |p, path| options.export(p, path));
+            self.write_export(options.format.label(), path, move |p, path, progress| {
+                options.export(p, path, progress)
+            });
             open = false;
         }
         self.mix.open = open;

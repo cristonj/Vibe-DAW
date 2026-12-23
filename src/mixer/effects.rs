@@ -105,11 +105,14 @@ impl Studio {
 
     fn draw_effects(&mut self, ctx: &Context, index: Option<usize>) {
         let bar = self.project.meter.signature_at(self.cursor_beat()).length();
-        let live = if index.is_none() {
-            self.heard.mix.as_ref()
-        } else {
-            self.heard.track.as_ref()
-        };
+        let live = self.heard.last(index);
+        let stale = index.is_none()
+            && self
+                .inserts
+                .panel
+                .levels
+                .as_ref()
+                .is_some_and(|l| l.song != self.project);
         let panel = &mut self.inserts.panel;
         let state = if index.is_none() {
             &mut self.floating.master
@@ -126,7 +129,6 @@ impl Studio {
         } else {
             (&mut self.project.master_fx, "MASTER", None)
         };
-        let mut analyze = false;
         let mut measure = false;
         let title = if index.is_none() {
             "Master effects".to_string()
@@ -153,7 +155,6 @@ impl Studio {
                 {
                     *fx = panel.clipboard.clone().unwrap();
                 }
-                analyze = ui.add(InkButton::new("Refresh spectrum")).clicked();
             });
             if index.is_none() {
                 ui.horizontal_wrapped(|ui| {
@@ -168,9 +169,11 @@ impl Studio {
                         }
                         label(ui, "LUFS");
                     });
-                    if let Some((l, integrated)) = &panel.levels {
-                        ui.colored_label(MINT, l);
-                        if let Some(v) = integrated {
+                    if let Some(l) = &panel.levels {
+                        ui.colored_label(if stale { DIM } else { MINT }, &l.text);
+                        if stale {
+                            label(ui, "before your last change");
+                        } else if let Some(v) = l.lufs {
                             let target = if panel.target { -9. } else { -14. };
                             ui.label(format!("{:+.1} dB to target", target - v));
                         }
@@ -238,16 +241,7 @@ impl Studio {
                     });
                 }
             });
-            graph::eq(
-                ui,
-                fx,
-                if index.is_none() {
-                    panel.master_spectrum
-                } else {
-                    panel.spectrum
-                },
-                live,
-            );
+            graph::eq(ui, fx, live);
             ui.colored_label(DIM,"Double-click to add a band     Drag to shape     Scroll for Q     Right-click for type");
             ui.separator();
             section(ui, "Compressor", &mut fx.compressor, Compressor::default());
@@ -358,8 +352,8 @@ impl Studio {
             index.is_none(),
             content,
         );
-        if state.open && (analyze || measure) {
-            self.analyze(index, measure);
+        if state.open && measure {
+            self.measure();
         }
     }
 }

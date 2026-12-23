@@ -138,7 +138,7 @@ fn escape(s: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
-pub fn write(song: &Project, path: &Path) -> Result<()> {
+pub(crate) fn write(song: &Project, path: &Path, progress: &crate::work::Progress) -> Result<()> {
     song.validate()?;
     let sig = song.meter.signature_at(0.);
     let mut xml = format!(
@@ -222,7 +222,9 @@ pub fn write(song: &Project, path: &Path) -> Result<()> {
             "<MetaData><Title>{}</Title></MetaData>",
             escape(&song.name)
         )?;
-        for k in samples {
+        let total = samples.len();
+        for (n, k) in samples.into_iter().enumerate() {
+            progress.whole().step(n as f64 / total as f64)?;
             let s = &song.samples[k];
             zip.start_file(format!("audio/{k}.wav"), opts)?;
             let mut bytes = Cursor::new(Vec::new());

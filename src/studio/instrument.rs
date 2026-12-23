@@ -1,5 +1,10 @@
 use super::*;
-use crate::{dsp::analysis, edit, files::Sample};
+use crate::{
+    dsp::analysis,
+    edit,
+    editor::audio::work::{self, Reads},
+    files::Sample,
+};
 
 fn detect(s: &Sample, start: f32, end: f32) -> u8 {
     let first = (start * s.rate as f32) as usize;
@@ -472,7 +477,15 @@ impl Studio {
             content,
         );
         if let Some(op) = op {
-            self.instrument_job(move |p| {
+            // Pads cut from a clip depend on it. Added files stand on their own.
+            let clip = match op {
+                Operation::Slice(id, _) | Operation::Clip(id) => {
+                    Some(self.project.tracks[id.0].clips[id.1].id.0)
+                }
+                _ => None,
+            };
+            let reads = clip.map_or(Reads::Nothing, |id| Reads::Clips(vec![id]));
+            work::start(self, "Preparing sampler", reads, None, move |p, _| {
                 match op {
                     Operation::Files => {
                         let Some(paths) = FileDialog::new().pick_files() else {

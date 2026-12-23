@@ -1,111 +1,13 @@
-use super::*;
+use super::{
+    work::{Reads, again, find, start, uids},
+    *,
+};
 use crate::{
     dsp::{analysis, repair, separate, tune},
     files::Sample,
 };
-use anyhow::{Context as _, Result, ensure};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
-    mpsc,
-};
+use anyhow::{Context as _, ensure};
 
-/// Progress from here on is the first download of the speech model.
-const FETCHING: usize = 1000;
-type Output = Result<(Project, String)>;
-#[derive(Clone)]
-struct Job {
-    before: Arc<Project>,
-    cancel: Arc<AtomicBool>,
-    progress: Arc<AtomicUsize>,
-    rx: Arc<Mutex<mpsc::Receiver<Output>>>,
-}
-fn key() -> Id {
-    Id::new("audio-work")
-}
-pub(crate) fn start(
-    ctx: &Context,
-    s: &Studio,
-    work: impl FnOnce(&mut Project, &dyn Fn() -> bool, &AtomicUsize) -> Result<String> + Send + 'static,
-) {
-    if ctx.data(|d| d.get_temp::<Job>(key()).is_some()) {
-        return;
-    }
-    let (tx, rx) = mpsc::channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    let progress = Arc::new(AtomicUsize::new(0));
-    let before = Arc::new(s.project.clone());
-    let mut p = (*before).clone();
-    ctx.data_mut(|d| {
-        d.insert_temp(
-            key(),
-            Job {
-                before,
-                cancel: cancel.clone(),
-                progress: progress.clone(),
-                rx: Arc::new(Mutex::new(rx)),
-            },
-        )
-    });
-    let ctx = ctx.clone();
-    std::thread::spawn(move || {
-        let stopped = || cancel.load(Relaxed);
-        let result = work(&mut p, &stopped, &progress).and_then(|label| {
-            ensure!(!stopped(), "Cancelled");
-            p.validate()?;
-            Ok((p, label))
-        });
-        let _ = tx.send(result);
-        ctx.request_repaint();
-    });
-}
-pub(crate) fn poll(ui: &mut Ui, s: &mut Studio) {
-    let Some(job) = ui.ctx().data(|d| d.get_temp::<Job>(key())) else {
-        return;
-    };
-    let result = job.rx.lock().unwrap().try_recv();
-    match result {
-        Err(mpsc::TryRecvError::Empty) => {
-            Window::new("Processing audio")
-                .resizable(false)
-                .collapsible(false)
-                .show(ui.ctx(), |ui| {
-                    let mut done = job.progress.load(Relaxed);
-                    if done >= FETCHING {
-                        done -= FETCHING;
-                        ui.label(format!(
-                            "Downloading the speech model · {}, once",
-                            crate::speech::DOWNLOAD
-                        ));
-                    }
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            ProgressBar::new(done as f32 / 100.)
-                                .desired_width(140.)
-                                .animate(true),
-                        );
-                        if ui.ink_button("Cancel").clicked() {
-                            job.cancel.store(true, Relaxed);
-                            s.status = "Cancelled audio edit".into();
-                            ui.ctx().data_mut(|d| d.remove::<Job>(key()));
-                        }
-                    });
-                });
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(80));
-            return;
-        }
-        Ok(Ok((p, label))) if *job.before == s.project => {
-            s.project = p;
-            s.status = label;
-            s.repair_selection();
-        }
-        Ok(Ok(_)) => s.status = "Song changed during processing. Run the edit again.".into(),
-        Ok(Err(e)) => s.status = e.to_string(),
-        Err(_) => s.status = "Audio worker stopped".into(),
-    }
-    ui.ctx().data_mut(|d| d.remove::<Job>(key()));
-}
 /// The song with only these clips, and the beats they span.
 fn excerpt(p: &Project, ids: &[edit::ClipId]) -> (Project, f32, f32) {
     let mut mix = p.clone();
@@ -124,8 +26,29 @@ fn excerpt(p: &Project, ids: &[edit::ClipId]) -> (Project, f32, f32) {
     }
     (mix, a, b)
 }
-pub(crate) fn render(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>, bounce: bool) {
-    start(ctx, s, move |p, cancel, progress| {
+/// Frames between two beats of the song.
+fn length(p: &Project, a: f32, b: f32) -> f64 {
+    p.clock().span(a.into(), b.into()) * f64::from(crate::audio::EXPORT_RATE)
+}
+pub(crate) fn render(s: &Studio, ids: Vec<edit::ClipId>, bounce: bool) {
+    if ids.is_empty() {
+        return;
+    }
+    let clips = uids(s, &ids);
+    let mut tracks: Vec<_> = ids
+        .iter()
+        .map(|id| s.project.tracks[id.0].channel_id())
+        .collect();
+    tracks.sort_unstable();
+    tracks.dedup();
+    let label = if bounce {
+        "Bouncing clips"
+    } else {
+        "Consolidating clips"
+    };
+    let reads = Reads::Mix(tracks, Some(clips.clone()));
+    let again = again(move |s| render(s, find(s, &clips), bounce));
+    start(s, label, reads, again, move |p, progress| {
         if !bounce {
             // One render per track keeps every part on a channel of its own.
             let mut by_track = std::collections::BTreeMap::<usize, Vec<edit::ClipId>>::new();
@@ -135,9 +58,11 @@ pub(crate) fn render(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>, bounce: 
             let count = by_track.len();
             let mut done = String::new();
             for (n, (i, ids)) in by_track.into_iter().enumerate() {
-                progress.store(5 + 90 * n / count, Relaxed);
+                let step = |n: usize| 0.95 * n as f64 / count as f64;
                 let (mix, a, b) = excerpt(p, &ids);
-                let frames = crate::audio::render_range(&mix, a, b, Some(&[i]), false, cancel)?;
+                let part = progress.part(step(n), step(n + 1));
+                let stop = part.frames(length(p, a, b));
+                let frames = crate::audio::render_range(&mix, a, b, Some(&[i]), false, &stop)?;
                 done = edit::consolidate(p, &ids, frames)?;
             }
             return Ok(if count == 1 {
@@ -150,35 +75,49 @@ pub(crate) fn render(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>, bounce: 
         tracks.sort_unstable();
         tracks.dedup();
         let (mix, a, b) = excerpt(p, &ids);
-        progress.store(20, Relaxed);
-        let frames = crate::audio::render_range(&mix, a, b, Some(&tracks), false, cancel)?;
-        progress.store(85, Relaxed);
+        let stop = progress.part(0., 0.95).frames(length(p, a, b));
+        let frames = crate::audio::render_range(&mix, a, b, Some(&tracks), false, &stop)?;
         edit::bounce(p, &tracks, "Bounce", a, frames)
     });
 }
-pub(crate) fn export(ctx: &Context, s: &Studio, a: f32, b: f32) {
-    start(ctx, s, move |p, cancel, progress| {
-        let path = rfd::FileDialog::new()
-            .add_filter("WAV", &["wav"])
-            .set_file_name("Selection.wav")
-            .save_file()
-            .context("Export cancelled")?;
-        progress.store(15, Relaxed);
-        let frames = crate::audio::render_range(p, a, b, None, true, cancel)?;
-        progress.store(80, Relaxed);
-        let sample = Sample::from_frames(frames, 48000)?;
-        ensure!(!cancel(), "Cancelled");
-        crate::files::atomic(&path, |file| {
-            use std::io::Write;
-            file.write_all(&sample.source)?;
-            Ok(())
-        })?;
-        Ok(format!("Exported {}", path.display()))
-    });
+pub(crate) fn export(s: &Studio, a: f32, b: f32) {
+    let again = again(move |s| export(s, a, b));
+    start(
+        s,
+        "Exporting selection",
+        Reads::Nothing,
+        again,
+        move |p, progress| {
+            let Some(path) = rfd::FileDialog::new()
+                .add_filter("WAV", &["wav"])
+                .set_file_name("Selection.wav")
+                .save_file()
+            else {
+                return Ok("Export cancelled".into());
+            };
+            let stop = progress.part(0., 0.9).frames(length(p, a, b));
+            let frames = crate::audio::render_range(p, a, b, None, true, &stop)?;
+            let sample = Sample::from_frames(frames, 48000)?;
+            progress.check()?;
+            crate::files::atomic(&path, |file| {
+                use std::io::Write;
+                file.write_all(&sample.source)?;
+                Ok(())
+            })?;
+            Ok(format!("Exported {}", path.display()))
+        },
+    );
 }
 /// Writes what is sung in these clips as timed lyrics.
-pub(crate) fn lyrics(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>) {
-    start(ctx, s, move |p, cancel, progress| {
+pub(crate) fn lyrics(s: &Studio, ids: Vec<edit::ClipId>) {
+    if ids.is_empty() {
+        return;
+    }
+    let clips = uids(s, &ids);
+    let reads = Reads::Clips(clips.clone());
+    let again = again(move |s| lyrics(s, find(s, &clips)));
+    start(s, "Writing lyrics", reads, again, move |p, progress| {
+        let cancel = &|| progress.stopped();
         let mut tracks: Vec<_> = ids.iter().map(|id| id.0).collect();
         tracks.sort_unstable();
         tracks.dedup();
@@ -197,17 +136,24 @@ pub(crate) fn lyrics(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>) {
         let frames = crate::audio::render_range(&mix, a, b, Some(&tracks), false, cancel)?;
         let words = crate::speech::words(&frames, 48000, cancel, &|stage| {
             use crate::speech::Stage::*;
-            progress.store(
-                match stage {
-                    Downloading(x) => FETCHING + (x * 100.) as usize,
-                    Listening(x) => 5 + (x * 90.) as usize,
-                },
-                Relaxed,
-            );
+            match stage {
+                Downloading(x) => {
+                    progress.stage(&format!(
+                        "Downloading the speech model · {}, once",
+                        crate::speech::DOWNLOAD
+                    ));
+                    progress.set(x.into());
+                }
+                Listening(x) => {
+                    progress.stage("");
+                    progress.set(f64::from(x) * 0.95);
+                }
+            }
         })?;
         edit::lyrics::heard(p, &words, f64::from(a))
     });
 }
+#[derive(Clone)]
 pub(super) enum Tool {
     Noise,
     Clicks,
@@ -217,16 +163,33 @@ pub(super) enum Tool {
     Breath,
     Tune(tune::Tuning),
     Stems,
-    Align(usize),
+    /// Follow the recording of the clip with this ID.
+    Align(u64),
     Detect,
     Peak,
     Lufs,
     Strip,
     Quantize(f32, f32),
 }
-pub(super) fn run(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>, tool: Tool) {
-    start(ctx, s, move |p, cancel, progress| {
-        use Tool::*;
+pub(super) fn run(s: &Studio, ids: Vec<edit::ClipId>, tool: Tool) {
+    if ids.is_empty() {
+        return;
+    }
+    use Tool::*;
+    let clips = uids(s, &ids);
+    let mut read = clips.clone();
+    if let Align(guide) = tool {
+        read.push(guide);
+    }
+    // Some edits also depend on where the clips are and how loud they play.
+    let reads = match tool {
+        Peak | Lufs | Strip | Quantize(..) | Stems => Reads::Clips(read),
+        _ => Reads::Sources(read),
+    };
+    let same = tool.clone();
+    let again = again(move |s| run(s, find(s, &clips), same.clone()));
+    start(s, "Processing audio", reads, again, move |p, progress| {
+        let cancel = &|| progress.stopped();
         match tool {
             Peak | Lufs => {
                 return edit::normalize(
@@ -245,7 +208,11 @@ pub(super) fn run(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>, tool: Tool)
         let mut reports = vec![];
         for (n, &(i, j)) in ids.iter().enumerate() {
             ensure!(!cancel(), "Cancelled");
-            progress.store(5 + 90 * n / ids.len(), Relaxed);
+            let part = progress.part(
+                n as f64 / ids.len() as f64,
+                (n + 1) as f64 / ids.len() as f64,
+            );
+            part.set(0.05);
             let c = p.tracks[i].clips[j].clone();
             let sample = p.samples[c.sample.context("Select only audio clips")?].clone();
             let f = &sample.frames;
@@ -291,8 +258,15 @@ pub(super) fn run(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>, tool: Tool)
                     edit::mute_clips(p, &[(i, j)], false, true)?;
                     continue;
                 }
-                Align(k) => {
-                    let guide = &p.samples[*k];
+                Align(guide) => {
+                    let guide = p
+                        .tracks
+                        .iter()
+                        .flat_map(|t| &t.clips)
+                        .find(|c| c.id.0 == *guide)
+                        .and_then(|c| c.sample)
+                        .context("The guide is gone")?;
+                    let guide = &p.samples[guide];
                     let map = analysis::align(f, r, &guide.frames, guide.rate, cancel);
                     ensure!(map.len() >= 2, "No matching attacks");
                     let map: Vec<_> = map
@@ -314,7 +288,7 @@ pub(super) fn run(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>, tool: Tool)
                 _ => unreachable!(),
             };
             ensure!(!cancel(), "Cancelled");
-            progress.store(5 + (90 * n + 70) / ids.len(), Relaxed);
+            part.set(0.8);
             let index = p.samples.len();
             p.samples.push(Sample::from_frames(frames, r)?);
             edit::replace_audio(p, &[(i, j)], index)?;

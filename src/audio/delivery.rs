@@ -1,6 +1,11 @@
 //! Native WAV rendering. Optional formats use the musician's installed FFmpeg.
 use super::*;
-use std::{io::BufWriter, process::Command};
+use crate::work::{Part, Progress};
+use std::{
+    io::{BufWriter, Read},
+    process::{Command, Stdio},
+    time::Duration,
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Format {
     Wav,
@@ -93,28 +98,22 @@ impl Mix {
         };
         (seconds * per_second) as u64
     }
-    pub fn export(self, p: &Project, path: &Path) -> Result<()> {
+    pub fn export(self, p: &Project, path: &Path, progress: &Progress) -> Result<()> {
         use Format::*;
         ensure!(
             self.format.rates().contains(&self.rate),
             "Unsupported sample rate"
         );
-        let pcm = |file: &mut std::fs::File, bits| {
-            offline::write_pcm(
-                BufWriter::new(file),
-                p,
-                self.rate,
-                0.,
-                u64::MAX,
-                self.mono,
+        let pcm = |file: &mut std::fs::File, bits, part: Part| {
+            let pcm = offline::Pcm {
+                rate: self.rate,
+                mono: self.mono,
                 bits,
-            )
+            };
+            offline::write_pcm(BufWriter::new(file), p, pcm, 0., u64::MAX, part)
         };
         if self.format == Wav {
-            if !self.mono && self.rate == EXPORT_RATE && self.bits == 16 {
-                return offline::export(p, path);
-            }
-            return files::atomic(path, |f| pcm(f, self.bits));
+            return files::atomic(path, |f| pcm(f, self.bits, progress.whole()));
         }
         let exe = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
             .filter(|dir| dir.is_absolute())
@@ -133,6 +132,8 @@ impl Mix {
         pcm(
             &mut std::fs::File::create(&source)?,
             if self.format.lossy() { 32 } else { self.bits },
+            // Encoding is quick beside the render and reports nothing.
+            progress.part(0., 0.9),
         )?;
         let mut cmd = Command::new(exe);
         #[cfg(windows)]
@@ -156,12 +157,34 @@ impl Mix {
         if self.format.lossy() {
             cmd.args(["-b:a", &format!("{}k", self.kbps)]);
         }
-        let output = cmd.arg(&dest).output()?;
+        let mut child = cmd
+            .arg(&dest)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut stderr = child.stderr.take().context("FFmpeg has no messages")?;
+        let messages = std::thread::spawn(move || {
+            let mut bytes = vec![];
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        });
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if progress.stopped() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            progress.check()?;
+            std::thread::sleep(Duration::from_millis(30));
+        };
+        let messages = messages.join().unwrap_or_default();
         ensure!(
-            output.status.success(),
+            status.success(),
             "FFmpeg could not encode {}. {}",
             self.format.label(),
-            String::from_utf8_lossy(&output.stderr)
+            String::from_utf8_lossy(&messages)
                 .chars()
                 .take(400)
                 .collect::<String>()
@@ -185,7 +208,7 @@ fn the_estimate_is_close_to_the_file_it_writes() {
             ..Default::default()
         };
         let path = folder.path().join(format!("{bits}.wav"));
-        mix.export(&p, &path).unwrap();
+        mix.export(&p, &path, &Progress::default()).unwrap();
         let real = std::fs::metadata(path).unwrap().len() as f64;
         assert!((mix.bytes(&p) as f64 / real - 1.).abs() < 0.03);
     }

@@ -208,6 +208,7 @@ impl Session {
         studio.levels.fill(0.);
         studio.levels_master = 0.;
         studio.peak = 0.;
+        studio.heard.clear();
         studio.glow = Default::default();
         studio.section = None;
         studio.playing = false;
@@ -228,6 +229,13 @@ impl Studio {
     }
     pub(crate) fn project_count(&self) -> usize {
         self.workspace.parked.len() + 1
+    }
+    /// The open song in front, as an ID that outlives reordering.
+    pub(crate) fn tab(&self) -> u64 {
+        self.workspace.id
+    }
+    pub(crate) fn has_tab(&self, id: u64) -> bool {
+        self.workspace.id == id || self.workspace.parked.iter().any(|s| s.id == id)
     }
     pub(super) fn project_version(&self, index: usize) -> &str {
         let history = if index == self.workspace.active {

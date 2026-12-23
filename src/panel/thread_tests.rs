@@ -355,7 +355,7 @@ fn stopping_keeps_the_edits_already_made_as_one_undo_step() {
     assert!(s.tick(true, true));
     let id = s.producer.id();
     s.producer.stop_thread(id);
-    assert!(s.producer.error.as_ref().unwrap().contains("in the song"));
+    assert!(s.producer.note.as_ref().unwrap().contains("in the song"));
     assert!(!s.tick(true, true) && s.producer.landed.is_none());
     assert_eq!(s.project.bpm, 128.);
     assert_eq!(versions(&mut s), ["Starting point", "Edits in progress"]);

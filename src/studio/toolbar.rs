@@ -349,7 +349,7 @@ impl Studio {
             ui.add(egui::Slider::new(&mut o.tail, 0.0..=10.).text("Tail (s)"));
             if ui
                 .add_enabled(
-                    self.exporting.is_none(),
+                    !self.exports.busy(),
                     egui::Button::new("Choose folder\u{2026}"),
                 )
                 .clicked()
@@ -361,19 +361,9 @@ impl Studio {
         });
     }
     pub(super) fn export_stem_folder(&mut self, folder: std::path::PathBuf) {
-        let o = &self.stem_options;
-        let job = audio::Stems {
-            master: o.master,
-            normalize: o.normalize,
-            tail: o.tail,
-            ..Default::default()
-        };
-        self.stems = Some(job.clone());
-        let p = self.project.clone();
-        let (tx, rx) = mpsc::channel();
-        self.exporting = Some(rx);
-        std::thread::spawn(move || {
-            let _ = tx.send(job.export(&p, &folder));
+        let stems = self.stem_options;
+        self.start_export("Stems", folder, move |song, folder, progress| {
+            stems.export(song, folder, progress)
         });
     }
     fn midi_menu_row(&self, ui: &mut Ui, title: &str, show_in_capture: bool) -> Response {

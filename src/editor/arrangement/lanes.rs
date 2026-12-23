@@ -109,7 +109,7 @@ impl Range {
             ) {
                 let beat = s.beat;
                 if op == 7 {
-                    audio::jobs::export(ui.ctx(), s, a, b);
+                    audio::jobs::export(s, a, b);
                     return;
                 }
                 if op == 8 {

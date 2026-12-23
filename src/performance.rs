@@ -202,7 +202,7 @@ fn exporting_stems() {
             normalize,
             ..Default::default()
         };
-        let done = stems.export(&p, dir.path()).unwrap();
+        let done = stems.export(&p, dir.path(), &Default::default()).unwrap();
         println!(
             "{:.2?}, normalize {normalize}: {}",
             now.elapsed(),

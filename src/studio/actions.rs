@@ -21,9 +21,11 @@ impl Studio {
         self.lane = Default::default();
         self.rack = Default::default();
         self.inserts = Default::default();
+        self.edits.take();
+        self.heard.clear();
         self.stop();
         self.seek(0.);
-        self.status.clear();
+        self.clear_status();
     }
     pub(super) fn changed(&mut self) {
         self.clear_tab_redo();
@@ -218,7 +220,7 @@ impl Studio {
                 Export::Mix => self.perform(Action::Wav)?,
                 Export::Midi => self.perform(Action::Midi)?,
                 Export::Stems => {
-                    if self.exporting.is_none()
+                    if !self.exports.busy()
                         && let Some(folder) = FileDialog::new().pick_folder()
                     {
                         self.export_stem_folder(folder)

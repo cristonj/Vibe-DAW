@@ -62,6 +62,20 @@ pub struct Listener {
     pub track: Option<crate::dsp::live::Live>,
 }
 impl Listener {
+    /// What was last heard on the mix, or on one track.
+    pub fn last(&self, channel: Option<usize>) -> Option<&crate::dsp::live::Live> {
+        match channel {
+            None => self.mix.as_ref(),
+            Some(i) => self.track.as_ref().filter(|_| self.channel == i as u32),
+        }
+    }
+    /// Show this render as if it had just played on a track.
+    pub fn example(&mut self, channel: usize, frames: &[[f32; 2]]) {
+        let mut live = crate::dsp::live::Live::new(48_000);
+        live.hear(frames);
+        self.channel = channel as u32;
+        self.track = Some(live);
+    }
     pub fn clear(&mut self) {
         *self = Self::default();
     }

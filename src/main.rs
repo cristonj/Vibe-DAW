@@ -40,6 +40,7 @@ pub mod suggest;
 mod tests;
 mod updates;
 mod versions;
+mod work;
 
 use eframe::egui;
 

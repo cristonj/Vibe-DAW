@@ -57,7 +57,7 @@ pub(crate) fn actions(ui: &mut Ui, s: &mut Studio) {
             s.arrange_edit(|p| edit::split_clips(p, &ids, true, &[at]));
         }
         if clicked(ui, "Consolidate") {
-            audio::jobs::render(ui.ctx(), s, ids, false)
+            audio::jobs::render(s, ids, false)
         }
     }
     if item(ui, "Find and replace", shortcut!("", "F"), None) {
@@ -266,7 +266,7 @@ impl Menus {
                 }
                 for (name, bounce) in [("Consolidate", false), ("Bounce selection", true)] {
                     if clicked(ui, name) {
-                        audio::jobs::render(ui.ctx(), s, ids.clone(), bounce)
+                        audio::jobs::render(s, ids.clone(), bounce)
                     }
                 }
             });

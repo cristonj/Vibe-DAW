@@ -75,7 +75,7 @@ impl Studio {
         }
         self.projects.disconnected();
         self.projects.restore_link();
-        self.status.clear();
+        self.clear_status();
         if saving {
             self.error = Some(
                 "Stopped waiting for project sync. The upload may still finish. \
@@ -592,7 +592,7 @@ impl Studio {
                 }
             } else {
                 self.projects.notice.clear();
-                self.status.clear();
+                self.clear_status();
                 self.error = Some(format!("Projects · {e}"));
             }
         } else {
