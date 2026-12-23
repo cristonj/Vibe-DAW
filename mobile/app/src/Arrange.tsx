@@ -679,106 +679,110 @@ export function Arrange({
             offset.current = e.nativeEvent.contentOffset.x;
             moveX((Math.floor((offset.current * 2) / visible) * visible) / 2);
           }}
-          onTouchStart={(e) => {
-            const [a, b] = e.nativeEvent.touches;
-            if (!b) return;
-            pinch.current = {
-              distance: Math.max(1, Math.abs(a.pageX - b.pageX)),
-              zoom,
-              length,
-              scroll: offset.current,
-              x: (a.pageX + b.pageX) / 2 - laneLeft.current,
-            };
-            hold(true);
-          }}
-          onTouchEnd={(e) => letGo(e.nativeEvent.touches.length)}
-          onTouchCancel={() => letGo(0)}
-          onTouchMove={(e) => {
-            const [a, b] = e.nativeEvent.touches,
-              start = pinch.current;
-            if (!b || !start) return;
-            const next = Math.min(
-              6,
-              Math.max(
-                0.25,
-                (start.zoom * Math.abs(a.pageX - b.pageX)) / start.distance,
-              ),
-            );
-            const wide = laneWidth(visible, song.duration, next);
-            if (wide === length) return;
-            anchor.current = anchorScroll(
-              start.x,
-              start.length,
-              wide,
-              start.scroll,
-              (a.pageX + b.pageX) / 2 - laneLeft.current,
-              visible,
-            );
-            setZoom(next);
-          }}
         >
-          <Pressable
-            accessibilityRole="adjustable"
-            accessibilityLabel="Playhead"
-            accessibilityValue={{ text: "Bar " + bar }}
-            accessibilityActions={[
-              { name: "increment" },
-              { name: "decrement" },
-            ]}
-            onAccessibilityAction={(e) =>
-              seek(
-                beatTime(
-                  song,
-                  barBeat(
+          {/* On a child: the web scroller drops moves while it is locked. */}
+          <View
+            onTouchStart={(e) => {
+              const [a, b] = e.nativeEvent.touches;
+              if (!b) return;
+              pinch.current = {
+                distance: Math.max(1, Math.abs(a.pageX - b.pageX)),
+                zoom,
+                length,
+                scroll: offset.current,
+                x: (a.pageX + b.pageX) / 2 - laneLeft.current,
+              };
+              hold(true);
+            }}
+            onTouchEnd={(e) => letGo(e.nativeEvent.touches.length)}
+            onTouchCancel={() => letGo(0)}
+            onTouchMove={(e) => {
+              const [a, b] = e.nativeEvent.touches,
+                start = pinch.current;
+              if (!b || !start) return;
+              const next = Math.min(
+                6,
+                Math.max(
+                  0.25,
+                  (start.zoom * Math.abs(a.pageX - b.pageX)) / start.distance,
+                ),
+              );
+              const wide = laneWidth(visible, song.duration, next);
+              if (wide === length) return;
+              anchor.current = anchorScroll(
+                start.x,
+                start.length,
+                wide,
+                start.scroll,
+                (a.pageX + b.pageX) / 2 - laneLeft.current,
+                visible,
+              );
+              setZoom(next);
+            }}
+          >
+            <Pressable
+              accessibilityRole="adjustable"
+              accessibilityLabel="Playhead"
+              accessibilityValue={{ text: "Bar " + bar }}
+              accessibilityActions={[
+                { name: "increment" },
+                { name: "decrement" },
+              ]}
+              onAccessibilityAction={(e) =>
+                seek(
+                  beatTime(
                     song,
-                    Math.max(
-                      1,
-                      bar + (e.nativeEvent.actionName === "increment" ? 1 : -1),
+                    barBeat(
+                      song,
+                      Math.max(
+                        1,
+                        bar + (e.nativeEvent.actionName === "increment" ? 1 : -1),
+                      ),
                     ),
                   ),
-                ),
-              )
-            }
-            onPress={(e) => {
-              const at = seconds(e.nativeEvent.locationX),
-                i = Math.floor((e.nativeEvent.locationY - ruler) / row);
-              if (song.tracks[i]) select(i);
-              seek(at);
-            }}
-            onLongPress={(e) => {
-              const at = seconds(e.nativeEvent.locationX),
-                i = Math.floor((e.nativeEvent.locationY - ruler) / row);
-              const t = song.tracks[i];
-              if (t?.kind !== "midi") return;
-              const clip = t.clips.findIndex(
-                (v) => v.start <= at && v.end > at,
-              );
-              if (clip >= 0) {
-                select(i);
-                piano(i, clip);
+                )
               }
-            }}
-            style={{ width: length, minHeight: tall, overflow: "hidden" }}
-          >
-            <View pointerEvents="none" style={{ minHeight: tall }}>
-              {grid}
-              <Animated.View
-                style={{
-                  position: "absolute",
-                  top: strip,
-                  bottom: 0,
-                  width: 1.5,
-                  left: 0,
-                  transform: [{ translateX: cursor }],
-                  backgroundColor: "#fff",
-                }}
-              >
-                <Svg width={12} height={9} style={{ left: -5 }}>
-                  <Path d="M0 0 H12 L6 9Z" fill="white" />
-                </Svg>
-              </Animated.View>
-            </View>
-          </Pressable>
+              onPress={(e) => {
+                const at = seconds(e.nativeEvent.locationX),
+                  i = Math.floor((e.nativeEvent.locationY - ruler) / row);
+                if (song.tracks[i]) select(i);
+                seek(at);
+              }}
+              onLongPress={(e) => {
+                const at = seconds(e.nativeEvent.locationX),
+                  i = Math.floor((e.nativeEvent.locationY - ruler) / row);
+                const t = song.tracks[i];
+                if (t?.kind !== "midi") return;
+                const clip = t.clips.findIndex(
+                  (v) => v.start <= at && v.end > at,
+                );
+                if (clip >= 0) {
+                  select(i);
+                  piano(i, clip);
+                }
+              }}
+              style={{ width: length, minHeight: tall, overflow: "hidden" }}
+            >
+              <View pointerEvents="none" style={{ minHeight: tall }}>
+                {grid}
+                <Animated.View
+                  style={{
+                    position: "absolute",
+                    top: strip,
+                    bottom: 0,
+                    width: 1.5,
+                    left: 0,
+                    transform: [{ translateX: cursor }],
+                    backgroundColor: "#fff",
+                  }}
+                >
+                  <Svg width={12} height={9} style={{ left: -5 }}>
+                    <Path d="M0 0 H12 L6 9Z" fill="white" />
+                  </Svg>
+                </Animated.View>
+              </View>
+            </Pressable>
+          </View>
         </ScrollView>
       </View>
       {song.truncated && (
