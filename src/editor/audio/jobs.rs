@@ -293,8 +293,7 @@ pub(super) fn run(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>, tool: Tool)
                 }
                 Align(k) => {
                     let guide = &p.samples[*k];
-                    ensure!(guide.rate == r, "Choose a guide with the same sample rate");
-                    let map = analysis::align(f, &guide.frames, r, cancel);
+                    let map = analysis::align(f, r, &guide.frames, guide.rate, cancel);
                     ensure!(map.len() >= 2, "No matching attacks");
                     let map: Vec<_> = map
                         .into_iter()
