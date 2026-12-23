@@ -14,9 +14,14 @@ PACKAGES = ("Vibe-Windows-x64.msi", "Vibe-Windows-x64.exe",
             "Vibe-macOS-universal.dmg", "Vibe-Linux-x64.deb", "Vibe-Linux-arm64.deb",
             "Vibe-Linux-x64.tar.gz", "Vibe-Linux-arm64.tar.gz", "SHA256SUMS.txt")
 CONNECT = ("index.html", "config.json", "connect.js", "connect.css", "terms.html", "privacy.html")
-PUBLIC = ("autocomplete.webp", "accepted.webp", "studio.webp", "drums.webp", "piano.webp", "automation.webp", "lyrics.webp",
-          "history.webp", "threads.webp", "usage.webp", "rack.webp", "mixer.webp", "activity.webp", "recording.webp", "projects.webp",
-          "lyric-suggestion.webp", "prompter.webp", "score.webp", "score-detail.webp",
+# Captures of the app that the landing page moves through.
+TOUR = """
+accepted audio automation clip-both clip-first clip-theirs clip-yours compare conflict drums
+effects export history live lyrics merged mixer prompter providers record roll sampler score
+suggest take usage words working
+""".split()
+PUBLIC = (*(f"tour/{name}.webp" for name in TOUR),
+          "phone-arrange.webp", "phone-prompter.webp", "phone-thread.webp",
           "mark.svg", "icon-192.png", "og.png",
           "style.css", "sw.js", "downloads.js", "landing.js", "brand/wordmark.js", "brand/wordmark.css",
           "project-footer.css")

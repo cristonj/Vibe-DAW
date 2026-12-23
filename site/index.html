@@ -23,8 +23,6 @@
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="style.css">
-  <link rel="preload" href="autocomplete.webp" as="image" type="image/webp">
-  <link rel="preload" href="accepted.webp" as="image" type="image/webp">
   <link rel="stylesheet" href="brand/wordmark.css">
   <link rel="stylesheet" href="project-footer.css">
   <script src="brand/wordmark.js" defer></script>
@@ -84,230 +82,262 @@
         <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11"/></svg>
       </a>
     </div>
-    <section class="pitch" aria-labelledby="producer">
-      <h2 id="producer">Edit your song<br><span class="ink">in plain language.</span></h2>
-      <p><strong>Not a music generator.</strong> Producer is an AI assistant that works inside your project. It reads the arrangement, measures the mix and edits the real notes, clips, automation and effects while your song keeps playing. One undo takes back the whole reply.</p>
-      <div class="prompt" aria-hidden="true">
-        <span class="prompt-text">Write a bass line that follows the kick.</span><span class="caret"></span>
-        <span class="send"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5m-6 6 6-6 6 6"/></svg></span>
+    <div class="drift" aria-hidden="true"><i></i><i></i><i></i></div>
+    <section class="tour" aria-labelledby="producer">
+      <div class="pitch">
+        <h2 id="producer">Edit your song<br><span class="ink">in plain language.</span></h2>
+        <p><strong>Not a music generator.</strong> Producer is an AI assistant that edits the notes, clips, automation and effects in your project. One undo reverts everything it changed.</p>
+        <div class="prompt" aria-hidden="true">
+          <span class="prompt-text">Write a bass line that follows the kick.</span><span class="caret"></span>
+          <span class="send"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5m-6 6 6-6 6 6"/></svg></span>
+        </div>
       </div>
-      <a class="studio" href="studio.webp" aria-label="View the full-size studio screenshot">
-        <img src="studio.webp" width="1800" height="1080" loading="lazy" alt="Vibe’s arrangement, mixer and AI Producer with Last Light.">
-      </a>
+      <div class="track"><div class="stage">
+        <ol class="stops">
+          <li data-mark="Ask">
+            <h3>Ask for a change</h3>
+            <figure class="live-all">
+              <div class="shot"><img src="tour/live.webp" width="2880" height="1728" loading="lazy" alt="Vibe with the arrangement, the mixer and a Producer thread working on the song."></div>
+              <figcaption>Type what you want in the Producer panel.</figcaption>
+            </figure>
+            <figure class="live-panel">
+              <div class="shot"><img src="tour/live.webp" width="2880" height="1728" loading="lazy" alt="Producer answers “Bring the drums in later”, listens to bars 5–8, measures levels and adjusts the bass."></div>
+              <figcaption>It can listen to the song, measure it and edit your tracks.</figcaption>
+            </figure>
+            <figure class="live-mixer">
+              <div class="shot"><img src="tour/live.webp" width="2880" height="1728" loading="lazy" alt="The mixer, with the Round bass channel lit after Producer turned it down to −10 dB."></div>
+              <figcaption>Edits appear as it makes them. Here it turned the bass down to −10 dB.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Autocomplete">
+            <h3>Autocomplete notes</h3>
+            <figure class="suggest">
+              <div class="shot"><img src="tour/suggest.webp" width="2880" height="1728" loading="lazy" alt="Two bars in the piano roll followed by a suggested continuation, with a Tab to accept button."></div>
+              <figcaption>Vibe suggests the next bars in your song’s key.</figcaption>
+            </figure>
+            <figure class="accepted">
+              <div class="shot"><img src="tour/accepted.webp" width="2880" height="1728" loading="lazy" alt="The same piano roll with the suggested notes added to the clip."></div>
+              <figcaption>Press <kbd>Tab</kbd> to add them.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Providers">
+            <h3>Use your own AI plan</h3>
+            <figure class="providers">
+              <div class="shot"><img src="tour/providers.webp" width="2880" height="1728" loading="lazy" alt="Provider settings with Codex and Antigravity signed in and the share of each limit used."></div>
+              <figcaption>Sign in to Codex, Antigravity or Claude Code, and see what’s left on each plan.</figcaption>
+            </figure>
+            <figure class="usage">
+              <div class="shot"><img src="tour/usage.webp" width="2880" height="1728" loading="lazy" alt="Usage settings with messages, tokens and working time, a chart by day and a table by model."></div>
+              <figcaption>Check messages, tokens and time by day and model.</figcaption>
+            </figure>
+          </li>
+        </ol>
+      </div></div>
     </section>
 
     <section class="vision" aria-labelledby="yours">
       <h2 id="yours">Keep it <span class="ink">undeniably yours.</span></h2>
-      <p>Write, record and mix offline without an account. AI is optional.</p>
-      <p>Want a different bass line? Ask Producer to try one under your chorus. Keep the first two bars, rewrite the ending by hand or undo the whole idea in one step.</p>
-      <p class="plan">You choose whether Codex or Antigravity can hear your mix. Claude Code can read the arrangement but can’t listen to audio.</p>
+      <p class="spoken">Write, record and mix offline with no account. Use AI when you want it, or not at all.</p>
+    </section>
+
+    <section class="tour" aria-labelledby="versions">
+      <div class="intro">
+        <h2 id="versions">Run many agents <span class="ink">on one song.</span></h2>
+        <p>MVC (Music Version Control) is an open format for song history. It merges edits note by note, so agents and people can work on a song at the same time.</p>
+        <div class="links">
+          <a href="https://github.com/cristonj/mvc">MVC on GitHub <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 19 19 5M6 5h13v13"/></svg></a>
+          <a href="https://github.com/cristonj/mvc/blob/main/SPEC.md">Read the standard <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 19 19 5M6 5h13v13"/></svg></a>
+        </div>
+      </div>
+      <div class="track"><div class="stage">
+        <ol class="stops">
+          <li data-mark="Agents">
+            <h3>Eight agents write one song</h3>
+            <figure class="swarm">
+              <div class="shot">
+                <img src="tour/working.webp" width="2880" height="1728" loading="lazy" alt="">
+                <img src="tour/merged.webp" width="2880" height="1728" loading="lazy" alt="Eight tracks written by eight Producer threads: strings, bass, bells, hats, harmony, lead, drums and keys.">
+                <div class="mix">
+                  <button type="button" class="listen" aria-label="Play the song" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3 21 12 6 21Z"/></svg></button>
+                  <strong class="merged">8 of 8 parts merged</strong>
+                  <span class="audio-error" role="status"></span>
+                </div>
+              </div>
+              <figcaption>Each agent works in its own copy. When its part is done, MVC merges it into the song.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Merge">
+            <h3>Merge two edits of the same clip</h3>
+            <figure class="clip first">
+              <div class="shot"><img src="tour/clip-first.webp" width="2880" height="1728" loading="lazy" alt="A seven-note melody in the piano roll."></div>
+              <figcaption>This is the original melody.</figcaption>
+            </figure>
+            <figure class="clip">
+              <div class="shot"><img src="tour/clip-yours.webp" width="2880" height="1728" loading="lazy" alt="The melody with a new ending."></div>
+              <figcaption>You change the ending.</figcaption>
+            </figure>
+            <figure class="clip">
+              <div class="shot"><img src="tour/clip-theirs.webp" width="2880" height="1728" loading="lazy" alt="The original melody with a harmony below it in pink."></div>
+              <figcaption>At the same time, Producer adds a harmony, shown in pink.</figcaption>
+            </figure>
+            <figure class="clip">
+              <div class="shot"><img src="tour/clip-both.webp" width="2880" height="1728" loading="lazy" alt="The new ending and the harmony together in one clip."></div>
+              <figcaption>The merge keeps both.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Conflicts">
+            <h3>Resolve conflicts</h3>
+            <figure class="conflict">
+              <div class="shot"><img src="tour/conflict.webp" width="2880" height="1728" loading="lazy" alt="A Bass · alternates track below Bass holds a muted clip labeled Alternate."></div>
+              <figcaption>When two edits can’t both apply, yours stays and the other goes on a muted track to compare.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Compare">
+            <h3>Compare versions</h3>
+            <figure class="compare">
+              <div class="shot"><img src="tour/compare.webp" width="2880" height="1728" loading="lazy" alt="A bar above the arrangement switches to version A and lists one changed clip, outlined in the Lead track."></div>
+              <figcaption>Switch between two versions while the song plays. Vibe lists and outlines what changed.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="History">
+            <h3>Go back to an earlier version</h3>
+            <figure class="history">
+              <div class="shot"><img src="tour/history.webp" width="2880" height="1728" loading="lazy" alt="History with a graph of eight threads merging into Main, and the author of each change."></div>
+              <figcaption>History shows every change and who made it, including each agent.</figcaption>
+            </figure>
+            <figure class="restore">
+              <div class="shot"><img src="tour/history.webp" width="2880" height="1728" loading="lazy" alt="The selected change with buttons to restore it, compare it or review its edits."></div>
+              <figcaption>Restore an old version and the newer ones stay in the list.</figcaption>
+            </figure>
+          </li>
+        </ol>
+      </div></div>
     </section>
 
     <section class="proof" aria-labelledby="engine">
-      <h2 id="engine">Room for <span class="ink">the whole band.</span></h2>
-      <p>Give each drum its own track. Send the vocals and guitars to the same reverb. Export the full mix or hand your engineer separate stems that line up from the first beat.</p>
-      <dl class="stats">
-        <div><dt>tracks per song</dt><dd>48</dd></div>
-        <div><dt>sends per track</dt><dd>8</dd></div>
-        <div><dt>max WAV sample rate</dt><dd>96 <small>kHz</small></dd></div>
-      </dl>
+      <h2 id="engine">Up to <span class="ink">48 tracks.</span></h2>
+      <p>Each track has its own effects and up to eight sends.</p>
+      <div class="console"><img src="tour/mixer.webp" width="7740" height="522" loading="lazy" alt="Vibe’s mixer with 48 channels and the master."></div>
     </section>
 
-    <section class="features ideas" aria-labelledby="made">
-      <h2 id="made">One song. <span class="ink">Two grooves.</span></h2>
-      <div class="bento">
-        <article class="card groove" hidden>
-          <div class="copy">
-            <h3>Which beat fits the chorus?</h3>
-            <p>Press play. Switch to half-time and listen to how the same bass line feels when the snare lands on beat three.</p>
-          </div>
-          <div class="beatbox">
-            <div class="transport">
-              <button type="button" class="listen" aria-label="Play loop"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3 21 12 6 21Z"/></svg></button>
-              <div class="patterns" role="group" aria-label="Drum part">
-                <button type="button" aria-pressed="true">Straight</button>
-                <button type="button" aria-pressed="false">Half-time</button>
-              </div>
-              <span>104 BPM</span>
-            </div>
-            <div class="lanes" aria-hidden="true"></div>
-            <span class="audio-error" role="status"></span>
-          </div>
-        </article>
-        <article class="card complete">
-          <div class="copy">
-            <h3>What comes after bar two?</h3>
-            <p>Hear six more bars in the key of your song. Keep a single bar or press <kbd>Tab</kbd> in Vibe to turn the whole suggestion into notes you can edit.</p>
-          </div>
-          <div class="chord">
-            <img src="autocomplete.webp" width="1288" height="483" loading="eager" alt="Two bars in the piano roll followed by a proposed six-bar continuation with play and accept controls.">
-            <img src="accepted.webp" width="1288" height="483" loading="eager" hidden alt="The same eight bars with the continuation accepted as editable notes.">
-            <button type="button" hidden>Accept suggestion</button>
-          </div>
-        </article>
-        <article class="card history">
-          <div class="copy">
-            <h3>The old bass. The new drums.</h3>
-            <p>Save a second version of the chorus. Compare both at the same beat, then bring back just the bass line from the original. Vibe saves versions in <a class="inline" href="https://github.com/cristonj/mvc">MVC</a>, an open format for song history.</p>
-          </div>
-          <img src="history.webp" width="812" height="756" loading="lazy" alt="The history graph shows a harmony added on the Brighter hook branch and merged into Main.">
-        </article>
-        <article class="card wide shot-right">
-          <div class="copy">
-            <h3>Give each idea its own thread.</h3>
-            <p>Try a harmony with Claude while Codex works on the bridge. Find an old idea across all your songs with <kbd>Ctrl</kbd><kbd>P</kbd>.</p>
-          </div>
-          <img src="threads.webp" width="1250" height="850" loading="lazy" alt="Producer threads across three projects.">
-        </article>
-        <article class="card tall">
-          <div class="copy">
-            <h3>Steer Producer as it works.</h3>
-            <p>Watch each edit land. Tell Codex or Gemini to leave the verse alone while it works, or queue up your next request.</p>
-          </div>
-          <img src="activity.webp" width="444" height="505" loading="lazy" alt="Producer fits a verse to the guitar part and explains where it left room for a breath.">
-        </article>
-        <article class="card code">
-          <div class="copy">
-            <h3>Give the downbeat more punch.</h3>
-            <p>Ask Producer to accent the first beat of every bar. It can write a short script to do it across the song and save the technique as a skill for next time.</p>
-          </div>
-          <pre aria-label="A script that accents every downbeat of a track"><code><b>for</b> (<b>const</b> c <b>of</b> song.tracks[0].clips)
-  edit({
-    op: <i>"notes"</i>, track: 0, clip: c.clip,
-    notes: c.notes.map(n =&gt; ({ ...n,
-      velocity: n.start % 4
-        ? n.velocity * 0.9
-        : Math.min(1, n.velocity * 1.15)
-    }))
-  });</code></pre>
-        </article>
-        <article class="card">
-          <div class="copy">
-            <h3>See where your AI time goes.</h3>
-            <p>Check messages and tokens by model and day. See how much of each plan you have left and when it resets.</p>
-          </div>
-          <a class="shot" href="usage.webp" aria-label="View the full-size usage screenshot">
-            <img src="usage.webp" width="1038" height="725" loading="lazy" alt="Usage settings with messages, tokens and working time for Codex, Antigravity and Claude Code over 30 days.">
-          </a>
-        </article>
-        <article class="card half">
-          <div class="copy">
-            <h3>Punch in just one line.</h3>
-            <p>Sing along with the backing track. Set the start and end of a tricky line and replace it without recording the whole verse again.</p>
-          </div>
-          <img src="recording.webp" width="562" height="472" loading="lazy" alt="Recording setup with channel selection, meter and backing-track switch.">
-        </article>
-        <article class="card half">
-          <div class="copy">
-            <h3>Pick up where you left off.</h3>
-            <p>Vibe saves as you go, even offline. With Vibe Connect, pair once and every project on your main computer opens on your other one while it stays online.</p>
-          </div>
-          <img src="projects.webp" width="588" height="498" loading="lazy" alt="Vibe Connect with options to host this computer’s songs or enter a pairing code.">
-        </article>
-      </div>
+    <section class="tour" aria-labelledby="words">
+      <div class="intro"><h2 id="words">Sheet music <span class="ink">and lyrics.</span></h2></div>
+      <div class="track"><div class="stage">
+        <ol class="stops">
+          <li data-mark="Sheet music">
+            <h3>Turn a recording into sheet music</h3>
+            <figure class="take">
+              <div class="shot"><img src="tour/take.webp" width="2880" height="1728" loading="lazy" alt="The waveform of a four-bar guitar recording."></div>
+              <figcaption>Record a part or import one. This is four bars of guitar.</figcaption>
+            </figure>
+            <figure class="notation">
+              <div class="shot"><img src="tour/score.webp" width="2880" height="1728" loading="lazy" alt="The same four bars as standard notation and guitar tab."></div>
+              <figcaption>Vibe writes out the notes and tab on your computer. You can export them as MusicXML.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Lyrics">
+            <h3>Autocomplete lyrics</h3>
+            <figure class="lyrics">
+              <div class="shot"><img src="tour/lyrics.webp" width="2880" height="1728" loading="lazy" alt="“Every window” with a suggested ending and three more suggested lines."></div>
+              <figcaption>Press <kbd>Tab</kbd> to add the suggested lines.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Timing">
+            <h3>Time each word</h3>
+            <figure class="words">
+              <div class="shot"><img src="tour/words.webp" width="2880" height="1728" loading="lazy" alt="The words of “Every window knows this song” as blocks on a grid of beats."></div>
+              <figcaption>Tap along with the song, or drag words on the grid. Vibe can also transcribe an English vocal.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Teleprompter">
+            <h3>Read lyrics from a teleprompter</h3>
+            <figure class="prompter">
+              <div class="shot"><img src="tour/prompter.webp" width="2880" height="1728" loading="lazy" alt="“Let the needle find the groove” with “needle” lit up and “NEE-duhl” underneath."></div>
+              <figcaption>The current word lights up, with its pronunciation underneath.</figcaption>
+            </figure>
+          </li>
+        </ol>
+      </div></div>
     </section>
 
-    <section class="features words" aria-labelledby="words">
-      <h2 id="words">From a hum to <span class="ink">the page.</span></h2>
-      <div class="bento">
-        <article class="card sheet">
-          <div class="copy">
-            <h3>Recordings become sheet music.</h3>
-            <p>Play a part into the mic and Vibe writes down the notes, on your computer. Drum hits land on a percussion staff. Guitar and bass get real tab, with chord diagrams if you want them. Add fingerings, transpose for any instrument and export MusicXML.</p>
-          </div>
-          <a class="shot" href="score.webp" aria-label="View the full-size sheet music screenshot">
-            <picture>
-              <source media="(max-width:900px)" srcset="score-detail.webp" width="611" height="648">
-              <img src="score.webp" width="1800" height="1080" loading="lazy" alt="Sheet music for Last Light with guitar and piano parts on separate staves.">
-            </picture>
-          </a>
-        </article>
-        <article class="card">
-          <div class="copy">
-            <h3>Write the next line. Or sing it.</h3>
-            <p>Start a lyric and try the next few lines over your track. Press <kbd>Tab</kbd> to keep them all or <kbd>Ctrl+→</kbd> to take one word. Already sang it in English? Vibe can turn a vocal into timed lyrics without uploading it.</p>
-          </div>
-          <a class="shot suggestion" href="lyric-suggestion.webp" aria-label="View the full-size lyric suggestion screenshot">
-            <img src="lyric-suggestion.webp" width="554" height="224" loading="lazy" alt="“Every window” with a suggested ending and three more lyric lines, each marked with its bar.">
-          </a>
-        </article>
-        <article class="card">
-          <div class="copy">
-            <h3>Sing with the teleprompter.</h3>
-            <p>Press <kbd>L</kbd> to follow your lyrics syllable by syllable. See pronunciation cues under the line, count through rests and loop a phrase to rehearse.</p>
-          </div>
-          <a class="shot prompter" href="prompter.webp" aria-label="View the full-size teleprompter screenshot">
-            <img src="prompter.webp" width="1080" height="540" loading="lazy" alt="Teleprompter partway through “Let the needle find the groove”, with “NEE-duhl” under the current word and the next line below.">
-          </a>
-        </article>
-      </div>
-    </section>
-
-    <section class="tools" aria-labelledby="hands">
-      <h2 id="hands">Shape <span class="ink">every note.</span></h2>
-      <nav class="views" aria-label="Studio views">
-        <a href="drums.webp" aria-current="true">Drums</a>
-        <a href="piano.webp">Piano roll</a>
-        <a href="rack.webp">Rack</a>
-        <a href="mixer.webp">Mixer</a>
-        <a href="automation.webp">Automation</a>
-        <a href="lyrics.webp">Lyrics</a>
-      </nav>
-      <figure>
-        <a class="editor" href="drums.webp" aria-label="View the full-size editor screenshot">
-          <img src="drums.webp" width="889" height="312" fetchpriority="low" alt="Two bars of the Lo-fi kit with a three-clap fill at the end of bar eight.">
-        </a>
-        <figcaption aria-live="polite">
-          <span>Start with a kick. Sneak in three claps at the end of bar eight. Try the whole groove in 7/8.</span>
-          <span hidden>Strum a chord, slide into a note or snap a whole phrase to the key. Try it on your favorite VST3 synth.</span>
-          <span hidden>See the steps of every instrument for the same bars and program them in one place.</span>
-          <span hidden>Send the drums to a bus, duck the bass under the kick and move a fader with the knob on your desk.</span>
-          <span hidden>Draw a filter sweep into the chorus, or turn on Write and perform it while the song plays.</span>
-          <span hidden>Tap along to time each word, then drag it into place. Split long words into syllables for precise entrances.</span>
-        </figcaption>
-        <button type="button" class="cycle" hidden>Pause slideshow</button>
-      </figure>
-    </section>
-
-    <section class="tools depth" aria-labelledby="depth">
-      <h2 id="depth">From a rough loop <span class="ink">to a finished song.</span></h2>
-      <div class="specs">
-        <div>
-          <h3>Find the right sound</h3>
-          <p>Audition samples at your song’s tempo. Slice a drum loop and play each hit from a different key on your MIDI keyboard.</p>
-        </div>
-        <div>
-          <h3>Build the arrangement</h3>
-          <p>Repeat a riff across three choruses. Edit the first one to update all three, or unlink the last one for a different ending.</p>
-        </div>
-        <div>
-          <h3>Get the vocal right</h3>
-          <p>Loop the verse and record a few 24-bit takes. Keep the opening line from take two and the high note from take four.</p>
-        </div>
-        <div>
-          <h3>Fix a late entrance</h3>
-          <p>Move a guitar chord onto the beat without changing its pitch. Leave the rest of the performance in place.</p>
-        </div>
-        <div>
-          <h3>Make room for the kick</h3>
-          <p>Use the kick to turn the bass down briefly on each hit. Adjust how fast the bass comes back until the groove feels right.</p>
-        </div>
-        <div>
-          <h3>Send it to the band</h3>
-          <p>Share a mix for rehearsal, a MIDI part for the keyboard player and a MusicXML score for anyone reading along.</p>
-        </div>
-      </div>
+    <section class="tour" aria-labelledby="hands">
+      <div class="intro"><h2 id="hands">Edit every part <span class="ink">by hand.</span></h2></div>
+      <div class="track"><div class="stage">
+        <ol class="stops">
+          <li data-mark="Record">
+            <h3>Record audio and MIDI</h3>
+            <figure class="record">
+              <div class="shot"><img src="tour/record.webp" width="2880" height="1728" loading="lazy" alt="Recording setup with a microphone, count-in, a punch range from bar 5 to bar 7 and an input meter."></div>
+              <figcaption>Record a microphone, an instrument or a MIDI keyboard. Turn on Punch to record only the bars you choose.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Notes">
+            <h3>Write notes</h3>
+            <figure class="roll">
+              <div class="shot"><img src="tour/roll.webp" width="2880" height="1728" loading="lazy" alt="A guitar phrase in the piano roll with its velocity lane."></div>
+              <figcaption>Draw notes, chords and slides in the piano roll, and snap them to a key.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Drums">
+            <h3>Program drums</h3>
+            <figure class="drums">
+              <div class="shot"><img src="tour/drums.webp" width="2880" height="1728" loading="lazy" alt="Two bars of drums in the step grid, ending with a clap fill."></div>
+              <figcaption>Click steps on or off, in 4/4 or odd meters like 7/8.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Audio">
+            <h3>Edit audio</h3>
+            <figure class="audio">
+              <div class="shot"><img src="tour/audio.webp" width="2880" height="1728" loading="lazy" alt="Two bars of drums with orange markers holding the hits on the beat."></div>
+              <figcaption>The orange markers move late hits onto the beat. You can also change a clip’s tempo and pitch.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Sampler">
+            <h3>Build a sampler instrument</h3>
+            <figure class="sampler">
+              <div class="shot"><img src="tour/sampler.webp" width="2880" height="1728" loading="lazy" alt="The sampler with a recording mapped across a keyboard."></div>
+              <figcaption>Load recordings or slice up a loop, then play them from a MIDI keyboard.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Effects">
+            <h3>Add effects</h3>
+            <figure class="effects">
+              <div class="shot"><img src="tour/effects.webp" width="2880" height="1728" loading="lazy" alt="An equalizer curve over the spectrum of a guitar track, with a compressor below."></div>
+              <figcaption>Every track has an EQ, compressor, gate, echo, reverb and limiter. You can add VST3 plug-ins.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Automation">
+            <h3>Automate changes</h3>
+            <figure class="automation">
+              <div class="shot"><img src="tour/automation.webp" width="2880" height="1728" loading="lazy" alt="A low-pass filter opening and closing over eight bars."></div>
+              <figcaption>Draw how a control moves over time, or record it as you turn the knob.</figcaption>
+            </figure>
+          </li>
+          <li data-mark="Export">
+            <h3>Export your song</h3>
+            <figure class="export">
+              <div class="shot"><img src="tour/export.webp" width="2880" height="1728" loading="lazy" alt="Export settings with seven audio formats, channels, sample rate and bit depth."></div>
+              <figcaption>Save a mix up to 96 kHz, or export stems, MIDI or a DAWproject file for another DAW.</figcaption>
+            </figure>
+          </li>
+        </ol>
+      </div></div>
     </section>
 
     <section class="phone" aria-labelledby="phone">
-      <span class="soon">Coming soon</span>
       <h2 id="phone">Vibe on <span class="ink">your phone.</span></h2>
-      <p>Leave Vibe running on your computer and pair your iPhone. Take the lyrics into the vocal booth, record a take and hear it back in the mix.</p>
+      <p>Connect to Vibe on your computer to play, record, mix and read lyrics.</p>
+      <div class="phones">
+        <div class="notice"><strong>Vibe</strong><small>now</small><span>The iPhone app is coming soon.</span></div>
+        <img src="phone-prompter.webp" width="585" height="1266" loading="lazy" alt="The teleprompter on iPhone with a lyric lit up as it’s sung.">
+        <img src="phone-arrange.webp" width="585" height="1266" loading="lazy" alt="The arrangement and mixer for Last Light on iPhone.">
+        <img src="phone-thread.webp" width="585" height="1266" loading="lazy" alt="A Producer thread on iPhone with advice about the vocal.">
+      </div>
     </section>
 
     <section class="community" aria-labelledby="open">
-      <h2 id="open">Free and open, <span class="ink">for good.</span></h2>
-      <p>Vibe is MIT licensed, from the audio engine to the pixels. No paid tier, no tracking and no locked features. Read the code, take it apart or help build the next release. This page shows the latest work on the main branch.</p>
+      <h2 id="open">Free and <span class="ink">open source.</span></h2>
+      <p>MIT licensed. No paid tier, tracking or locked features.</p>
       <div class="links">
         <a class="star" href="https://github.com/cristonj/Vibe-DAW" aria-label="Star Vibe on GitHub">
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="1.3" d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z"/></svg>
@@ -342,8 +372,8 @@
     </section>
 
     <section class="closing">
-      <h2>Make it <span class="ink">yours.</span></h2>
-      <p>Free on Windows, macOS and Linux. Open the Afterglow demo, press Space and start pulling it apart.</p>
+      <h2>Get <span class="ink">Vibe.</span></h2>
+      <p>Free for Windows, macOS and Linux. Open the included demo song to look around.</p>
       <div class="links">
         <a href="#top" class="get">Get Vibe for free
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 20V4m-7 7 7-7 7 7"/></svg>

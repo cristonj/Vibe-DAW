@@ -39,10 +39,7 @@ class PublicPortal(TestCase):
             self.assertIn('<a class="detail" href="https://github.com/cristonj/Vibe-DAW">GitHub', html)
             self.assertIn('class="release-info"', html.split('</details>')[0])
             self.assertNotIn('class="score"', html)
-            self.assertIn('src="history.webp"', html)
-            views = html.split('<nav class="views"', 1)[1].split("</nav>", 1)[0]
-            self.assertEqual(re.findall(r'href="([^"]+)"', views),
-                             ["drums.webp", "piano.webp", "rack.webp", "mixer.webp", "automation.webp", "lyrics.webp"])
+            self.assertIn('href="https://github.com/cristonj/mvc"', html)
             self.assertIn('<h1>The open-source agentic DAW</h1>', html)
             self.assertIn('id="moving-from-web"', html)
             self.assertIn('#moving-from-the-web-edition', html)
@@ -85,6 +82,19 @@ class PortalTest(TestCase):
         ids = re.findall(r'\sid="([^"]+)"', html)
         self.assertEqual(len(ids), len(set(ids)))
         self.assertLessEqual(set(re.findall(r"url\(#([^)]+)\)", html)), set(ids))
+
+    def test_every_picture_in_a_tour_has_a_part_to_frame_and_a_caption(self):
+        html = (brand.SITE / "index.html").read_text(encoding="utf-8")
+        css = (brand.SITE / "style.css").read_text(encoding="utf-8")
+        figures = re.findall(r'<figure class="([^"]+)">(.*?)</figure>', html, re.S)
+        self.assertGreater(len(figures), 20)
+        for name, body in figures:
+            with self.subTest(figure=name):
+                self.assertRegex(body, r"<figcaption>.+</figcaption>")
+                self.assertRegex(css, rf"[.]{name.split()[0]}\b[^{{}}]*{{--")
+        for stop in re.findall(r"<li data-mark=(.*?)</li>", html, re.S):
+            self.assertEqual(stop.count("<h3>"), 1)
+            self.assertIn("<figure", stop)
 
     def test_local_files_are_checked_and_images_keep_their_shape(self):
         html = (brand.SITE / "index.html").read_text(encoding="utf-8")
