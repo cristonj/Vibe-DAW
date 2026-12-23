@@ -515,24 +515,8 @@ fn vocode(
 
 // Constant pitch can share a polyphase sinc table across independent chunks.
 fn resample(input: &[Frame], len: usize, ratio: f64, cancel: Cancel) -> Option<Vec<Frame>> {
-    let cutoff = 1. / ratio.max(1.) as f32;
-    let table: Vec<[f32; 32]> = (0..=1024)
-        .map(|p| {
-            let mut taps = std::array::from_fn(|j| {
-                let d = j as f32 - 15. - p as f32 / 1024.;
-                let a = PI * d * cutoff;
-                let sinc = if a.abs() < 1e-6 { 1. } else { a.sin() / a };
-                sinc * (0.5 + 0.5 * (PI * d / 16.).cos())
-            });
-            let sum = taps.iter().sum::<f32>();
-            for v in &mut taps {
-                *v /= sum
-            }
-            taps
-        })
-        .collect();
+    let table = &super::sinc::Kernel::hann(1. / ratio.max(1.) as f32);
     let mut out = vec![[0.; 2]; len];
-    let table = &table;
     for (block, part) in out.chunks_mut(262144).enumerate() {
         if cancel() {
             return None;
@@ -541,7 +525,7 @@ fn resample(input: &[Frame], len: usize, ratio: f64, cancel: Cancel) -> Option<V
         crate::parallel::map(chunks, |(chunk, slice): (usize, &mut [Frame])| {
             for (i, f) in slice.iter_mut().enumerate() {
                 let pos = (block * 262144 + chunk * 65536 + i) as f64 * ratio;
-                let weights = &table[(pos.fract() * 1024.).round() as usize];
+                let weights = table.nearest(pos.fract());
                 for (j, w) in weights.iter().enumerate() {
                     if let Some(v) = input.get((pos as usize + j).wrapping_sub(15)) {
                         f[0] += v[0] * w;

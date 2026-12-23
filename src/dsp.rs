@@ -9,6 +9,7 @@ pub mod live;
 pub mod repair;
 pub mod separate;
 pub mod signal;
+pub(crate) mod sinc;
 pub mod stretch;
 pub mod transcribe;
 pub mod tune;

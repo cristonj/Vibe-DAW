@@ -168,6 +168,10 @@ pub struct Recording {
     looped: Option<(f64, f64, f64)>,
     equal: bool,
     raw: bool,
+    /// Reads between samples at the rate this plays at.
+    kernel: Arc<crate::dsp::sinc::Kernel>,
+    /// Source samples per output sample.
+    ratio: f64,
 }
 struct Event {
     performance: Option<Box<performance::Performance>>,

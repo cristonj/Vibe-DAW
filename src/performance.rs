@@ -126,6 +126,27 @@ fn studio_performance() {
     ui(&song, Dock::Editor, "100,000 notes, one clip");
 }
 
+#[test]
+#[ignore = "performance test, run separately in release mode"]
+fn reading_recordings_between_samples() {
+    for rate in [48_000, 44_100] {
+        let sound = (0..rate * 4).map(|n| [(n as f32 * 0.05).sin() * 0.2; 2]);
+        let mut song = Project {
+            samples: vec![crate::files::Sample::transient(sound.collect(), rate)],
+            ..Default::default()
+        };
+        for i in 0..48 {
+            let mut t = Track::new(&format!("Take {i}"), Sound::Audio);
+            let mut c = Clip::new("Take", 0., 16.);
+            c.sample = Some(0);
+            c.repeat = true;
+            t.clips.push(c);
+            song.tracks.push(t);
+        }
+        render(&song, &format!("48 recordings at {rate} Hz,"));
+    }
+}
+
 /// Producer's check runs after every batch of edits, so it sets the pace of a session.
 #[test]
 #[ignore = "performance test, run separately in release mode"]
