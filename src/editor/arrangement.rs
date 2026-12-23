@@ -1,6 +1,7 @@
 //! Track headers, timeline layout and clip interactions.
 
 pub(super) mod commands;
+mod dragging;
 mod folders;
 mod header;
 mod lanes;
@@ -80,6 +81,8 @@ impl Studio {
         }
         let mut drop_track = None;
         let mut drop_clip = None;
+        let mut moving = None;
+        let lifted = self.lifted_clips(ui);
         let mut cut = None;
         let mut move_cue = None;
         let mut picked = None;
@@ -566,22 +569,24 @@ impl Studio {
                                 .press_origin()
                                 .is_some_and(|pos| on_edge(rect, pos, RESIZE_WIDTH))
                         });
-                        draw_clip(
-                            &p,
-                            rect,
-                            c,
-                            &self.project,
-                            tint(c.tint, col),
-                            if (selected && self.clip == Some(j))
-                                || self.clips_selected.contains(&(i, j))
-                            {
-                                ClipState::Selected
-                            } else {
-                                ClipState::Normal
-                            },
-                            t.disabled || t.mute || c.muted,
-                        );
-                        light(&p, rect, 4., self.glow.level(Mark::Clip(c.id.0)));
+                        if !lifted.contains(&(i, j)) {
+                            draw_clip(
+                                &p,
+                                rect,
+                                c,
+                                &self.project,
+                                tint(c.tint, col),
+                                if (selected && self.clip == Some(j))
+                                    || self.clips_selected.contains(&(i, j))
+                                {
+                                    ClipState::Selected
+                                } else {
+                                    ClipState::Normal
+                                },
+                                t.disabled || t.mute || c.muted,
+                            );
+                            light(&p, rect, 4., self.glow.level(Mark::Clip(c.id.0)));
+                        }
                         let left_edge =
                             |pos: Pos2| pos.x < rect.left() + RESIZE_WIDTH.min(rect.width() / 3.);
                         let edge = if resize {
@@ -629,18 +634,17 @@ impl Studio {
                                 snap_at(&meter, 0., base + (pos.x - origin.x) / ppb, self.snap)
                                     .max(0.);
                             let to = rows.target(pos.y - y0, row).unwrap_or(i);
-                            let xx = x0 + at * ppb;
-                            let yy = y0 + rows.positions[to].unwrap_or(top);
-                            p.vline(xx, yy..=yy + row, Stroke::new(2_f32, ACCENT));
+                            let drag = commands::ClipDrag {
+                                anchor: (i, j),
+                                to,
+                                at,
+                                edge,
+                                delta: at - base,
+                                copy: ui.input(|i| i.modifiers.alt),
+                            };
+                            moving = Some(drag);
                             if response.drag_stopped_by(PointerButton::Primary) {
-                                drop_clip = Some((
-                                    (i, j),
-                                    to,
-                                    at,
-                                    edge,
-                                    at - base,
-                                    ui.input(|i| i.modifiers.alt),
-                                ));
+                                drop_clip = Some(drag);
                             }
                         }
                     }
@@ -661,6 +665,9 @@ impl Studio {
                         }
                     }
                     self.set_clips(ids, None);
+                }
+                if let Some(drag) = moving {
+                    self.draw_dragged(&p, drag, &rows, pos2(x0, y0), ppb, row);
                 }
                 self.ghost
                     .clips(&self.project, &p, pos2(x0, y0), ppb, row, |i| {
@@ -760,16 +767,10 @@ impl Studio {
         if let Some((i, to)) = drop_track {
             commands::reorder(self, i, to)
         }
-        // Dropping a clip where it was is a click that slipped, not an edit.
-        if let Some((id, to, at, edge, delta, copy)) = drop_clip
-            && (delta != 0. || edge == 0 && (to != id.0 || copy))
-        {
-            if edge == 0 {
-                commands::move_selection(self, id, to, at, copy);
+        if let Some(drag) = drop_clip.filter(commands::ClipDrag::changes) {
+            commands::drop_clips(self, drag);
+            if drag.edge == 0 {
                 self.suggest_after_clips();
-            } else {
-                let ids: Vec<_> = self.clip_ids(id.0, id.1).into_iter().collect();
-                self.arrange_edit(|p| crate::edit::resize_clips(p, &ids, true, edge == 2, delta));
             }
         }
         if let Some((i, hit)) = picked {

@@ -63,27 +63,75 @@ pub(crate) fn fade(p: &mut Project, ids: &[ClipId], auto: bool) -> anyhow::Resul
     }
     Ok("Crossfaded audio".into())
 }
-pub(crate) fn move_selection(s: &mut Studio, anchor: ClipId, to: usize, at: f32, copy: bool) {
-    let mut ids: Vec<_> = s.clip_ids(anchor.0, anchor.1).into_iter().collect();
-    if let Some(idx) = ids.iter().position(|x| *x == anchor) {
-        ids.swap(0, idx)
+/// A clip gesture in progress, or the one just finished.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ClipDrag {
+    pub anchor: ClipId,
+    pub to: usize,
+    pub at: f32,
+    /// 0 moves the clip, 1 drags its right edge and 2 its left edge.
+    pub edge: u8,
+    pub delta: f32,
+    pub copy: bool,
+}
+impl ClipDrag {
+    /// Dropping a clip where it was is a click that slipped, not an edit.
+    pub fn changes(&self) -> bool {
+        self.delta != 0. || self.edge == 0 && (self.to != self.anchor.0 || self.copy)
     }
-    let mut moved = std::collections::BTreeSet::new();
-    if s.arrange_edit(|p| {
-        let msg = edit::move_clips(p, &ids, false, to, at, copy)?;
+    /// Apply the gesture and name the clips it placed. The drop and the preview
+    /// under the pointer share this, so a clip lands exactly where it was shown.
+    pub fn apply(
+        &self,
+        p: &mut Project,
+        mut ids: Vec<ClipId>,
+    ) -> anyhow::Result<(String, std::collections::BTreeSet<ClipId>)> {
+        if let Some(idx) = ids.iter().position(|x| *x == self.anchor) {
+            ids.swap(0, idx)
+        }
+        if self.edge != 0 {
+            let msg = edit::resize_clips(p, &ids, true, self.edge == 2, self.delta)?;
+            return Ok((msg, ids.into_iter().collect()));
+        }
+        let msg = edit::move_clips(p, &ids, false, self.to, self.at, self.copy)?;
         let mut counts = vec![0; p.tracks.len()];
         for &(i, _) in &ids {
-            counts[i + to - anchor.0] += 1;
+            counts[i + self.to - self.anchor.0] += 1;
         }
+        let mut moved = std::collections::BTreeSet::new();
         for (i, n) in counts.into_iter().enumerate() {
             let len = p.tracks[i].clips.len();
             moved.extend((len - n..len).map(|j| (i, j)));
         }
         fade(p, &moved.iter().copied().collect::<Vec<_>>(), true)?;
-        Ok(msg)
-    }) {
-        s.set_clips(moved, None);
+        Ok((msg, moved))
     }
+}
+pub(crate) fn drop_clips(s: &mut Studio, drag: ClipDrag) {
+    let ids: Vec<_> = s
+        .clip_ids(drag.anchor.0, drag.anchor.1)
+        .into_iter()
+        .collect();
+    let mut placed = Default::default();
+    let done = s.arrange_edit(|p| {
+        let (msg, moved) = drag.apply(p, ids)?;
+        placed = moved;
+        Ok(msg)
+    });
+    if done && drag.edge == 0 {
+        s.set_clips(placed, None);
+    }
+}
+pub(crate) fn move_selection(s: &mut Studio, anchor: ClipId, to: usize, at: f32, copy: bool) {
+    let drag = ClipDrag {
+        anchor,
+        to,
+        at,
+        edge: 0,
+        delta: at - s.project.tracks[anchor.0].clips[anchor.1].start,
+        copy,
+    };
+    drop_clips(s, drag);
 }
 pub(crate) fn reorder(s: &mut Studio, i: usize, to: usize) {
     let ids = context::track_ids(s, i);
