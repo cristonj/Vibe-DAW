@@ -243,6 +243,7 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | **Ctrl+P** / **Ctrl+T** | Find threads in open and recent projects / new thread |
 | **Ctrl+Shift+P** | Find any action, setting, thread or project by name |
 | **F2** | Rename the active project |
+| **Middle-click** a tab | Close that project |
 | **Ctrl+S** / **Ctrl+Shift+S** | Save immediately / choose a new local file |
 | **Ctrl+I** / **Ctrl+E** | Import / export WAV |
 | **Ctrl+Z** / **Ctrl+Y** | Undo / redo |
@@ -456,7 +457,7 @@ Vibe is an independent project. OpenAI, Google, Anthropic and Steinberg do not m
 
 ## Projects and sync
 
-Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 12 local files. Search by song title, filename or folder. Drag project tabs to reorder them without switching songs. **Remove from recents** removes a shortcut and leaves the file alone.
+Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcuts to the last 50 local files and shows when each was last edited. Search by song title, filename or folder. Drag project tabs to reorder them without switching songs. Close any tab with its **×** or a middle-click. Tabs with the same name also show their folder. **Remove from recents** removes a shortcut and leaves the file alone.
 
 ### Vibe Connect
 

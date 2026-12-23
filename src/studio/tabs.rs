@@ -6,6 +6,8 @@ impl Studio {
     pub(super) fn project_strip(&mut self, ctx: &Context) {
         let n = self.project_count();
         self.advance_tab_menu(ctx);
+        let places = self.tab_places();
+        let mut close = None;
         let edit_id = Id::new(("project-name", self.workspace.id));
         let editing = ctx.memory(|m| m.has_focus(edit_id));
         let rename = !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::F2));
@@ -35,23 +37,28 @@ impl Studio {
                                     let mut action = None;
                                     let mut tabs=Vec::with_capacity(n);
                                     let mut moving=None;
-                                    for i in 0..n {
+                                    for (i, place) in places.iter().enumerate() {
                                         let (project, a, dirty) = self.project_at(i);
                                         let name = if project.name.trim().is_empty() {
                                             "Untitled"
                                         } else {
                                             project.name.trim()
-                                        };
+                                        }
+                                        .to_owned();
                                         let current = i == self.project_index();
                                         let indicator = a.indicator();
                                         let left = if indicator.is_some() { 25. } else { 13. };
-                                        let right = if current { 33. } else { 16. }
-                                            + if dirty { 10. } else { 0. };
+                                        // The close button keeps its space while hidden.
+                                        let right = 33. + if dirty { 10. } else { 0. };
+                                        let mut caption = match self.project_version(i) {
+                                            "Main" | "" => name.clone(),
+                                            version => format!("{name} · {version}"),
+                                        };
+                                        if let Some(place) = place {
+                                            caption = format!("{caption} · {place}");
+                                        }
                                         let mut job = text::LayoutJob::simple_singleline(
-                                            match self.project_version(i) {
-                                                "Main" | "" => name.into(),
-                                                version => format!("{name} · {version}"),
-                                            },
+                                            caption,
                                             bold(13.),
                                             if current { FG } else { DIM },
                                         );
@@ -71,7 +78,7 @@ impl Studio {
                                             ui.allocate_exact_size(size, Sense::hover());
                                         let body = Rect::from_min_max(
                                             rect.min,
-                                            rect.max - vec2(if current { 29. } else { 0. }, 0.),
+                                            rect.max - vec2(29., 0.),
                                         );
                                         let id = ui.id().with(i);
                                         let pick = ui.interact(
@@ -88,14 +95,27 @@ impl Studio {
                                             moving=Some((i,pick.drag_stopped()));
                                         }
                                         let begin = current && (pick.double_clicked() || rename);
+                                        let (tab, path) = self.tab_info(i);
+                                        if pick.middle_clicked() {
+                                            close = Some(tab);
+                                        }
                                         if !current && pick.clicked() {
                                             action = Some(Action::SwitchProject(i));
                                         }
                                         if current && reveal {
                                             pick.scroll_to_me(None);
                                         }
+                                        let cross = ui.interact(
+                                            Rect::from_center_size(
+                                                rect.right_center() - vec2(15., 0.),
+                                                Vec2::splat(22.),
+                                            ),
+                                            id.with("close"),
+                                            Sense::click(),
+                                        );
+                                        let over = ui.rect_contains_pointer(rect);
                                         let p = ui.painter();
-                                        if current || pick.hovered() || pick.has_focus() {
+                                        if current || over || pick.has_focus() {
                                             p.rect_filled(
                                                 rect,
                                                 CornerRadius {
@@ -141,14 +161,16 @@ impl Studio {
                                             p.galley(origin, g, if current { FG } else { DIM });
                                         }
                                         pick.widget_info(|| {
-                                            WidgetInfo::labeled(WidgetType::Button, true, name)
+                                            WidgetInfo::labeled(WidgetType::Button, true, &name)
                                         });
                                         self.tab_menu(&pick, i);
                                         pick.on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text(format!(
-                                                "{name} · {} threads{} · Drag to reorder · Double-click to rename",
+                                                "{name} · {} threads{} · Drag to reorder · Double-click to rename{}",
                                                 a.all().count(),
-                                                if dirty { " · Unsaved" } else { "" }
+                                                if dirty { " · Unsaved" } else { "" },
+                                                path.map(|p| format!("\n{}", p.display()))
+                                                    .unwrap_or_default()
                                             ));
                                         if current {
                                             if editing || begin {
@@ -182,35 +204,38 @@ impl Studio {
                                                     }
                                                 }
                                             }
+                                        }
+                                        cross.widget_info(|| {
+                                            WidgetInfo::labeled(
+                                                WidgetType::Button,
+                                                true,
+                                                if current {
+                                                    "Close project".to_owned()
+                                                } else {
+                                                    format!("Close {name}")
+                                                },
+                                            )
+                                        });
+                                        if current || over || cross.has_focus() {
                                             let p = ui.painter();
-                                            let r = Rect::from_center_size(
-                                                rect.right_center() - vec2(15., 0.),
-                                                Vec2::splat(22.),
-                                            );
-                                            let hit =
-                                                ui.interact(r, id.with("close"), Sense::click());
-                                            let face = quiet_face(p, r, &hit, false);
+                                            let face = quiet_face(p, cross.rect, &cross, false);
                                             icon(
                                                 p,
                                                 face.center(),
                                                 Icon::Close,
-                                                if hit.hovered() { FG } else { DIM },
+                                                if cross.hovered() { FG } else { DIM },
                                             );
-                                            hit.widget_info(|| {
-                                                WidgetInfo::labeled(
-                                                    WidgetType::Button,
-                                                    true,
-                                                    "Close project",
-                                                )
-                                            });
-                                            if hit
-                                                .on_hover_cursor(CursorIcon::PointingHand)
-                                                .on_hover_text(shortcut!("Close project · ", "W"))
-                                                .clicked()
-                                            {
-                                                action = Some(Action::CloseProject);
-                                            }
                                         }
+                                        if cross.clicked() || cross.middle_clicked() {
+                                            close = Some(tab);
+                                        }
+                                        cross
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text(if current {
+                                                shortcut!("Close project · ", "W")
+                                            } else {
+                                                "Close project"
+                                            });
                                     }
                                     if let Some((from,drop))=moving
                                         && let Some(pos)=ui.input(|i|i.pointer.interact_pos()){
@@ -252,5 +277,8 @@ impl Studio {
                     }
                 });
             });
+        if let Some(id) = close {
+            self.close_tab(ctx, id);
+        }
     }
 }

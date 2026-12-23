@@ -7,13 +7,21 @@ use std::{
     thread,
 };
 
-const LIMIT: usize = 12;
+const LIMIT: usize = 50;
+
+struct Found {
+    path: PathBuf,
+    title: Option<String>,
+    edited: Option<String>,
+}
 
 #[derive(Default)]
 pub(super) struct Recent {
     paths: Vec<PathBuf>,
     pub(super) titles: std::collections::HashMap<PathBuf, String>,
-    lookup: Option<mpsc::Receiver<(PathBuf, String)>>,
+    /// When each file was last written, ready to show.
+    pub(super) edited: std::collections::HashMap<PathBuf, String>,
+    lookup: Option<mpsc::Receiver<Found>>,
     pub(super) refreshed: bool,
     send: Option<mpsc::Sender<Vec<PathBuf>>>,
     worker: Option<thread::JoinHandle<()>>,
@@ -64,19 +72,37 @@ impl Recent {
             self.lookup = Some(rx);
             thread::spawn(move || {
                 for path in paths {
-                    if let Some(name) = saved_title(&path) {
-                        if tx.send((path, name)).is_err() {
-                            break;
-                        }
-                        wake.request_repaint();
+                    let edited = fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(crate::clock::written);
+                    let title = saved_title(&path);
+                    if tx
+                        .send(Found {
+                            path,
+                            title,
+                            edited,
+                        })
+                        .is_err()
+                    {
+                        break;
                     }
+                    wake.request_repaint();
                 }
             });
         }
         if let Some(rx) = &self.lookup {
-            self.titles.extend(rx.try_iter());
+            for found in rx.try_iter() {
+                if let Some(edited) = found.edited {
+                    self.edited.insert(found.path.clone(), edited);
+                }
+                if let Some(title) = found.title {
+                    self.titles.insert(found.path, title);
+                }
+            }
         }
         self.titles.retain(|path, _| self.paths.contains(path));
+        self.edited.retain(|path, _| self.paths.contains(path));
     }
 
     pub(super) fn load() -> Self {
@@ -170,6 +196,30 @@ mod tests {
         };
         files::save(&song, &file)?;
         assert_eq!(saved_title(&file), Some(song.name));
+        Ok(())
+    }
+
+    #[test]
+    fn finds_when_each_file_was_written_in_the_background() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("song.vibe");
+        files::save(&crate::model::Project::default(), &file)?;
+        let mut recent = Recent::default();
+        recent.remember(&dir.path().join("missing.vibe"));
+        recent.remember(&file);
+        let ctx = eframe::egui::Context::default();
+        for _ in 0..500 {
+            recent.refresh_titles(&ctx);
+            if !recent.edited.is_empty() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(recent.edited.len(), 1);
+        assert!(recent.edited[&file].ends_with('M'));
+        recent.forget(&file);
+        recent.refresh_titles(&ctx);
+        assert!(recent.edited.is_empty());
         Ok(())
     }
 

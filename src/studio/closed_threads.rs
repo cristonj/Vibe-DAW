@@ -4,6 +4,9 @@ use super::thread_store::{Key as ProjectKey, Store};
 use super::*;
 use crate::panel::{Archive, Brief};
 
+/// Reading the threads of every recent project would slow the start down.
+const CLOSED: usize = 12;
+
 pub(super) struct ClosedProject {
     pub(super) path: PathBuf,
     key: ProjectKey,
@@ -75,13 +78,12 @@ impl ClosedProjects {
 impl Studio {
     pub(super) fn refresh_closed_threads(&mut self, ctx: &Context) {
         self.projects.recent.refresh_titles(ctx);
+        let recent = self.projects.recent.paths();
+        let recent = &recent[..recent.len().min(CLOSED)];
         let mut closed = std::mem::take(&mut self.workspace.closed);
-        closed.refresh(
-            ctx,
-            &self.workspace.store,
-            self.projects.recent.paths(),
-            |key| self.key_in_use(key).is_some(),
-        );
+        closed.refresh(ctx, &self.workspace.store, recent, |key| {
+            self.key_in_use(key).is_some()
+        });
         self.workspace.closed = closed;
     }
     /// Opens a project that is not in a tab yet and goes to a thread in it.

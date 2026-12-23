@@ -482,6 +482,12 @@ pub(super) struct Recovery {
     ready: bool,
 }
 
+impl Recovery {
+    /// A close or save waits here until the recovery copies are written.
+    pub(super) fn waiting(&self) -> bool {
+        self.barrier.is_some()
+    }
+}
 impl Writer {
     fn new(root: PathBuf, library: PathBuf) -> Result<Self> {
         let (send, inbox) = mpsc::channel::<Window>();

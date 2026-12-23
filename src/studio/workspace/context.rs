@@ -10,8 +10,14 @@ enum Step {
     Fork(u64),
 }
 
+fn plan(ctx: &Context, mut steps: Vec<Step>) {
+    steps.reverse();
+    ctx.data_mut(|d| d.insert_temp(Id::new("tab-actions"), steps));
+    ctx.request_repaint();
+}
+
 impl Studio {
-    fn tab_info(&self, i: usize) -> (u64, Option<&std::path::Path>) {
+    pub(in crate::studio) fn tab_info(&self, i: usize) -> (u64, Option<&std::path::Path>) {
         if i == self.project_index() {
             (self.workspace.id, self.path.as_deref())
         } else {
@@ -19,12 +25,42 @@ impl Studio {
             (t.id, t.path.as_deref())
         }
     }
+    /// What tells this tab from others with the same name.
+    pub(in crate::studio) fn tab_places(&self) -> Vec<Option<String>> {
+        let tabs: Vec<_> = (0..self.project_count())
+            .map(|i| {
+                let name = self.project_at(i).0.name.trim();
+                let version = match self.project_version(i) {
+                    "Main" => "",
+                    version => version,
+                };
+                (format!("{name}\n{version}"), self.tab_info(i).1)
+            })
+            .collect();
+        super::labels::places(&tabs)
+    }
+    /// Show a tab while it closes, so the save prompt is about the song on
+    /// screen, and then come back to this one.
+    fn close_steps(&self, id: u64) -> Vec<Step> {
+        if id == self.workspace.id {
+            vec![Step::Close(id)]
+        } else {
+            vec![
+                Step::Switch(id),
+                Step::Close(id),
+                Step::Switch(self.workspace.id),
+            ]
+        }
+    }
+    pub(in crate::studio) fn close_tab(&self, ctx: &Context, id: u64) {
+        plan(ctx, self.close_steps(id));
+    }
     pub(in crate::studio) fn tab_menu(&self, hit: &eframe::egui::Response, i: usize) {
         hit.context_menu(|ui| {
             let (id, path) = self.tab_info(i);
             let mut steps = Vec::new();
             if item(ui, "Close", shortcut!("", "W"), None) {
-                steps.extend([Step::Switch(id), Step::Close(id)])
+                steps = self.close_steps(id)
             }
             for (caption, start) in [("Close others", 0), ("Close to the right", i + 1)] {
                 let targets: Vec<_> = (start..self.project_count()).filter(|&k| k != i).collect();
@@ -62,9 +98,7 @@ impl Studio {
             #[cfg(not(windows))]
             let _ = path;
             if !steps.is_empty() {
-                steps.reverse();
-                ui.ctx()
-                    .data_mut(|d| d.insert_temp(Id::new("tab-actions"), steps));
+                plan(ui.ctx(), steps);
             }
         });
     }
@@ -73,11 +107,24 @@ impl Studio {
         let Some(mut steps) = ctx.data_mut(|d| d.remove_temp::<Vec<Step>>(key)) else {
             return;
         };
-        if self.pending.is_some() || self.error.is_some() || self.action.is_some() {
+        if self.error.is_some() {
             return;
         }
-        if self.projects.saving() {
-            ctx.data_mut(|d| d.insert_temp(key, steps));
+        if self.pending.is_some() {
+            // Whatever the answer is, only coming back is left to do.
+            steps.truncate(usize::from(matches!(steps.first(), Some(Step::Switch(_)))));
+        }
+        // A close can wait for an answer, a save or a recovery copy. Switching
+        // tabs before it is done would close the wrong song.
+        if self.pending.is_some()
+            || self.action.is_some()
+            || self.file_job.is_some()
+            || self.projects.saving()
+            || self.workspace.recovery.waiting()
+        {
+            if !steps.is_empty() {
+                ctx.data_mut(|d| d.insert_temp(key, steps));
+            }
             return;
         }
         while let Some(step) = steps.pop() {
