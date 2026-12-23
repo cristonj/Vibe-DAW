@@ -510,8 +510,22 @@ mod tests {
             wav.write_sample(i as i16)?
         }
         wav.finalize()?;
+        let audio2 = dir.path().join("audio2.wav");
+        let mut wav2 = hound::WavWriter::create(
+            &audio2,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 44100,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )?;
+        for i in 0..4410 {
+            wav2.write_sample((i * 2) as i16)?
+        }
+        wav2.finalize()?;
         files::add_audio(&mut p, &audio, 0.)?;
-        files::add_audio(&mut p, &audio, 1.)?;
+        files::add_audio(&mut p, &audio2, 1.)?;
         p.tracks[0].clips[0].notes[0].expression.pressure = 0.42;
         p.tracks[0].frozen = Some(crate::model::Frozen::single(1));
         p.tracks[0].sampler = Some(Box::new(serde_json::from_value(

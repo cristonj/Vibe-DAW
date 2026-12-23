@@ -489,7 +489,7 @@ fn remix_video_attachment() -> Result<()> {
     assert!(!result.failed, "{}", result.text);
     let song = draft.finish("Placed the audio")?.project;
     assert_eq!(song.tracks[0].clips[0].sample, Some(0));
-    assert!(song.samples[0].source.starts_with(b"RIFF"));
+    assert!(song.samples[0].source.starts_with(b"fLaC"));
     assert_eq!(info["analysis"]["analyzed_seconds"], 30.0);
     assert!((song.samples[0].seconds() - 46.7).abs() < 0.06);
     assert!(

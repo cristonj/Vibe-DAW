@@ -110,6 +110,7 @@ impl Studio {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("Reconnect in Projects."))?
                 .send_with(move || {
+                    files::optimize_samples(&mut work);
                     let mut request = json!({
                         "type": "save",
                         "id": target.as_ref().map(|s| &s.id),

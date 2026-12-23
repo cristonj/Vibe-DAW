@@ -98,12 +98,9 @@ fn export_to(s: &Studio, path: std::path::PathBuf, a: f32, b: f32) {
         move |p, progress| {
             let stop = progress.part(0., 0.9).frames(length(p, a, b));
             let frames = crate::audio::render_range(p, a, b, None, true, &stop)?;
-            let sample = Sample::from_frames(frames, 48000)?;
             progress.check()?;
             crate::files::atomic(&path, |file| {
-                use std::io::Write;
-                file.write_all(&sample.source)?;
-                Ok(())
+                crate::files::write_wav_24(&frames, 48_000, std::io::BufWriter::new(file))
             })?;
             Ok(format!("Exported {}", path.display()))
         },

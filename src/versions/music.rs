@@ -111,7 +111,7 @@ fn decode(mut v: V) -> anyhow::Result<Project> {
 fn hashes(p: &Project) -> Vec<String> {
     p.samples
         .iter()
-        .map(|s| s.source_hash().to_owned())
+        .map(|s| s.audio_hash().to_owned())
         .collect()
 }
 fn normalize(p: &Project, pool: &mut Project, ids: &mut Vec<String>, tracks: &mut Vec<u64>) -> V {
@@ -500,15 +500,37 @@ impl Walk<'_> {
         V::Array(result)
     }
 }
+fn canonical_samples(p: &Project, ids: &mut Vec<String>) -> V {
+    let mut q = p.clone();
+    let mut indices = Vec::with_capacity(p.samples.len());
+    for h in hashes(p) {
+        indices.push(ids.iter().position(|x| *x == h).unwrap_or_else(|| {
+            ids.push(h);
+            ids.len() - 1
+        }));
+    }
+    for i in q.sample_refs() {
+        *i = indices[*i];
+    }
+    let mut v = tree(&q);
+    let mut used: Vec<String> = p
+        .used_sample_indices()
+        .into_iter()
+        .filter_map(|i| p.samples.get(i).map(|s| s.audio_hash().to_owned()))
+        .collect();
+    used.sort();
+    used.dedup();
+    v["samples"] = json!(used);
+    v
+}
 pub fn diff(a: &Project, b: &Project) -> Diff {
     let mut walk = Walk {
         meter: b.meter.clone(),
         ..Default::default()
     };
-    let mut x = tree(a);
-    let mut y = tree(b);
-    x["samples"] = json!(hashes(a));
-    y["samples"] = json!(hashes(b));
+    let mut ids = vec![];
+    let x = canonical_samples(a, &mut ids);
+    let y = canonical_samples(b, &mut ids);
     walk.walk(&Path::default(), "song", &x, &x, &y);
     walk.diff
 }

@@ -59,6 +59,8 @@ struct Tab {
     #[serde(skip)]
     song: Project,
     #[serde(skip)]
+    original: Option<Project>,
+    #[serde(skip)]
     has_chat: bool,
     #[serde(skip)]
     conflict: bool,
@@ -82,6 +84,7 @@ impl Window {
                     copy: 0,
                     path: s.path.clone(),
                     previous: s.path.clone(),
+                    original: None,
                     key: $mem.key.clone(),
                     stamp: $mem.stamp.clone(),
                     cloud: $cloud,
@@ -396,6 +399,12 @@ impl Disk {
             let title = if local { self.titled_path(t) } else { None };
             let write = local && (title.is_some() || t.dirty || (t.path.is_none() && t.has_chat));
             let unchanged = prev.filter(|v| v.project == t.song);
+            if write {
+                let before = t.song.clone();
+                if files::optimize_samples(&mut t.song) {
+                    t.original = Some(before);
+                }
+            }
             let image = (write || unchanged.is_none())
                 .then(|| self.audio.prepare(&t.song))
                 .transpose()?;
@@ -414,7 +423,9 @@ impl Disk {
                 }
                 let p = t.path.as_deref().unwrap();
                 ensure!(valid_file(p), "Invalid save path");
-                image.as_ref().unwrap().write(p, || {
+                let backup_dir =
+                    (t.original.is_some() && !t.conflict).then_some(self.root.as_path());
+                files::save_with_backup(image.as_ref().unwrap(), &t.song, p, backup_dir, || {
                     ensure!(
                         if t.promoted {
                             !p.try_exists()? && t.previous.as_deref().and_then(stamp) == t.stamp
@@ -607,7 +618,7 @@ impl Studio {
             let w = &mut self.workspace;
             let (project, base, dirty, dest, memory, status, history) = if w.id == t.id {
                 (
-                    &self.project,
+                    &mut self.project,
                     &mut self.baseline,
                     &mut self.dirty,
                     &mut self.path,
@@ -617,7 +628,7 @@ impl Studio {
                 )
             } else if let Some(p) = w.parked.iter_mut().find(|p| p.id == t.id) {
                 (
-                    &p.project,
+                    &mut p.project,
                     &mut p.baseline,
                     &mut p.dirty,
                     &mut p.path,
@@ -631,6 +642,9 @@ impl Studio {
             // A Save As or a new cloud binding may have won the race.
             if matches!(memory.key, Some(ProjectKey::Cloud { .. })) || *dest != t.previous {
                 continue;
+            }
+            if let Some(original) = t.original {
+                files::adopt_optimized(project, &original, &t.song);
             }
             if t.written {
                 if t.promoted

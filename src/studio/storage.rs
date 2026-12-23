@@ -9,7 +9,7 @@ pub(super) enum Finished {
     Opened(Project, PathBuf, bool, Option<Stamp>, Option<String>),
     Imported(import::Added),
     MidiTempo(import::Request),
-    Saved(PathBuf, Option<Action>, Option<Stamp>),
+    Saved(PathBuf, Option<Action>, Option<Stamp>, Option<Project>),
 }
 pub(super) struct FileJob {
     snapshot: Project,
@@ -135,13 +135,21 @@ impl Studio {
         let expected = (self.path.as_ref() == Some(&path))
             .then(|| self.disk_stamp())
             .flatten();
-        self.file_job("Saving project…", false, move |p| {
-            files::save_checked(&p, &path, || {
+        self.file_job("Saving project…", false, move |mut p| {
+            let optimized = files::optimize_samples(&mut p);
+            let image = files::SaveCache::default().prepare(&p)?;
+            let backup_dir = optimized.then(|| path.parent().unwrap_or(Path::new(".")));
+            files::save_with_backup(&image, &p, &path, backup_dir, || {
                 ensure!(expected.is_none() || stamp(&path) == expected,
                     "Another app changed this song. Save a copy or reopen the updated file before merging.");
                 Ok(())
             })?;
-            Ok(Finished::Saved(path.clone(), then, stamp(&path)))
+            Ok(Finished::Saved(
+                path.clone(),
+                then,
+                stamp(&path),
+                optimized.then_some(p),
+            ))
         })
     }
     pub(super) fn poll_files(&mut self, ctx: &Context) {
@@ -169,15 +177,20 @@ impl Studio {
                 self.error = Some(format!("{} {e:#}", job.label))
             }
             Ok(Finished::Exported(path)) => self.status = format!("Exported · {}", path.display()),
-            Ok(Finished::Saved(path, then, stamp_at_save)) => {
+            Ok(Finished::Saved(path, then, stamp_at_save, optimized)) => {
+                let mut snapshot = job.snapshot;
+                if let Some(saved) = optimized {
+                    files::adopt_optimized(&mut self.project, &snapshot, &saved);
+                    snapshot = saved;
+                }
                 self.status = format!("Saved · {}", path.display());
                 self.projects.unlink();
                 self.projects.recent.remember(&path);
                 self.bind_threads(thread_store::Key::local(&path), false);
-                self.history.versions.saved(&path, &job.snapshot);
+                self.history.versions.saved(&path, &snapshot);
                 self.path = Some(path);
                 self.note_disk_stamp(stamp_at_save);
-                self.baseline = Some(job.snapshot);
+                self.baseline = Some(snapshot);
                 self.dirty = self.baseline.as_ref() != Some(&self.project);
                 // If editing continued during the write, the normal unsaved check runs again.
                 if let Some(next) = then {

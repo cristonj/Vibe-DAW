@@ -475,6 +475,7 @@ fn collect<S>(
         return Ok(None);
     }
     let sample = files::Sample::decode(bytes, limit)?;
+    let sample = sample.lossless_compress().unwrap_or(sample);
     Ok(Some(Take { sample, notice }))
 }
 

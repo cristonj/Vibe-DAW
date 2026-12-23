@@ -110,26 +110,69 @@ impl Sample {
     pub fn seconds(&self) -> f32 {
         self.frames.len() as f32 / self.rate as f32
     }
-    /// A new project recording from processed audio, stored as 24-bit WAV.
+    /// A new project recording from processed audio, stored as 24-bit stereo FLAC.
     /// Levels above full scale are clamped, so trim first.
     #[allow(dead_code)]
     pub(crate) fn from_frames(frames: Vec<[f32; 2]>, rate: u32) -> Result<Arc<Self>> {
         ensure!(!frames.is_empty(), "No audio frames");
-        let mut wav = Cursor::new(Vec::with_capacity(frames.len() * 6 + 128));
-        let mut writer = hound::WavWriter::new(
-            &mut wav,
-            hound::WavSpec {
-                channels: 2,
-                sample_rate: rate,
-                bits_per_sample: 24,
-                sample_format: hound::SampleFormat::Int,
-            },
-        )?;
-        for value in frames.iter().flatten() {
-            writer.write_sample((value.clamp(-1., 1.) * 8_388_607.).round() as i32)?;
+        let bytes = flac::encode_frames(&frames, rate, 2, 24)?;
+        Self::decode(bytes, frames.len())
+    }
+    /// Losslessly converts an uncompressed WAV recording to 16-bit or 24-bit FLAC,
+    /// preserving the original channel count (never converting stereo to mono) and
+    /// verifying every decoded sample bit for bit before accepting the result.
+    /// Keeps 32-bit float sources that do not fit 24-bit PCM exactly, as well as
+    /// recordings already in a compressed format (FLAC, MP3, OGG, AAC).
+    pub(crate) fn lossless_compress(&self) -> Option<Arc<Self>> {
+        if self.source.len() < 44 || &self.source[0..4] != b"RIFF" || &self.source[8..12] != b"WAVE"
+        {
+            return None;
         }
-        writer.finalize()?;
-        Self::decode(wav.into_inner(), frames.len())
+        let spec = hound::WavReader::new(Cursor::new(&*self.source))
+            .ok()?
+            .spec();
+        if !matches!(spec.channels, 1 | 2) {
+            return None;
+        }
+        let (bits, scale, lo, hi) =
+            if spec.sample_format == hound::SampleFormat::Int && spec.bits_per_sample <= 16 {
+                (16u16, 32_768.0_f32, -32_768_i64, 32_767_i64)
+            } else {
+                (24u16, 8_388_608.0_f32, -8_388_608_i64, 8_388_607_i64)
+            };
+        let mut left = Vec::with_capacity(self.frames.len());
+        let mut right = (spec.channels == 2).then(|| Vec::with_capacity(self.frames.len()));
+        for &[l, r] in &self.frames {
+            if spec.channels == 1 && l.to_bits() != r.to_bits() {
+                return None;
+            }
+            let ql = (l * scale).round() as i64;
+            if !(lo..=hi).contains(&ql) || (ql as f32 / scale).to_bits() != l.to_bits() {
+                return None;
+            }
+            left.push(ql);
+            if let Some(rc) = &mut right {
+                let qr = (r * scale).round() as i64;
+                if !(lo..=hi).contains(&qr) || (qr as f32 / scale).to_bits() != r.to_bits() {
+                    return None;
+                }
+                rc.push(qr);
+            }
+        }
+        let bytes = flac::encode_pcm(&left, right.as_deref(), self.rate, bits).ok()?;
+        if bytes.len() >= self.source.len() {
+            return None;
+        }
+        let back = Self::decode(bytes, self.frames.len()).ok()?;
+        if back.rate != self.rate || back.frames.len() != self.frames.len() {
+            return None;
+        }
+        let exact = back
+            .frames
+            .iter()
+            .zip(&self.frames)
+            .all(|(a, b)| a[0].to_bits() == b[0].to_bits() && a[1].to_bits() == b[1].to_bits());
+        exact.then_some(back)
     }
     /// Audio for playback only. It has no encoded source and cannot be saved.
     #[allow(dead_code)]
@@ -494,6 +537,136 @@ pub fn cloud_file(p: &Project) -> Result<Value> {
         .map(|s| STANDARD.encode(&s.source))
         .collect();
     Ok(serde_json::to_value(doc)?)
+}
+
+/// Writes stereo audio as uncompressed 24-bit integer WAV.
+pub(crate) fn write_wav_24(
+    frames: &[[f32; 2]],
+    rate: u32,
+    out: impl Write + std::io::Seek,
+) -> Result<()> {
+    ensure!(!frames.is_empty(), "No audio frames");
+    let mut writer = hound::WavWriter::new(
+        out,
+        hound::WavSpec {
+            channels: 2,
+            sample_rate: rate,
+            bits_per_sample: 24,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )?;
+    for value in frames.iter().flatten() {
+        writer.write_sample((value.clamp(-1., 1.) * 8_388_607.).round() as i32)?;
+    }
+    writer.finalize()?;
+    Ok(())
+}
+
+/// Deduplicates recordings with identical decoded audio (preferring the smaller
+/// encoding) and losslessly converts uncompressed WAV recordings to FLAC in
+/// parallel, preserving channel count and verifying every sample bit for bit.
+pub(crate) fn optimize_samples(p: &mut Project) -> bool {
+    if p.samples.is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    // 1. Merge identical recordings, preferring the smallest encoding.
+    let mut unique: Vec<Arc<Sample>> = Vec::with_capacity(p.samples.len());
+    let mut remap: Vec<usize> = Vec::with_capacity(p.samples.len());
+    for s in &p.samples {
+        if let Some(pos) = unique.iter().position(|u| u.same_audio(s)) {
+            if s.encoded_len() < unique[pos].encoded_len() {
+                unique[pos] = s.clone();
+            }
+            remap.push(pos);
+            changed = true;
+        } else {
+            remap.push(unique.len());
+            unique.push(s.clone());
+        }
+    }
+    if changed {
+        for r in p.sample_refs() {
+            if let Some(&new_i) = remap.get(*r) {
+                *r = new_i;
+            }
+        }
+        p.samples = unique;
+    }
+    // 2. Losslessly compress convertible WAV recordings in parallel.
+    let converted = crate::parallel::map(p.samples.clone(), |s| {
+        s.lossless_compress()
+            .map(|c| (true, c))
+            .unwrap_or((false, s))
+    });
+    for (slot, (was_converted, sample)) in p.samples.iter_mut().zip(converted) {
+        if was_converted {
+            *slot = sample;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Writes `image` to `path` after verifying `check`. When `backup_dir` is set
+/// and `path` already exists, copies the previous file to a durable recovery
+/// backup first and removes it only after the new file reloads with identical
+/// decoded audio.
+pub(crate) fn save_with_backup(
+    image: &SaveImage,
+    p: &Project,
+    path: &Path,
+    backup_dir: Option<&Path>,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let backup = if let Some(dir) = backup_dir.filter(|_| path.is_file()) {
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        let mut orig = File::open(path)?;
+        std::io::copy(&mut orig, tmp.as_file_mut())?;
+        tmp.as_file_mut().flush()?;
+        tmp.as_file().sync_all()?;
+        Some(tmp)
+    } else {
+        None
+    };
+    image.write(path, check)?;
+    if let Some(bak) = backup {
+        let verified = load(path).ok().is_some_and(|(reloaded, _)| {
+            reloaded.samples.len() == p.samples.len()
+                && reloaded
+                    .samples
+                    .iter()
+                    .zip(&p.samples)
+                    .all(|(a, b)| a.same_audio(b))
+        });
+        if !verified {
+            let _ = atomic(path, |out| {
+                let mut orig = File::open(bak.path())?;
+                std::io::copy(&mut orig, out)?;
+                Ok(())
+            });
+            bail!("Converted project failed reload verification; kept the previous file.");
+        }
+    }
+    Ok(())
+}
+
+/// Adopts verified converted/deduplicated samples back into the live project so
+/// subsequent saves do not re-convert them and clean projects stay clean.
+pub(crate) fn adopt_optimized(target: &mut Project, original: &Project, saved: &Project) {
+    if *target == *original {
+        *target = saved.clone();
+        return;
+    }
+    for s in &mut target.samples {
+        if let Some(better) = saved
+            .samples
+            .iter()
+            .find(|n| n.same_audio(s) && n.encoded_len() < s.encoded_len())
+        {
+            *s = better.clone();
+        }
+    }
 }
 
 pub fn save(p: &Project, path: &Path) -> Result<()> {
@@ -1031,5 +1204,120 @@ fn surround_folds_to_stereo_and_low_rates_say_what_works() -> Result<()> {
     let low = write("low.wav", 1, 4_000, &[0.1])?;
     let e = add_audio(&mut p, &low, 0.).unwrap_err();
     assert!(e.to_string().contains("8 to 192 kHz"), "{e}");
+    Ok(())
+}
+
+#[test]
+fn lossless_flac_preserves_stereo_channels_skips_32f_and_dedupes() -> Result<()> {
+    let make_wav =
+        |channels: u16, bits: u16, float: bool, frames: &[[f32; 2]]| -> Result<Vec<u8>> {
+            let mut bytes = Vec::new();
+            let spec = hound::WavSpec {
+                channels,
+                sample_rate: 48_000,
+                bits_per_sample: bits,
+                sample_format: if float {
+                    hound::SampleFormat::Float
+                } else {
+                    hound::SampleFormat::Int
+                },
+            };
+            let mut w = hound::WavWriter::new(Cursor::new(&mut bytes), spec)?;
+            for &[l, r] in frames {
+                let vals = [l, r];
+                for &v in &vals[..usize::from(channels)] {
+                    if float {
+                        w.write_sample(v)?;
+                    } else if bits == 24 {
+                        w.write_sample((v * 8_388_607.).round() as i32)?;
+                    } else {
+                        w.write_sample((v * 32_767.).round() as i16)?;
+                    }
+                }
+            }
+            w.finalize()?;
+            Ok(bytes)
+        };
+    let signal: Vec<[f32; 2]> = (0..12_000)
+        .map(|i| {
+            let s = (i as f32 * 0.04).sin() * 0.5;
+            [s, s]
+        })
+        .collect();
+    // Stereo WAV with identical L/R must stay stereo (2 channels in FLAC STREAMINFO),
+    // never mono, while compressing much smaller and decoding bit-for-bit identically.
+    let stereo_wav = Sample::decode(make_wav(2, 24, false, &signal)?, usize::MAX)?;
+    assert!(stereo_wav.source.starts_with(b"RIFF"));
+    let flac = stereo_wav.lossless_compress().expect("should compress");
+    assert!(flac.source.starts_with(b"fLaC"));
+    let stream_channels = ((flac.source[20] >> 1) & 0x07) + 1;
+    assert_eq!(stream_channels, 2, "stereo recording must stay stereo");
+    assert!(flac.source.len() < stereo_wav.source.len() / 2);
+    assert_eq!(flac.frames.len(), stereo_wav.frames.len());
+    assert!(
+        flac.frames
+            .iter()
+            .zip(&stereo_wav.frames)
+            .all(|(a, b)| a[0].to_bits() == b[0].to_bits() && a[1].to_bits() == b[1].to_bits())
+    );
+    // Already-compressed FLAC is left alone.
+    assert!(flac.lossless_compress().is_none());
+
+    // 16-bit mono stays mono 16-bit FLAC.
+    let mono_wav = Sample::decode(make_wav(1, 16, false, &signal)?, usize::MAX)?;
+    let mono_flac = mono_wav.lossless_compress().expect("mono should compress");
+    let mono_channels = ((mono_flac.source[20] >> 1) & 0x07) + 1;
+    assert_eq!(mono_channels, 1);
+    assert!(
+        mono_flac
+            .frames
+            .iter()
+            .zip(&mono_wav.frames)
+            .all(|(a, b)| a[0].to_bits() == b[0].to_bits() && a[1].to_bits() == b[1].to_bits())
+    );
+
+    // 32-bit float with precision beyond 24-bit integer PCM stays untouched as WAV.
+    let float_frames: Vec<[f32; 2]> = (0..4096)
+        .map(|i| {
+            let v = (i as f32 * 0.01).sin() * 1e-5 + if i == 10 { 1.0 } else { 0. };
+            [v, v * 0.5]
+        })
+        .collect();
+    let wav32 = Sample::decode(make_wav(2, 32, true, &float_frames)?, usize::MAX)?;
+    assert!(wav32.lossless_compress().is_none());
+
+    // Merging duplicates + WAV->FLAC conversion produces zero History diff.
+    let mut before = Project::default();
+    let wav_a = stereo_wav.clone();
+    let wav_b = Sample::decode(make_wav(2, 24, false, &signal)?, usize::MAX)?;
+    before.samples = vec![wav_a, wav_b];
+    for i in 0..2 {
+        let mut t = Track::new(&format!("T{i}"), Sound::Audio);
+        let mut c = Clip::new("C", 0., 1.);
+        c.sample = Some(i);
+        t.clips.push(c);
+        before.tracks.push(t);
+    }
+    let mut after = before.clone();
+    assert!(optimize_samples(&mut after));
+    assert_eq!(after.samples.len(), 1);
+    assert!(after.samples[0].source.starts_with(b"fLaC"));
+    assert_eq!(after.tracks[0].clips[0].sample, Some(0));
+    assert_eq!(after.tracks[1].clips[0].sample, Some(0));
+    assert!(crate::versions::diff(&before, &after).is_empty());
+
+    // First converted save reloads cleanly and removes temporary backup.
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("legacy.vibe");
+    save(&before, &path)?;
+    let before_size = fs::metadata(&path)?.len();
+    let image = SaveCache::default().prepare(&after)?;
+    save_with_backup(&image, &after, &path, Some(dir.path()), || Ok(()))?;
+    let after_size = fs::metadata(&path)?.len();
+    assert!(after_size < before_size / 2);
+    assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    let (reloaded, _) = load(&path)?;
+    assert_eq!(reloaded.samples.len(), 1);
+    assert!(reloaded.samples[0].same_audio(&before.samples[0]));
     Ok(())
 }
