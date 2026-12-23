@@ -77,7 +77,7 @@ fn bends(ui: &mut Ui, slot: &mut Slot) {
         Bends::Mpe => "Slides: MPE",
     };
     let hit = ui
-        .add(InkButton::new(name))
+        .add(InkButton::new(name).dropdown())
         .on_hover_text("How the plug-in hears slides and bends");
     Popup::menu(&hit).show(|ui| {
         let wheel = match slot.bends {

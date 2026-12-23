@@ -44,7 +44,7 @@ impl Studio {
                 let bypass =
                     ui.painter()
                         .layout_no_wrap("Bypass".into(), FontId::proportional(13.), FG);
-                let reserved = 66.
+                let reserved = 81.
                     + 63.
                     + 39.
                     + bypass.size().x

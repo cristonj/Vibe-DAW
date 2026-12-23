@@ -52,6 +52,17 @@ fn sample() -> Result<Take> {
     })
 }
 
+/// The middle of a label's capitals, the line that a row shares.
+fn caps(out: &FullOutput, caption: &str) -> f32 {
+    out.shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == caption => Some(cap_center(t)),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("No visible {caption:?}"))
+}
+
 #[test]
 fn stopped_take_is_portable_editable_and_one_undo() -> Result<()> {
     for mut project in [Project::default(), Project::demo()] {
@@ -144,12 +155,12 @@ fn record_setup_ink_and_gutters_fit_at_desktop_scales() {
         let out = tick(&mut s, &ctx, scale, vec![]);
         let row = |items: &[&str]| {
             let mut end = 0.;
-            let center = ink(&out, items[0]).center().y;
+            let center = caps(&out, items[0]);
             for caption in items {
                 let r = ink(&out, caption);
                 assert!(r.left() > end && r.right() < 1000., "{caption:?} {r:?}");
                 assert!(
-                    (r.center().y - center).abs() * scale <= 1.5,
+                    (caps(&out, caption) - center).abs() * scale <= 1.1,
                     "{caption:?} at {scale}×"
                 );
                 end = r.right();

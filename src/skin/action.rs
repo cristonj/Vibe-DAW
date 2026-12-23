@@ -40,7 +40,7 @@ pub(crate) fn cap_height(font: &FontId) -> f32 {
 /// its letters. Wrapped text centers from its first capital to its last baseline.
 pub fn ink_origin(g: &Galley, at: Pos2, align: Align) -> Pos2 {
     let mut origin = glyph_origin(g, at, align);
-    let baseline = |row: &text::PlacedRow| {
+    let baseline = |row: &epaint::text::PlacedRow| {
         // A symbol from a fallback font sits on its own line.
         let glyphs = &row.glyphs;
         glyphs
@@ -223,7 +223,7 @@ impl Widget for InkButton {
         }
         if let Some(mut right) = self.right {
             if menu_row && let WidgetText::Text(text) = right {
-                right = RichText::new(text).size(12.5).into();
+                right = RichText::new(text).size(12.5).color(super::DIM).into();
             }
             self.layout.push_right(Atom::grow());
             self.layout.push_right(right);
@@ -371,7 +371,7 @@ impl Widget for InkButton {
                 p.galley(
                     ink_origin(right, content.right_center(), Align::Max),
                     right.clone(),
-                    if menu_row { super::DIM } else { v.text_color() },
+                    v.text_color(),
                 );
             } else if self.submenu {
                 let c = content.right_center() - vec2(2., 0.);
@@ -451,17 +451,18 @@ impl InkUi for Ui {
     }
 }
 
+/// The middle of the capitals on the first line, whichever letters a label has.
+#[cfg(test)]
+pub(crate) fn cap_center(t: &epaint::TextShape) -> f32 {
+    let row = &t.galley.rows[0];
+    let baseline = t.pos.y + row.pos.y + row.glyphs[0].pos.y;
+    baseline - cap_height(&t.galley.job.sections[0].format.font_id) * 0.5
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::skin::{FG, bold};
-
-    /// The middle of the capitals, whichever letters a label has.
-    fn cap_center(t: &epaint::TextShape) -> f32 {
-        let row = &t.galley.rows[0];
-        let baseline = t.pos.y + row.pos.y + row.glyphs[0].pos.y;
-        baseline - cap_height(&t.galley.job.sections[0].format.font_id) * 0.5
-    }
 
     #[test]
     fn every_word_in_a_row_shares_a_baseline() {
@@ -672,7 +673,7 @@ mod tests {
                 .filter(|s| matches!(&s.shape, Shape::Path(p) if p.points.len() == 3))
                 .count()
         };
-        let mut frame = |open| {
+        let frame = |open| {
             ctx.run(RawInput::default(), |ctx| {
                 CentralPanel::default().show(ctx, |ui| {
                     let id = Id::new("menu button");

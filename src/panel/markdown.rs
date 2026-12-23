@@ -16,7 +16,8 @@ fn label(ui: &Ui, mut job: text::LayoutJob) -> Label {
 fn share_baseline(ui: &Ui, job: &mut text::LayoutJob) {
     let ascent = |font: &FontId| {
         let g = ui.painter().layout_no_wrap("H".into(), font.clone(), FG);
-        g.rows[0].glyphs[0].pos.y
+        let c = &g.rows[0].glyphs[0];
+        c.font_impl_ascent + 0.5 * (c.font_height - c.font_impl_height)
     };
     let mut words = FontId::proportional(14.);
     for i in 0..job.sections.len() {

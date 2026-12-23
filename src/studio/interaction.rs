@@ -63,6 +63,16 @@ impl Harness {
             })
             .unwrap_or_else(|| panic!("No visible {caption:?}"))
     }
+    /// The middle of a label's capitals, the line that a row shares.
+    fn caps(out: &FullOutput, caption: &str) -> f32 {
+        out.shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                Shape::Text(t) if t.galley.text() == caption => Some(cap_center(t)),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("No visible {caption:?}"))
+    }
     fn click(&mut self, caption: &str) -> FullOutput {
         let pos = Self::ink(&self.tick(vec![]), caption).center();
         self.click_at(pos)
@@ -572,7 +582,7 @@ fn transport_ink_and_popups_fit_at_desktop_scales() {
                 "{label} overlaps at {scale}x"
             );
             assert!(
-                (r.center().y - 30.).abs() * scale <= 2.1,
+                (Harness::caps(&out, label) - 30.).abs() * scale <= 2.1,
                 "{label} {r:?} at {scale}x"
             );
             end = r.right();
@@ -616,11 +626,11 @@ fn status_clock_and_editable_key_share_their_visible_centers_at_each_scale() {
         let clock = Harness::ink(&out, "00:00.0");
         let slash = Harness::ink(&out, "/");
         let total = Harness::ink(&out, "00:20.0");
-        let state = Harness::ink(&out, "Unsaved project");
-        for r in [clock, slash, total, state] {
+        for label in ["00:00.0", "/", "00:20.0", "Unsaved project"] {
+            let y = Harness::caps(&out, label);
             assert!(
-                (r.center().y - (680. - 15.5)).abs() * scale < 1.6,
-                "{r:?} at {scale}x"
+                (y - (680. - 15.5)).abs() * scale < 1.1,
+                "{label} {y} at {scale}x"
             );
         }
         let left = slash.left() - clock.right();
@@ -642,10 +652,15 @@ fn status_clock_and_editable_key_share_their_visible_centers_at_each_scale() {
                 _ => None,
             })
             .expect("missing key field");
-        assert!(key.center().distance(face.center()) * scale < 1.);
+        let centered = |out: &FullOutput, label: &str| {
+            let x = Harness::ink(out, label).center().x;
+            pos2(x, Harness::caps(out, label)).distance(face.center()) * scale < 1.
+        };
+        assert!(centered(&out, "F minor"));
         h.studio.project.key = "G major".into();
-        let resting = Harness::ink(&h.tick(vec![]), "G major");
-        assert!(resting.center().distance(face.center()) * scale < 1.);
+        let out = h.tick(vec![]);
+        let resting = Harness::ink(&out, "G major");
+        assert!(centered(&out, "G major"));
         h.click("G major");
         let focused = Harness::ink(&h.tick(vec![]), "G major");
         assert!(
@@ -928,7 +943,7 @@ fn automation_aligns_to_the_arrangement_and_edits_only_its_points() {
         let clips = h.studio.project.tracks[0].clips.clone();
         h.click("Automation");
         let out = h.tick(vec![]);
-        let mid = Harness::ink(&out, "Volume").center().y;
+        let mid = Harness::caps(&out, "Volume");
         let mut right = 0.;
         for label in [
             "Volume", "Pan", "Low pass", "Drive", "Echo", "Space", "1/16", "Bypass",
@@ -936,7 +951,7 @@ fn automation_aligns_to_the_arrangement_and_edits_only_its_points() {
             let ink = Harness::ink(&out, label);
             assert!(ink.left() > right, "{label} overlaps at {scale}");
             assert!(
-                (ink.center().y - mid).abs() * scale < 1.5,
+                (Harness::caps(&out, label) - mid).abs() * scale < 1.1,
                 "{label}: {ink:?} vs {mid}"
             );
             right = ink.right();

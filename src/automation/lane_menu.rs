@@ -192,7 +192,7 @@ impl LaneEditor {
         let mut learn = false;
         let id = Id::new("automation clipboard");
         let target = self.target;
-        let tools = ui.ink_button("Lane tools");
+        let tools = ui.add(InkButton::new("Lane tools").dropdown());
         if ui
             .data(|d| d.get_temp::<bool>(Id::new("capture tools")))
             .unwrap_or(false)
