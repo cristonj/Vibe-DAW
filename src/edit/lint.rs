@@ -63,7 +63,10 @@ pub fn problems(p: &Project) -> Vec<String> {
                     if t.sound != Sound::Drums
                         && tools::scale(key).is_some_and(|mask| !mask[n.pitch as usize % 12])
                     {
-                        out.push(format!("{name} has {} outside {key}", pitch_name(n.pitch)));
+                        out.push(format!(
+                            "{name} has {} outside {key}",
+                            pitch_name_in(n.pitch, key)
+                        ));
                     }
                 }
             }

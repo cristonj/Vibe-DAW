@@ -183,9 +183,9 @@ impl Studio {
                     next.bpm = source.bpm;
                     next.tempo = source.tempo;
                 }
-                midi::import(&mut next, &bytes)?
+                midi::import(&mut next, &bytes)?;
             } else {
-                files::add_audio(&mut next, &path, beat)?
+                files::add_audio(&mut next, &path, beat)?;
             }
             Ok(Finished::Imported(next, index, midi))
         });

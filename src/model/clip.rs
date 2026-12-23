@@ -34,15 +34,6 @@ pub const DRUMS: [(u8, &str); 8] = [
     (37, "Rim"),
     (49, "Crash"),
 ];
-pub fn pitch_name(n: u8) -> String {
-    format!(
-        "{}{}",
-        [
-            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
-        ][n as usize % 12],
-        n as i16 / 12 - 1
-    )
-}
 
 /// Colors a note can carry besides its track's own.
 pub const NOTE_COLORS: u8 = 15;

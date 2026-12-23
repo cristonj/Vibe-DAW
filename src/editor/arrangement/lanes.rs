@@ -312,6 +312,7 @@ pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
         let mut state = s.floating.find;
         let content = |ui: &mut Ui| {
             let mut results = vec![];
+            let key = s.project.key.clone();
             if find {
                 ui.horizontal(|ui| {
                     label(ui, "Find");
@@ -325,7 +326,7 @@ pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
                 ui.horizontal(|ui| {
                     for n in [&mut v.pitch, &mut v.target] {
                         ui.add(DragValue::new(n).range(0..=127));
-                        label(ui, &pitch_name(*n));
+                        label(ui, &pitch_name_in(*n, &key));
                     }
                     if ui.ink_button("Replace pitch").clicked() {
                         s.arrange_edit(|p| edit::replace_pitch(p, v.pitch, v.target));

@@ -7,6 +7,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Text saved in the wrong encoding, such as a garbled dash.
+      - run: "! git grep -nI $'\\xc3\\xa2\\xe2\\x82\\xac'"
+        shell: bash
       - uses: actions/setup-node@v4
         with:
           node-version: 22

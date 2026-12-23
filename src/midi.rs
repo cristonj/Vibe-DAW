@@ -15,11 +15,19 @@ struct Channel {
     controls: Vec<ControlPoint>,
     bend_range: Option<f32>,
     rpn: [Option<u8>; 2],
-    held: BTreeMap<u8, VecDeque<(u64, u8)>>,
-    sustained: Vec<(u8, u64, u8)>,
+    held: BTreeMap<u8, VecDeque<Held>>,
+    sustained: Vec<Held>,
     pedal: bool,
     notes: Vec<Note>,
     program: u8,
+}
+/// A note that has started. Pressure on its own key stays with it.
+#[derive(Clone, Copy)]
+struct Held {
+    pitch: u8,
+    start: u64,
+    velocity: u8,
+    pressure: f32,
 }
 const SUSTAIN_PEDAL: u8 = 64;
 const MAX_VELOCITY: f32 = 127.;
@@ -51,7 +59,7 @@ impl Channel {
                 Control::PitchBend,
                 bend.as_f32() * self.bend_range.unwrap_or(2.).min(48.),
             )),
-            MidiMessage::Aftertouch { vel, .. } | MidiMessage::ChannelAftertouch { vel } => {
+            MidiMessage::ChannelAftertouch { vel } => {
                 Some((Control::Pressure, vel.as_int() as f32 / 127.))
             }
             _ => None,
@@ -65,11 +73,19 @@ impl Channel {
             });
         }
         match message {
-            MidiMessage::NoteOn { key, vel } if vel.as_int() != 0 => self
-                .held
-                .entry(key.as_int())
-                .or_default()
-                .push_back((tick, vel.as_int())),
+            MidiMessage::NoteOn { key, vel } if vel.as_int() != 0 => {
+                self.held.entry(key.as_int()).or_default().push_back(Held {
+                    pitch: key.as_int(),
+                    start: tick,
+                    velocity: vel.as_int(),
+                    pressure: 0.,
+                })
+            }
+            MidiMessage::Aftertouch { key, vel } => {
+                for n in self.held.entry(key.as_int()).or_default() {
+                    n.pressure = n.pressure.max(vel.as_int() as f32 / 127.);
+                }
+            }
             MidiMessage::NoteOff { key, .. } | MidiMessage::NoteOn { key, .. } => {
                 self.release(key.as_int(), tick, ppq)
             }
@@ -88,85 +104,189 @@ impl Channel {
     }
 
     fn release(&mut self, pitch: u8, tick: u64, ppq: f32) {
-        if let Some((start, vel)) = self.held.entry(pitch).or_default().pop_front() {
+        if let Some(held) = self.held.entry(pitch).or_default().pop_front() {
             if self.pedal {
-                self.sustained.push((pitch, start, vel))
+                self.sustained.push(held)
             } else {
-                self.notes.push(note(pitch, start, vel, tick, ppq))
+                self.notes.push(note(held, tick, ppq))
             }
         }
     }
     fn lift(&mut self, tick: u64, ppq: f32) {
         self.pedal = false;
-        for (pitch, start, vel) in self.sustained.drain(..) {
-            self.notes.push(note(pitch, start, vel, tick, ppq))
+        for held in self.sustained.drain(..) {
+            self.notes.push(note(held, tick, ppq))
         }
     }
 }
-fn note(pitch: u8, start: u64, vel: u8, end: u64, ppq: f32) -> Note {
-    Note::new(
-        pitch,
-        start as f32 / ppq,
-        ((end - start) as f32 / ppq).max(0.01),
-        vel as f32 / MAX_VELOCITY,
-    )
+fn note(held: Held, end: u64, ppq: f32) -> Note {
+    let mut n = Note::new(
+        held.pitch,
+        held.start as f32 / ppq,
+        ((end - held.start) as f32 / ppq).max(0.01),
+        held.velocity as f32 / MAX_VELOCITY,
+    );
+    n.expression.pressure = held.pressure;
+    n
 }
-fn import_meter(smf: &Smf<'_>, ppq: f32) -> Result<Option<MeterMap>> {
+/// What an import had to leave out or change, in the order it was found.
+#[derive(Debug, Default, PartialEq)]
+pub struct Imported {
+    pub notes: Vec<String>,
+}
+impl Imported {
+    /// Up to three changes in full, or the first and how many more there were.
+    pub fn summary(&self) -> Option<String> {
+        match self.notes.as_slice() {
+            [] => None,
+            few @ [_, ..] if few.len() <= 3 => Some(few.join(" · ")),
+            many => Some(format!("{} · {} more changes", many[0], many.len() - 1)),
+        }
+    }
+}
+
+/// The same bar in a beat length Vibe can count, such as 3/16 for 6/32.
+fn meter_signature(mut n: u8, mut power: u8) -> Option<Signature> {
+    while power > 4 && n > 0 && n.is_multiple_of(2) {
+        n /= 2;
+        power -= 1;
+    }
+    (power <= 4).then(|| Signature::new(n, 1 << power))
+}
+
+fn import_meter(smf: &Smf<'_>, ppq: u64, notes: &mut Vec<String>) -> Option<MeterMap> {
+    // The first event at a tick wins.
     let mut changes = BTreeMap::new();
     for track in &smf.tracks {
         let mut tick = 0u64;
         for event in track {
             tick += u64::from(event.delta.as_int());
             if let TrackEventKind::Meta(MetaMessage::TimeSignature(n, power, _, _)) = event.kind {
-                ensure!(
-                    power <= 4,
-                    "MIDI time signatures require denominators up to 16"
-                );
-                let signature = Signature::new(n, 1 << power);
-                ensure!(
-                    changes
-                        .insert(tick, signature)
-                        .is_none_or(|old| old == signature),
-                    "Conflicting MIDI time signatures at the same tick"
-                );
+                changes.entry(tick).or_insert((n, power));
             }
         }
     }
     if changes.is_empty() {
-        return Ok(None);
+        return None;
     }
-    // A legal boundary is an exact multiple of one sixteenth. Check ticks
-    // before converting to f32 so a very late off-grid event cannot round in.
-    let mut starts = Vec::with_capacity(changes.len());
-    for (tick, signature) in changes {
-        ensure!(
-            (tick * 4).is_multiple_of(ppq as u64),
-            "MIDI time signature falls inside a bar"
-        );
-        starts.push(((tick * 4 / ppq as u64) as f32 * 0.25, signature));
+    let (map, skipped) =
+        MeterMap::from_starts_lossy(changes.into_iter().map(|(tick, (n, power))| {
+            // A legal boundary is an exact multiple of one sixteenth. Check ticks
+            // before converting to f32 so a late off-grid event cannot round in.
+            let whole = (tick * 4).is_multiple_of(ppq);
+            let sig = meter_signature(n, power).filter(|_| whole);
+            let label = match 1_u32.checked_shl(power.into()) {
+                Some(beat) => format!("{n}/{beat}"),
+                None => "Unreadable time signature".into(),
+            };
+            (tick as f32 / ppq as f32, sig, label)
+        }));
+    notes.extend(
+        skipped
+            .into_iter()
+            .map(|(bar, label)| format!("{label} at bar {bar} was skipped")),
+    );
+    Some(map)
+}
+
+/// The opening tempo and the changes after it, within the limits of a song.
+/// Extra changes merge where that moves the music least.
+fn fit_tempo(
+    opening: f32,
+    events: impl IntoIterator<Item = (f32, f32)>,
+    notes: &mut Vec<String>,
+) -> (f32, Vec<TempoChange>) {
+    let mut limited = false;
+    let mut fit = |bpm: f32| {
+        let safe = bpm.clamp(*BPM.start(), *BPM.end());
+        // A file stores whole microseconds, so 300 BPM can read as 300.0001.
+        limited |= (safe - bpm).abs() > 0.01;
+        safe
+    };
+    let mut list = vec![(0., fit(opening))];
+    for (beat, bpm) in events.into_iter().filter(|e| e.0 <= MAX_BEATS) {
+        let bpm = fit(bpm);
+        match list.last_mut() {
+            Some(last) if beat <= last.0 => last.1 = bpm,
+            _ => list.push((beat, bpm)),
+        }
     }
-    Ok(Some(MeterMap::from_starts(starts)?))
+    if limited {
+        notes.push(format!(
+            "Tempos were kept within {}–{} BPM",
+            BPM.start(),
+            BPM.end()
+        ));
+    }
+    let before = list.len();
+    let mut slack = 0.0005_f64;
+    while list.len() > MAX_TEMPO_CHANGES + 1 {
+        let mut extra = list.len() - MAX_TEMPO_CHANGES - 1;
+        let mut out: Vec<(f32, f32)> = Vec::with_capacity(list.len());
+        for (i, &(beat, bpm)) in list.iter().enumerate() {
+            if extra > 0
+                && let (Some(last), Some(next)) = (out.last_mut(), list.get(i + 1))
+            {
+                let (a, b) = (f64::from(beat - last.0), f64::from(next.0 - beat));
+                let first = a * 60. / f64::from(last.1);
+                let both = first + b * 60. / f64::from(bpm);
+                // One tempo over both spans ends at the same second.
+                let shared = (a + b) * 60. / both;
+                if (first - a * 60. / shared).abs() <= slack {
+                    last.1 = shared as f32;
+                    extra -= 1;
+                    continue;
+                }
+            }
+            out.push((beat, bpm));
+        }
+        list = out;
+        slack *= 2.;
+    }
+    if list.len() < before {
+        notes.push(format!(
+            "{} tempo changes were merged into {}",
+            before - 1,
+            list.len() - 1
+        ));
+    }
+    let opening = list[0].1;
+    let changes = list.into_iter().skip(1);
+    (
+        opening,
+        changes
+            .map(|(beat, bpm)| TempoChange {
+                beat,
+                bpm,
+                ramp: false,
+            })
+            .collect(),
+    )
 }
 
 /// Append tracks atomically, adopting the MIDI meter only for an empty project.
-pub fn import(project: &mut Project, bytes: &[u8]) -> Result<()> {
+/// Anything a song cannot hold is left out and listed, and the music comes in.
+pub fn import(project: &mut Project, bytes: &[u8]) -> Result<Imported> {
     let smf = Smf::parse(bytes)?;
     let Timing::Metrical(ppq) = smf.header.timing else {
         bail!("Use a beat-based MIDI file")
     };
-    let ppq = ppq.as_int() as f32;
+    let ppq = u64::from(ppq.as_int());
     ensure!(
-        smf.header.format != Format::Sequential && ppq > 0.,
+        smf.header.format != Format::Sequential && ppq > 0,
         "Use format 0 or 1 MIDI with PPQ timing"
     );
+    let mut report = Imported::default();
     let mut p = project.clone();
     let mut tempos = BTreeMap::new();
     let mut keys = BTreeMap::new();
     let empty = p.tracks.is_empty();
     let old = p.tracks.len();
-    if empty && let Some(meter) = import_meter(&smf, ppq)? {
+    if empty && let Some(meter) = import_meter(&smf, ppq, &mut report.notes) {
         p.meter = meter;
     }
+    let ppq = ppq as f32;
+    let mut late = 0;
     for events in smf.tracks {
         let mut name = String::new();
         let mut channels = BTreeMap::<u8, Channel>::new();
@@ -182,7 +302,7 @@ pub fn import(project: &mut Project, bytes: &[u8]) -> Result<()> {
                 {
                     keys.insert(tick, key_name(n, minor));
                 }
-                TrackEventKind::Meta(MetaMessage::Lyric(s)) => {
+                TrackEventKind::Meta(MetaMessage::Lyric(s)) if tick as f32 / ppq < MAX_BEATS => {
                     p.cues.push(Cue::new(
                         tick as f32 / ppq,
                         String::from_utf8_lossy(s),
@@ -203,11 +323,18 @@ pub fn import(project: &mut Project, bytes: &[u8]) -> Result<()> {
         }
         for (id, mut ch) in channels {
             ch.lift(tick, ppq);
-            for (key, starts) in ch.held {
-                for (start, vel) in starts {
-                    ch.notes.push(note(key, start, vel, tick, ppq))
+            for (_, starts) in ch.held {
+                for held in starts {
+                    ch.notes.push(note(held, tick, ppq))
                 }
             }
+            let all = ch.notes.len();
+            ch.notes.retain(|n| n.start <= MAX_BEATS - 0.01);
+            late += all - ch.notes.len();
+            for n in &mut ch.notes {
+                n.duration = n.duration.min(MAX_BEATS - n.start);
+            }
+            ch.controls.retain(|q| q.beat <= MAX_BEATS);
             if ch.notes.is_empty()
                 && ch
                     .controls
@@ -235,10 +362,6 @@ pub fn import(project: &mut Project, bytes: &[u8]) -> Result<()> {
                 .map(|n| n.start + n.duration)
                 .chain(ch.controls.iter().map(|q| q.beat))
                 .fold(0., f32::max);
-            ensure!(
-                end <= MAX_BEATS,
-                "MIDI notes extend beyond the end of the timeline"
-            );
             let mut clip = Clip::new(&track.name, 0., p.meter.bar_end(p.meter.bar_before(end)));
             clip.notes = ch.notes.into();
             clip.controls = ch.controls.into();
@@ -248,31 +371,47 @@ pub fn import(project: &mut Project, bytes: &[u8]) -> Result<()> {
     }
     ensure!(p.tracks.len() > old, "No MIDI notes found");
     if empty {
-        if let Some(b) = tempos.remove(&0) {
-            p.bpm = b
-        }
         if let Some(k) = keys.remove(&0) {
             p.key = k
         }
-        for (tick, bpm) in tempos {
-            p.tempo.push(TempoChange {
-                beat: tick as f32 / ppq,
-                bpm,
-                ramp: false,
-            });
-        }
+        let opening = tempos.remove(&0).unwrap_or(p.bpm);
+        let events = tempos
+            .into_iter()
+            .map(|(tick, bpm)| (tick as f32 / ppq, bpm));
+        (p.bpm, *p.tempo) = fit_tempo(opening, events, &mut report.notes);
         for (tick, key) in keys {
-            p.keys.push(KeyChange {
-                beat: tick as f32 / ppq,
-                key,
-            });
+            let beat = tick as f32 / ppq;
+            if beat <= MAX_BEATS && p.keys.last().is_none_or(|k| k.beat < beat) {
+                p.keys.push(KeyChange { beat, key });
+            }
         }
         p.cues.sort_by(|x, y| x.start.total_cmp(&y.start));
         p.loop_end = p.beats()
     }
+    if late > 0 {
+        report.notes.push(format!(
+            "{late} {} skipped",
+            if late == 1 {
+                "note past the end of the timeline was"
+            } else {
+                "notes past the end of the timeline were"
+            }
+        ));
+    }
     p.validate()?;
     *project = p;
-    Ok(())
+    Ok(report)
+}
+/// The tempo a file sets, if it sets one.
+pub fn tempo(bytes: &[u8]) -> Option<(f32, Vec<TempoChange>)> {
+    let smf = Smf::parse(bytes).ok()?;
+    let mut events = smf.tracks.iter().flatten();
+    if !events.any(|e| matches!(e.kind, TrackEventKind::Meta(MetaMessage::Tempo(_)))) {
+        return None;
+    }
+    let mut p = Project::default();
+    import(&mut p, bytes).ok()?;
+    Some((p.bpm, p.tempo.to_vec()))
 }
 fn key_name(n: i8, minor: bool) -> String {
     let roots = if minor {
@@ -629,23 +768,134 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn meter_import_rejects_unrepresentable_midi_without_partial_edits() -> Result<()> {
+    /// One quarter note at beat 0, after these events.
+    fn file(events: &[(u32, TrackEventKind<'static>)]) -> Result<Vec<u8>> {
         let mut smf = Smf::new(Header::new(
             Format::SingleTrack,
             Timing::Metrical(480.into()),
         ));
-        for (tick, n, power) in [(960, 3, 2), (1, 3, 2), (0, 0, 2), (0, 4, 250)] {
-            smf.tracks = vec![vec![TrackEvent {
-                delta: tick.into(),
-                kind: TrackEventKind::Meta(MetaMessage::TimeSignature(n, power, 24, 8)),
-            }]];
-            let mut bytes = Vec::new();
-            smf.write_std(&mut bytes)?;
+        let mut timed = vec![(0, key(60, 100)), (480, key(60, 0))];
+        timed.extend_from_slice(events);
+        timed.sort_by_key(|e| e.0);
+        let mut last = 0;
+        smf.tracks = vec![
+            timed
+                .into_iter()
+                .map(|(tick, kind)| TrackEvent {
+                    delta: (tick - std::mem::replace(&mut last, tick)).into(),
+                    kind,
+                })
+                .collect(),
+        ];
+        let mut bytes = Vec::new();
+        smf.write_std(&mut bytes)?;
+        Ok(bytes)
+    }
+    fn midi(message: MidiMessage) -> TrackEventKind<'static> {
+        TrackEventKind::Midi {
+            channel: 0.into(),
+            message,
+        }
+    }
+    fn key(key: u8, vel: u8) -> TrackEventKind<'static> {
+        midi(MidiMessage::NoteOn {
+            key: key.into(),
+            vel: vel.into(),
+        })
+    }
+    fn meter(n: u8, power: u8) -> TrackEventKind<'static> {
+        TrackEventKind::Meta(MetaMessage::TimeSignature(n, power, 24, 8))
+    }
+
+    #[test]
+    fn unusable_meters_are_skipped_and_the_notes_stay() -> Result<()> {
+        for (tick, n, power, label) in [
+            (960, 3, 2, "3/4 at bar 1 was skipped"),
+            (1, 3, 2, "3/4 at bar 1 was skipped"),
+            (0, 0, 2, "0/4 at bar 1 was skipped"),
+            (0, 4, 250, "Unreadable time signature at bar 1 was skipped"),
+            (3840, 7, 5, "7/32 at bar 3 was skipped"),
+            (3840, 40, 2, "40/4 at bar 3 was skipped"),
+        ] {
             let mut p = Project::default();
-            let error = import(&mut p, &bytes).unwrap_err();
-            assert!(error.to_string().contains("time signature"), "{error}");
-            assert_eq!(p, Project::default());
+            let report = import(&mut p, &file(&[(tick, meter(n, power))])?)?;
+            assert_eq!(report.notes, [label]);
+            assert_eq!(p.meter, MeterMap::default());
+            assert_eq!(p.tracks[0].clips[0].notes.len(), 1);
+        }
+        let mut p = Project::default();
+        let report = import(&mut p, &file(&[(0, meter(6, 5)), (0, meter(4, 2))])?)?;
+        assert!(report.notes.is_empty());
+        assert_eq!(p.meter.signature_at(0.), Signature::new(3, 16));
+        Ok(())
+    }
+
+    #[test]
+    fn tempos_and_notes_beyond_the_limits_still_import() -> Result<()> {
+        let slow = TrackEventKind::Meta(MetaMessage::Tempo(3_000_000.into()));
+        let mut p = Project::default();
+        let far = 5000 * 480;
+        let report = import(
+            &mut p,
+            &file(&[(0, slow), (far, key(64, 90)), (far + 480, key(64, 0))])?,
+        )?;
+        assert_eq!(p.bpm, 30.);
+        assert_eq!(p.tracks[0].clips[0].notes.len(), 1);
+        assert_eq!(report.notes.len(), 2);
+        assert!(report.summary().unwrap().contains("1 note past"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_exported_tempo_ramp_comes_back_on_time() -> Result<()> {
+        let mut source = Project::default();
+        let mut track = Track::new("Keys", Sound::Keys);
+        let mut clip = Clip::new("Phrase", 0., 104.);
+        clip.add(64, 100., 1., 0.9);
+        track.clips.push(clip);
+        source.tracks.push(track);
+        source.bpm = 60.;
+        source.tempo.push(TempoChange {
+            beat: 100.,
+            bpm: 180.,
+            ramp: true,
+        });
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("ramp.mid");
+        export(&source, &path)?;
+        let mut p = Project::default();
+        let report = import(&mut p, &std::fs::read(path)?)?;
+        assert_eq!(report.notes.len(), 1);
+        assert_eq!(p.tempo.len(), MAX_TEMPO_CHANGES);
+        for beat in 0..100 {
+            let gap = p.clock().seconds(beat.into()) - source.clock().seconds(beat.into());
+            assert!(gap.abs() < 0.06, "{beat}: {gap}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn key_pressure_stays_on_its_own_note() -> Result<()> {
+        let press = |key: u8, vel: u8| {
+            midi(MidiMessage::Aftertouch {
+                key: key.into(),
+                vel: vel.into(),
+            })
+        };
+        let mut p = Project::default();
+        import(
+            &mut p,
+            &file(&[
+                (0, key(67, 80)),
+                (100, press(67, 127)),
+                (200, press(67, 20)),
+                (480, key(67, 0)),
+            ])?,
+        )?;
+        let clip = &p.tracks[0].clips[0];
+        assert!(clip.controls.is_empty());
+        for n in &clip.notes {
+            assert_eq!(n.expression.pressure, if n.pitch == 67 { 1. } else { 0. });
         }
         Ok(())
     }

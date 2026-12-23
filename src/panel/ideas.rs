@@ -1,7 +1,7 @@
 //! Local starters for an empty conversation. Producer::expire drops this cache
 //! after song edits. Playback frames only compare the current selection and mode.
 use super::*;
-use crate::model::{DRUMS, MAX_TRACKS, MeterMap, Note, Sound, Track, pitch_name};
+use crate::model::{DRUMS, MAX_TRACKS, MeterMap, Note, Sound, Track, pitch_name_in};
 
 const VISIBLE: usize = 4;
 
@@ -100,7 +100,8 @@ impl Ideas {
                         "first clip on the selected track"
                     };
                     let place = format!("In the {target} ({})", span.to_lowercase());
-                    ideas.phrase(t.sound, &c.notes, &detail, &place);
+                    let key = song.key_at(c.start);
+                    ideas.phrase(t.sound, key, &c.notes, &detail, &place);
                 } else if !scope.locked {
                     ideas.envelopes(
                         scope.track,
@@ -116,7 +117,7 @@ impl Ideas {
                     t.sound.name().to_lowercase(),
                     span.to_lowercase()
                 );
-                ideas.phrase(t.sound, &[], &detail, &place);
+                ideas.phrase(t.sound, &song.key, &[], &detail, &place);
             }
         }
         if !scope.locked {
@@ -183,7 +184,7 @@ impl Ideas {
         }
     }
 
-    fn phrase(&mut self, sound: Sound, notes: &[Note], detail: &str, place: &str) {
+    fn phrase(&mut self, sound: Sound, key: &str, notes: &[Note], detail: &str, place: &str) {
         let drums = sound == Sound::Drums;
         let selected = self.scope.note.and_then(|i| notes.get(i));
         let tint = color(self.scope.track);
@@ -195,7 +196,7 @@ impl Ideas {
                     .find(|(key, _)| *key == n.pitch)
                     .map_or_else(|| format!("hit {}", n.pitch), |(_, s)| s.to_lowercase())
             } else {
-                pitch_name(n.pitch)
+                pitch_name_in(n.pitch, key)
             };
             let (verb, amount) = if n.velocity > 0.85 {
                 ("Soften", "lower")
@@ -227,9 +228,12 @@ impl Ideas {
         } else {
             let pitches = notes.iter().map(|n| n.pitch);
             let (pitch, title) = if sound == Sound::Bass {
-                (pitch_name(pitches.min().unwrap()), "Anchor the groove on")
+                (
+                    pitch_name_in(pitches.min().unwrap(), key),
+                    "Anchor the groove on",
+                )
             } else {
-                (pitch_name(pitches.max().unwrap()), "Bring out")
+                (pitch_name_in(pitches.max().unwrap(), key), "Bring out")
             };
             add(
                 &format!("{title} {pitch}"),
@@ -351,42 +355,32 @@ impl Ideas {
             .iter()
             .enumerate()
             .filter(|(_, t)| t.sound != Sound::Audio && !t.mute)
-            .filter_map(|(i, t)| gap(&song.meter, t).map(|(first, last)| (i, t, first, last)))
+            .filter_map(|(i, t)| gap(&song.meter, t).map(|g| (i, t, g)))
             .collect();
-        gaps.sort_by_key(|(i, t, first, _)| {
+        gaps.sort_by_key(|(i, t, g)| {
             (
                 *i != self.scope.track,
                 !matches!(t.sound, Sound::Drums | Sound::Bass),
-                *first == 1,
+                g.first == 1,
             )
         });
-        for (i, t, first, last) in gaps.into_iter().take(2) {
-            let span = bars(first, last);
-            let (title, goal) = match t.sound {
-                Sound::Drums => (
-                    "Lead back in with toms",
-                    "leave the first half silent, then build a soft tom pickup into the returning beat",
-                ),
-                Sound::Bass => (
-                    "Hint at the bassline",
-                    "hint at the incoming bass rhythm with two short low notes following the harmony",
-                ),
-                Sound::Pad => (
-                    "Foreshadow the chords",
-                    "sustain a quiet common tone from the next chord and release it just before the change",
-                ),
-                _ => (
-                    "Mirror the next phrase",
-                    "borrow the first two notes of the next phrase and play them in reverse as a quiet pickup",
-                ),
-            };
+        let mut added = 0;
+        for (i, t, gap) in gaps {
+            let (title, goal) = lead_in(t, gap.intro);
+            // Two tracks can suggest the same thing. Once is enough.
+            if added == 2 || self.rows.iter().any(|r| r.title == title) {
+                continue;
+            }
+            added += 1;
+            let span = bars(gap.first, gap.last);
             let detail = format!("{span}  ·  {}", name(&t.name, t.sound.name()));
             let place = format!(
-                "In the gap on the {} in {}",
+                "{} the {} in {}",
+                if gap.intro { "Before" } else { "In the gap on" },
                 part(song, i),
                 span.to_lowercase()
             );
-            self.add(color(i), title, &detail, &place, goal);
+            self.add(color(i), &title, &detail, &place, &goal);
         }
 
         if let Some(section) = song
@@ -449,9 +443,91 @@ impl Ideas {
     }
 }
 
+/// Empty bars before a part plays, or plays again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Gap {
+    first: u32,
+    last: u32,
+    /// Nothing on the track comes before it.
+    intro: bool,
+}
+
+/// What a drum part would play in a fill. Parts with one kind of hit keep to it.
+fn drum_voice(t: &Track) -> &'static str {
+    let any = |keys: &[u8]| {
+        let mut notes = t.clips.iter().flat_map(|c| &c.notes);
+        notes.any(|n| keys.contains(&n.pitch))
+    };
+    let only = |keys: &[u8]| {
+        let mut notes = t.clips.iter().flat_map(|c| &c.notes);
+        notes.all(|n| keys.contains(&n.pitch))
+    };
+    if any(&[41, 43, 45, 47, 48, 50]) || any(&[35, 36]) && any(&[38, 40]) {
+        "toms"
+    } else if only(&[39]) {
+        "claps"
+    } else if only(&[42, 44, 46]) {
+        "hats"
+    } else {
+        "drums"
+    }
+}
+
+/// A title and goal for the bars before a part comes in, or comes back.
+fn lead_in(t: &Track, intro: bool) -> (String, String) {
+    let (title, goal) = match (t.sound, intro) {
+        (Sound::Drums, _) => {
+            let voice = drum_voice(t);
+            let fill = if voice == "drums" {
+                "pickup".to_owned()
+            } else {
+                format!("pickup on the {voice}")
+            };
+            let title = match (voice, intro) {
+                ("toms" | "drums", true) => "Bring the drums in with a pickup".into(),
+                (_, true) => format!("Bring the {voice} in with a pickup"),
+                ("toms", false) => "Lead back in with toms".into(),
+                (_, false) => format!("Pick the {voice} back up"),
+            };
+            let beat = if intro { "first" } else { "returning" };
+            return (
+                title,
+                format!(
+                    "leave the first half silent, then build a soft {fill} into the {beat} beat"
+                ),
+            );
+        }
+        (Sound::Bass, true) => (
+            "Slide into the first bar",
+            "lead into the first bass note with two short low notes following the harmony",
+        ),
+        (Sound::Bass, false) => (
+            "Hint at the bassline",
+            "hint at the incoming bass rhythm with two short low notes following the harmony",
+        ),
+        (Sound::Pad, true) => (
+            "Fade the chords in",
+            "hold one quiet note of the first chord and swell gently into its downbeat",
+        ),
+        (Sound::Pad, false) => (
+            "Foreshadow the chords",
+            "sustain a quiet common tone from the next chord and release it just before the change",
+        ),
+        (_, true) => (
+            "Hint at the opening phrase",
+            "play the first two notes of the opening phrase as a quiet pickup",
+        ),
+        (_, false) => (
+            "Mirror the next phrase",
+            "borrow the first two notes of the next phrase and play them in reverse as a quiet pickup",
+        ),
+    };
+    (title.into(), goal.into())
+}
+
 /// A complete bar before a clip is safe to fill. Include muted clips in the
 /// occupied range, and don't assume clips are stored in playback order.
-fn gap(meter: &MeterMap, t: &Track) -> Option<(u32, u32)> {
+fn gap(meter: &MeterMap, t: &Track) -> Option<Gap> {
     let mut clips: Vec<_> = t.clips.iter().collect();
     clips.sort_unstable_by(|a, b| a.start.total_cmp(&b.start));
     let mut end = 0.;
@@ -464,8 +540,12 @@ fn gap(meter: &MeterMap, t: &Track) -> Option<(u32, u32)> {
             } else {
                 meter.bar_before(end) + 1
             };
-            let span = (first.max(next.saturating_sub(2)), next - 1);
-            if end > 0. {
+            let span = Gap {
+                first: first.max(next.saturating_sub(2)),
+                last: next - 1,
+                intro: end == 0.,
+            };
+            if !span.intro {
                 return Some(span);
             }
             intro = Some(span);
@@ -649,7 +729,7 @@ mod tests {
         song.tracks[0].clips[0].name = "Imported title\nOther text".into();
         let ideas = Ideas::generate(&song, EDIT);
         let first = &ideas.rows[0];
-        assert!(first.draft.contains("D#4") && first.detail.contains("Imported title"));
+        assert!(first.draft.contains("Eb4") && first.detail.contains("Imported title"));
         assert!(
             ideas
                 .rows
@@ -664,7 +744,7 @@ mod tests {
             .unwrap();
         assert!(kit.draft.contains("bars 5–6"));
         song.tracks[0].clips[0].notes[0].pitch = 78;
-        assert!(Ideas::generate(&song, EDIT).rows[0].draft.contains("F#5"));
+        assert!(Ideas::generate(&song, EDIT).rows[0].draft.contains("Gb5"));
     }
 
     #[test]
@@ -677,13 +757,43 @@ mod tests {
         later.add(53, 0., 1., 0.6);
         t.clips.push(later);
         t.clips.push(Clip::new("Before", 0., 7.));
-        assert_eq!(gap(&song.meter, &t), Some((3, 4)));
+        let span = |first, last, intro| Some(Gap { first, last, intro });
+        assert_eq!(gap(&song.meter, &t), span(3, 4, false));
         let mut muted = Clip::new("Rest", 7., 3.);
         muted.muted = true;
         t.clips.push(muted);
-        assert_eq!(gap(&song.meter, &t), Some((4, 4)));
+        assert_eq!(gap(&song.meter, &t), span(4, 4, false));
         t.clips[2].length = 3.25;
         assert_eq!(gap(&song.meter, &t), None);
+        t.clips.truncate(1);
+        assert_eq!(gap(&song.meter, &t), span(3, 4, true));
+    }
+
+    #[test]
+    fn ideas_never_repeat_or_lead_back_into_an_opening() {
+        let mut song = Project::default();
+        for (name, pitch) in [("Claps", 39), ("Hats", 42), ("Hats 2", 42)] {
+            let mut t = Track::new(name, Sound::Drums);
+            let mut c = Clip::new("Beat", 8., 4.);
+            c.add(pitch, 0., 0.25, 0.8);
+            t.clips.push(c);
+            song.tracks.push(t);
+        }
+        let none = Scope {
+            clip: None,
+            track: 9,
+            ..EDIT
+        };
+        let rows = Ideas::generate(&song, none).rows;
+        assert!(rows.iter().any(|r| r.title.contains("claps in")));
+        assert!(rows.iter().any(|r| r.title.contains("hats in")));
+        for (i, r) in rows.iter().enumerate() {
+            assert!(!r.draft.contains("return") && !r.title.contains("back"));
+            assert!(rows[..i].iter().all(|o| o.title != r.title), "{}", r.title);
+        }
+        song.tracks[0].clips.push(Clip::new("Before", 0., 4.));
+        let rows = Ideas::generate(&song, none).rows;
+        assert!(rows.iter().any(|r| r.title == "Pick the claps back up"));
     }
 
     #[test]

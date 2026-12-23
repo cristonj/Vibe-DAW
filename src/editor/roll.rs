@@ -238,6 +238,10 @@ impl Studio {
             let pitch_at = |i: usize| {
                 if drums { lanes[i].0 } else { (127 - i) as u8 }
             };
+            let shown_key = {
+                let beat = origin + viewport.left().max(0.) / ppb;
+                self.project.key_at(beat).to_owned()
+            };
             for i in 0..rows {
                 let y = r.top() + row * i as f32;
                 if y + row < view.top() || y > ui.clip_rect().bottom() {
@@ -272,7 +276,7 @@ impl Studio {
                 let name = if drums {
                     lanes.get(i).unwrap().1.clone()
                 } else {
-                    pitch_name(n)
+                    pitch_name_in(n, &shown_key)
                 };
                 anchored_text(
                     &keys,
@@ -560,7 +564,7 @@ impl Studio {
                         &p,
                         rect.left_center() + vec2(if ids.contains(&i) { 10. } else { 4. }, 0.),
                         Align2::LEFT_CENTER,
-                        pitch_name(n.pitch),
+                        pitch_name_in(n.pitch, self.project.key_at(origin + n.start)),
                         10.,
                         BASE,
                     )

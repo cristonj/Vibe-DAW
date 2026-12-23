@@ -1232,12 +1232,13 @@ fn note_context_menu_transposes_without_erasing() {
 #[test]
 fn roll_marquee_toggle_move_and_tool() {
     let mut h = Harness::piano_roll([60, 58, 56]);
+    let key = h.studio.project.key.clone();
     let out = h.tick(vec![]);
     let at = |pitch| {
         out.shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                Shape::Text(t) if t.galley.text() == crate::model::pitch_name(pitch) => {
+                Shape::Text(t) if t.galley.text() == crate::model::pitch_name_in(pitch, &key) => {
                     Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
                 }
                 _ => None,
