@@ -508,16 +508,21 @@ kbd {
   color:#fff;
 }
 .community,.closing {position:relative}
-.stars,.notes {position:absolute;z-index:-1;pointer-events:none}
-.stars {inset:-90px 0 auto;height:560px;-webkit-mask:radial-gradient(closest-side,#000,transparent);mask:radial-gradient(closest-side,#000,transparent)}
+.stars {position:absolute;z-index:-1;inset:-90px 0 auto;height:560px;pointer-events:none;-webkit-mask:radial-gradient(closest-side,#000,transparent);mask:radial-gradient(closest-side,#000,transparent)}
 .stars i {position:absolute;width:var(--size);height:var(--size);border-radius:50%;background:#fff;box-shadow:0 0 8px #c9a7ff;opacity:.5}
-.notes {inset:-160px 0 0;overflow:clip;-webkit-mask:radial-gradient(ellipse 50% 50%,transparent 58%,#000 82%,transparent);mask:radial-gradient(ellipse 50% 50%,transparent 58%,#000 82%,transparent)}
-.notes i {position:absolute;top:100%;height:14px;border-radius:5px;opacity:0}
-.closing h2 {font-size:clamp(54px,10.5vw,156px);line-height:1.08}
+/* The animated wordmark again, as tall as the word before it. */
+.closing h2 {display:flex;justify-content:center;align-items:baseline;gap:.24em;font-size:min(17vw,168px);line-height:1}
+.closing .vibe-layered {flex:none;width:2.43em;margin-bottom:-.1em}
 @media(prefers-reduced-motion:no-preference) {
   .live .notice {animation:notify .8s .35s linear(0,.32 12%,.86 28%,1.05 40%,1.06 48%,1.01 66%,.995 80%,1) backwards}
   .live.stars i {animation:twinkle 6s ease-in-out infinite}
-  .live.notes i {animation:float 12s linear infinite}
+  /* The letters rise and the dot drops each time the heading comes into view. */
+  .closing .lead {animation:vibe-rise .9s cubic-bezier(.2,1.4,.4,1) backwards}
+  .closing .vibe-v {--i:1}
+  .closing .vibe-i {--i:2}
+  .closing .vibe-b {--i:3}
+  .closing .vibe-e {--i:4}
+  .away :is(.lead,.vibe-letter,.vibe-dot) {animation:none;opacity:0}
   /* Tie the big moments to the scroll position itself. */
   @supports(animation-timeline:view()) {
     .drift {animation:dawn linear both;animation-timeline:scroll(root);animation-range:40vh 110vh}
@@ -534,18 +539,16 @@ kbd {
     .phones img {animation:up linear both;animation-timeline:--fan;animation-range:cover 0% cover 46%}
     .phones img:first-of-type {animation-name:fan-left}
     .phones img:last-child {animation-name:fan-right}
-    .closing h2 {animation-name:swell;animation-range:entry 0% cover 45%}
+    .closing h2 {animation:none}
   }
 }
 @keyframes notify {from {opacity:0;transform:translateY(-130px) scale(.86)}}
 @keyframes twinkle {50% {opacity:.08}}
-@keyframes float {0% {opacity:0;transform:none} 12%,80% {opacity:.42} 100% {opacity:0;transform:translateY(-780px)}}
 @keyframes dawn {from {opacity:0} to {opacity:1}}
 @keyframes drift-a {50% {transform:translate(70vmax,30vmax)} 100% {transform:translate(10vmax,50vmax)}}
 @keyframes drift-b {50% {transform:translate(-60vmax,20vmax)} 100% {transform:translate(-20vmax,-20vmax)}}
 @keyframes drift-c {50% {transform:translate(20vmax,-50vmax)} 100% {transform:translate(-20vmax,-70vmax)}}
 @keyframes focus-in {from {opacity:0;filter:blur(12px);transform:translateY(70px) scale(.92)} to {opacity:1;filter:blur(0);transform:none}}
-@keyframes swell {from {opacity:0;transform:scale(.55)} to {opacity:1;transform:none}}
 @keyframes light {from {opacity:.16} to {opacity:1}}
 @keyframes pan {from {transform:none} to {transform:translateX(calc(100vw - 100%))}}
 @keyframes up {from {transform:translateY(24%) scale(.9)} to {transform:none}}

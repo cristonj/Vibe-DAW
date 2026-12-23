@@ -39,8 +39,8 @@ def validate_downloads(page):
 def stage(site=brand.SITE, output=OUTPUT):
     subprocess.run(["node", Path(__file__).with_name("footer.mjs"), "--check", site], check=True)
     page = (site / "index.html").read_text(encoding="utf-8")
-    if brand.hero(site) not in page:
-        raise ValueError("Run python scripts/brand.py to refresh the hero first")
+    if brand.hero(site) not in page or brand.closing(site) not in page:
+        raise ValueError("Run python scripts/brand.py to refresh the wordmarks first")
     validate_downloads(page)
     allowed = {"index.html", *PUBLIC, *brand.COMPONENTS}
     allowed.update(f"connect/{asset}" for asset in CONNECT)

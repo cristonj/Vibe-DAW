@@ -1,4 +1,4 @@
-"""Build the hero wordmark from the SVG components in site/brand.
+"""Build both wordmarks of the landing page from the SVG components in site/brand.
 
 Each letter, and the dot of the i, is its own file. From those this writes
 brand/*-mask.svg, the still alpha of a letter with its glow baked in, and the markup in
@@ -145,12 +145,23 @@ def hero(site):
     return "\n".join(f"      {line}" for line in (START, *lines, "</div>", END))
 
 
+def closing(site):
+    """Return the wordmark for the last heading.
+
+    It takes its colors from the first one, so every id stays unique. Its still drawing
+    has no glow, because that only shows until the masks have loaded.
+    """
+    word = hero(site).replace("<div ", "<span ").replace("</div>", "</span>")
+    return re.sub(r"<defs>.*?</defs>|<g .*?</g>", "", word)
+
+
 if __name__ == "__main__":
     for name in LETTERS:
         (SITE / "brand" / f"{name}-mask.svg").write_bytes(mask(SITE, name).encode("utf-8"))
     page = SITE / "index.html"
-    html, count = re.subn(rf"[ \t]*{re.escape(START)}.*?{re.escape(END)}", lambda _: hero(SITE),
+    words = iter((hero(SITE), closing(SITE)))
+    html, count = re.subn(rf"[ \t]*{re.escape(START)}.*?{re.escape(END)}", lambda _: next(words),
                           page.read_text(encoding="utf-8"), flags=re.S)
-    if count != 1:
-        sys.exit("Expected one brand block in site/index.html")
+    if count != 2:
+        sys.exit("Expected two brand blocks in site/index.html")
     page.write_bytes(html.encode("utf-8"))

@@ -505,29 +505,19 @@ document.querySelectorAll('.spoken').forEach(line => {
   }));
 });
 
-// Decorations that need many small pieces.
+// Stars behind the open source section.
 (() => {
-  const scatter = (section, name, count, place) => {
-    const box = document.createElement('div');
-    box.className = name;
-    box.setAttribute('aria-hidden', 'true');
-    for (let i = 0; i < count; i++) place(box.appendChild(document.createElement('i')).style, i);
-    document.querySelector(section)?.prepend(box);
-  };
-  const spread = (i, step) => (i * step) % 1;
-  scatter('.community', 'stars', 70, (style, i) => {
-    style.left = `${spread(i, .618034) * 100}%`;
-    style.top = `${spread(i, .754878) * 100}%`;
+  const stars = document.createElement('div');
+  stars.className = 'stars';
+  stars.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 70; i++) {
+    const {style} = stars.appendChild(document.createElement('i'));
+    style.left = `${i * .618034 % 1 * 100}%`;
+    style.top = `${i * .754878 % 1 * 100}%`;
     style.setProperty('--size', `${1 + i % 3}px`);
-    style.animationDelay = `${-spread(i, .37) * 6}s`;
-  });
-  scatter('.closing', 'notes', 26, (style, i) => {
-    style.left = `${spread(i, .618034) * 100}%`;
-    style.width = `${28 + i * 17 % 70}px`;
-    style.background = ['#a567ff', '#ff3d93', '#ffa119'][i % 3];
-    style.animationDelay = `${-spread(i, .7549) * 14}s`;
-    style.animationDuration = `${11 + i % 5}s`;
-  });
+    style.animationDelay = `${-(i * .37 % 1) * 6}s`;
+  }
+  document.querySelector('.community').prepend(stars);
 })();
 
 // Only animate the pictures someone can see.
@@ -535,7 +525,11 @@ document.querySelectorAll('.spoken').forEach(line => {
   const seen = new IntersectionObserver(entries => {
     for (const {target, isIntersecting} of entries) target.classList.toggle('live', isIntersecting);
   }, {threshold: .15});
-  document.querySelectorAll('.phones, .stars, .notes').forEach(item => seen.observe(item));
+  document.querySelectorAll('.phones, .stars').forEach(item => seen.observe(item));
+  // Bring in the last heading once it is well inside the window.
+  new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) target.classList.toggle('away', !isIntersecting);
+  }, {rootMargin: '0px 0px -16%'}).observe(document.querySelector('.closing h2'));
   // The scroll-linked motion lives in the stylesheet. Without support for it,
   // headings rise once as they arrive.
   if (CSS.supports('animation-timeline: view()') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -547,5 +541,5 @@ document.querySelectorAll('.spoken').forEach(line => {
         {duration: 700, easing: 'cubic-bezier(.2,.8,.2,1)'});
     }
   });
-  document.querySelectorAll('main section h2, .phones').forEach(item => arrive.observe(item));
+  document.querySelectorAll('main section:not(.closing) h2, .phones').forEach(item => arrive.observe(item));
 })();

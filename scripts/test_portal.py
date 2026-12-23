@@ -74,9 +74,10 @@ class PublicPortal(TestCase):
 
 
 class PortalTest(TestCase):
-    def test_hero_matches_components_and_content_security_policy(self):
+    def test_wordmarks_match_components_and_content_security_policy(self):
         html = (brand.SITE / "index.html").read_text(encoding="utf-8")
         self.assertIn(brand.hero(brand.SITE), html)
+        self.assertIn(brand.closing(brand.SITE), html.split('<section class="closing">')[1])
         # default-src 'self' blocks inline styles and scripts.
         self.assertNotRegex(html, r"<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)")
         ids = re.findall(r'\sid="([^"]+)"', html)
