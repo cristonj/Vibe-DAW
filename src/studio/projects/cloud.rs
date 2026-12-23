@@ -728,6 +728,13 @@ fn devices_edit_this_computers_own_projects_in_place() -> Result<()> {
     let mut next = original;
     next.bpm = 140.;
     files::save(&next, &path)?;
+    // Force the timestamp collision observed on Linux ARM64. Atomic replacement
+    // must still be visible to both reload and conflict detection.
+    #[cfg(unix)]
+    std::fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(s.disk_stamp().unwrap().modified)?;
     let event = json!({"type":"changed","path":path});
     s.projects.pc.host = true;
     s.received(event.clone())?;

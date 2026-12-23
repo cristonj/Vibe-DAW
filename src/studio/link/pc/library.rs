@@ -27,12 +27,11 @@ struct Shared {
     summaries: Mutex<Vec<(PathBuf, Stamp, Vec<u8>)>>,
     snippets: Mutex<Previews>,
 }
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct Stamp(u64, SystemTime, Option<SystemTime>);
+use crate::files::FileStamp as Stamp;
 fn stamp(path: &Path) -> Result<Stamp> {
     let m = fs::symlink_metadata(path)?;
     ensure!(m.is_file(), "Expected a project");
-    Ok(Stamp(m.len(), m.modified()?, m.created().ok()))
+    Ok(Stamp::from_metadata(&m)?)
 }
 /// What the list shows, without decoding any audio.
 #[derive(Clone, Serialize, Deserialize)]
@@ -70,7 +69,7 @@ impl Head {
         })
     }
     fn wire(&self, id: &str, stamp: &Stamp) -> Value {
-        let updated = stamp.1.duration_since(SystemTime::UNIX_EPOCH);
+        let updated = stamp.modified.duration_since(SystemTime::UNIX_EPOCH);
         let updated = updated.unwrap_or_default().as_millis() as u64;
         json!({"id":id,"revision":self.revision,"name":self.name,"bpm":self.bpm,"legacy":false,"updatedAt":updated})
     }
@@ -218,7 +217,7 @@ impl Library {
         }
         let own = self.shared.own.lock().unwrap().clone();
         songs.extend(own.into_iter().map(|(id, path)| (id, path, true)));
-        let age = |path: &Path| std::cmp::Reverse(stamp(path).ok().map(|s| s.1));
+        let age = |path: &Path| std::cmp::Reverse(stamp(path).ok().map(|s| s.modified));
         songs.sort_by_cached_key(|(_, path, _)| age(path));
         songs.truncate(LISTED);
         let known = |h: &Option<HashMap<_, _>>| h.as_ref().map_or(0, HashMap::len);
@@ -245,7 +244,9 @@ impl Library {
             *own && head.first.as_u64().is_none_or(|id| id != 0)
                 && !head.first.is_null()
                 && found.iter().any(|(_, _, own, other, h)| {
-                    !own && h.name == head.name && h.first == head.first && other.1 >= at.1
+                    !own && h.name == head.name
+                        && h.first == head.first
+                        && other.modified >= at.modified
                 })
         };
         Ok(found

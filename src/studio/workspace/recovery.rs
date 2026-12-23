@@ -195,11 +195,9 @@ impl Window {
     }
 }
 
-#[derive(PartialEq, Clone)]
-pub(in crate::studio) struct Stamp(u64, std::time::SystemTime);
+pub(in crate::studio) use crate::files::FileStamp as Stamp;
 pub(in crate::studio) fn stamp(p: &Path) -> Option<Stamp> {
-    let m = fs::metadata(p).ok()?;
-    Some(Stamp(m.len(), m.modified().ok()?))
+    Stamp::from_metadata(&fs::metadata(p).ok()?).ok()
 }
 fn valid_file(p: &Path) -> bool {
     p.is_absolute()

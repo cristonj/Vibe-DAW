@@ -22,6 +22,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering::Relaxed},
     },
+    time::SystemTime,
 };
 use symphonia::core::{
     audio::SampleBuffer, codecs::DecoderOptions, errors::Error, formats::FormatOptions,
@@ -209,6 +210,30 @@ impl Sample {
 pub fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>> {
     ensure!(fs::metadata(path)?.len() <= limit, "File is too large");
     Ok(fs::read(path)?)
+}
+/// Atomic saves can replace a file with one of the same length in a single
+/// filesystem clock tick. Track the file identity as well as its timestamps.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct FileStamp {
+    len: u64,
+    pub modified: SystemTime,
+    created: Option<SystemTime>,
+    #[cfg(unix)]
+    identity: (u64, u64),
+}
+impl FileStamp {
+    pub fn from_metadata(m: &fs::Metadata) -> std::io::Result<Self> {
+        Ok(Self {
+            len: m.len(),
+            modified: m.modified()?,
+            created: m.created().ok(),
+            #[cfg(unix)]
+            identity: {
+                use std::os::unix::fs::MetadataExt;
+                (m.dev(), m.ino())
+            },
+        })
+    }
 }
 pub fn atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
