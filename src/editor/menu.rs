@@ -8,9 +8,14 @@ pub(crate) fn opening_position(hit: &Response) -> Option<Pos2> {
         .filter(|_| hit.secondary_clicked())
 }
 
+/// A grid step in beats as musicians write it, such as 1/16.
+pub(crate) fn grid_label(step: f32) -> String {
+    format!("1/{}", (4. / step).round() as u32)
+}
+
 pub(crate) fn snap_spacing(ui: &mut Ui, step: &mut f32, tooltip: Option<&str>, open: bool) {
     let mut button = ui.add(
-        InkButton::new(format!("1/{}", (4. / *step) as u32))
+        InkButton::new(grid_label(*step))
             .min_size(vec2(63., 0.))
             .dropdown(),
     );

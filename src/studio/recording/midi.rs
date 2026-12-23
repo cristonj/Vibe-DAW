@@ -5,15 +5,39 @@ use std::{collections::BTreeMap, time::Instant};
 
 #[derive(Default)]
 struct Performance {
-    held: BTreeMap<(u8, u8), usize>,
+    /// The sounding note of each channel and key, with the beat it was really played.
+    held: BTreeMap<(u8, u8), (usize, f32)>,
+    /// The latest note of each channel and key.
+    last: BTreeMap<(u8, u8), usize>,
     notes: Vec<Note>,
     controls: Vec<ControlPoint>,
 }
 impl Performance {
     fn release(&mut self, key: (u8, u8), beat: f32) {
-        if let Some(i) = self.held.remove(&key) {
+        if let Some((i, onset)) = self.held.remove(&key) {
+            self.notes[i].duration = (beat - onset).max(MIN_NOTE_BEATS);
+        }
+    }
+    /// Snapping moves the start and keeps the length that was played.
+    fn press(&mut self, key: (u8, u8), beat: f32, velocity: f32, grid: Option<f32>) {
+        let start = grid.map_or(beat, |g| (beat / g).round() * g);
+        if let Some(&i) = self.last.get(&key) {
             let n = &mut self.notes[i];
-            n.duration = (beat - n.start).max(MIN_NOTE_BEATS);
+            if grid.is_some() && n.start == start {
+                // Two strikes on one grid line are one note, as loud as the louder.
+                n.velocity = n.velocity.max(velocity);
+                self.held.insert(key, (i, beat));
+                return;
+            }
+            if n.start + n.duration > start {
+                n.duration = (start - n.start).max(MIN_NOTE_BEATS);
+            }
+        }
+        if self.notes.len() < 100_000 {
+            self.held.insert(key, (self.notes.len(), beat));
+            self.last.insert(key, self.notes.len());
+            self.notes
+                .push(Note::new(key.1, start, MIN_NOTE_BEATS, velocity));
         }
     }
     fn finish(&mut self, b: f32) {
@@ -34,16 +58,14 @@ impl Performance {
         let unit = |x: u8| x as f32 / 127.;
         let (control, value) = match kind {
             8 | 9 => {
-                let time = grid.map_or(beat, |g| (beat / g).round() * g);
-                self.release(key, time);
-                if kind == 9 && b != 0 && self.notes.len() < 100_000 {
-                    self.held.insert(key, self.notes.len());
-                    self.notes.push(Note::new(a, time, MIN_NOTE_BEATS, unit(b)));
+                self.release(key, beat);
+                if kind == 9 && b != 0 {
+                    self.press(key, beat, unit(b), grid);
                 }
                 return;
             }
             10 => {
-                if let Some(&i) = self.held.get(&key) {
+                if let Some(&(i, _)) = self.held.get(&key) {
                     self.notes[i].expression.pressure = unit(b);
                 }
                 return;
@@ -164,6 +186,10 @@ pub(super) struct InputState {
     /// The computer's keys play notes too.
     typing: bool,
     typed: std::collections::BTreeSet<u8>,
+    /// Octaves the letter keys are moved from middle C.
+    octave: i32,
+    /// How hard the letter keys play, once chosen here.
+    velocity: Option<u8>,
     replace: bool,
     quantize: bool,
     count: u32,
@@ -176,7 +202,7 @@ pub(super) struct InputState {
 }
 impl InputState {
     /// Notes from the letter keys, in the order they were pressed.
-    fn typing(&mut self, ctx: &Context) -> Vec<plugged::Touched> {
+    fn typing(&mut self, ctx: &Context, velocity: u8) -> Vec<plugged::Touched> {
         use Key::*;
         const KEYS: [Key; 16] = [A, W, S, E, D, F, T, G, Y, H, U, J, K, O, L, P];
         let mut out = vec![];
@@ -186,28 +212,48 @@ impl InputState {
                     key,
                     pressed,
                     repeat: false,
+                    modifiers,
                     ..
                 } = event
-                    && let Some(i) = KEYS.iter().position(|k| k == key)
                 {
-                    let pitch = 60 + i as u8;
-                    if *pressed && self.typing {
-                        self.typed.insert(pitch);
-                        out.push([144, pitch, 100]);
-                    } else if !pressed && self.typed.remove(&pitch) {
-                        out.push([128, pitch, 0]);
+                    if let Some(i) = KEYS.iter().position(|k| k == key) {
+                        let pitch = 60 + 12 * self.octave + i as i32;
+                        let Some(pitch) = u8::try_from(pitch).ok().filter(|p| *p < 128) else {
+                            continue;
+                        };
+                        if *pressed && self.typing {
+                            self.typed.insert(pitch);
+                            let hit = self.velocity.unwrap_or(velocity);
+                            out.push([144, pitch, hit]);
+                        } else if !pressed && self.typed.remove(&pitch) {
+                            out.push([128, pitch, 0]);
+                        }
+                    } else if *pressed && self.typing && modifiers.is_none() {
+                        match key {
+                            Z | X => {
+                                self.release_typed(&mut out);
+                                let by = if *key == Z { -1 } else { 1 };
+                                self.octave = (self.octave + by).clamp(-5, 5);
+                            }
+                            C | V => {
+                                let by = if *key == C { -10 } else { 10 };
+                                let now = i16::from(self.velocity.unwrap_or(velocity));
+                                self.velocity = Some((now + by).clamp(1, 127) as u8);
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }
             if !input.focused {
-                out.extend(
-                    std::mem::take(&mut self.typed)
-                        .into_iter()
-                        .map(|p| [128, p, 0]),
-                );
+                self.release_typed(&mut out);
             }
         });
         out.into_iter().map(|m| (Instant::now(), m)).collect()
+    }
+    fn release_typed(&mut self, out: &mut Vec<[u8; 3]>) {
+        let held = std::mem::take(&mut self.typed);
+        out.extend(held.into_iter().map(|p| [128, p, 0]));
     }
 }
 
@@ -236,6 +282,7 @@ impl Studio {
         }
         self.scrubbing = None;
         self.playing = false;
+        self.play_origin = self.beat;
         self.sync();
         self.recording.open = true;
         let last = &self.recording.midi;
@@ -246,6 +293,8 @@ impl Studio {
             count: last.count,
             replace: last.replace,
             quantize: last.quantize,
+            octave: last.octave,
+            velocity: last.velocity,
             ..Default::default()
         };
         if self.capture.is_some() || cfg!(test) {
@@ -268,7 +317,8 @@ impl Studio {
             },
         ));
         let mut events = std::mem::take(&mut self.plugged.fresh);
-        for typed in m.typing(ctx) {
+        let velocity = (self.velocity * 127.).round().clamp(1., 127.) as u8;
+        for typed in m.typing(ctx, velocity) {
             self.plugged.play(typed.1);
             events.push(typed);
         }
@@ -357,10 +407,23 @@ impl Studio {
                     });
                     ui.checkbox(
                         &mut m.quantize,
-                        format!("Snap to the grid · {} beats", self.snap),
+                        format!(
+                            "Snap to the grid · {}",
+                            crate::editor::menu::grid_label(self.snap)
+                        ),
                     );
                     ui.checkbox(&mut m.typing, "Play with the computer keys, A to P");
                 });
+                if m.typing {
+                    label(
+                        ui,
+                        &format!(
+                            "Z X octave {:+}   ·   C V velocity {}",
+                            m.octave,
+                            m.velocity.unwrap_or(velocity)
+                        ),
+                    );
+                }
                 if m.recording {
                     label(
                         ui,
@@ -509,7 +572,7 @@ fn messages_share_timing_and_finish_held_notes() {
     let c = &t.clips[0];
     assert_eq!(c.notes.len(), 3);
     assert_eq!(c.notes[1].start, 1.);
-    assert_eq!(c.notes[1].duration, 0.5);
+    assert!((c.notes[1].duration - 0.37).abs() < 1e-6);
     assert_eq!(c.notes[1].velocity, 80. / 127.);
     assert_eq!(c.notes[1].expression.pressure, 64. / 127.);
     assert_eq!(c.notes[2].duration, 0.25);
@@ -530,4 +593,74 @@ fn overdub_preserves_notes() {
     assert_eq!(t.clips[0].notes.len(), 2);
     assert_eq!(t.clips[1].start, 3.);
     assert_eq!(t.clips[1].notes[0].start, 0.5);
+}
+
+#[test]
+fn snapping_keeps_the_played_length() {
+    let mut take = Performance::default();
+    let grid = Some(0.25);
+    take.feed(&[144, 60, 80], 0.1, grid);
+    take.feed(&[128, 60, 0], 0.12, grid);
+    assert_eq!(take.notes[0].start, 0.);
+    assert!((take.notes[0].duration - 0.02).abs() < 1e-6);
+}
+
+#[test]
+fn snapped_repeats_never_overlap() {
+    let mut take = Performance::default();
+    let grid = Some(0.25);
+    for (on, off, hit) in [(0.12, 0.60, 60), (0.62, 0.70, 90), (0.88, 0.95, 50)] {
+        take.feed(&[144, 62, hit], on, grid);
+        take.feed(&[128, 62, 0], off, grid);
+    }
+    let n = &take.notes;
+    assert_eq!(n.len(), 3);
+    for pair in n.windows(2) {
+        assert!(pair[0].start + pair[0].duration <= pair[1].start + 1e-6);
+    }
+    // Two strikes on one line leave the louder.
+    take.feed(&[144, 62, 100], 1.02, grid);
+    take.feed(&[128, 62, 0], 1.04, grid);
+    assert_eq!(take.notes.len(), 3);
+    assert_eq!(take.notes[2].velocity, 100. / 127.);
+}
+
+#[test]
+fn letter_keys_shift_octave_and_velocity() {
+    let mut s = InputState {
+        typing: true,
+        ..Default::default()
+    };
+    let ctx = Context::default();
+    let mut press = |key, pressed| {
+        let input = RawInput {
+            focused: true,
+            events: vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut out = vec![];
+        let _ = ctx.run(input, |ctx| {
+            out.extend(s.typing(ctx, 97).into_iter().map(|x| x.1));
+        });
+        out
+    };
+    assert_eq!(press(Key::A, true), [[144, 60, 97]]);
+    // Moving the octave lets go of what is held.
+    assert_eq!(press(Key::X, true), [[128, 60, 0]]);
+    assert!(press(Key::A, false).is_empty());
+    press(Key::V, true);
+    assert_eq!(press(Key::A, true), [[144, 72, 107]]);
+    press(Key::A, false);
+    for _ in 0..12 {
+        press(Key::X, true);
+        press(Key::X, false);
+    }
+    assert_eq!(press(Key::A, true), [[144, 120, 107]]);
+    assert!(press(Key::P, true).is_empty());
 }
