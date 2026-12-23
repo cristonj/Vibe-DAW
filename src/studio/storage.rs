@@ -43,6 +43,19 @@ impl Studio {
             Ok(Finished::Exported(path))
         })
     }
+    /// Writes a separate copy. The open song keeps its own file, link and unsaved state.
+    pub(super) fn export_project(&mut self, path: &Path) -> Result<()> {
+        let path = std::path::absolute(path)?;
+        ensure!(
+            self.key_in_use(&thread_store::Key::local(&path)).is_none(),
+            "That file is open in Vibe. Choose another name for the exported copy."
+        );
+        self.file_job("Exporting project…", false, move |p| {
+            files::save(&p, &path)?;
+            Ok(Finished::Exported(path))
+        });
+        Ok(())
+    }
     pub(super) fn legacy_notice(&mut self) {
         self.baseline = None;
         self.dirty = true;
@@ -295,6 +308,27 @@ mod tests {
         finish(&mut s, &ctx);
         assert!(!s.dirty);
         assert!(files::load(&path)?.1);
+        Ok(())
+    }
+    #[test]
+    fn exported_projects_are_copies_that_leave_the_open_song_alone() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (own, copy) = (dir.path().join("own.vibe"), dir.path().join("copy.vibe"));
+        let ctx = Context::default();
+        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        s.path = Some(own.clone());
+        s.save(false, None);
+        finish(&mut s, &ctx);
+        s.project.bpm = 128.;
+        s.changed();
+        s.export_project(&copy)?;
+        finish(&mut s, &ctx);
+        assert!(s.error.is_none() && s.dirty);
+        assert_eq!(s.path.as_ref(), Some(&own));
+        assert_eq!(files::load(&copy)?.0, s.project);
+        assert_eq!(files::load(&own)?.0.bpm, 96.);
+        assert!(s.export_project(&own).is_err() && s.file_job.is_none());
+        assert_eq!(files::load(&own)?.0.bpm, 96.);
         Ok(())
     }
     #[test]

@@ -263,6 +263,11 @@ impl Studio {
                             ui.close();
                         }
                         if export {
+                            if crate::editor::context::item(ui, "Export Vibe project…", "", None)
+                            {
+                                self.queue(Action::ExportProject);
+                                ui.close();
+                            }
                             if crate::editor::context::item(ui, "Export DAWproject…", "", None) {
                                 self.export_exchange();
                                 ui.close();
@@ -415,6 +420,10 @@ impl Studio {
             self.stem_menu(ui);
             if action_item(ui, "Audio mix…", &self.key_hint(Hotkey::Export)) {
                 self.queue(Action::Wav);
+                ui.close();
+            }
+            if action_item(ui, "Vibe project…", "") {
+                self.queue(Action::ExportProject);
                 ui.close();
             }
             if action_item(ui, "DAWproject…", "") {

@@ -100,6 +100,11 @@ impl Studio {
                     self.import(&path)?
                 }
             }
+            Action::ExportProject => {
+                if let Some(path) = dialog("Vibe project", "vibe", &self.project.name) {
+                    self.export_project(&path)?
+                }
+            }
             Action::Wav => self.mix.open = true,
             scope @ (Action::Midi | Action::MidiTrack | Action::MidiClip) => {
                 if let Some(path) = dialog("MIDI", "mid", &self.project.name) {

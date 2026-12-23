@@ -209,6 +209,7 @@ Press **L** outside a text field or choose **Prompter** in the lyrics dock. Drag
 ### Export
 
 - **Export audio** defaults to 48 kHz, 24-bit stereo WAV. Choose mono or stereo, 44.1–96 kHz and 16-bit, 24-bit or 32-bit float for WAV. FLAC, AIFF, MP3, AAC, Opus and Vorbis require an installed FFmpeg with the corresponding encoder on PATH. Rate, depth and bitrate options depend on the format. The window shows about how large the file will be.
+- **Vibe project** writes a separate `.vibe` copy with its audio included. You keep working in the original, unlike **Save as**. In compact windows use **File / Arrangement / Export Vibe project**.
 - **DAWproject** packages arrangement notes and source audio for another compatible editor. Use stems alongside it to preserve the sound of your mix.
 - **Stems** renders each track to its own WAV in a folder you choose, with or without master processing, an adjustable tail and optional normalization.
 - **MIDI** exports written notes, tempo and meter changes, lyrics, CC and MPE expression. Choose **MIDI selection** under Export for just the selected track or clip, retaining song positions. In compact windows use **File / Arrangement / MIDI selection**. Audio and effects stay in Vibe.

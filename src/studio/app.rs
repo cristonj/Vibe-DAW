@@ -25,6 +25,7 @@ pub enum Action {
     Save,
     SaveAs,
     Import,
+    ExportProject,
     Wav,
     Midi,
     MidiTrack,
