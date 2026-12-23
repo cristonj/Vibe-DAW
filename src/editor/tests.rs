@@ -135,7 +135,7 @@ fn compact_sixteenth_has_distinct_grab_and_resize_areas() {
 fn cannot_add_a_track_past_the_meter_capacity() {
     let ctx = Context::default();
     let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx));
-    s.project = crate::performance::dense();
+    s.project = crate::performance::dense_tracks(MAX_TRACKS);
     s.select(0, Some(0));
     s.add_track(Sound::Keys);
     assert_eq!(s.project.tracks.len(), MAX_TRACKS);

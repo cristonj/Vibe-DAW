@@ -339,21 +339,13 @@ impl Studio {
             "Scroll timelines automatically while the song plays.",
             &mut self.follow,
         );
-        row(
-            ui,
-            "Follow style",
-            "Right-click Follow in the arrangement to switch any time.",
-            |ui| {
-                use crate::editor::FollowMode;
-                let modes = [
-                    (FollowMode::Center, "Center playhead"),
-                    (FollowMode::Page, "Page scroll"),
-                ];
-                if let Some(mode) = choices(ui, &modes, |m| m == self.follow_mode) {
-                    self.follow_mode = mode;
-                }
-            },
-        );
+        row(ui, "Follow style", "Right-click Follow to switch.", |ui| {
+            use crate::editor::FollowMode;
+            let modes = [(FollowMode::Center, "Center"), (FollowMode::Page, "Page")];
+            if let Some(mode) = choices(ui, &modes, |m| m == self.follow_mode) {
+                self.follow_mode = mode;
+            }
+        });
         self.panes.tracks_hidden = !tracks;
         self.panes.collapsed = !editor;
         row(ui, "Producer side", "", |ui| {

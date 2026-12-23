@@ -20,7 +20,8 @@ impl Studio {
             vec2(ui.available_width(), 30.),
             Layout::left_to_right(Align::Center),
             |ui| {
-                ui.spacing_mut().item_spacing.x = 4.;
+                // Keep all six tabs beside the wider grid picker on narrow layouts.
+                ui.spacing_mut().item_spacing.x = if ui.available_width() < 700. { 2. } else { 4. };
                 ui.spacing_mut().button_padding.x = 8.;
                 learn = self
                     .lane
