@@ -52,6 +52,8 @@ pub struct Studio {
     pub(super) player: Option<audio::Player>,
     pub(crate) playing: bool,
     pub beat: f32,
+    /// Where playback started. Stop goes back there.
+    pub(super) play_origin: f32,
     pub scrubbing: Option<f32>,
     pub(super) peak: f32,
     pub status: String,
@@ -146,6 +148,7 @@ impl Studio {
             player: None,
             playing: false,
             beat: 0.,
+            play_origin: 0.,
             scrubbing: None,
             peak: 0.,
             status: String::new(),

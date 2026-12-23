@@ -54,7 +54,7 @@ macro_rules! commands {
 }
 commands! {
     Play,"Play or pause",Space,false,false;
-    Stop,"Stop and rewind",Home,false,false;
+    Stop,"Stop",Home,false,false;
     Follow,"Follow playhead",L,true,false;
     Listen,"Listen to selection",Space,false,true;
     Loop,"Loop selection",Space,true,true;
@@ -94,7 +94,7 @@ impl Command {
     pub(super) fn words(self) -> &'static str {
         match self {
             Self::Play => "start listen hear pause",
-            Self::Stop => "halt beginning",
+            Self::Stop => "halt beginning rewind",
             Self::Follow => "scroll along view auto",
             Self::Suggest => "ghost autocomplete idea continue",
             Self::Producer => "ai chat ask prompt agent",

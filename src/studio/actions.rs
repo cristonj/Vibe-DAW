@@ -22,6 +22,7 @@ impl Studio {
         self.rack = Default::default();
         self.inserts = Default::default();
         self.stop();
+        self.seek(0.);
         self.status.clear();
     }
     pub(super) fn changed(&mut self) {
@@ -151,6 +152,9 @@ impl Studio {
                     }
                     if to.is_some() {
                         p.repeat = false
+                    }
+                    if !self.playing {
+                        self.play_origin = self.beat;
                     }
                     self.playing = true;
                     self.producer.audition_end = to;

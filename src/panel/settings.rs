@@ -151,6 +151,10 @@ impl Preferences {
         value.focus = value.focus.filter(|i| *i < TASKS.len());
         value.style = value.style.filter(|i| *i < STYLES.len());
         value.wishes = value.wishes.chars().take(WISHES).collect();
+        // Keys are saved under the action's name, and this one used to be longer.
+        if let Some(key) = value.keys.remove("Stop and rewind") {
+            value.keys.entry("Stop".into()).or_insert(key);
+        }
         value
     }
     fn write(&self, path: &Path) -> anyhow::Result<()> {

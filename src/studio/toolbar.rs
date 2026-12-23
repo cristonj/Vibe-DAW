@@ -610,7 +610,7 @@ impl Studio {
             && self
                 .selected_range
                 .is_none_or(|range| range == (self.project.loop_start, self.project.loop_end));
-        let stop = format!("Stop · {}", self.key_hint(Hotkey::Stop));
+        let stop = format!("Stop · {}\nAgain for bar 1", self.key_hint(Hotkey::Stop));
         let play = format!("Play or pause · {}", self.key_hint(Hotkey::Play));
         let keys = [
             (Icon::Start, "Return to the beginning"),

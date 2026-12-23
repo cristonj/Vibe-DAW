@@ -107,6 +107,7 @@ impl Studio {
         self.section = None;
         self.scrubbing = None;
         self.beat = beat.clamp(0., MAX_BEATS);
+        self.play_origin = self.beat;
         if self.playing
             && let Some(player) = &self.player
         {
@@ -198,10 +199,15 @@ impl Studio {
             }
         }
         self.playing = !self.playing;
+        if self.playing {
+            self.play_origin = self.beat;
+        }
         self.peak = 0.;
         self.sync();
     }
+    /// Return to where playback started. Once there, go to bar 1.
     pub(super) fn stop(&mut self) {
+        let again = !self.playing && self.beat == self.play_origin;
         self.playing = false;
         self.levels.fill(0.);
         self.peak = 0.;
@@ -211,12 +217,41 @@ impl Studio {
             origin
         } else if let Some(s) = section {
             s.origin
-        } else if self.project.repeat {
-            self.project.loop_start
-        } else {
+        } else if again {
             0.
+        } else {
+            self.play_origin
         })
     }
+}
+#[test]
+fn stop_returns_to_the_start_of_playback_then_to_bar_one() {
+    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(Context::default()));
+    s.project.repeat = true;
+    let go = |s: &mut Studio, from: f32, to: f32| {
+        s.seek(from);
+        s.playing = true;
+        s.beat = to;
+    };
+    go(&mut s, 40., 44.);
+    s.stop();
+    assert!(!s.playing);
+    assert_eq!(s.beat, 40.);
+    s.stop();
+    assert_eq!(s.beat, 0.);
+    go(&mut s, 40., 44.);
+    s.seek(20.);
+    s.beat = 23.;
+    s.stop();
+    assert_eq!(s.beat, 20.);
+    // After a pause the first press still goes back.
+    s.play_origin = 8.;
+    s.stop();
+    assert_eq!(s.beat, 8.);
+    // A place chosen while stopped is not playback to return to.
+    s.seek(30.);
+    s.stop();
+    assert_eq!(s.beat, 0.);
 }
 #[test]
 fn selection_tracks_edits_without_changing_song_loop() {
