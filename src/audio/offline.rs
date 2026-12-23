@@ -233,9 +233,7 @@ impl Stems {
                 // Disabled channels require no score or plug-in preparation.
                 ch.disabled = p.tracks[j].disabled || ch.mute;
             }
-            let name = t
-                .name
-                .replace(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c), "_");
+            let name = files::file_name(&t.name);
             let path = folder.join(format!("{:02} {name}.wav", i + 1));
             files::atomic(&path, |f| {
                 self.write_stem(std::io::BufWriter::new(f), &song, number, total)

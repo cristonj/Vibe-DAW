@@ -365,19 +365,8 @@ impl Studio {
     }
 }
 pub(super) fn dialog(title: &str, ext: &str, name: &str) -> Option<PathBuf> {
-    let clean: String = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == ' ' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(64)
-        .collect();
     FileDialog::new()
         .add_filter(title, &[ext])
-        .set_file_name(format!("{clean}.{ext}"))
+        .set_file_name(format!("{}.{ext}", files::file_name(name)))
         .save_file()
 }

@@ -9,9 +9,11 @@
 //! or the serialized JSON value in the cloud. Keep these inputs distinct.
 pub(crate) mod exchange;
 pub(crate) mod flac;
+mod name;
 use crate::model::*;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+pub(crate) use name::file_name;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
