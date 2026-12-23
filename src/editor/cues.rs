@@ -487,9 +487,7 @@ fn cue_row(
         LayoutJob::simple_singleline(words.to_owned(), FontId::proportional(14.), words_color);
     job.wrap = TextWrapping::truncate_at_width((r.right() - 8. - x).max(0.));
     let galley = p.layout_job(job);
-    let cap = p.layout_no_wrap("H".into(), FontId::proportional(14.), words_color);
-    let mut origin = ink_origin(&galley, pos2(x, r.center().y), Align::Min);
-    origin.y = r.center().y - cap.mesh_bounds.center().y;
+    let origin = ink_origin(&galley, pos2(x, r.center().y), Align::Min);
     p.galley(origin, galley, words_color);
 
     let plain = ui.input(|i| !i.modifiers.any());

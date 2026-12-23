@@ -105,14 +105,14 @@ impl Studio {
                     if self.dock == Dock::Cues
                         && ui.available_width() > 177.
                         && ui
-                            .add(InkButton::new("Sheet music").on_baseline())
+                            .add(InkButton::new("Sheet music"))
                             .clicked()
                     {
                         self.open_score(ui.ctx());
                     }
                     if self.dock == Dock::Cues
                         && ui
-                            .add(InkButton::new("Prompter").on_baseline())
+                            .add(InkButton::new("Prompter"))
                             .on_hover_text("Teleprompter L")
                             .clicked()
                     {

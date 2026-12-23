@@ -23,8 +23,46 @@ pub(super) fn glass_highlight(hit: &Response, selected: bool) -> Option<Color32>
     Some(Color32::from_white_alpha(alpha))
 }
 
-/// Position the visible glyphs at a vertical midline and a horizontal anchor.
+/// The height of a capital in this font, from its own metrics.
+pub(crate) fn cap_height(font: &FontId) -> f32 {
+    let mono = font.family == FontFamily::Monospace;
+    font.size
+        * match (cfg!(windows), mono) {
+            (true, false) => 0.700,
+            (true, true) => 0.638,
+            (false, false) => 0.727,
+            (false, true) => 0.729,
+        }
+}
+
+/// Center the capitals of a line on `at.y` and its visible glyphs on a
+/// horizontal anchor. Every label in a row then shares one baseline, whatever
+/// its letters. Wrapped text centers from its first capital to its last baseline.
 pub fn ink_origin(g: &Galley, at: Pos2, align: Align) -> Pos2 {
+    let mut origin = glyph_origin(g, at, align);
+    let baseline = |row: &text::PlacedRow| {
+        // A symbol from a fallback font sits on its own line.
+        let glyphs = &row.glyphs;
+        glyphs
+            .iter()
+            .find(|c| c.font_impl_ascent == c.font_ascent)
+            .or(glyphs.first())
+            .map(|c| row.pos.y + c.pos.y)
+    };
+    if let (Some(first), Some(last), Some(section)) = (
+        g.rows.iter().find_map(baseline),
+        g.rows.iter().rev().find_map(baseline),
+        g.job.sections.first(),
+    ) {
+        let scale = g.pixels_per_point;
+        let line = at.y + (cap_height(&section.format.font_id) - (last - first)) * 0.5;
+        origin.y = (line * scale).round() / scale - first;
+    }
+    origin
+}
+
+/// Center a lone symbol, such as a note head, on its own ink.
+pub fn glyph_origin(g: &Galley, at: Pos2, align: Align) -> Pos2 {
     let bounds = if g.mesh_bounds.is_positive() {
         g.mesh_bounds
     } else {
@@ -33,19 +71,6 @@ pub fn ink_origin(g: &Galley, at: Pos2, align: Align) -> Pos2 {
     at - Align2([align, Align::Center])
         .pos_in_rect(&bounds)
         .to_vec2()
-}
-
-/// Center the same cap-height and descender sample for every label in a row.
-/// Individual words keep their horizontal ink bounds and share one baseline.
-pub(crate) fn row_origin(p: &Painter, g: &Galley, at: Pos2) -> Pos2 {
-    let mut pos = ink_origin(g, at, Align::Center);
-    if let Some(section) = g.job.sections.first()
-        && g.rows.len() == 1
-    {
-        let sample = p.layout_no_wrap("Ag".into(), section.format.font_id.clone(), Color32::WHITE);
-        pos.y = ink_origin(&sample, at, Align::Center).y;
-    }
-    pos
 }
 
 /// Keep egui's button layout and interaction, but paint the ink instead of
@@ -63,7 +88,6 @@ pub struct InkButton {
     selected: Option<bool>,
     small: bool,
     dropdown: bool,
-    baseline: bool,
 }
 
 impl InkButton {
@@ -84,7 +108,6 @@ impl InkButton {
             selected: None,
             small: false,
             dropdown: false,
-            baseline: false,
         }
     }
     pub fn selectable(selected: bool, text: impl Into<WidgetText>) -> Self {
@@ -103,10 +126,6 @@ impl InkButton {
     }
     pub fn leading(mut self, icon: super::Icon, color: Color32) -> Self {
         self.leading = Some((icon, color));
-        self
-    }
-    pub fn on_baseline(mut self) -> Self {
-        self.baseline = true;
         self
     }
     pub fn branded(mut self) -> Self {
@@ -289,21 +308,8 @@ impl Widget for InkButton {
                 }
                 content.min.x += leading_width as f32;
             }
-            let origin = if row && self.leading.is_some() {
-                // Center the body of the letters on the pixel-snapped icon.
-                // A descender in “image” shouldn't lift the whole menu label.
-                let mut at = content.left_center();
-                if let [line] = label.rows.as_slice()
-                    && let Some(glyph) = line.glyphs.first()
-                {
-                    let descent = label.mesh_bounds.bottom() - (line.pos.y + glyph.pos.y);
-                    at.y += descent.max(0.) * 0.33;
-                }
-                ink_origin(label, at, Align::Min)
-            } else if row {
+            let origin = if row {
                 ink_origin(label, content.left_center(), Align::Min)
-            } else if self.baseline {
-                row_origin(p, label, content.center())
             } else {
                 let offset = if self.dropdown {
                     (GAP + CHEVRON) * 0.5
@@ -387,6 +393,44 @@ impl InkUi for Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skin::{FG, bold};
+
+    /// The middle of the capitals, whichever letters a label has.
+    fn cap_center(t: &epaint::TextShape) -> f32 {
+        let row = &t.galley.rows[0];
+        let baseline = t.pos.y + row.pos.y + row.glyphs[0].pos.y;
+        baseline - cap_height(&t.galley.job.sections[0].format.font_id) * 0.5
+    }
+
+    #[test]
+    fn every_word_in_a_row_shares_a_baseline() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            let ctx = Context::default();
+            crate::skin::theme(&ctx);
+            ctx.set_pixels_per_point(scale);
+            let _ = ctx.run(RawInput::default(), |_| {});
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                let p = ctx.debug_painter();
+                for font in [bold(13.), FontId::proportional(12.), FontId::monospace(12.)] {
+                    let lay = |s: &str| p.layout_no_wrap(s.into(), font.clone(), FG);
+                    // The constant agrees with the letter that is drawn.
+                    let drawn = lay("H").mesh_bounds.height();
+                    assert!((drawn - cap_height(&font)).abs() * scale < 1.6, "{font:?}");
+                    let mut lines = Vec::new();
+                    for word in ["Loop", "Import", "Sand", "Drop", "12", "page"] {
+                        for align in [Align::Min, Align::Center, Align::Max] {
+                            let g = lay(word);
+                            let y = ink_origin(&g, pos2(80.3, 41.7), align).y;
+                            lines.push(y + g.rows[0].glyphs[0].pos.y);
+                        }
+                    }
+                    assert!(lines.iter().all(|y| (y - lines[0]).abs() < 0.01));
+                    let caps = lines[0] - cap_height(&font) * 0.5;
+                    assert!((caps - 41.7).abs() * scale < 0.51);
+                }
+            });
+        }
+    }
 
     #[test]
     fn label_travels_with_the_keycap() {
@@ -422,13 +466,13 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    Shape::Text(t) => Some(t.pos.y + t.galley.mesh_bounds.center().y),
+                    Shape::Text(t) => Some(cap_center(t)),
                     _ => None,
                 })
                 .unwrap();
             let expected = point.y + if pressed { 1.5 } else { 0. };
             assert!(
-                (y - expected).abs() < 0.01,
+                (y - expected).abs() < 0.51,
                 "pressed={pressed} y={y} expected={expected}"
             );
         }
@@ -475,10 +519,14 @@ mod tests {
                         .shapes
                         .iter()
                         .find_map(|s| match &s.shape {
-                            Shape::Text(t) => Some(t.galley.mesh_bounds.translate(t.pos.to_vec2())),
+                            Shape::Text(t) => {
+                                let ink = t.galley.mesh_bounds.translate(t.pos.to_vec2());
+                                Some((ink, cap_center(t)))
+                            }
                             _ => None,
                         })
                         .unwrap();
+                    let (text, caps) = text;
                     let icon = out
                         .shapes
                         .iter()
@@ -493,7 +541,7 @@ mod tests {
                         })
                         .unwrap();
                     let target = center.y + if down && enabled { 1.5 } else { 0. };
-                    assert!((text.center().y - target).abs() * scale < 0.1);
+                    assert!((caps - target).abs() * scale < 0.51);
                     assert!((icon.center().y - target).abs() * scale <= 0.51);
                     assert!((icon.union(text).center().x - center.x).abs() * scale <= 0.6);
                 }
@@ -532,14 +580,20 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|s| match &s.shape {
-                    Shape::Text(t) => Some(t.galley.mesh_bounds.translate(t.pos.to_vec2())),
+                    Shape::Text(t) => {
+                        let mut ink = t.galley.mesh_bounds.translate(t.pos.to_vec2());
+                        ink.min.y = cap_center(t);
+                        ink.max.y = ink.min.y;
+                        Some(ink)
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             assert_eq!(ink.len(), anchors.len());
             for (bounds, (align, anchor)) in ink.iter().zip(anchors) {
+                let off = align.pos_in_rect(bounds) - anchor;
                 assert!(
-                    align.pos_in_rect(bounds).distance(anchor) < 0.01,
+                    off.x.abs() < 0.01 && off.y.abs() * scale < 0.51,
                     "{bounds:?} at {anchor:?}"
                 );
             }

@@ -94,8 +94,8 @@ pub use wordmark::Wordmark;
 mod icons;
 pub use icons::{Icon, icon};
 
-/// Egui aligns the line box, which varies between font families. Center the visible
-/// glyphs for standalone labels. Keep the normal font baseline for flowing text.
+/// Egui aligns the line box, which varies between font families. Center the
+/// capitals of standalone labels. Keep the normal font baseline for flowing text.
 pub fn centered_text(p: &Painter, center: Pos2, label: &str, font: FontId, color: Color32) {
     anchored_text(p, center, Align::Center, label, font, color);
 }

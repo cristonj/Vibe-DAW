@@ -37,10 +37,7 @@ pub fn tab(ui: &mut Ui, label: &str, active: bool) -> Response {
     } else {
         quiet_face(p, r, &hit, false)
     };
-    // A common cap line keeps the other letters level when a tab has descenders.
-    let cap = p.layout_no_wrap("H".into(), bold(13.), ink);
-    let mut origin = ink_origin(&text, face.center(), Align::Center);
-    origin.y = face.center().y - cap.mesh_bounds.center().y;
+    let origin = ink_origin(&text, face.center(), Align::Center);
     p.galley(origin, text, ink);
     hit.widget_info(|| {
         WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), active, label)
@@ -159,21 +156,21 @@ pub fn aligned_field(
     let font = bold(14.);
     let id = ui.next_auto_id();
     let editing = ui.memory(|m| m.has_focus(id));
-    // Keep the editor, its caret and the resting ink on the same optical center.
-    // A descender (e.g. G major) changes the ink bounds without changing line height.
+    // Keep the editor and its caret on the same baseline as the resting text.
+    // The margins stay the same in both states, so the field never resizes.
     let mut margin = Margin::symmetric(7, 4);
-    if editing && !value.is_empty() {
+    let sample = ui.painter().layout_no_wrap("H".into(), font.clone(), FG);
+    let drop = ink_origin(&sample, Pos2::ZERO, Align::Min).y + sample.rect.center().y;
+    let shift = (drop * 2.).round().clamp(-6., 6.) as i8;
+    margin.top += shift - shift / 2;
+    margin.bottom -= shift / 2;
+    if editing && align == Align::Center && !value.is_empty() {
         let g = ui.painter().layout_no_wrap(value.clone(), font.clone(), FG);
-        if g.mesh_bounds.is_positive() {
-            let offset = g.rect.center() - g.mesh_bounds.center();
-            let dy = offset.y.round().clamp(-3., 3.) as i8;
-            margin.top += dy;
-            margin.bottom -= dy;
-            if align == Align::Center && g.size().x <= width {
-                let dx = offset.x.round().clamp(-3., 3.) as i8;
-                margin.left += dx;
-                margin.right -= dx;
-            }
+        if g.mesh_bounds.is_positive() && g.size().x <= width {
+            let offset = g.rect.center().x - g.mesh_bounds.center().x;
+            let dx = offset.round().clamp(-3., 3.) as i8;
+            margin.left += dx;
+            margin.right -= dx;
         }
     }
     let bg = ui.painter().add(Shape::Noop);

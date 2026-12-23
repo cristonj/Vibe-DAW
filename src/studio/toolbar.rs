@@ -85,11 +85,8 @@ fn action_key(
             -8.
         }
     };
-    // Let descenders hang below the optical line shared with the icon or chevron.
-    let cap = p.layout_no_wrap("H".into(), bold(13.5), ink);
-    let hang = (text.mesh_bounds.bottom() - cap.mesh_bounds.bottom()).clamp(0., 2.5) * 0.4;
     p.galley(
-        ink_origin(&text, center + vec2(x, hang), Align::Center),
+        ink_origin(&text, center + vec2(x, 0.), Align::Center),
         text,
         ink,
     );
@@ -156,18 +153,10 @@ fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) {
         let g = p.layout_no_wrap(s.into(), bold(if stacked { 12.5 } else { 15.5 }), FG);
         let unit = p.layout_no_wrap("BPM".into(), bold(if stacked { 10. } else { 11.5 }), DIM);
         let left = r.center().x - (g.mesh_bounds.width() + unit.mesh_bounds.width() + 5.) * 0.5;
-        let number_x = left - g.mesh_bounds.left();
-        let label_x = left + g.mesh_bounds.width() + 5. - unit.mesh_bounds.left();
-        p.galley(
-            pos2(number_x, r.center().y - g.mesh_bounds.center().y),
-            g,
-            FG,
-        );
-        p.galley(
-            pos2(label_x, r.center().y - unit.mesh_bounds.center().y),
-            unit,
-            DIM,
-        );
+        let unit_x = left + g.mesh_bounds.width() + 5.;
+        for (g, x, ink) in [(g, left, FG), (unit, unit_x, DIM)] {
+            p.galley(ink_origin(&g, pos2(x, r.center().y), Align::Min), g, ink);
+        }
     }
     hit.on_hover_text("Tempo in BPM · Drag or click to type");
 }

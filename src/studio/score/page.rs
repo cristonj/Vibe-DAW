@@ -34,7 +34,7 @@ impl Pen<'_> {
     }
     fn center(&self, g: Arc<Galley>, x: f32, y: f32) {
         if g.mesh_bounds.is_positive() {
-            let at = crate::skin::ink_origin(&g, pos2(x, y), Align::Center);
+            let at = crate::skin::glyph_origin(&g, pos2(x, y), Align::Center);
             self.add(epaint::TextShape::new(at, g, self.ink));
         }
     }

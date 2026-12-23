@@ -63,7 +63,7 @@ impl Studio {
         let clock = self.project.clock();
         let duration = move |beat: f32| time_text(&clock, beat);
         ui.horizontal_centered(|ui| {
-            // Align the slash independently. Its descender changes a combined run's bounds.
+            // Keep the times apart from the slash, so each keeps its own color.
             let clock = if self.playing { MINT } else { FG };
             ui.spacing_mut().item_spacing.x = 6.;
             readout(
