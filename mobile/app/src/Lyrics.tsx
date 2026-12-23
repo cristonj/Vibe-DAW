@@ -1,10 +1,11 @@
+import { Vocal } from "./Voice";
+import { supports } from "./connect";
 import { lineRamp } from "./lyrics/gradient";
 import { Key, feel, Ink, Drift, Bevel } from "./Hardware";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Animated,
   Settings,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -94,14 +95,24 @@ const s = StyleSheet.create({
 function Button({
   label,
   on,
-  active = false,
+  active,
+  emphasis = false,
   disabled = false,
 }: {
   label: string;
   on: () => void;
   active?: boolean;
+  emphasis?: boolean;
   disabled?: boolean;
 }) {
+  const brand = label === "Play";
+  const pause = label === "Pause";
+  const ink =
+    brand || pause
+      ? c.onPrimary
+      : active === false
+        ? c.muted
+        : c.foreground;
   return (
     <Key
       label={label}
@@ -109,19 +120,18 @@ function Button({
       on={on}
       style={s.btn}
       active={active}
-      brand={active && ["+ Lyric", "Save", "Done"].includes(label)}
-      tone={label === "Play" ? c.emerald : undefined}
+      emphasis={emphasis}
+      brand={brand}
+      tone={pause ? c.primary : undefined}
     >
-      {label === "+ Lyric" && <icons.Plus size={19} color={c.onPrimary} />}
-      {label === "‹ Studio" && (
-        <icons.ChevronLeft size={19} color={c.foreground} />
-      )}
+      {label === "+ Lyric" && <icons.Plus size={19} color={ink} />}
+      {label === "‹ Studio" && <icons.ChevronLeft size={19} color={ink} />}
       <Text
         style={[
           s.label,
           {
             fontFamily: font.bold,
-            color: active || label === "Play" ? c.onPrimary : c.foreground,
+            color: ink,
           },
         ]}
       >
@@ -401,6 +411,8 @@ function Stage({
                 <Switch
                   value={d[k]}
                   onValueChange={(v) => set({ ...d, [k]: v })}
+                  trackColor={{ true: c.emerald, false: c.border }}
+                  thumbColor={d[k] ? c.foreground : c.muted}
                 />
               </View>
             ))}
@@ -573,21 +585,16 @@ function Stage({
               key={i}
               label={name}
               on={on}
-              tone={
-                i === 1 ? c.emerald : i === 3 && loop ? c.primary : undefined
-              }
+              active={i === 3 ? !!loop : undefined}
+              brand={i === 1 && !playing}
+              tone={i === 1 && playing ? c.primary : undefined}
               style={{
                 width: width < 370 ? 39 : 46,
                 paddingHorizontal: 4,
                 minHeight: 41,
               }}
             >
-              <Icon
-                size={26}
-                color={
-                  i === 1 || (i === 3 && loop) ? c.onPrimary : c.foreground
-                }
-              />
+              <Icon size={26} color={i === 1 ? c.onPrimary : c.foreground} />
             </Key>
           ))}
           {Platform.OS === "ios" && (
@@ -624,7 +631,9 @@ export default function Lyrics({
   const safe = useSafeAreaInsets();
   const word = draft.words[wi],
     adding = edit === -1;
+  const original = useRef<Line | undefined>(undefined);
   function begin(i: number) {
+    original.current = lines[i];
     set(
       lines[i] ?? { start: time, end: time + bars * bar, text: "", words: [] },
     );
@@ -636,7 +645,22 @@ export default function Lyrics({
   }
   async function commit(remove = false) {
     if (busy) return;
-    const next = lines.filter((_, i) => i !== edit);
+    const line = original.current;
+    const index = line?.cueId
+      ? lines.findIndex((l) => l.cueId === line.cueId)
+      : edit;
+    if (
+      !adding &&
+      (index === null ||
+        index < 0 ||
+        JSON.stringify(lines[index]) !== JSON.stringify(line))
+    ) {
+      fail(
+        "This lyric changed on the computer. Copy your draft before reopening the line.",
+      );
+      return;
+    }
+    const next = lines.filter((_, i) => i !== index);
     if (!remove) {
       if (adding)
         next.push(
@@ -720,9 +744,10 @@ export default function Lyrics({
             {!!lines.length && (
               <Button label="Prompter" on={() => open(true)} />
             )}
-            <Button label="+ Lyric" active on={() => begin(-1)} />
+            <Button label="+ Lyric" emphasis on={() => begin(-1)} />
           </View>
         </View>
+        {supports("lyrics") && <Vocal song={song} save={save} />}
         {!lines.length && (
           <Text style={s.label}>
             Write or paste lyrics at the playhead, then tap along to time each
@@ -799,8 +824,7 @@ export default function Lyrics({
         }}
         animationType="slide"
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        <View
           style={{
             flex: 1,
             backgroundColor: c.sheet,
@@ -813,7 +837,7 @@ export default function Lyrics({
             <Text style={s.title}>{adding ? "Write" : "Edit lyric"}</Text>
             <Button
               label={busy ? "Saving…" : "Save"}
-              active
+              emphasis
               disabled={busy || !draft.text.trim() || tap !== null}
               on={() => commit()}
             />
@@ -822,6 +846,8 @@ export default function Lyrics({
             <Text style={{ color: c.onDanger, padding: 12 }}>{error}</Text>
           )}
           <ScrollView
+            automaticallyAdjustKeyboardInsets
+            keyboardDismissMode="interactive"
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={s.body}
           >
@@ -886,7 +912,7 @@ export default function Lyrics({
                   <Button label={playing ? "Pause" : "Play"} on={toggle} />
                   <Button
                     label="Done"
-                    active
+                    emphasis
                     on={() => {
                       tapping(null);
                       if (playing) toggle();
@@ -897,6 +923,7 @@ export default function Lyrics({
             ) : (
               <>
                 <TextInput
+                  accessibilityLabel="Lyrics"
                   autoFocus={adding}
                   multiline={adding}
                   placeholder="Write or paste lyrics…"
@@ -918,6 +945,8 @@ export default function Lyrics({
                 />
                 <TextInput
                   style={s.input}
+                  accessibilityLabel="Singer"
+                  returnKeyType="done"
                   placeholder="Singer"
                   placeholderTextColor={c.muted}
                   value={draft.singer ?? ""}
@@ -1020,6 +1049,8 @@ export default function Lyrics({
                       <View style={s.card}>
                         <TextInput
                           style={s.input}
+                          accessibilityLabel="Say it like"
+                          returnKeyType="done"
                           placeholder="Say it like"
                           placeholderTextColor={c.muted}
                           value={word.say ?? ""}
@@ -1116,7 +1147,7 @@ export default function Lyrics({
               </>
             )}
           </ScrollView>
-        </KeyboardAvoidingView>
+        </View>
       </Modal>
     </View>
   );

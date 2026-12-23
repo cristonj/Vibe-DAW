@@ -33,10 +33,12 @@ export type Signal = ReturnType<typeof createSignal>;
 export const Monitor = React.memo(function Monitor({
   signal,
   player,
+  start,
   song,
 }: {
   signal: Signal;
   player: AudioPlayer;
+  start: number;
   song: Song;
 }) {
   const last = useRef(0),
@@ -50,7 +52,10 @@ export const Monitor = React.memo(function Monitor({
         max.current = Math.max(max.current, Math.abs(channel.frames[i]));
     if (now - last.current < 30) return;
     last.current = now;
-    const at = musicalPosition(current.current, player.currentTime).since;
+    const at = musicalPosition(
+      current.current,
+      start + player.currentTime,
+    ).since;
     signal.set(Math.min(1, max.current), at);
     max.current = 0;
   });

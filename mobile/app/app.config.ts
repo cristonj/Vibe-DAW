@@ -20,7 +20,7 @@ export default {
       "expo-audio",
       {
         microphonePermission:
-          "Record vocal takes on your iPhone while following the teleprompter.",
+          "Record vocal takes, attach audio to chat or dictate a message through your paired computer.",
         recordAudioAndroid: false,
         enableBackgroundPlayback: false,
       },

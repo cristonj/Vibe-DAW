@@ -1,16 +1,29 @@
+import { Inserts } from "./Inserts";
+import { supports } from "./connect";
+import { useReducedMotion } from "./Shimmer";
 import { instrument } from "./icons";
 import { feel, Bevel, edge } from "./Hardware";
 import React, { memo, useEffect, useRef, useState } from "react";
 import {
+  Animated,
+  Easing,
+  Platform,
   type GestureResponderEvent,
   Pressable,
   ScrollView,
   View,
   useWindowDimensions,
 } from "react-native";
+import { timeline } from "./motion";
 import type { Signal } from "./Signal";
 import Svg, { Rect, Path } from "react-native-svg";
-import { timeline, type Clip, type Note, type Track, type Song } from "./state";
+import {
+  visibleRange,
+  type Clip,
+  type Note,
+  type Track,
+  type Song,
+} from "./state";
 import { Txt, s } from "./ui";
 import { c, tabular } from "./theme";
 
@@ -20,12 +33,16 @@ export function Roll({
   to,
   color,
   height = 80,
+  left = from,
+  right = to,
 }: {
   notes: Note[];
   from: number;
   to: number;
   color: string;
   height?: number;
+  left?: number;
+  right?: number;
 }) {
   const pitches = notes.map((n) => n.pitch);
   const low = Math.min(...pitches),
@@ -39,18 +56,22 @@ export function Roll({
       viewBox="0 0 320 80"
       preserveAspectRatio="none"
     >
-      {notes.map((n, i) => (
-        <Rect
-          key={i}
-          x={x(n.start)}
-          width={Math.max(1, x(n.end) - x(n.start) - 1)}
-          y={35 + (((high + low) / 2 - n.pitch) * 60) / range}
-          height={height > 40 ? 5 : 9}
-          rx={1.5}
-          fill={color}
-          opacity={0.55 + 0.45 * n.velocity}
-        />
-      ))}
+      {notes.map(
+        (n, i) =>
+          n.end > left &&
+          n.start < right && (
+            <Rect
+              key={i}
+              x={x(n.start)}
+              width={Math.max(1, x(n.end) - x(n.start) - 1)}
+              y={35 + (((high + low) / 2 - n.pitch) * 60) / range}
+              height={height > 40 ? 5 : 9}
+              rx={1.5}
+              fill={color}
+              opacity={0.55 + 0.45 * n.velocity}
+            />
+          ),
+      )}
     </Svg>
   );
 }
@@ -98,6 +119,8 @@ export const Lane = memo(function Lane({
   width,
   duration,
   small = false,
+  left = 0,
+  right = duration,
 }: {
   clips: Clip[];
   color: string;
@@ -105,14 +128,17 @@ export const Lane = memo(function Lane({
   width: number;
   duration: number;
   small?: boolean;
+  left?: number;
+  right?: number;
 }) {
   const x = (v: number) => (width * v) / Math.max(duration, 0.001);
   return (
     <View
       pointerEvents="none"
-      style={{ height: small ? 32 : 48, width, overflow: "hidden" }}
+      style={{ height: small ? 32 : row, width, overflow: "hidden" }}
     >
       {clips.map((clip, i) => {
+        if (clip.end <= left || clip.start >= right) return null;
         const color = muted ? c.muted : (clip.color ?? trackColor);
         const ink = tint(color, c.foreground, 0.32);
         const w = Math.max(2, x(clip.end - clip.start) - 2);
@@ -148,13 +174,15 @@ export const Lane = memo(function Lane({
                 notes={clip.notes}
                 from={clip.start}
                 to={clip.end}
-                height={small ? 23 : 25}
+                height={small ? 23 : row - 24}
+                left={left}
+                right={right}
                 color={ink}
               />
             ) : clip.peaks?.length ? (
               <Svg
                 width="100%"
-                height={small ? 25 : 23}
+                height={small ? 25 : row - 24}
                 viewBox={"0 0 " + clip.peaks.length + " 2"}
                 preserveAspectRatio="none"
               >
@@ -188,6 +216,7 @@ function Flags({ track: t, i, mix }: { track: Track; i: number; mix: Mix }) {
       {(["muted", "solo"] as const).map((field, k) => (
         <Pressable
           key={field}
+          hitSlop={{ top: 4, bottom: 4 }}
           accessibilityRole="button"
           accessibilityLabel={(k ? "Solo " : "Mute ") + t.name}
           accessibilityState={{ selected: t[field] }}
@@ -196,18 +225,22 @@ function Flags({ track: t, i, mix }: { track: Track; i: number; mix: Mix }) {
             mix(i, { [field]: !t[field] });
           }}
           style={({ pressed }) => ({
-            width: 27,
-            height: 23,
+            width: 44,
+            height: 36,
             alignItems: "center",
             justifyContent: "center",
             borderRadius: 7,
             boxShadow: edge,
             opacity: pressed ? 0.65 : 1,
-            backgroundColor: t[field] ? (k ? c.warning : t.color) : "#303548",
+            backgroundColor: t[field] ? (k ? "#1f4a4c" : "#4b3d33") : c.subtle,
           })}
         >
           <Bevel />
-          <Txt role="micro" weight="bold" color={t[field] ? c.screen : c.muted}>
+          <Txt
+            role="micro"
+            weight="bold"
+            color={t[field] ? (k ? c.emerald : c.warning) : c.muted}
+          >
             {k ? "S" : "M"}
           </Txt>
         </Pressable>
@@ -215,8 +248,8 @@ function Flags({ track: t, i, mix }: { track: Track; i: number; mix: Mix }) {
     </View>
   );
 }
-const label = 96,
-  row = 48;
+const label = 104,
+  row = 68;
 export function Arrange({
   song,
   time,
@@ -225,7 +258,11 @@ export function Arrange({
   select,
   mix,
   piano,
+  follow,
+  setFollow,
 }: Select & {
+  follow: boolean;
+  setFollow: (on: boolean) => void;
   piano: (track: number, clip: number) => void;
   song: Song;
   time: number;
@@ -238,16 +275,22 @@ export function Arrange({
     visible,
     Math.min(14000, Math.max(visible, song.duration * 18) * zoom),
   );
-  const { x, seconds, bars } = timeline(
-    song.duration,
-    length,
-    song.bpm,
-    song.meter,
+  const { x, seconds, bars } = React.useMemo(
+    () => timeline(song, length),
+    [song, length],
   );
   // Sections get their own strip above the bar numbers.
   const strip = song.sections.length ? 25 : 0,
-    ruler = strip + 25;
+    ruler = Math.max(44, strip + 25);
   const [tall, measure] = useState(0);
+  const [scrollX, moveX] = useState(0),
+    [scrollY, moveY] = useState(0);
+  const [left, right] = visibleRange(scrollX, visible);
+  const [top, bottom] = visibleRange(scrollY, tall || 400);
+  const visibleTrack = React.useCallback(
+    (i: number) => (i + 1) * row + ruler > top && i * row + ruler < bottom,
+    [top, bottom, ruler],
+  );
   const vertical = useRef<React.ComponentRef<typeof ScrollView>>(null),
     horizontal = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const scale = useRef(1),
@@ -259,17 +302,196 @@ export function Arrange({
         animated: false,
       });
   }, [focus]);
+  const labels = React.useMemo(
+    () =>
+      song.tracks.map((t, i) =>
+        !visibleTrack(i) ? (
+          <View key={i} style={{ height: row }} />
+        ) : (
+          <View
+            key={i}
+            style={{
+              height: row,
+              paddingLeft: 7,
+              justifyContent: "center",
+              gap: 2,
+              borderLeftColor: t.color,
+              borderLeftWidth: 3,
+              borderBottomWidth: 1,
+              borderBottomColor: "#070912",
+              backgroundColor: i === focus ? t.color + "35" : c.screen,
+            }}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={"Select " + t.name}
+              style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+              onPress={() => select(i)}
+              hitSlop={{ top: 4, right: 3, left: 4 }}
+            >
+              <Txt
+                style={{ flexShrink: 1 }}
+                numberOfLines={1}
+                weight="bold"
+                role="caption"
+                color={i === focus ? t.color : c.foreground}
+              >
+                {t.name}
+              </Txt>
+            </Pressable>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+            >
+              <Flags track={t} mix={mix} i={i} />
+            </View>
+          </View>
+        ),
+      ),
+    [song, focus, mix, select, visibleTrack],
+  );
+  const grid = React.useMemo(
+    () => (
+      <>
+        {" "}
+        <View style={{ height: ruler, backgroundColor: "#191d2b" }}>
+          {song.sections.map(
+            (section, i) =>
+              x(section.start) < right &&
+              x(song.sections[i + 1]?.start ?? song.duration) > left &&
+              x(song.sections[i + 1]?.start ?? song.duration) -
+                x(section.start) >=
+                12 && (
+                <Txt
+                  key={i}
+                  role="micro"
+                  numberOfLines={1}
+                  weight="bold"
+                  style={{
+                    position: "absolute",
+                    left: x(section.start),
+                    top: 3,
+                    paddingLeft: 4,
+                    borderLeftWidth: 2,
+                    color: c.warning,
+                    borderColor: c.warning,
+                    backgroundColor: "#272e43",
+                    width: Math.max(
+                      0,
+                      x(song.sections[i + 1]?.start ?? song.duration) -
+                        x(section.start) -
+                        1,
+                    ),
+                    lineHeight: 20,
+                  }}
+                >
+                  {section.text}
+                </Txt>
+              ),
+          )}
+        </View>
+        {bars.map(
+          (b) =>
+            b.x >= left - 36 &&
+            b.x < right && (
+              <View
+                key={b.number}
+                style={{
+                  position: "absolute",
+                  left: b.x,
+                  top: strip,
+                  bottom: 0,
+                  borderLeftWidth: 1,
+                  borderColor: "#343744",
+                }}
+              >
+                <Txt
+                  role="micro"
+                  color="#bec4d4"
+                  style={{ paddingLeft: 9, lineHeight: 23 }}
+                >
+                  {b.number}
+                </Txt>
+              </View>
+            ),
+        )}
+        {song.tracks.map((t, i) => (
+          <View
+            key={i}
+            style={{
+              backgroundColor: i === focus ? t.color + "19" : "transparent",
+              height: row,
+              borderBottomWidth: 1,
+              borderColor: "#080a13",
+            }}
+          >
+            {visibleTrack(i) && (
+              <Lane
+                left={seconds(left)}
+                right={seconds(right)}
+                clips={t.clips}
+                muted={t.muted}
+                width={length}
+                duration={song.duration}
+                color={t.color}
+              />
+            )}
+          </View>
+        ))}
+      </>
+    ),
+    [
+      song,
+      focus,
+      visibleTrack,
+      left,
+      right,
+      ruler,
+      x,
+      seconds,
+      bars,
+      strip,
+      length,
+    ],
+  );
   const head = x(time);
+  const reduced = useReducedMotion();
+  const cursor = useRef(new Animated.Value(head)).current;
+  const previous = useRef(head);
   useEffect(() => {
+    const delta = head - previous.current;
+    previous.current = head;
+    if (reduced || delta <= 0 || delta > 12) {
+      cursor.setValue(head);
+      return;
+    }
+    const move = Animated.timing(cursor, {
+      toValue: head,
+      duration: 48,
+      easing: Easing.linear,
+      useNativeDriver: Platform.OS !== "web",
+      isInteraction: false,
+    });
+    move.start();
+    return () => move.stop();
+  }, [head, reduced, cursor]);
+  useEffect(() => {
+    if (!follow) return;
     if (head > offset.current + visible || head < offset.current - 2)
       horizontal.current?.scrollTo({
         x: Math.max(0, head - visible * 0.2),
         animated: false,
       });
-  }, [head, visible]);
+  }, [head, visible, follow]);
   return (
     <ScrollView
       ref={vertical}
+      scrollEventThrottle={32}
+      onScroll={(e) =>
+        moveY(
+          Math.floor(e.nativeEvent.contentOffset.y / ((tall || 400) / 2)) *
+            ((tall || 400) / 2),
+        )
+      }
       style={s.fill}
       onLayout={(e) => measure(e.nativeEvent.layout.height)}
     >
@@ -280,74 +502,60 @@ export function Arrange({
           minHeight: tall,
         }}
       >
-        <View style={{ width: label, backgroundColor: "#131622" }}>
-          <View
+        <View style={{ width: label, backgroundColor: c.screen }}>
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityState={{ checked: follow }}
+            accessibilityLabel="Follow playhead"
+            onPress={() => setFollow(!follow)}
             style={{
               height: ruler,
-              justifyContent: "flex-end",
-              paddingHorizontal: 8,
-              paddingBottom: 5,
+              flexDirection: "row",
+              gap: 6,
+              alignItems: "center",
+              justifyContent: "center",
               backgroundColor: c.screen,
             }}
           >
-            <Txt color="#abb2c6" role="micro">
-              {song.tracks.length} TRACKS
-            </Txt>
-          </View>
-          {song.tracks.map((t, i) => (
             <View
-              key={i}
               style={{
-                height: row,
-                paddingLeft: 7,
-                justifyContent: "center",
-                gap: 2,
-                borderLeftColor: t.color,
-                borderLeftWidth: 3,
-                borderBottomWidth: 1,
-                borderBottomColor: "#070912",
-                backgroundColor: i === focus ? t.color + "35" : "#131622",
+                width: 22,
+                height: 13,
+                borderRadius: 8,
+                padding: 2,
+                backgroundColor: follow ? c.emerald : c.border,
+                alignItems: follow ? "flex-end" : "flex-start",
               }}
             >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={"Select " + t.name}
-                style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
-                onPress={() => select(i)}
-                hitSlop={{ top: 3, right: 3, left: 4 }}
-              >
-                <Txt
-                  style={{ flexShrink: 1 }}
-                  numberOfLines={1}
-                  weight="bold"
-                  role="caption"
-                  color={i === focus ? t.color : c.foreground}
-                >
-                  {t.name}
-                </Txt>
-              </Pressable>
               <View
-                style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
-              >
-                <Flags track={t} mix={mix} i={i} />
-                <View pointerEvents="none">
-                  {React.createElement(
-                    instrument(
-                      t.sound ?? (t.kind === "audio" ? t.kind : t.name),
-                    ),
-                    { size: 18, color: t.color },
-                  )}
-                </View>
-              </View>
+                style={{
+                  width: 9,
+                  height: 9,
+                  borderRadius: 5,
+                  backgroundColor: follow ? c.foreground : c.muted,
+                }}
+              />
             </View>
-          ))}
+            <Txt
+              role="caption"
+              weight="medium"
+              color={follow ? c.foreground : c.muted}
+            >
+              Follow
+            </Txt>
+          </Pressable>
+          {labels}
         </View>
         <ScrollView
           ref={horizontal}
           horizontal
           nestedScrollEnabled
           scrollEventThrottle={32}
-          onScroll={(e) => (offset.current = e.nativeEvent.contentOffset.x)}
+          onScrollBeginDrag={() => setFollow(false)}
+          onScroll={(e) => {
+            offset.current = e.nativeEvent.contentOffset.x;
+            moveX((Math.floor((offset.current * 2) / visible) * visible) / 2);
+          }}
           onTouchStart={(e) => {
             const [a, b] = e.nativeEvent.touches;
             if (b)
@@ -388,89 +596,22 @@ export function Arrange({
             style={{ width: length, minHeight: tall, overflow: "hidden" }}
           >
             <View pointerEvents="none" style={{ minHeight: tall }}>
-              <View style={{ height: ruler, backgroundColor: "#191d2b" }}>
-                {song.sections.map((section, i) => (
-                  <Txt
-                    key={i}
-                    role="micro"
-                    numberOfLines={1}
-                    weight="bold"
-                    style={{
-                      position: "absolute",
-                      left: x(section.start),
-                      top: 3,
-                      paddingLeft: 4,
-                      borderLeftWidth: 2,
-                      borderColor: "#9cbfff",
-                      backgroundColor: "#272e43",
-                      width: Math.max(
-                        0,
-                        x(song.sections[i + 1]?.start ?? song.duration) -
-                          x(section.start) -
-                          1,
-                      ),
-                      lineHeight: 20,
-                    }}
-                  >
-                    {section.text}
-                  </Txt>
-                ))}
-              </View>
-              {bars.map((b) => (
-                <View
-                  key={b.number}
-                  style={{
-                    position: "absolute",
-                    left: b.x,
-                    top: strip,
-                    bottom: 0,
-                    borderLeftWidth: 1,
-                    borderColor: "#343744",
-                  }}
-                >
-                  <Txt
-                    role="micro"
-                    color="#bec4d4"
-                    style={{ paddingLeft: 9, lineHeight: 23 }}
-                  >
-                    {b.number}
-                  </Txt>
-                </View>
-              ))}
-              {song.tracks.map((t, i) => (
-                <View
-                  key={i}
-                  style={{
-                    backgroundColor:
-                      i === focus ? t.color + "19" : "transparent",
-                    height: row,
-                    borderBottomWidth: 1,
-                    borderColor: "#080a13",
-                  }}
-                >
-                  <Lane
-                    clips={t.clips}
-                    muted={t.muted}
-                    width={length}
-                    duration={song.duration}
-                    color={t.color}
-                  />
-                </View>
-              ))}
-              <View
+              {grid}
+              <Animated.View
                 style={{
                   position: "absolute",
                   top: strip,
                   bottom: 0,
                   width: 1.5,
-                  left: head,
+                  left: 0,
+                  transform: [{ translateX: cursor }],
                   backgroundColor: "#fff",
                 }}
               >
                 <Svg width={12} height={9} style={{ left: -5 }}>
                   <Path d="M0 0 H12 L6 9Z" fill="white" />
                 </Svg>
-              </View>
+              </Animated.View>
             </View>
           </Pressable>
         </ScrollView>
@@ -638,7 +779,7 @@ function Slider({
               marginTop: -9,
               width: pan ? 12 : 32,
               height: 18,
-              backgroundColor: "#949cb2",
+              backgroundColor: "#9fa9c0",
               borderTopWidth: 2,
               borderTopColor: "#c8cde0",
               borderRadius: 4,
@@ -712,7 +853,7 @@ function Master({ signal }: { signal: Signal }) {
     </View>
   );
 }
-export function Mixer({
+export const Mixer = memo(function Mixer({
   song,
   signal,
   focus,
@@ -720,7 +861,9 @@ export function Mixer({
   mix,
   compact = false,
   inset = 0,
+  save,
 }: Select & {
+  save?: (edit: import("./state").SongEdit) => Promise<void>;
   song: Song;
   signal: Signal;
   /** Space below for the home indicator, painted as part of the mixer. */
@@ -733,7 +876,7 @@ export function Mixer({
   const strip = Math.min(
     120,
     Math.max(
-      compact ? 72 : 82,
+      compact ? 96 : 112,
       (width - 12) / Math.max(1, song.tracks.length) - 4,
     ),
   );
@@ -744,6 +887,8 @@ export function Mixer({
         animated: false,
       });
   }, [focus, strip]);
+  const [offset, move] = useState(0);
+  const [left, right] = visibleRange(offset, width);
   if (!song.tracks.length)
     return (
       <Txt color={c.muted} style={{ padding: 20 }}>
@@ -764,57 +909,82 @@ export function Mixer({
       <ScrollView
         horizontal
         ref={scroll}
+        scrollEventThrottle={32}
+        onScroll={(e) =>
+          move(
+            (Math.floor((e.nativeEvent.contentOffset.x * 2) / width) * width) /
+              2,
+          )
+        }
         contentContainerStyle={{ paddingHorizontal: 6, gap: 4 }}
         showsHorizontalScrollIndicator={false}
       >
-        {song.tracks.map((t, i) => (
-          <View
-            key={i}
-            style={{
-              width: strip,
-              paddingVertical: compact ? 3 : 12,
-              paddingHorizontal: 3,
-              alignItems: "center",
-              gap: compact ? 1 : 12,
-              borderRadius: 8,
-              borderWidth: 1,
-              borderTopWidth: 3,
-              borderColor: focus === i ? t.color : c.border,
-              borderTopColor: t.color,
-              backgroundColor: focus === i ? t.color + "1c" : c.card,
-            }}
-          >
-            <Pressable
+        {song.tracks.map((t, i) =>
+          (i + 1) * (strip + 4) < left || i * (strip + 4) > right ? (
+            <View key={i} style={{ width: strip }} />
+          ) : (
+            <View
+              key={i}
               style={{
-                flexDirection: "row",
+                width: strip,
+                paddingVertical: compact ? 3 : 12,
+                paddingHorizontal: 3,
                 alignItems: "center",
-                gap: 4,
-                maxWidth: "100%",
+                gap: compact ? 1 : 12,
+                borderRadius: 8,
+                borderWidth: 1,
+                borderTopWidth: 3,
+                borderColor:
+                  focus === i ? tint(c.card, t.color, 0.54) : c.border,
+                borderTopColor: t.color,
+                backgroundColor: focus === i ? t.color + "1c" : c.card,
               }}
-              onPress={() => select(i)}
             >
-              {!compact &&
-                React.createElement(
-                  instrument(t.sound ?? (t.kind === "audio" ? t.kind : t.name)),
-                  { size: 18, color: t.color },
-                )}
-              <Txt
-                style={{ flexShrink: 1 }}
-                numberOfLines={1}
-                role="caption"
-                weight="bold"
-                color={focus === i ? t.color : c.foreground}
+              <Pressable
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  maxWidth: "100%",
+                }}
+                onPress={() => select(i)}
               >
-                {t.name}
-              </Txt>
-            </Pressable>
-            <Slider pan track={t} i={i} mix={mix} compact={compact} />
-            <Slider track={t} i={i} mix={mix} compact={compact} />
-            <Flags track={t} i={i} mix={mix} />
-          </View>
-        ))}
+                {!compact &&
+                  React.createElement(
+                    instrument(
+                      t.sound ?? (t.kind === "audio" ? t.kind : t.name),
+                    ),
+                    { size: 18, color: t.color },
+                  )}
+                <Txt
+                  style={{ flexShrink: 1 }}
+                  numberOfLines={1}
+                  role="caption"
+                  weight="bold"
+                  color={focus === i ? t.color : c.foreground}
+                >
+                  {t.name}
+                </Txt>
+              </Pressable>
+              {!compact &&
+                save &&
+                supports("inserts") &&
+                !!t.effects?.length && (
+                  <Inserts
+                    save={save}
+                    name={t.name}
+                    effects={t.effects}
+                    track={i}
+                  />
+                )}
+              <Slider pan track={t} i={i} mix={mix} compact={compact} />
+              <Slider track={t} i={i} mix={mix} compact={compact} />
+              <Flags track={t} i={i} mix={mix} />
+            </View>
+          ),
+        )}
       </ScrollView>
       <Master signal={signal} />
     </View>
   );
-}
+});

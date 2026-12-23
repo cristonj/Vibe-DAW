@@ -211,6 +211,7 @@ export function Key({
   children,
   style,
   active,
+  emphasis,
   brand,
   disabled,
   tone,
@@ -220,24 +221,26 @@ export function Key({
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   active?: boolean;
+  emphasis?: boolean;
   brand?: boolean;
   disabled?: boolean;
   tone?: string;
 }) {
+  const accented = !tone && !brand && (active || emphasis);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       disabled={disabled}
       accessibilityState={{ disabled, selected: active }}
-      hitSlop={2}
+      hitSlop={{ left: 2, right: 2, top: 4, bottom: 4 }}
       onPress={() => {
         feel(active === undefined ? "tap" : "pick");
         on();
       }}
       style={{
         borderRadius: 8,
-        opacity: disabled ? 0.43 : 1,
+        opacity: disabled ? 0.46 : 1,
         backgroundColor: brand ? "#642e53" : "#0a0c15",
         paddingBottom: 2,
         boxShadow: brand ? "0 1px 7px #ad67ff48" : "0 2px 4px #00000060",
@@ -257,9 +260,17 @@ export function Key({
             style,
             {
               overflow: "hidden",
-              backgroundColor: tone ?? (active ? c.primary : "#262b3e"),
+              backgroundColor:
+                tone ??
+                (active ? c.selected : emphasis ? c.emphasis : c.subtle),
+              borderWidth: brand || tone ? 0 : 1,
+              borderColor: accented
+                ? c.selectedBorder
+                : pressed
+                  ? c.border
+                  : c.borderSubtle,
               borderRadius: 7,
-              transform: [{ translateY: pressed ? 1.5 : 0 }],
+              transform: [{ translateY: pressed ? 1.5 : active ? 0.5 : 0 }],
             },
           ]}
         >

@@ -1,10 +1,11 @@
+import { Rack } from "./Rack";
+import { supports } from "./connect";
 import { Key, feel, Bevel, edge } from "./Hardware";
 // Thread rows adapted from T3 Code mobile thread-list-items.tsx (ThreadRowLines,
 // ThreadRowStatus). See THIRD_PARTY.md.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
   ScrollView,
   Modal,
@@ -12,13 +13,16 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { useMix } from "./useMix";
+import { call, cachedSong, diskSong, remember } from "./connect";
 import {
-  useAudioPlayer,
-  useAudioPlayerStatus,
-  setAudioModeAsync,
-} from "expo-audio";
-import { call } from "./connect";
-import { ago, type SongEdit, type Song, type Row as ThreadRow } from "./state";
+  refreshedSong,
+  threadResults,
+  ago,
+  type SongEdit,
+  type Song,
+  type Row as ThreadRow,
+} from "./state";
 import {
   Button,
   EmptyState,
@@ -26,6 +30,7 @@ import {
   Notice,
   Row,
   Section,
+  Search,
   Txt,
   explain,
   s,
@@ -49,6 +54,7 @@ import {
 } from "./icons";
 import Lyrics from "./Lyrics";
 import Midi from "./Midi";
+const transport = { width: 35, minHeight: 36, paddingHorizontal: 0 };
 function clock(n: number) {
   return Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
 }
@@ -59,14 +65,27 @@ const tabIcons = {
   Score: icons.Music,
   Producer: icons.Message,
 };
+const readScore: import("./score/types").ScoreCall = (r) =>
+  call<ScoreResult>(r);
 const tabs = ["Arrange", "Mixer", "Lyrics", "Score", "Producer"] as const;
 function Studio({
   song,
   route,
   navigation,
   save,
-}: { song: Song; save: (e: SongEdit) => Promise<void> } & Screen<"Song">) {
+  verified,
+  reload,
+}: {
+  reload: () => void;
+  verified: boolean;
+  song: Song;
+  save: (e: SongEdit) => Promise<void>;
+} & Screen<"Song">) {
   const [tab, show] = useState<(typeof tabs)[number]>("Arrange");
+  const [expanded, expand] = useState(false);
+  const reading = tab === "Score" && expanded;
+  const [rack, setRack] = useState(false);
+  const [follow, setFollow] = useState(true);
   const [loop, repeat] = useState(false);
   const insets = useSafeAreaInsets();
   const [focus, highlight] = useState<number>();
@@ -77,121 +96,65 @@ function Studio({
       navigation.setParams({ focusTrack: undefined });
     }
   }, [route.params.focusTrack, navigation]);
-  const player = useAudioPlayer(null, { updateInterval: 50 });
-  const state = useAudioPlayerStatus(player);
-  const [error, fail] = useState(""),
-    [retry, set] = useState(0);
+  const {
+    player,
+    start,
+    playing,
+    time,
+    playable,
+    seek,
+    toggle,
+    pause,
+    pending,
+    loading,
+    received,
+    error,
+    retryMix,
+  } = useMix(song, verified, loop);
   const [editor, edit] = useState<{
     track: number | null;
     clip: number | null;
   }>();
-  const { height, width } = useWindowDimensions();
+  const { height, width, fontScale } = useWindowDimensions();
   const [signal] = useState(createSignal);
   React.useLayoutEffect(
-    () => navigation.setOptions(headerMark(width < 360 ? 72 : 82, signal)),
-    [navigation, width, signal],
+    () =>
+      navigation.setOptions({
+        ...headerMark(width < 360 ? 72 : 82, signal),
+        headerShown: !reading,
+      }),
+    [navigation, width, signal, reading],
   );
-  const resume = useRef<{ at: number; play: boolean } | null>(null);
-  const [loading, wait] = useState(false);
-  const time = state.currentTime || 0,
-    duration = song.duration;
+  const duration = song.duration;
   const position = musicalPosition(song, time);
-  const playable =
-    duration > 0 &&
-    (song.lyrics.length > 0 || song.tracks.some((t) => t.clips.length));
   const [mixError, mixFail] = useState("");
-  useEffect(() => {
-    if (!state.isLoaded || loading || !resume.current) return;
-    const { at, play } = resume.current;
-    resume.current = null;
-    player
-      .seekTo(Math.min(at, duration))
-      .then(() => {
-        if (play) player.play();
-      })
-      .catch((e) => fail(explain(e)));
-  }, [state.isLoaded, loading, player, duration]);
-  useEffect(() => {
-    if (!playable) {
-      player.pause();
-      return;
-    }
-    let active = true;
-    wait(true);
-    fail("");
-    call<{ path: string | number }>({
-      type: "preview",
-      id: song.id,
-      revision: song.revision,
-    })
-      .then(({ path }) => {
-        if (active) {
-          if (player.isLoaded)
-            resume.current = { at: player.currentTime, play: player.playing };
-          player.replace(
-            Platform.OS !== "web" &&
-              typeof path === "string" &&
-              path.startsWith("/")
-              ? "file://" + path
-              : path,
-          );
-        }
-      })
-      .catch((e) => {
-        if (active) fail(explain(e));
-      })
-      .finally(() => {
-        if (active) wait(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [song.id, song.revision, retry, player, playable]);
-
-  useFocusEffect(
-    useCallback(
-      () => () => {
-        player.pause();
-      },
-      [player],
-    ),
+  const mix = useCallback(
+    function mix(
+      track: number,
+      patch: Partial<
+        Pick<Song["tracks"][number], "pan" | "muted" | "solo" | "volumeDb">
+      >,
+    ) {
+      const { pan, muted, solo, volumeDb } = song.tracks[track];
+      mixFail("");
+      save({ kind: "mix", track, pan, muted, solo, volumeDb, ...patch }).catch(
+        (e) => mixFail(explain(e)),
+      );
+    },
+    [song, save],
   );
-  const seek = (t: number) => {
-    if (state.isLoaded)
-      player.seekTo(Math.min(duration, t)).catch((e) => fail(explain(e)));
-  };
-  async function toggle() {
-    try {
-      if (!playable || !player.isLoaded) return;
-      if (player.playing) return player.pause();
-      await setAudioModeAsync({ playsInSilentMode: true });
-      if (player.currentTime >= player.duration - 0.05) await player.seekTo(0);
-      player.play();
-    } catch (e) {
-      fail(explain(e));
-    }
-  }
-  function mix(
-    track: number,
-    patch: Partial<
-      Pick<Song["tracks"][number], "pan" | "muted" | "solo" | "volumeDb">
-    >,
-  ) {
-    const { pan, muted, solo, volumeDb } = song.tracks[track];
-    mixFail("");
-    save({ kind: "mix", track, pan, muted, solo, volumeDb, ...patch }).catch(
-      (e) => mixFail(explain(e)),
-    );
-  }
   function piano(track: number | null, clip: number | null) {
-    player.pause();
+    pause();
     edit({ track, clip });
   }
-  const index = focus ?? song.tracks.findIndex((t) => t.kind === "midi");
+  const index =
+    focus !== undefined && song.tracks[focus]
+      ? focus
+      : song.tracks.findIndex((t) => t.kind === "midi");
   const selected = song.tracks[index];
   const clip =
     selected?.clips.findIndex((v) => time >= v.start && time < v.end) ?? -1;
-  const compact = height > 660 && song.tracks.length > 0;
+  const compact = fontScale < 1.25 && height > 660 && song.tracks.length > 0;
   const mixing =
     song.tracks.length > 0 &&
     (tab === "Mixer" || (tab === "Arrange" && compact));
@@ -208,7 +171,7 @@ function Studio({
     });
   };
   const key = {
-    backgroundColor: "#2b3043",
+    backgroundColor: c.subtle,
     borderRadius: 7,
     boxShadow: edge,
   };
@@ -216,17 +179,20 @@ function Studio({
     <View
       style={{
         flex: 1,
+        paddingTop: reading ? insets.top : 0,
         paddingBottom: mixing ? 0 : insets.bottom,
         paddingHorizontal: Math.max(insets.left, insets.right),
         backgroundColor: c.screen,
       }}
     >
-      {state.playing && <Monitor signal={signal} player={player} song={song} />}
+      {playing && (
+        <Monitor signal={signal} player={player} start={start} song={song} />
+      )}
       <View
         style={[
           s.row,
           {
-            backgroundColor: c.card,
+            backgroundColor: c.onPrimary,
             borderWidth: 1,
             borderColor: c.border,
             borderRadius: 12,
@@ -238,63 +204,57 @@ function Studio({
           },
         ]}
       >
-        <IconButton
-          icon={IconSkipBack}
-          label="Return to start"
-          size={35}
-          glyph={23}
-          style={key}
-          on={() => seek(0)}
-        />
-        <IconButton
-          icon={IconStop}
+        <Key label="Return to start" on={() => seek(0)} style={transport}>
+          <IconSkipBack size={22} />
+        </Key>
+        <Key
           label="Stop"
-          size={35}
-          glyph={23}
-          style={key}
           on={() => {
-            player.pause();
+            pause();
             seek(0);
           }}
-        />
-        <IconButton
-          icon={state.playing ? IconPause : IconPlay}
-          label={state.playing ? "Pause" : "Play"}
-          size={37}
-          glyph={25}
-          color={c.onPrimary}
-          style={{ ...key, backgroundColor: c.emerald }}
+          style={transport}
+        >
+          <IconStop size={22} />
+        </Key>
+        <Key
+          label={pending ? "Cancel playback" : playing ? "Pause" : "Play"}
+          brand={!playing}
+          tone={playing ? c.primary : undefined}
+          style={{ width: 40, minHeight: 40, paddingHorizontal: 0 }}
           on={toggle}
-          disabled={!playable || !state.isLoaded}
-        />
-        <IconButton
-          icon={IconRepeat}
+          disabled={!playable || !verified}
+        >
+          {pending ? (
+            <ActivityIndicator color={c.onPrimary} />
+          ) : playing ? (
+            <IconPause size={25} color={c.onPrimary} />
+          ) : (
+            <IconPlay size={25} color={c.onPrimary} />
+          )}
+        </Key>
+        <Key
           label={loop ? "Loop off" : "Loop on"}
-          color={loop ? c.screen : c.foreground}
-          size={35}
-          glyph={23}
-          style={[key, loop && { backgroundColor: c.primary }]}
-          on={() => {
-            player.loop = !loop;
-            repeat(!loop);
-          }}
-        />
+          active={loop}
+          on={() => repeat(!loop)}
+          style={transport}
+        >
+          <IconRepeat size={22} />
+        </Key>
         <View style={{ flex: 1, paddingLeft: 5 }}>
           <Txt
             role="headline"
             numberOfLines={1}
-            color={c.warning}
+            color={c.foreground}
             style={tabular}
           >
             {position.bar + "." + position.unit}
           </Txt>
           <Txt role="micro" numberOfLines={1} color={c.muted} style={tabular}>
-            {clock(time)} / {clock(duration)}
+            {clock(time)}
+            {width / fontScale >= 350 ? " / " + clock(duration) : ""}
           </Txt>
         </View>
-        {loading && width > 375 && (
-          <ActivityIndicator size="small" color={c.muted} />
-        )}
         <View
           style={{ alignItems: "flex-end", paddingRight: 5, maxWidth: 105 }}
         >
@@ -302,17 +262,31 @@ function Studio({
             {+position.bpm.toFixed(1)} BPM
           </Txt>
           <Txt role="micro" numberOfLines={1} color={c.muted}>
-            {song.key} ·{" "}
+            {width / fontScale >= 345 ? song.key + " · " : ""}
             {position.meter.numerator + "/" + position.meter.denominator}
           </Txt>
         </View>
       </View>
+      {loading && verified && (
+        <View style={[s.row, { paddingHorizontal: 14, paddingVertical: 5 }]}>
+          <ActivityIndicator size="small" color={c.muted} />
+          <Txt role="caption" color={c.muted} style={tabular}>
+            {received
+              ? "Receiving mix · " + (received / 1048576).toFixed(1) + " MB"
+              : "Preparing mix…"}
+          </Txt>
+        </View>
+      )}
       {!!error && (
         <View style={s.row}>
           <View style={s.fill}>
             <Notice message={error} />
           </View>
-          <Button compact label="Retry" on={() => set(retry + 1)} />
+          <Button
+            compact
+            label="Retry"
+            on={() => (/song changed/i.test(error) ? reload() : retryMix())}
+          />
         </View>
       )}
       {!!mixError && (
@@ -321,7 +295,11 @@ function Studio({
         </Pressable>
       )}
       <View
-        style={[s.row, { gap: 2, paddingHorizontal: 5, paddingVertical: 4 }]}
+        style={[
+          s.row,
+          { gap: 2, paddingHorizontal: 5, paddingVertical: 4 },
+          reading && { display: "none" },
+        ]}
       >
         {tabs.map((name) => (
           <Pressable
@@ -350,6 +328,7 @@ function Studio({
             })}
             <Txt
               numberOfLines={1}
+              maxFontSizeMultiplier={1.25}
               role={width < 355 ? "caption" : "label"}
               weight="bold"
               color={tab === name ? c.foreground : c.muted}
@@ -361,12 +340,22 @@ function Studio({
       </View>
       {tab === "Arrange" && (
         <>
-          <View
-            style={[s.row, { paddingHorizontal: 8, gap: 6, marginBottom: 5 }]}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0, flexShrink: 0 }}
+            contentContainerStyle={[
+              s.row,
+              { paddingHorizontal: 8, gap: 6, paddingBottom: 7 },
+            ]}
           >
             {(
               [
                 ["+ MIDI", () => piano(null, null)],
+                ...(supports("rack") &&
+                song.tracks.some((t) => t.kind === "midi")
+                  ? [["Rack", () => setRack(true)]]
+                  : []),
                 ...(selected?.kind === "midi"
                   ? [
                       [
@@ -387,32 +376,26 @@ function Studio({
                 key={label}
                 label={label}
                 on={action}
-                brand={label === "+ MIDI"}
                 style={{
                   paddingHorizontal: width < 365 ? 5 : 8,
-                  minHeight: 31,
+                  minHeight: 44,
                 }}
               >
                 {label.startsWith("+ ") && (
-                  <icons.Plus
-                    size={17}
-                    color={label === "+ MIDI" ? c.onPrimary : c.foreground}
-                  />
+                  <icons.Plus size={17} color={c.foreground} />
                 )}
-                <Txt
-                  role="caption"
-                  weight="bold"
-                  color={label === "+ MIDI" ? c.onPrimary : c.foreground}
-                >
+                <Txt role="caption" weight="bold" color={c.foreground}>
                   {label.replace(/^\+ /, "")}
                 </Txt>
               </Key>
             ))}
-          </View>
+          </ScrollView>
           {song.tracks.length ? (
             <Arrange
               song={song}
               time={time}
+              follow={follow}
+              setFollow={setFollow}
               seek={seek}
               focus={index}
               select={highlight}
@@ -443,7 +426,8 @@ function Studio({
             <View
               style={{
                 height:
-                  Math.min(246, Math.round(height * 0.25)) + insets.bottom,
+                  Math.max(215, Math.min(246, Math.round(height * 0.27))) +
+                  insets.bottom,
               }}
             >
               <Mixer
@@ -461,6 +445,7 @@ function Studio({
       )}
       {tab === "Mixer" && (
         <Mixer
+          save={save}
           inset={insets.bottom}
           song={song}
           signal={signal}
@@ -470,16 +455,34 @@ function Studio({
         />
       )}
       {tab === "Score" && (
-        <ScoreScreen songId={song.id} call={(r) => call<ScoreResult>(r)} />
+        <ScoreScreen
+          key={song.revision}
+          songId={song.id}
+          call={readScore}
+          bar={position.bar}
+          seek={seek}
+          expanded={reading}
+          expand={expand}
+          sections={song.sections}
+          clock={song}
+        />
       )}
       {tab === "Lyrics" && (
         <Lyrics
           song={song}
           time={time}
-          playing={state.playing}
+          playing={playing}
           toggle={toggle}
           seek={seek}
           save={save}
+        />
+      )}
+      {rack && (
+        <Rack
+          key={song.revision}
+          song={song}
+          save={save}
+          close={() => setRack(false)}
         />
       )}
       {editor && (
@@ -500,14 +503,19 @@ function Studio({
     </View>
   );
 }
-function Threads({
+const Threads = React.memo(function Threads({
   song,
   navigation,
 }: {
   song: Song;
   navigation: Screen<"Song">["navigation"];
 }) {
-  const [rows, list] = useState<ThreadRow[]>(),
+  const [query, search] = useState("");
+  const [snapshot, list] = useState<{
+      threads: ThreadRow[];
+      search?: boolean;
+      query: string;
+    }>(),
     [error, fail] = useState("");
   const { id, name, bpm, updatedAt, revision, duration } = song;
   useFocusEffect(
@@ -516,12 +524,14 @@ function Threads({
         timer: ReturnType<typeof setTimeout>;
       async function load() {
         try {
-          const r = await call<{ threads: ThreadRow[] }>({
+          const r = await call<{ threads: ThreadRow[]; search?: boolean }>({
             type: "producer.threads",
+            includeArchived: true,
+            query,
             id,
           });
           if (alive) {
-            list(r.threads);
+            list({ ...r, query });
             fail("");
           }
         } catch (e) {
@@ -529,13 +539,16 @@ function Threads({
         }
         if (alive) timer = setTimeout(load, 4000);
       }
-      void load();
+      timer = setTimeout(load, query ? 220 : 0);
       return () => {
         alive = false;
         clearTimeout(timer);
       };
-    }, [id]),
+    }, [id, query]),
   );
+  const rows = snapshot?.threads;
+  const searching = snapshot && snapshot.query !== query;
+  const results = threadResults(rows ?? [], snapshot?.search ? "" : query);
   const open = (r?: ThreadRow) =>
     navigation.navigate("Thread", {
       id,
@@ -546,7 +559,12 @@ function Threads({
       duration,
     });
   return (
-    <ScrollView contentContainerStyle={{ paddingTop: 12, paddingBottom: 30 }}>
+    <ScrollView
+      automaticallyAdjustKeyboardInsets
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      contentContainerStyle={{ paddingTop: 12, paddingBottom: 30 }}
+    >
       <Section title="Threads">
         <Button
           compact
@@ -557,95 +575,222 @@ function Threads({
         />
       </Section>
       {!!error && <Notice message={error} />}
-      {!error && !rows && <ActivityIndicator />}
-      {rows?.map((r, i) => (
-        <Row key={r.thread} last={i === rows.length - 1} on={() => open(r)}>
-          <View style={s.row}>
-            <View
-              accessibilityLabel={
-                r.busy ? "Working" : r.unread ? "Unread" : "Idle"
-              }
-              style={{
-                width: 7,
-                height: 7,
-                borderRadius: 4,
-                backgroundColor: r.busy
-                  ? c.sky
-                  : r.unread
-                    ? c.emerald
-                    : "#444854",
-              }}
-            />
-            <Txt weight="medium" numberOfLines={1} style={s.fill}>
-              {r.title}
-            </Txt>
-            <Txt role="caption" color={c.muted}>
-              {r.updatedAt ? ago(r.updatedAt) : ""}
-            </Txt>
-          </View>
-        </Row>
-      ))}
+      {(snapshot || !!query) && (
+        <Search
+          label={
+            snapshot?.search
+              ? "Search threads and messages"
+              : "Search threads and previews"
+          }
+          value={query}
+          change={search}
+        />
+      )}
+      {!error && (!rows || searching) && <ActivityIndicator />}
+      {!error && !searching && rows && !results.length && (
+        <EmptyState
+          title={query ? "No matching threads" : "No threads yet"}
+          detail={
+            query
+              ? "Try another search."
+              : "Start a conversation about " + name + "."
+          }
+        />
+      )}
+      {!searching &&
+        results.map((r, i) => (
+          <React.Fragment key={r.thread}>
+            {r.archived && !results[i - 1]?.archived && (
+              <Section title="Archived" />
+            )}
+            <Row
+              key={r.thread}
+              last={i === results.length - 1}
+              on={() => open(r)}
+            >
+              <View style={s.row}>
+                <View
+                  accessibilityLabel={
+                    r.pending
+                      ? "Waiting for you"
+                      : r.busy
+                        ? "Working"
+                        : r.unread
+                          ? "Unread"
+                          : "Idle"
+                  }
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: 4,
+                    backgroundColor: r.pending
+                      ? c.warning
+                      : r.busy
+                        ? c.sky
+                        : r.unread
+                          ? c.emerald
+                          : "#444854",
+                  }}
+                />
+                {r.pinned && <icons.Bookmark size={16} color={c.muted} />}
+                <Txt weight="medium" numberOfLines={1} style={s.fill}>
+                  {r.title}
+                </Txt>
+                <Txt role="caption" color={c.muted}>
+                  {r.updatedAt ? ago(r.updatedAt) : ""}
+                </Txt>
+              </View>
+              {(r.pending || r.busy || r.preview) && (
+                <Txt
+                  role="footnote"
+                  color={c.muted}
+                  numberOfLines={2}
+                  style={{ paddingLeft: 17, marginTop: 4 }}
+                >
+                  {r.pending
+                    ? "Waiting for your answer"
+                    : r.busy
+                      ? "Working…"
+                      : r.preview?.replace(/[*#`]/g, "")}
+                </Txt>
+              )}
+            </Row>
+          </React.Fragment>
+        ))}
     </ScrollView>
   );
-}
+});
 export default function SongScreen(props: Screen<"Song">) {
-  const { id } = props.route.params;
+  return <OpenSong key={props.route.params.id} {...props} />;
+}
+function OpenSong(props: Screen<"Song">) {
+  const { id, name, bpm, revision } = props.route.params;
   const saving = useRef(false),
     generation = useRef(0);
-  const [song, set] = useState<Song>(),
+  const [song, set] = useState<Song | undefined>(() => cachedSong(id)),
     [error, fail] = useState(""),
+    [verified, verify] = useState(false),
     [retry, refresh] = useState(0);
   useFocusEffect(
     useCallback(() => {
-      let alive = true;
+      const token = ++generation.current;
+      const live = () => generation.current === token;
       fail("");
-      const fetch = ++generation.current;
-      call<{ song: Song }>({ type: "song", id })
-        .then((r) => {
-          if (alive && generation.current === fetch) set(r.song);
-        })
-        .catch((e) => {
-          if (alive) fail(explain(e));
+      verify(false);
+      async function load() {
+        let cached = cachedSong(id);
+        const disk = cached ? undefined : diskSong(id).catch(() => undefined);
+        const response = call<{ song?: Song; unchanged?: boolean }>({
+          type: "song",
+          id,
+          knownRevision:
+            supports("inserts") && cached?.tracks.some((t) => !t.effects)
+              ? undefined
+              : cached?.revision,
         });
+        // The network and protected local storage race. A late read must never replace fresh data.
+        let finished = false;
+        disk?.then((value) => {
+          if (live() && !finished && value?.id === id) {
+            cached = value;
+            set(value);
+          }
+        });
+        try {
+          const r = await response;
+          if (!live()) return;
+          const next = refreshedSong(cached, r);
+          finished = true;
+          remember(next);
+          set(next);
+          verify(true);
+        } catch (e) {
+          if (live()) fail(explain(e));
+        }
+      }
+      void load();
       return () => {
-        alive = false;
+        generation.current++;
       };
     }, [id, retry]),
   );
-  if (error)
-    return (
-      <View style={[s.fill, { justifyContent: "center" }]}>
-        <EmptyState title="Couldn't open this song" detail={error}>
-          <Button light label="Retry" on={() => refresh(retry + 1)} />
-        </EmptyState>
-      </View>
-    );
-  return song ? (
-    <Studio
-      {...props}
-      song={song}
-      save={async (edit) => {
-        if (saving.current) throw Error("Wait for the current change to save.");
-        saving.current = true;
-        generation.current++;
-        try {
-          const r = await call<{ song: Song }>({
-            type: "song.edit",
-            id,
-            revision: song.revision,
-            edit,
-          });
-          set(r.song);
-          if (edit.kind !== "mix") feel("success");
-        } catch (e) {
-          feel("error");
-          throw e;
-        } finally {
-          saving.current = false;
+  const save = useCallback(
+    async (edit: SongEdit) => {
+      if (!song || !verified) {
+        if (error) refresh((n) => n + 1);
+        throw Error(
+          error
+            ? "Reconnecting. Your draft is here. Try saving again."
+            : "Refreshing the song. Try saving again in a moment.",
+        );
+      }
+      if (saving.current) throw Error("Wait for the current change to save.");
+      saving.current = true;
+      const token = generation.current;
+      try {
+        const r = await call<{ song: Song }>({
+          type: "song.edit",
+          id,
+          revision: song.revision,
+          edit,
+        });
+        if (token !== generation.current) return;
+        remember(r.song);
+        set(r.song);
+        if (edit.kind !== "mix") feel("success");
+      } catch (e) {
+        feel("error");
+        if (
+          token === generation.current &&
+          /song changed|changed this song/i.test(explain(e))
+        ) {
+          refresh((n) => n + 1);
+          throw Error(
+            edit.kind === "mix"
+              ? "The mix changed. Refreshing levels. Adjust again to apply."
+              : "The song changed. Refreshing now. Your draft is still here.",
+          );
         }
-      }}
-    />
-  ) : (
-    <ActivityIndicator style={s.fill} />
+        throw e;
+      } finally {
+        saving.current = false;
+      }
+    },
+    [id, song, verified, error],
+  );
+  return (
+    <View style={s.fill}>
+      {!verified && (
+        <View style={[s.row, { paddingHorizontal: 14, paddingVertical: 8 }]}>
+          {!error && <ActivityIndicator color={c.muted} />}
+          <View style={s.fill}>
+            {!song && (
+              <Txt weight="bold">
+                {name} · {bpm} BPM
+              </Txt>
+            )}
+            <Txt role="footnote" color={c.muted}>
+              {error
+                ? (song ? "Saved arrangement · " : "") + error
+                : !song
+                  ? "Opening arrangement…"
+                  : song.revision !== revision
+                    ? "Loading newer arrangement…"
+                    : "Checking for changes…"}
+            </Txt>
+          </View>
+          {!!error && <Button label="Retry" on={() => refresh((n) => n + 1)} />}
+        </View>
+      )}
+      {song && (
+        <Studio
+          {...props}
+          song={song}
+          verified={verified}
+          reload={() => refresh((n) => n + 1)}
+          save={save}
+        />
+      )}
+    </View>
   );
 }

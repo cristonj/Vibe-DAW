@@ -45,14 +45,14 @@ function Action({
     >
       <View
         style={{
-          width: 33,
-          height: 33,
-          borderRadius: 9,
+          width: 30,
+          height: 30,
+          borderRadius: 15,
           overflow: "hidden",
           alignItems: "center",
           justifyContent: "center",
           backgroundColor: danger
-            ? c.danger
+            ? c.foreground
             : disabled
               ? c.disabled
               : c.primary,
@@ -61,7 +61,7 @@ function Action({
         {!danger && !disabled && <BrandFill />}
         <Glyph
           size={danger ? 20 : 23}
-          color={danger ? c.onDanger : disabled ? c.muted : c.onPrimary}
+          color={disabled && !danger ? c.muted : c.onPrimary}
         />
       </View>
     </Pressable>
@@ -72,6 +72,9 @@ export default function Composer({
   draft,
   change,
   busy,
+  asked,
+  mic,
+  attached,
   sending,
   send,
   stop,
@@ -79,6 +82,10 @@ export default function Composer({
   draft: string;
   change: (text: string) => void;
   busy: boolean;
+  /** Producer waits for an answer. */
+  asked?: boolean;
+  mic?: React.ReactNode;
+  attached?: boolean;
   sending: boolean;
   send: () => void;
   stop: () => void;
@@ -89,7 +96,7 @@ export default function Composer({
     [tools, reserve] = useState(0),
     [lines, count] = useState(1);
   const expanded = !!draft && lines > 1;
-  const empty = !draft.trim();
+  const empty = !draft.trim() && !attached;
   return (
     <Glass style={{ borderRadius: 16 }}>
       {width > 0 && tools > 0 && (
@@ -133,7 +140,13 @@ export default function Composer({
           editable={!sending}
           value={draft}
           onChangeText={change}
-          placeholder={busy ? "Queue a follow-up" : "Message Producer"}
+          placeholder={
+            asked
+              ? "Type another answer"
+              : busy
+                ? "Queue a follow-up"
+                : "Message Producer"
+          }
           placeholderTextColor={c.muted}
           selectionColor={c.foreground}
           keyboardAppearance="dark"
@@ -162,6 +175,7 @@ export default function Composer({
             alignSelf: "flex-end",
           }}
         >
+          {mic}
           {busy && (
             <Action
               danger

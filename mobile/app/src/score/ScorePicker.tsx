@@ -1,5 +1,6 @@
 import React from "react";
 import { ScrollView, Text } from "react-native";
+import { c, font } from "../theme";
 import { Key } from "../Hardware";
 import type { ScoreTrack } from "./types";
 function Chip({
@@ -12,14 +13,14 @@ function Chip({
   on: () => void;
 }) {
   return (
-    <Key label={label} active={selected} on={on} style={{ minHeight: 37 }}>
+    <Key label={label} active={selected} on={on} style={{ minHeight: 44 }}>
       <Text
         numberOfLines={1}
         style={{
           maxWidth: 180,
-          fontSize: 15,
-          fontWeight: "600",
-          color: selected ? "#121214" : "white",
+          fontSize: 13,
+          fontFamily: font.bold,
+          color: selected ? c.foreground : c.muted,
         }}
       >
         {label}
@@ -56,8 +57,8 @@ export default function ScorePicker({
       style={{ flexGrow: 0 }}
       contentContainerStyle={{
         gap: 8,
-        paddingHorizontal: 16,
-        paddingVertical: 10,
+        paddingHorizontal: 8,
+        paddingVertical: 6,
       }}
     >
       {midi && (

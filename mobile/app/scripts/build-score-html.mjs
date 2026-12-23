@@ -21,10 +21,16 @@ const html=`<!DOCTYPE html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:">
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=6, user-scalable=yes">
 <style>
-html,body{margin:0;background:#fff;-webkit-text-size-adjust:100%}
-body.dark{background:#09090a}
-#paper{box-sizing:border-box;background:#fff;color:#000;padding:8px 6px 32px;min-height:100vh}
-body.dark #paper{border-radius:14px}
+html,body{margin:0;background:#faf8f1;-webkit-text-size-adjust:100%}
+html.dark,html.dark body{background:#06070d}
+#paper{box-sizing:border-box;padding:8px 6px 32px;min-height:100vh}
+#score svg{background:transparent!important}
+.dark #score{filter:invert(1)}
+[data-bar]{cursor:pointer;pointer-events:bounding-box}
+[data-bar].now *:not([fill="none"]){fill:#006544!important}
+[data-bar].now [stroke]:not([stroke="none"]){stroke:#006544!important}
+.dark [data-bar].now *:not([fill="none"]){fill:#f2145a!important}
+.dark [data-bar].now [stroke]:not([stroke="none"]){stroke:#f2145a!important}
 </style></head><body><main id="paper" aria-label="Sheet music"><div id="score"></div></main>
 <script>${osmd}</script>
 <script>${page}</script>

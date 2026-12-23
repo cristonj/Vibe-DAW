@@ -1,6 +1,6 @@
 import { icons } from "./icons";
 import React, { useState } from "react";
-import { View, TextInput } from "react-native";
+import { View, ScrollView, TextInput } from "react-native";
 import { Txt, Button, Notice, explain, s, Sheet, type Screen } from "./ui";
 import { c, font } from "./theme";
 import type { Song } from "./state";
@@ -10,6 +10,7 @@ export function NewSong({
 }: {
   navigation: Screen<"Songs">["navigation"];
 }) {
+  const form = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [open, show] = useState(false),
     [name, setName] = useState(""),
     [tempo, setTempo] = useState("100"),
@@ -65,30 +66,35 @@ export function NewSong({
           show(true);
         }}
       />
-      <Sheet
-        open={open}
-        close={() => {
-          if (!busy) show(false);
-        }}
-      >
-        <View style={{ gap: 12 }}>
+      <Sheet open={open} locked={busy} close={() => show(false)}>
+        <ScrollView
+          ref={form}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+          contentContainerStyle={{ gap: 12 }}
+        >
           <Txt role="title" weight="bold">
             New song
           </Txt>
           <TextInput
             style={field}
             accessibilityLabel="Song name"
+            onFocus={() => form.current?.scrollTo({ y: 0, animated: false })}
             placeholder="Song name"
             placeholderTextColor={c.muted}
             value={name}
             onChangeText={setName}
             maxLength={100}
             editable={!busy}
+            autoFocus
+            returnKeyType="done"
+            onSubmitEditing={create}
           />
           <View style={s.row}>
             <Txt style={s.fill}>Tempo (BPM)</Txt>
             <TextInput
               accessibilityLabel="Tempo"
+              onFocus={() => form.current?.scrollToEnd({ animated: false })}
               style={[field, { width: 90 }]}
               value={tempo}
               onChangeText={setTempo}
@@ -108,7 +114,7 @@ export function NewSong({
             disabled={!valid || !name.trim() || busy}
             loading={busy}
           />
-        </View>
+        </ScrollView>
       </Sheet>
     </View>
   );

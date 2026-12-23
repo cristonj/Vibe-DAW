@@ -14,7 +14,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import Markdown, { type RenderRules } from "react-native-markdown-display";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { IconButton, Txt } from "./ui";
+import { Button, IconButton, Txt } from "./ui";
 import { c, font, tabular, type } from "./theme";
 import Shimmer, { useReducedMotion } from "./Shimmer";
 import type { Thread, Turn, Part } from "./state";
@@ -225,7 +225,11 @@ export const Reply = memo(function Reply({
 });
 
 const FOLDED = 176;
-export const Question = memo(function Question({ turn }: { turn: Turn }) {
+export const Question = memo(function Question({
+  turn,
+}: {
+  turn: Pick<Turn, "question" | "attachments">;
+}) {
   const [tall, set] = useState(false),
     [open, toggle] = useState(false);
   const folded = tall && !open;
@@ -240,6 +244,25 @@ export const Question = memo(function Question({ turn }: { turn: Turn }) {
           paddingVertical: 9,
         }}
       >
+        {turn.attachments?.map((name, i) => (
+          <View
+            key={i}
+            style={{
+              flexDirection: "row",
+              gap: 6,
+              alignItems: "center",
+              marginBottom: 6,
+              backgroundColor: c.screen + "55",
+              padding: 7,
+              borderRadius: 7,
+            }}
+          >
+            <icons.Paperclip size={16} />
+            <Txt selectable role="caption" style={{ flexShrink: 1 }}>
+              {name}
+            </Txt>
+          </View>
+        ))}
         <View style={folded && { maxHeight: FOLDED, overflow: "hidden" }}>
           <Txt
             selectable
@@ -361,10 +384,8 @@ const fold = {
   flexDirection: "row",
   alignItems: "center",
   gap: 8,
-  minHeight: 42,
+  minHeight: 44,
   paddingHorizontal: 4,
-  borderBottomWidth: 1,
-  borderColor: c.border,
 } as const;
 
 export const Worked = memo(function Worked({ turn }: { turn: Turn }) {
@@ -381,7 +402,7 @@ export const Worked = memo(function Worked({ turn }: { turn: Turn }) {
       useNativeDriver: Platform.OS !== "web",
     }).start();
   }, [angle, open, reduced]);
-  if (!turn.workedSecs && !count) return null;
+  if (!turn.workedSecs && !count && !turn.origin) return null;
   return (
     <View>
       <Pressable
@@ -395,8 +416,18 @@ export const Worked = memo(function Worked({ turn }: { turn: Turn }) {
         style={({ pressed }) => [fold, pressed && { opacity: 0.7 }]}
       >
         <Txt role="footnote" color={c.muted} style={tabular}>
-          {label}
+          {turn.workedSecs || count ? label : "Producer"}
         </Txt>
+        {!!turn.origin && (
+          <Txt
+            numberOfLines={1}
+            role="caption"
+            color={c.muted}
+            style={{ flexShrink: 1 }}
+          >
+            · {turn.origin}
+          </Txt>
+        )}
         {!!count && (
           <Animated.View
             style={{
@@ -428,7 +459,87 @@ export const Worked = memo(function Worked({ turn }: { turn: Turn }) {
   );
 });
 
+/** Producer stopped to ask. Tap an answer, or type another one below. */
+export function Asks({
+  question,
+  answer,
+}: {
+  question: NonNullable<Thread["question"]>;
+  answer: (text: string) => void;
+}) {
+  return (
+    <View
+      accessibilityRole="alert"
+      style={{
+        borderWidth: 1,
+        borderColor: c.border,
+        backgroundColor: c.card,
+        borderRadius: 12,
+        padding: 13,
+        gap: 9,
+      }}
+    >
+      <Txt weight="medium">{question.question}</Txt>
+      {question.options.map((option) => (
+        <Button key={option} full label={option} on={() => answer(option)} />
+      ))}
+    </View>
+  );
+}
+function Plan({ steps }: { steps: NonNullable<Thread["plan"]> }) {
+  return (
+    <View
+      style={{
+        padding: 12,
+        backgroundColor: c.card,
+        borderRadius: 12,
+        borderColor: c.border,
+        borderWidth: 1,
+      }}
+    >
+      <Txt role="caption" weight="bold" color={c.muted}>
+        Plan · {steps.filter((x) => x.status === "done").length} of{" "}
+        {steps.length}
+      </Txt>
+      {steps.map((x, i) => (
+        <View
+          key={i}
+          style={{ flexDirection: "row", gap: 6 }}
+          accessibilityLabel={x.step + ", " + x.status}
+        >
+          <View style={{ width: 24, height: 28, ...center }}>
+            {x.status === "done" ? (
+              <IconCheck size={18} color={c.muted} />
+            ) : (
+              <View
+                style={{
+                  width: 9,
+                  height: 9,
+                  borderRadius: 5,
+                  borderWidth: 1.5,
+                  borderColor: x.status === "doing" ? c.emerald : c.muted,
+                  backgroundColor:
+                    x.status === "doing" ? c.emerald : "transparent",
+                }}
+              />
+            )}
+          </View>
+          <Txt
+            role="footnote"
+            color={x.status === "doing" ? c.foreground : c.muted}
+            style={{ flex: 1, paddingVertical: 4.5 }}
+          >
+            {x.step}
+          </Txt>
+        </View>
+      ))}
+    </View>
+  );
+}
+const center = { alignItems: "center", justifyContent: "center" } as const;
+
 export function Working({ state }: { state: Thread }) {
+  const [expanded, toggle] = useState(false);
   const [now, tick] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => tick(Date.now()), 1000);
@@ -441,18 +552,30 @@ export function Working({ state }: { state: Thread }) {
   return (
     <View style={{ gap: 10 }}>
       <View>
-        <View style={fold}>
+        <Pressable
+          style={fold}
+          disabled={!done.length}
+          onPress={() => toggle(!expanded)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+        >
           <Txt role="footnote" color={c.muted} style={tabular}>
             {state.startedAt
               ? "Working for " + span((now - state.startedAt) / 1000)
               : "Working"}
           </Txt>
-        </View>
+          {!!done.length && (
+            <Txt role="caption" color={c.muted}>
+              {done.length} {done.length === 1 ? "step" : "steps"}{" "}
+              {expanded ? "▴" : "▾"}
+            </Txt>
+          )}
+        </Pressable>
+        {!!state.plan?.length && <Plan steps={state.plan} />}
         <View style={{ paddingTop: 6 }}>
-          {done.map((x, i) => (
-            <Step key={i} text={x} icon={glyph(x)} />
-          ))}
-          {!text && (
+          {expanded &&
+            done.map((x, i) => <Step key={i} text={x} icon={glyph(x)} />)}
+          {!text && !state.question && (
             <Shimmer
               key={current ?? "thinking"}
               label={current ?? "Thinking"}

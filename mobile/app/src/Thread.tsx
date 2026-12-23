@@ -1,4 +1,5 @@
 // Adapted from T3 Code mobile ThreadDetailScreen.tsx and ThreadFeed.tsx.
+import { supports } from "./connect";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -12,37 +13,49 @@ import {
 import { useIsFocused } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
-import { call, consented, giveConsent } from "./connect";
+import { call } from "./connect";
+import Consent from "./Consent";
 import { Parts } from "./Parts";
+import { Microphone } from "./Voice";
 import Composer, { Floating } from "./Composer";
-import Consent, { Sharing } from "./Consent";
-import { Fade, Question, Reply, Worked, Working } from "./Feed";
-import { EmptyState, Notice, explain, s, type Screen } from "./ui";
+import { Asks, Fade, Question, Reply, Worked, Working } from "./Feed";
+import { icons } from "./icons";
+import {
+  Txt,
+  IconButton,
+  EmptyState,
+  Notice,
+  explain,
+  s,
+  type Screen,
+} from "./ui";
 import { c } from "./theme";
 import { poll, type Thread } from "./state";
 import { ProducerTools, type Choice } from "./ProducerTools";
 export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
   const { id, thread, song } = route.params;
   const [choice, setChoice] = useState<Choice>();
-  const context = {
-    id,
-    thread,
-    revision: route.params.item.revision,
-    duration: route.params.duration,
-    jump: (focusTrack: number) =>
-      navigation.popTo("Song", { ...route.params.item, focusTrack }),
-  };
+  const context = React.useMemo(
+    () => ({
+      id,
+      thread,
+      revision: route.params.item.revision,
+      duration: route.params.duration,
+      jump: (focusTrack: number) =>
+        navigation.popTo("Song", { ...route.params.item, focusTrack }),
+    }),
+    [id, thread, navigation, route.params],
+  );
   const focused = useIsFocused(),
     insets = useSafeAreaInsets();
   const [active, setActive] = useState(AppState.currentState !== "background"),
     [state, set] = useState<Thread>(),
     [version, bump] = useState(0);
+  const [audio, attach] = useState<string>();
   const [draft, type] = useState(route.params.draft ?? ""),
     [sending, wait] = useState(false),
     [error, fail] = useState(""),
     [network, offline] = useState(""),
-    [asking, ask] = useState(false),
-    [sharing, review] = useState<Thread["sharing"]>(null),
     [dock, measure] = useState(96),
     [typing, keyboard] = useState(false);
   const [away, mark] = useState(false),
@@ -79,7 +92,15 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
             Haptics.NotificationFeedbackType.Success,
           ).catch(() => {});
         previous.current = next;
-        set(next);
+        set((old) => {
+          if (!old) return next;
+          const turns = next.turns.map((turn, i) =>
+            JSON.stringify(old.turns[i]) === JSON.stringify(turn)
+              ? old.turns[i]
+              : turn,
+          );
+          return { ...next, turns };
+        });
         offline("");
       } catch (e) {
         if (alive) offline(explain(e));
@@ -92,16 +113,24 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
       clearTimeout(timer);
     };
   }, [active, focused, thread, id, version]);
-  async function action(kind: "send" | "stop", history?: "share" | "skip") {
+  async function reply(text: string) {
+    if (sending || !text.trim()) return;
+    wait(true);
+    fail("");
+    try {
+      await call({ type: "producer.answer", id, thread, text: text.trim() });
+      type("");
+      set((x) => x && { ...x, question: null });
+    } catch (e) {
+      fail(explain(e));
+    } finally {
+      wait(false);
+      bump((x) => x + 1);
+    }
+  }
+  async function action(kind: "send" | "stop") {
     if (sending) return;
-    if (kind === "send" && !consented()) {
-      Keyboard.dismiss();
-      return ask(true);
-    }
-    if (kind === "send" && state?.sharing && !state.busy && !history) {
-      Keyboard.dismiss();
-      return review(state.sharing);
-    }
+    if (kind === "send" && state?.question) return reply(draft);
     wait(true);
     fail("");
     try {
@@ -110,14 +139,16 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           type: "producer.send",
           id,
           thread,
-          text: draft.trim(),
+          text: draft.trim() || "Listen to this recording.",
+          recording: audio,
           choice: state?.busy ? undefined : choice,
-          history,
+          history: "share", // Older hosts need this explicit value.
         });
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
           () => {},
         );
         type("");
+        attach(undefined);
         mark(false);
         scroll.current?.scrollToEnd();
         if (!thread) {
@@ -125,7 +156,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
             navigation.replace("Thread", {
               id,
               thread: result.thread,
-              title: draft.trim().slice(0, 40),
+              title: draft.trim().slice(0, 40) || "Recording",
               song,
               item: route.params.item,
               duration: route.params.duration,
@@ -188,7 +219,9 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
               <EmptyState
                 title="What should Producer work on?"
                 detail="Ask about the mix or describe a change. Edits land in the song as Producer works."
-              />
+              >
+                <Consent />
+              </EmptyState>
             </View>
           )}
           {!!thread && !state && !network && (
@@ -197,22 +230,23 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
             </View>
           )}
           {state?.turns.map((turn, i) => (
-            <View key={i} style={{ gap: 10 }}>
-              <View>
-                <Question turn={turn} />
-                <Worked turn={turn} />
-              </View>
-              {!!turn.answer && (
-                <Reply
-                  text={turn.answer}
-                  parts={turn.parts}
-                  jump={context.jump}
-                />
-              )}
-              <Parts context={context} parts={turn.parts} />
-            </View>
+            <Message key={i} turn={turn} context={context} />
           ))}
+          {state?.busy && !!state.live?.question && (
+            <Question
+              turn={{
+                question: state.live.question,
+                attachments: state.live.attachments,
+              }}
+            />
+          )}
           {state?.busy && <Working state={state} />}
+          {!!state?.question && (
+            <Asks
+              question={state.question}
+              answer={(text) => void reply(text)}
+            />
+          )}
         </ScrollView>
         <View
           pointerEvents="box-none"
@@ -261,35 +295,68 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
                 type((t) => (t.trimEnd() ? t.trimEnd() + " " : "") + v + " ")
               }
             />
+            {audio && (
+              <View style={s.row}>
+                <Txt style={s.fill}>Recording.wav · attached</Txt>
+                <IconButton
+                  icon={icons.X}
+                  label="Remove recording"
+                  disabled={sending}
+                  on={() => attach(undefined)}
+                />
+              </View>
+            )}
             <Composer
+              attached={!!audio && !state?.question}
+              mic={
+                Platform.OS === "ios" &&
+                supports("voice") &&
+                !state?.busy &&
+                !state?.question &&
+                !audio && (
+                  <Microphone
+                    disabled={sending}
+                    attach={attach}
+                    insert={(text) =>
+                      type((t) => [t.trimEnd(), text].filter(Boolean).join(" "))
+                    }
+                  />
+                )
+              }
               draft={draft}
               change={type}
               busy={!!state?.busy}
-              sending={sending}
+              asked={!!state?.question}
+              sending={
+                sending || (!!audio && !!(state?.busy || state?.question))
+              }
               send={() => action("send")}
               stop={() => action("stop")}
             />
           </View>
         </View>
       </View>
-      <Sharing
-        sharing={sharing}
-        close={() => review(null)}
-        answer={(history) => {
-          review(null);
-          void action("send", history);
-        }}
-      />
-      <Consent
-        open={asking}
-        close={() => ask(false)}
-        accept={() => {
-          giveConsent();
-          ask(false);
-          // iOS drops a second sheet that opens while this one is closing.
-          setTimeout(() => void action("send"), 400);
-        }}
-      />
     </KeyboardAvoidingView>
   );
 }
+
+const Message = React.memo(function Message({
+  turn,
+  context,
+}: {
+  turn: Thread["turns"][number];
+  context: React.ComponentProps<typeof Parts>["context"];
+}) {
+  return (
+    <View style={{ gap: 10 }}>
+      <View>
+        <Question turn={turn} />
+        {!!turn.answer && <Worked turn={turn} />}
+      </View>
+      {!!turn.answer && (
+        <Reply text={turn.answer} parts={turn.parts} jump={context.jump} />
+      )}
+      <Parts context={context} parts={turn.parts} summary={turn.summary} />
+    </View>
+  );
+});

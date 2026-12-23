@@ -6,12 +6,15 @@ import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Animated,
+  Dimensions,
+  Keyboard,
   Modal,
   PanResponder,
   Platform,
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useWindowDimensions,
   type StyleProp,
@@ -31,7 +34,6 @@ import { dismisses, friendly, type Item } from "./state";
 import { c, font, type } from "./theme";
 import { IconCheck, type Icon } from "./icons";
 export type Routes = {
-  Score: { id: string; name: string };
   Songs: undefined;
   Song: Item & { focusTrack?: number };
   Thread: {
@@ -98,6 +100,7 @@ export function Button({
   label,
   on,
   light = false,
+  selected,
   danger = false,
   disabled = false,
   loading = false,
@@ -109,6 +112,7 @@ export function Button({
   label: string;
   on: () => void;
   light?: boolean;
+  selected?: boolean;
   danger?: boolean;
   disabled?: boolean;
   loading?: boolean;
@@ -117,17 +121,22 @@ export function Button({
   hint?: string;
   icon?: Icon;
 }) {
-  const color = light ? c.onPrimary : danger ? c.onDanger : c.foreground;
+  const color = danger
+    ? c.onDanger
+    : selected === false
+      ? c.muted
+      : c.foreground;
   return (
     <View style={{ alignSelf: full ? "stretch" : "flex-start" }}>
       <Key
         label={hint ?? label}
         on={on}
+        active={selected}
+        emphasis={light && !danger && !selected}
         disabled={disabled || loading}
-        brand={light}
         tone={danger ? c.danger : undefined}
         style={{
-          minHeight: compact ? 33 : 42,
+          minHeight: compact ? 33 : 44,
           paddingHorizontal: compact ? 12 : 18,
         }}
       >
@@ -141,8 +150,8 @@ export function Button({
           )
         )}
         <Txt
-          role={compact ? "footnote" : "body"}
-          weight="medium"
+          role={compact ? "label" : "footnote"}
+          weight="bold"
           color={color}
           numberOfLines={1}
         >
@@ -467,12 +476,40 @@ export function Menu({
 
 /** How far below its top edge a sheet can be grabbed. */
 const SHEET_GRIP = 84;
+/** Room the keyboard takes at the bottom of the screen while `on`. */
+function useKeyboard(on: boolean) {
+  const [height, set] = useState(0);
+  useEffect(() => {
+    if (!on || Platform.OS !== "ios") return;
+    // A field in the screen behind may have opened it already.
+    set(Keyboard.metrics()?.height ?? 0);
+    const change = Keyboard.addListener("keyboardWillChangeFrame", (e) => {
+      Keyboard.scheduleLayoutAnimation(e);
+      const { screenY, height } = e.endCoordinates;
+      // A hidden or undocked keyboard reports a frame below or above the edge.
+      const covered = Dimensions.get("screen").height - screenY;
+      set(covered > height + 1 ? 0 : Math.max(0, covered));
+    });
+    const hide = Keyboard.addListener("keyboardWillHide", (e) => {
+      Keyboard.scheduleLayoutAnimation(e);
+      set(0);
+    });
+    return () => {
+      change.remove();
+      hide.remove();
+      set(0);
+    };
+  }, [on]);
+  return height;
+}
 export function Sheet({
   open,
   close,
+  locked = false,
   children,
 }: {
   open: boolean;
+  locked?: boolean;
   close: () => void;
   children: ReactNode;
 }) {
@@ -480,8 +517,10 @@ export function Sheet({
   const window = useWindowDimensions();
   const [y] = useState(() => new Animated.Value(0));
   const height = useRef(0);
-  const live = useRef({ close, window: window.height });
-  live.current = { close, window: window.height };
+  const keyboard = useKeyboard(open);
+  const floor = window.height - keyboard;
+  const live = useRef({ close, floor, locked });
+  live.current = { close, floor, locked };
   useEffect(() => {
     if (open) y.setValue(0);
   }, [open, y]);
@@ -496,14 +535,16 @@ export function Sheet({
     return PanResponder.create({
       // Only the handle and title drag, so lists inside keep scrolling.
       onMoveShouldSetPanResponderCapture: (_, g) =>
+        !live.current.locked &&
         g.dy > 5 &&
         g.dy > Math.abs(g.dx) &&
-        g.y0 < live.current.window - height.current + SHEET_GRIP,
+        g.y0 < live.current.floor - height.current + SHEET_GRIP,
       onPanResponderMove: (_, g) => y.setValue(Math.max(0, g.dy)),
       onPanResponderTerminationRequest: () => false,
       onPanResponderTerminate: settle,
       onPanResponderRelease: (_, g) => {
-        if (!dismisses(g.dy, g.vy, height.current)) return settle();
+        if (live.current.locked || !dismisses(g.dy, g.vy, height.current))
+          return settle();
         feel("pick");
         Animated.timing(y, {
           toValue: height.current,
@@ -518,15 +559,16 @@ export function Sheet({
       visible={open}
       transparent
       animationType="slide"
-      onRequestClose={close}
+      onRequestClose={locked ? undefined : close}
     >
       <Pressable
+        disabled={locked}
         accessibilityLabel="Close"
         style={[s.fill, { backgroundColor: c.backdrop }]}
         onPress={close}
       />
       {/* The dim layer stays put while the sheet follows the finger. */}
-      <View style={{ backgroundColor: c.backdrop }}>
+      <View style={{ backgroundColor: c.backdrop, paddingBottom: keyboard }}>
         <Animated.View
           {...pan.panHandlers}
           onLayout={(e) => (height.current = e.nativeEvent.layout.height)}
@@ -534,6 +576,7 @@ export function Sheet({
         >
           <Glass
             style={{
+              maxHeight: Math.max(0, floor - insets.top - 8),
               overflow: "hidden",
               borderTopLeftRadius: 32,
               borderTopRightRadius: 32,
@@ -542,7 +585,7 @@ export function Sheet({
               borderColor: c.border,
               padding: 24,
               paddingTop: 12,
-              paddingBottom: Math.max(24, insets.bottom + 8),
+              paddingBottom: keyboard ? 16 : Math.max(24, insets.bottom + 8),
             }}
           >
             <View
@@ -560,5 +603,78 @@ export function Sheet({
         </Animated.View>
       </View>
     </Modal>
+  );
+}
+
+export function Search({
+  value,
+  change,
+  label,
+  children,
+}: {
+  value: string;
+  change: (v: string) => void;
+  label: string;
+  children?: React.ReactNode;
+}) {
+  const [focused, focus] = useState(false);
+  return (
+    <View style={[s.row, { marginHorizontal: 16, marginVertical: 8 }]}>
+      <View
+        style={[
+          s.row,
+          {
+            flex: 1,
+            borderRadius: 12,
+            backgroundColor: c.card,
+            paddingLeft: 12,
+            borderWidth: 1,
+            borderColor: focused ? c.muted : c.card,
+          },
+        ]}
+      >
+        <TextInput
+          onFocus={() => focus(true)}
+          onBlur={() => focus(false)}
+          accessibilityLabel={label}
+          placeholder={label}
+          value={value}
+          placeholderTextColor={c.muted}
+          onChangeText={change}
+          autoCorrect={false}
+          returnKeyType="search"
+          keyboardAppearance="dark"
+          style={[
+            {
+              flex: 1,
+              minWidth: 0,
+              minHeight: 44,
+              color: c.foreground,
+              fontFamily: font.regular,
+              fontSize: 16,
+            },
+            Platform.OS === "web" && ({ outlineStyle: "none" } as object),
+          ]}
+        />
+        {!!value && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Clear search"
+            onPress={() => change("")}
+            style={{
+              minWidth: 44,
+              minHeight: 44,
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+          >
+            <Txt role="title" color={c.muted}>
+              ×
+            </Txt>
+          </Pressable>
+        )}
+      </View>
+      {children}
+    </View>
   );
 }

@@ -1,4 +1,5 @@
-﻿import type { MidiEdit, Song } from "../state";
+import { musicalPosition, meterAt } from "../motion.ts";
+import type { MidiEdit, Song } from "../state";
 
 export type Tone = MidiEdit["notes"][number];
 export const clamp = (v: number, min: number, max: number) =>
@@ -13,8 +14,8 @@ export function initial(
 ): MidiEdit {
   const t = track === null ? undefined : song.tracks[track],
     source = clip === null ? undefined : t?.clips[clip];
-  const rate = song.bpm / 60,
-    bar = (song.meter[0] * 4) / song.meter[1];
+  const beat = (t: number) => musicalPosition(song, t).beat;
+  const span = (start: number, end: number) => beat(end) - beat(start);
   const label = (t?.sound ?? t?.name + " " + t?.kind).toLowerCase();
   const sound = /drum|kit|perc|kick|snare|hi-hat/.test(label)
     ? "drums"
@@ -28,28 +29,32 @@ export function initial(
       (v, x) =>
         Math.max(
           v,
-          (x.startBeat ?? x.start * rate) +
-            (x.beats ?? (x.end - x.start) * rate),
+          (x.startBeat ?? beat(x.start)) + (x.beats ?? span(x.start, x.end)),
         ),
       0,
     ) ?? 0;
+  const m = meterAt(song, "start", end);
+  const length = (4 * m.numerator) / m.denominator;
+  const next = m.start + Math.ceil((end - m.start) / length - 1e-7) * length;
+  const start = source ? (source.startBeat ?? beat(source.start)) : next;
+  const meter = meterAt(song, "start", start);
   return {
     kind: "midi",
     track,
     clip,
     sound,
     name: source?.name ?? (t?.name || "Keys"),
-    startBeat: source
-      ? (source.startBeat ?? source.start * rate)
-      : Math.ceil(end / bar - 1e-7) * bar || 0,
-    beats: source ? (source.beats ?? (source.end - source.start) * rate) : bar,
+    startBeat: start,
+    beats: source
+      ? (source.beats ?? span(source.start, source.end))
+      : (4 * meter.numerator) / meter.denominator,
     notes:
       source?.notes?.map((n, index) => ({
         index,
         pitch: n.pitch,
         velocity: n.velocity,
-        start: n.beat ?? (n.start - source.start) * rate,
-        duration: n.duration ?? (n.end - n.start) * rate,
+        start: n.beat ?? span(source.start, n.start),
+        duration: n.duration ?? span(n.start, n.end),
       })) ?? [],
   };
 }

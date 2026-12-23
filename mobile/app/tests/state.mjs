@@ -1,16 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dismisses, friendly, poll, position, timeline } from "../src/state.ts";
-test("ruler and seek agree at zoom levels and song boundaries", () => {
-  for (const width of [240, 800]) {
-    const ruler = timeline(20, width, 96, [4, 4]);
-    assert.equal(ruler.seconds(ruler.x(7.5)), 7.5);
-    assert.equal(ruler.seconds(-10), 0);
-    assert.equal(ruler.seconds(width + 10), 20);
-    assert.equal(ruler.location(10), "5.1");
-    assert.equal(ruler.bars[1].x, width / 8);
-  }
-  assert.equal(timeline(9, 300, 120, [6, 8]).location(1.75), "2.2");
+import {
+  dismisses,
+  friendly,
+  poll,
+  position,
+  changeDetails,
+} from "../src/state.ts";
+test("editing multiple tracks folds their previews but keeps charts and other mentions", () => {
+  const parts = [
+    { kind: "track", track: 4 },
+    { kind: "track", track: 2 },
+    { kind: "edit", track: 2 },
+    { kind: "audio", track: 2 },
+    { kind: "notes", track: 2 },
+    { kind: "edit", track: 3 },
+    { kind: "edit", track: 3 },
+    { kind: "chart" },
+    { kind: "audio", track: null },
+  ];
+  assert.deepEqual(changeDetails(parts, false), {
+    count: 2,
+    visible: [parts[0], parts[7], parts[8]],
+  });
+  assert.equal(changeDetails(parts, true).visible, parts);
+  assert.equal(changeDetails([parts[2]], false).visible.length, 0);
 });
 test("an outdated desktop explains how to fix it", () => {
   assert.match(

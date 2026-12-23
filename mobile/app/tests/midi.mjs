@@ -68,3 +68,21 @@ test("all instruments render mono PCM with leading silence and audible notes", (
     assert.ok(data.subarray(12044).some((v) => v !== 0));
   }
 });
+
+test("older hosts without clip beats follow tempo changes and new clips use the active meter", () => {
+  const mapped = {
+    ...song,
+    tempo: [
+      { beat: 0, second: 0, bpm: 120 },
+      { beat: 6, second: 3, bpm: 60 },
+    ],
+    meters: [{ bar: 3, start: 6, numerator: 4, denominator: 4 }],
+  };
+  const e = initial(mapped, 0, 0);
+  assert.deepEqual(
+    [e.startBeat, e.beats, e.notes[0].start, e.notes[0].duration],
+    [6, 1.5, 0.25, 0.5],
+  );
+  const next = initial(mapped, 0, null);
+  assert.deepEqual([next.startBeat, next.beats], [10, 4]);
+});

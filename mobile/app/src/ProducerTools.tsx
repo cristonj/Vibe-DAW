@@ -18,8 +18,14 @@ const effortName = (e: string | null) =>
       ? "Extra high"
       : e[0].toUpperCase() + e.slice(1);
 export type Choice = { provider: string; model: string; effort: string | null };
+type Model = { id: string; name: string; efforts: string[] | null };
 type Options = Choice & {
-  models: { id: string; name: string; efforts: string[] | null }[];
+  models: Model[];
+  /** Every provider that is signed in. Computers before 0.10 leave this out. */
+  providers?: {
+    provider: string;
+    models: Model[];
+  }[];
   tracks: string[];
   skills: string[];
 };
@@ -38,23 +44,47 @@ export function ProducerTools({
   insert: (token: string) => void;
   busy: boolean;
 }) {
+  const [error, fail] = useState(false),
+    [retry, refresh] = useState(0);
   const [data, load] = useState<Options>(),
     [sheet, show] = useState<"Model" | "Track" | "Skill">();
   const { height } = useWindowDimensions();
   useEffect(() => {
     let active = true;
+    fail(false);
     call<Options>({ type: "producer.options", id, thread })
       .then((d) => {
         if (active && d.models) load(d);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) fail(true);
+      });
     return () => {
       active = false;
     };
-  }, [id, thread]);
-  if (!data) return null;
+  }, [id, thread, retry]);
+  if (!data)
+    return error ? (
+      <Button
+        label="Retry loading models"
+        compact
+        on={() => refresh((n) => n + 1)}
+      />
+    ) : (
+      <Txt role="caption" color={c.muted}>
+        Loading models…
+      </Txt>
+    );
   const { model, effort } = choice ?? data;
-  const current = data.models.find((m) => m.id === model);
+  const provider = choice?.provider ?? data.provider;
+  const providers = data.providers?.length
+    ? data.providers
+    : [{ provider: data.provider, models: data.models }];
+  const current = providers
+    .find((p) => p.provider === provider)
+    ?.models.find((m) => m.id === model);
+  const pick = (provider: string, model: string, effort: string | null) =>
+    setChoice({ provider, model, effort });
   function open(x: typeof sheet) {
     Keyboard.dismiss();
     feel("pick");
@@ -66,8 +96,8 @@ export function ProducerTools({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Choose Producer model"
-          style={{ flex: 1, paddingVertical: 6 }}
-          disabled={!current || busy}
+          style={{ flex: 1, minHeight: 44, justifyContent: "center" }}
+          disabled={!providers.some((p) => p.models.length) || busy}
           onPress={() => open("Model")}
         >
           <Txt numberOfLines={1} role="caption" color={c.muted}>
@@ -82,7 +112,7 @@ export function ProducerTools({
         {data.tracks.length > 0 && (
           <Pressable
             accessibilityLabel="@ Track"
-            style={[s.row, { gap: 3 }]}
+            style={[s.row, { gap: 3, minHeight: 44 }]}
             hitSlop={5}
             onPress={() => open("Track")}
           >
@@ -93,7 +123,11 @@ export function ProducerTools({
           </Pressable>
         )}
         {data.skills.length > 0 && (
-          <Pressable hitSlop={5} onPress={() => open("Skill")}>
+          <Pressable
+            style={{ minHeight: 44, justifyContent: "center" }}
+            hitSlop={5}
+            onPress={() => open("Skill")}
+          >
             <Txt role="label" weight="medium">
               $ Skill
             </Txt>
@@ -103,7 +137,7 @@ export function ProducerTools({
       <Sheet open={!!sheet} close={() => show(undefined)}>
         <View style={[s.row, { marginBottom: 10 }]}>
           <Txt weight="bold" role="headline" style={s.fill}>
-            {sheet === "Model" ? data.provider : sheet}
+            {sheet}
           </Txt>
           <Button label="Done" compact on={() => show(undefined)} />
         </View>
@@ -124,10 +158,8 @@ export function ProducerTools({
                 key={e ?? "default"}
                 label={effortName(e)}
                 compact
-                light={e === effort}
-                on={() =>
-                  setChoice({ provider: data.provider, model, effort: e })
-                }
+                selected={e === effort}
+                on={() => pick(provider, model, e)}
               />
             ))}
           </ScrollView>
@@ -136,47 +168,65 @@ export function ProducerTools({
           style={{ maxHeight: height * 0.5 }}
           keyboardShouldPersistTaps="handled"
         >
-          {(sheet === "Model"
-            ? data.models.map((m) => m.id)
-            : sheet === "Track"
-              ? data.tracks
-              : data.skills
-          ).map((v, i) => (
-            <Pressable
-              key={v}
-              onPress={() => {
-                feel("pick");
-                if (sheet === "Model") {
-                  if (v !== model)
-                    setChoice({
-                      provider: data.provider,
-                      model: v,
-                      effort: null,
-                    });
-                } else {
-                  insert(v);
-                  show(undefined);
-                }
-              }}
-              style={{
-                paddingVertical: 12,
-                borderBottomColor: c.border,
-                borderBottomWidth: 1,
-              }}
-            >
-              <Txt
-                color={
-                  sheet === "Model" && model === v ? c.emerald : c.foreground
-                }
-              >
-                {sheet === "Model"
-                  ? data.models[i].name
-                  : v.replace(/ \(track ID \d+\)/, "")}
-              </Txt>
-            </Pressable>
-          ))}
+          {sheet === "Model"
+            ? providers.map((p) => (
+                <View key={p.provider}>
+                  <Txt
+                    role="caption"
+                    color={c.muted}
+                    style={{ paddingTop: 12 }}
+                  >
+                    {p.provider}
+                  </Txt>
+                  {p.models.map((m) => (
+                    <Row
+                      key={m.id}
+                      label={m.name}
+                      chosen={p.provider === provider && m.id === model}
+                      on={() => pick(p.provider, m.id, null)}
+                    />
+                  ))}
+                </View>
+              ))
+            : (sheet === "Track" ? data.tracks : data.skills).map((v) => (
+                <Row
+                  key={v}
+                  label={v.replace(/ \(track ID \d+\)/, "")}
+                  on={() => {
+                    insert(v);
+                    show(undefined);
+                  }}
+                />
+              ))}
         </ScrollView>
       </Sheet>
     </>
+  );
+}
+function Row({
+  label,
+  chosen,
+  on,
+}: {
+  label: string;
+  chosen?: boolean;
+  on: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: chosen }}
+      onPress={() => {
+        feel("pick");
+        if (!chosen) on();
+      }}
+      style={{
+        paddingVertical: 12,
+        borderBottomColor: c.border,
+        borderBottomWidth: 1,
+      }}
+    >
+      <Txt color={chosen ? c.emerald : c.foreground}>{label}</Txt>
+    </Pressable>
   );
 }

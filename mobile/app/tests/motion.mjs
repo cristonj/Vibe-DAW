@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { musicalPosition, downbeat, dotPulse } from "../src/motion.ts";
+import {
+  timeline,
+  beatTime,
+  musicalPosition,
+  downbeat,
+  dotPulse,
+} from "../src/motion.ts";
 test("tempo ramps, meter changes and loop resets use the project clock", () => {
   const song = {
     meter: [4, 4],
@@ -17,6 +23,10 @@ test("tempo ramps, meter changes and loop resets use the project clock", () => {
   assert.equal(m.unit, 2);
   assert.ok(Math.abs(m.since - 0.5) < 1e-9);
   assert.equal(musicalPosition(song, 0).bar, 1);
+  const ruler = timeline({ ...song, duration: 8 }, 800);
+  assert.ok(Math.abs(ruler.bars[2].x - 100 * (4 * Math.log(2) + 1.5)) < 1e-8);
+  assert.equal(ruler.bars[2].number, 3);
+  assert.ok(Math.abs(beatTime(song, 2) - 4 * Math.log(1.5)) < 1e-9);
 });
 test("silent tracks stay still and the downbeat rolls across the four letters", () => {
   assert.equal(downbeat(0.32, 0, 0), 0);
@@ -30,4 +40,17 @@ test("silent tracks stay still and the downbeat rolls across the four letters", 
     }
   assert.equal(dotPulse(0.5, 0), 1);
   assert.equal(dotPulse(2, 1), 1.21);
+});
+
+test("ruler and seek agree at zoom levels and song boundaries", () => {
+  for (const width of [240, 800]) {
+    const ruler = timeline({ duration: 20, bpm: 96, meter: [4, 4] }, width);
+    assert.equal(ruler.seconds(ruler.x(7.5)), 7.5);
+    assert.equal(ruler.seconds(-10), 0);
+    assert.equal(ruler.seconds(width + 10), 20);
+    assert.equal(musicalPosition({ bpm: 96, meter: [4, 4] }, 10).bar, 5);
+    assert.equal(ruler.bars[1].x, width / 8);
+  }
+  const at = musicalPosition({ bpm: 120, meter: [6, 8] }, 1.75);
+  assert.deepEqual([at.bar, at.unit], [2, 2]);
 });

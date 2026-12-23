@@ -1,10 +1,12 @@
 // Welcome, list rows and header menu adapted from T3 Code mobile. See THIRD_PARTY.md.
+import { Usage } from "./Usage";
 import React, { useEffect, useState, useCallback } from "react";
 import {
   ActivityIndicator,
   Linking,
   Pressable,
   RefreshControl,
+  FlatList,
   ScrollView,
   StatusBar,
   useWindowDimensions,
@@ -20,7 +22,16 @@ import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useFonts } from "expo-font";
-import { status, pair, unlink, call, demo, setDemo } from "./connect";
+import {
+  advertised,
+  supports,
+  status,
+  pair,
+  unlink,
+  call,
+  demo,
+  setDemo,
+} from "./connect";
 import {
   Button,
   EmptyState,
@@ -28,6 +39,7 @@ import {
   Menu,
   Notice,
   Row,
+  Search,
   Txt,
   explain,
   s,
@@ -44,14 +56,12 @@ import {
   IconQrcode,
   IconUnlink,
 } from "./icons";
-import { ago, type Item } from "./state";
+import { library, ago, type Item } from "./state";
 import { Wordmark, Launch, headerMark } from "./Brand";
 import * as SplashScreen from "expo-splash-screen";
 import { NewSong } from "./NewSong";
 import Song from "./Song";
 import Thread from "./Thread";
-import ScoreScreen from "./score/ScoreScreen";
-import type { ScoreResult } from "./score/types";
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 const PRIVACY =
   "https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#privacy-and-provider-terms";
@@ -184,31 +194,70 @@ function Pair({ done }: { done: () => void }) {
   );
 }
 function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
+  const [settings, openSettings] = useState(false);
+  const [query, search] = useState(""),
+    [byName, sort] = useState(false);
   const [items, set] = useState<Item[]>([]),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
+  const results = React.useMemo(
+    () => library(items, query, byName),
+    [items, query, byName],
+  );
+  const duplicates = React.useMemo(() => {
+    const seen = new Set<string>(),
+      repeated = new Set<string>();
+    for (const item of items) {
+      if (seen.has(item.name)) repeated.add(item.name);
+      seen.add(item.name);
+    }
+    return repeated;
+  }, [items]);
+  const generation = React.useRef(0);
   const load = useCallback(async () => {
+    const token = ++generation.current;
     wait(true);
     fail("");
     try {
-      set((await call<{ items: Item[] }>({ type: "list" })).items);
+      const result = await call<{ items: Item[]; capabilities?: string[] }>({
+        type: "list",
+      });
+      if (token === generation.current) {
+        advertised(result.capabilities);
+        set(result.items);
+      }
     } catch (e) {
-      fail(explain(e));
+      if (token === generation.current) fail(explain(e));
     } finally {
-      wait(false);
+      if (token === generation.current) wait(false);
     }
   }, []);
   useFocusEffect(
     useCallback(() => {
       void load();
+      return () => {
+        generation.current++;
+      };
     }, [load]),
   );
+  const usage = supports("usage");
   React.useLayoutEffect(
     () =>
       navigation.setOptions({
         headerRight: () => (
           <Menu
             actions={[
+              ...(usage
+                ? [
+                    {
+                      id: "usage",
+                      title: "Settings",
+                      detail: "Producer usage",
+                      icon: icons.Settings,
+                      on: () => openSettings(true),
+                    },
+                  ]
+                : []),
               {
                 id: "privacy",
                 title: "Privacy",
@@ -254,75 +303,110 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
           </Menu>
         ),
       }),
-    [navigation, reset],
+    [navigation, reset, usage],
   );
   return (
-    <ScrollView
-      contentContainerStyle={{ flexGrow: 1, paddingBottom: 56 }}
-      refreshControl={
-        <RefreshControl
-          refreshing={busy}
-          onRefresh={load}
-          tintColor={c.muted}
-        />
-      }
-    >
-      <NewSong navigation={navigation} />
-      {demo && (
-        <Txt
-          role="footnote"
-          color={c.muted}
-          style={{ paddingHorizontal: 20, paddingBottom: 6 }}
-        >
-          Demo library
-        </Txt>
-      )}
-      {error ? (
-        <EmptyState title="Open Vibe on that computer" detail={error}>
-          <Button light label="Retry" on={load} />
-        </EmptyState>
-      ) : !busy && !items.length ? (
-        <EmptyState
-          title="No shared songs yet"
-          detail="Save a song to this computer's library in Vibe and it appears here."
-        />
-      ) : null}
-      {items.map((item, i) => (
-        <Row
-          key={item.id}
-          inset={74}
-          last={i === items.length - 1}
-          on={() => navigation.navigate("Song", item)}
-        >
-          <View style={[s.row, { gap: 14 }]}>
-            <View
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 12,
-                alignItems: "center",
-                justifyContent: "center",
-                backgroundColor: c.subtle,
-              }}
-            >
-              <IconMusic size={20} color={c.foreground} />
-            </View>
-            <View style={s.fill}>
-              <Txt weight="medium" numberOfLines={1}>
-                {item.name}
+    <>
+      {settings && <Usage close={() => openSettings(false)} />}
+      <FlatList
+        data={results}
+        keyExtractor={(item) => item.id}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: 56 }}
+        refreshControl={
+          <RefreshControl
+            refreshing={busy}
+            onRefresh={load}
+            tintColor={c.muted}
+          />
+        }
+        ListHeaderComponent={
+          <>
+            <NewSong navigation={navigation} />
+            {demo && (
+              <Txt
+                role="footnote"
+                color={c.muted}
+                style={{ paddingHorizontal: 20, paddingBottom: 6 }}
+              >
+                Demo library
               </Txt>
-              <Txt role="label" color={c.muted} style={{ marginTop: 2 }}>
-                {item.bpm} BPM
+            )}
+            <Search value={query} change={search} label="Search songs">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={byName ? "Sort by newest" : "Sort by name"}
+                style={{
+                  minHeight: 44,
+                  justifyContent: "center",
+                  paddingHorizontal: 8,
+                }}
+                onPress={() => sort(!byName)}
+              >
+                <Txt role="footnote" weight="medium">
+                  {byName ? "A–Z" : "Recent"}
+                </Txt>
+              </Pressable>
+            </Search>
+            {error ? (
+              <EmptyState title="Open Vibe on that computer" detail={error}>
+                <Button light label="Retry" on={load} />
+              </EmptyState>
+            ) : !busy && !items.length ? (
+              <EmptyState
+                title="No songs yet"
+                detail="Create a song here or save a project on your computer."
+              />
+            ) : !busy && !results.length ? (
+              <EmptyState
+                title="No matching songs"
+                detail="Try another name."
+              />
+            ) : null}
+          </>
+        }
+        renderItem={({ item, index: i }) => (
+          <Row
+            key={item.id}
+            inset={74}
+            last={i === results.length - 1}
+            on={() => navigation.navigate("Song", item)}
+          >
+            <View style={[s.row, { gap: 14 }]}>
+              <View
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 12,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: c.subtle,
+                }}
+              >
+                <IconMusic size={20} color={c.foreground} />
+              </View>
+              <View style={s.fill}>
+                <Txt weight="medium" numberOfLines={2}>
+                  {item.name}
+                </Txt>
+                <Txt role="label" color={c.muted} style={{ marginTop: 2 }}>
+                  {item.bpm} BPM
+                  {duplicates.has(item.name)
+                    ? " · " + new Date(item.updatedAt).toLocaleString()
+                    : ""}
+                </Txt>
+              </View>
+              <Txt role="label" color={c.muted}>
+                {ago(item.updatedAt)}
               </Txt>
+              <IconChevronRight size={16} color={c.muted} />
             </View>
-            <Txt role="label" color={c.muted}>
-              {ago(item.updatedAt)}
-            </Txt>
-            <IconChevronRight size={16} color={c.muted} />
-          </View>
-        </Row>
-      ))}
-    </ScrollView>
+          </Row>
+        )}
+      />
+    </>
   );
 }
 export default function App() {
@@ -400,20 +484,6 @@ export default function App() {
                 ...headerMark(width < 360 ? 72 : 82),
               })}
             />
-            <Stack.Screen
-              name="Score"
-              options={({ route }) => ({
-                title: route.params.name,
-                ...headerMark(width < 360 ? 72 : 82),
-              })}
-            >
-              {({ route }) => (
-                <ScoreScreen
-                  songId={route.params.id}
-                  call={(r) => call<ScoreResult>(r)}
-                />
-              )}
-            </Stack.Screen>
             <Stack.Screen
               name="Thread"
               component={Thread}

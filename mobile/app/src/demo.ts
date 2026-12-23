@@ -54,6 +54,13 @@ const tracks: Track[] = [
     i
   ],
   color: trackColor(i),
+  effects: [
+    { name: "Drive", amount: 0 },
+    { name: "Delay", amount: 0.1 },
+    { name: "Space", amount: 0.25 },
+    { name: "Compressor", amount: 0.65 },
+    { name: "Studio EQ", bypass: false },
+  ],
   muted: i === 7,
   solo: false,
   volumeDb: [-3, -8, -5, -9, -4, -6, -14, -12][i],
@@ -116,10 +123,15 @@ function begin(t: Thread, question: string) {
   t.startedAt = t.updatedAt = Date.now();
   const steps = ["Checked track levels", "Compared verse and chorus"];
   t.live = { steps, text: "" };
+  t.plan = [
+    { step: "Check track levels", status: "done" },
+    { step: "Compare verse and chorus", status: "doing" },
+  ];
   const turn: Turn = {
     question,
     answer: "",
     workedSecs: 0,
+    origin: "Demo Producer",
     steps: [],
     checks: [],
   };
@@ -128,6 +140,7 @@ function begin(t: Thread, question: string) {
     t,
     setTimeout(() => {
       t.busy = false;
+      t.plan = null;
       t.live = null;
       t.startedAt = null;
       t.updatedAt = Date.now();
@@ -140,6 +153,7 @@ function begin(t: Thread, question: string) {
         next(t);
         return;
       }
+      turn.summary = "Bass · First four bars lowered by 2 dB";
       turn.answer = "I lowered @Bass by 2 dB for the first four bars.";
       turn.parts = [
         card(2),
@@ -219,6 +233,7 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
               },
             ],
             workedSecs: 12,
+            origin: "Demo Producer",
             steps: ["Inspected 4 tracks", "Measured vocal levels"],
             checks: ["No clipping"],
           },
@@ -285,10 +300,109 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
         type: "result",
         tracks: tracks.map(({ index, name }) => ({ index, name })),
         musicxml,
+        chords: r.chords
+          ? [
+              {
+                bar: 1,
+                name: "Am",
+                shape: {
+                  base: 1,
+                  rows: 4,
+                  open: [64, 59, 55, 50, 45, 40],
+                  strings: [[0, 0], [1, 1], [2, 3], [2, 2], [0, 0], null],
+                },
+              },
+              {
+                bar: 1,
+                name: "F",
+                shape: {
+                  base: 1,
+                  rows: 4,
+                  open: [64, 59, 55, 50, 45, 40],
+                  strings: [
+                    [1, 1],
+                    [1, 1],
+                    [2, 2],
+                    [3, 4],
+                    [3, 3],
+                    [1, 1],
+                  ],
+                  barre: [1, 0, 5],
+                },
+              },
+              { bar: 2, name: "Am" },
+              {
+                bar: 2,
+                name: "Dm",
+                shape: {
+                  base: 5,
+                  rows: 4,
+                  open: [64, 59, 55, 50, 45, 40],
+                  strings: [[5, 1], [6, 2], [7, 4], [7, 3], [5, 1], null],
+                  barre: [5, 0, 4],
+                },
+              },
+            ]
+          : undefined,
         revision: "demo",
       };
       break;
     }
+    case "speech.start":
+      result = { job: "demo" };
+      break;
+    case "speech.status":
+      result = { stage: "done" };
+      break;
+    case "speech.cancel":
+      result = {};
+      break;
+    case "rack": {
+      const { song } = await demoCall<{ song: Song }>({
+        type: "song",
+        id: r.id,
+      });
+      const step = 15 / song.bpm,
+        start = (r.bar! - 1) * 16 * step;
+      result = {
+        last: Math.max(1, Math.ceil(song.duration / (16 * step))),
+        rows: song.tracks.flatMap((t, track) => {
+          if (t.kind !== "midi") return [];
+          const notes = t.clips.flatMap((c) => c.notes ?? []),
+            pitch = notes[0]?.pitch ?? 60;
+          return [
+            {
+              track,
+              pitch,
+              name: "MIDI " + pitch,
+              hits: Array.from({ length: 16 }, (_, i) =>
+                notes.some(
+                  (n) =>
+                    n.pitch === pitch &&
+                    Math.floor((n.start - start) / step + 0.001) === i,
+                ),
+              ),
+            },
+          ];
+        }),
+      };
+      break;
+    }
+    case "usage":
+      result = {
+        spans: [7, 30, 0].map((days, i) => ({
+          days,
+          rows: ["OpenAI", "Claude", "Google"].map((provider, j) => ({
+            provider,
+            turns: (8 - j) * (i + 1),
+            input: (15024 - j * 2050) * (i + 1),
+            cached: 1800 * (i + 1),
+            output: 2101 * (i + 1),
+            seconds: 138 * (i + 1),
+          })),
+        })),
+      };
+      break;
     case "list":
       result = { items };
       break;
@@ -300,6 +414,44 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
       if (!item || song.revision !== r.revision)
         throw Error("Song changed. Reopen it to edit.");
       const e = r.edit!;
+      if (e.kind === "rack") {
+        const clips = song.tracks[e.track].clips,
+          step = 15 / song.bpm,
+          bar = (e.bar - 1) * 16 * step;
+        for (const i of e.steps) {
+          const start = bar + i * step;
+          let clip = clips.find((c) => start >= c.start && start < c.end);
+          if (!clip) {
+            clip = {
+              name: "Pattern",
+              start: bar,
+              end: bar + 16 * step,
+              notes: [],
+            };
+            clips.push(clip);
+          }
+          const notes = (clip.notes ??= []);
+          const keep = notes.filter(
+            (n) =>
+              n.pitch !== e.pitch ||
+              Math.floor((n.start - bar) / step + 0.001) !== i,
+          );
+          if (keep.length === notes.length)
+            keep.push({
+              pitch: e.pitch,
+              start,
+              end: start + step,
+              velocity: 0.8,
+            });
+          clip.notes = keep;
+        }
+      }
+      if (e.kind === "insert")
+        song.tracks[e.track].effects![e.slot].amount = e.amount;
+      if (e.kind === "heard") {
+        if (song.lyrics.length) throw Error("These bars already have lyrics.");
+        song.lyrics = lyrics;
+      }
       if (e.kind === "lyrics") song.lyrics = e.lines;
       if (e.kind === "mix") {
         const { kind, track, ...patch } = e;
@@ -377,6 +529,13 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
         model: "demo",
         effort: null,
         models: [{ id: "demo", name: "Demo Producer", efforts: null }],
+        providers: [
+          {
+            provider: "Demo",
+            models: [{ id: "demo", name: "Demo Producer", efforts: null }],
+            sharing: null,
+          },
+        ],
         tracks: (edits.get(r.id)?.tracks ?? tracks).map(
           (t, i) => "@" + t.name + " (track ID " + i + ")",
         ),
@@ -386,10 +545,20 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
     case "producer.threads":
       result = {
         connected: true,
-        threads: list.map((x) => ({
-          ...x,
-          preview: x.turns.at(-1)?.answer,
-        })),
+        search: true,
+        threads: list
+          .filter((x) =>
+            [x.title, ...x.turns.flatMap((t) => [t.question, t.answer])].some(
+              (text) =>
+                text
+                  .toLowerCase()
+                  .includes(r.query?.trim().toLowerCase() ?? ""),
+            ),
+          )
+          .map((x) => ({
+            ...x,
+            preview: x.turns.at(-1)?.answer,
+          })),
       };
       break;
     case "producer.thread":
@@ -413,6 +582,10 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
       } else begin(t, r.text!);
       result = { thread: t.thread };
       break;
+    case "producer.answer":
+      if (t) t.question = null;
+      result = {};
+      break;
     case "producer.stop":
       clearTimeout(timers.get(t));
       t.busy = false;
@@ -425,6 +598,16 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
   return JSON.parse(JSON.stringify(result));
 }
 export type RequestData = {
+  query?: string;
+  includeArchived?: boolean;
+  recording?: string;
+  bar?: number;
+  job?: string;
+  chords?: boolean;
+  reading?: import("./score/types").ReadingRequest;
+  transfer?: number;
+  refresh?: boolean;
+  knownRevision?: string;
   choice?: import("./ProducerTools").Choice;
   history?: "share" | "skip";
   tracks?: number[] | null;

@@ -9,8 +9,8 @@ import Svg, { Polyline, Rect } from "react-native-svg";
 import { call, demo } from "./connect";
 import { Lane, Roll } from "./Arrange";
 import { Txt, explain, s } from "./ui";
-import { tabular } from "./theme";
-import type { Part } from "./state";
+import { c, tabular } from "./theme";
+import { changeDetails, changeSummary, type Part } from "./state";
 import ScoreView from "./score/ScoreView";
 
 type Context = {
@@ -217,15 +217,26 @@ function Audition({
     wait(true);
     fail("");
     try {
-      const r = await call<{ path: number | string }>({
-        type: "snippet",
-        id: context.id,
-        revision: context.revision,
-        track: p.track,
-        from: p.from,
-        to: end,
-        version: "current",
+      const snippet = (revision: string) =>
+        call<{ path: number | string }>({
+          type: "snippet",
+          id: context.id,
+          revision,
+          track: p.track,
+          from: p.from,
+          to: end,
+          version: "current",
+        });
+      const r = await snippet(context.revision).catch(async (e) => {
+        if (!alive.current || !/song changed/i.test(explain(e))) throw e;
+        const latest = await call<{ song: { revision: string } }>({
+          type: "song",
+          id: context.id,
+        });
+        if (!alive.current) throw e;
+        return snippet(latest.song.revision);
       });
+      if (!alive.current) return;
       await setAudioModeAsync({ playsInSilentMode: true });
       if (!alive.current) return;
       player.replace(
@@ -255,6 +266,7 @@ function Audition({
         </Txt>
         <Pressable
           disabled={loading}
+          hitSlop={7}
           accessibilityRole="button"
           onPress={play}
           style={{
@@ -328,11 +340,49 @@ function TrackCard({
     </Pressable>
   );
 }
-export function Parts({ parts, ...props }: Props & { parts?: Part[] }) {
-  if (!parts?.length) return null;
+export function Parts({
+  parts = [],
+  summary,
+  ...props
+}: Props & { parts?: Part[]; summary?: string | null }) {
+  const [expanded, toggle] = useState(false);
+  const { count, visible } = changeDetails(parts, expanded);
+  const changes =
+    summary?.trim() ||
+    [
+      ...new Set(
+        parts.flatMap((p) =>
+          p.kind === "edit" && p.summary ? [p.summary] : [],
+        ),
+      ),
+    ].join(" · ");
+  if (!parts.length && !changes) return null;
   return (
     <View style={{ gap: 6 }}>
-      {parts.map((p, i) => {
+      {count > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => toggle((value) => !value)}
+          style={[card, s.row, { minHeight: 46 }]}
+        >
+          <Txt role="footnote" style={s.fill}>
+            {changes
+              ? changeSummary(changes)
+              : count + (count === 1 ? " track" : " tracks")}
+          </Txt>
+          <Txt role="label" color={c.muted} weight="bold">
+            {expanded ? "Hide details" : "Show details"}
+          </Txt>
+        </Pressable>
+      ) : (
+        !!changes && (
+          <View style={card}>
+            <Txt role="footnote">{changeSummary(changes)}</Txt>
+          </View>
+        )
+      )}
+      {visible.map((p, i) => {
         switch (p.kind) {
           case "track":
             return <TrackCard key={i} part={p} context={props.context} />;

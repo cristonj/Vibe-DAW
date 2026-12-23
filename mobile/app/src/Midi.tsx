@@ -1,5 +1,6 @@
 import { icons, type Icon } from "./icons";
 import { Key, feel } from "./Hardware";
+import { clipChanged } from "./state";
 import React, { useRef, useState } from "react";
 import {
   View,
@@ -53,39 +54,38 @@ function Btn({
   label,
   action,
   active,
+  emphasis,
   disabled,
   hint,
 }: {
   label: string;
   action: () => void;
   active?: boolean;
+  emphasis?: boolean;
   disabled?: boolean;
   hint?: string;
 }) {
   const Glyph = commands[label];
+  const brand = label === "Play" || label === "Play here";
+  const ink = brand
+    ? c.onPrimary
+    : active === false
+      ? c.muted
+      : c.foreground;
   return (
     <Key
       label={hint ?? label}
       on={action}
       style={s.btn}
       active={active}
+      emphasis={emphasis}
       disabled={disabled}
-      brand={label === "Save"}
-      tone={label === "Play" ? c.emerald : undefined}
+      brand={brand}
     >
       {Glyph ? (
-        <Glyph size={21} color={active ? c.onPrimary : c.foreground} />
+        <Glyph size={21} color={ink} />
       ) : (
-        <Text
-          style={[
-            s.text,
-            (active || label === "Play" || label === "Save") && {
-              color: c.onPrimary,
-            },
-          ]}
-        >
-          {label}
-        </Text>
+        <Text style={[s.text, { color: ink }]}>{label}</Text>
       )}
     </Key>
   );
@@ -107,6 +107,11 @@ type Drag = {
   wasSelected: boolean;
 };
 export default function Midi({ song, track, clip, save, close }: Props) {
+  const original = useRef(song);
+  const conflict = React.useMemo(
+    () => clipChanged(original.current, song, track, clip),
+    [song, track, clip],
+  );
   const [edit, setEdit] = useState(() => initial(song, track, clip));
   const { notes, beats, sound, startBeat } = edit;
   const [name, setName] = useState(edit.name);
@@ -141,9 +146,9 @@ export default function Midi({ song, track, clip, save, close }: Props) {
   const current = notes[selected];
   const blocked =
     clip !== null &&
-    (song.truncated ||
+    (original.current.truncated ||
       track === null ||
-      !song.tracks[track]?.clips[clip]?.notes);
+      !original.current.tracks[track]?.clips[clip]?.notes);
   function change(next: MidiEdit, i = -1) {
     preview.stop();
     setError("");
@@ -262,7 +267,17 @@ export default function Midi({ song, track, clip, save, close }: Props) {
     preview.stop();
     setError("");
     try {
-      await save({ ...edit, name: name.trim() || sounds[sound] });
+      const next = { ...edit, name: name.trim() || sounds[sound] };
+      await save(
+        conflict
+          ? {
+              ...next,
+              track: null,
+              clip: null,
+              notes: next.notes.map(({ index, ...n }) => n),
+            }
+          : next,
+      );
       close();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn’t save this clip.");
@@ -302,12 +317,22 @@ export default function Midi({ song, track, clip, save, close }: Props) {
             returnKeyType="done"
           />
           <Btn
-            active
-            label={busy ? "Saving…" : "Save"}
-            disabled={busy || !!blocked || (!notes.length && clip === null)}
+            emphasis
+            label={busy ? "Saving…" : conflict ? "Save copy" : "Save"}
+            disabled={
+              busy ||
+              !!blocked ||
+              (!notes.length && (clip === null || conflict))
+            }
             action={submit}
           />
         </View>
+        {conflict && (
+          <Text style={s.small}>
+            The original clip changed. Save a copy on a new track to keep both
+            versions.
+          </Text>
+        )}
         {blocked ? (
           <Text style={s.error}>
             This clip may be incomplete. Open the full song on desktop to edit
@@ -639,7 +664,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
             </View>
             <View style={s.row}>
               <Btn
-                active
+                active={preview.playing || undefined}
                 label={
                   preview.playing
                     ? "Stop"

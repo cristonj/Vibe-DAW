@@ -44,6 +44,23 @@ fn previews() {
         )
         .unwrap()
     };
+    // Real 48 kHz stereo FLAC decodes to a local WAV for reliable iOS AVPlayer + tap metering.
+    let flac_b64 = "ZkxhQ4AAACISABIAAAAAAEpYC7gC8AAAAAAAAAAAAAAAAAAAAAAAAAAA//hqiAAXSUwAAACmAUwB8gKVAzYD1eYpC6UqjJMwmRXu2OCtwGWFxiYmxqbnJwdHZ2cnpyenIAAAAJWC";
+    let flac = preview(
+        tmp.path(),
+        &json!({"id":"ab"}),
+        json!({"revision":"02","format":"flac","audio":flac_b64}),
+    )
+    .unwrap();
+    assert_eq!(flac["format"], "wav");
+    let wav_path = flac["path"].as_str().unwrap();
+    assert!(wav_path.ends_with(".wav"));
+    let wav = fs::read(wav_path).unwrap();
+    assert_eq!(&wav[0..4], b"RIFF");
+    assert_eq!(&wav[8..12], b"WAVE");
+    assert_eq!(&wav[36..40], b"data");
+    assert!(wav.len() > 44);
+    assert!(!Path::new(other["path"].as_str().unwrap()).exists());
     let a = snippet();
     let b = snippet();
     assert_ne!(a["path"], b["path"]);
@@ -87,7 +104,10 @@ fn local_ffi() {
                 json!({"type":"pair","ticket":B64.encode([9;16])}),
                 json!({"type":"result"}),
             ),
-            (json!({"type":"list"}), json!({"type":"result","items":[]})),
+            (
+                json!({"type":"list"}),
+                json!({"type":"result","items":[],"multiplex":true}),
+            ),
         ] {
             let conn = host.accept().await.unwrap().await.unwrap();
             assert_eq!(*peer.get_or_insert(conn.remote_id()), conn.remote_id());
@@ -98,6 +118,18 @@ fn local_ffi() {
             );
             tx.write_all(reply.to_string().as_bytes()).await.unwrap();
             tx.finish().unwrap();
+            if request["type"] == "list" {
+                for _ in 0..2 {
+                    let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
+                    let req: Value =
+                        serde_json::from_slice(&rx.read_to_end(512).await.unwrap()).unwrap();
+                    assert_eq!(req["type"], "song");
+                    tx.write_all(br#"{"type":"result","song":{"id":"ab","revision":"12"}}"#)
+                        .await
+                        .unwrap();
+                    tx.finish().unwrap();
+                }
+            }
             conn.closed().await;
         }
     });
@@ -108,10 +140,19 @@ fn local_ffi() {
     assert_eq!(call(json!({"type":"core.status"}))["host"], id.to_string());
     assert_eq!(
         call(json!({"type":"list"})),
-        json!({"type":"result","items":[]})
+        json!({"type":"result","items":[],"multiplex":true})
     );
-    rt.block_on(server).unwrap();
+    let song = call(json!({"type":"song","id":"ab"}));
+    assert_eq!(song["song"]["revision"], "12");
+    assert_eq!(call(json!({"type":"core.cachedSong","id":"ab"})), song);
+    assert_eq!(
+        call(json!({"type":"song","id":"ab","knownRevision":"12"}))["unchanged"],
+        true
+    );
+    assert!(call(json!({"type":"core.cachedSong","id":"../ab"}))["message"].is_string());
     assert_eq!(call(json!({"type":"core.unlink"}))["type"], "result");
+    rt.block_on(server).unwrap();
+    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
     assert_eq!(
         call(json!({"type":"list"}))["message"],
         "Pair with a computer first."

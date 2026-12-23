@@ -10,7 +10,7 @@ import {
   setAudioModeAsync,
 } from "expo-audio";
 import { File, Paths } from "expo-file-system";
-import { Key, Drift, feel } from "./Hardware";
+import { Key, feel } from "./Hardware";
 import { Txt, Sheet, s, explain } from "./ui";
 import { c } from "./theme";
 
@@ -119,9 +119,7 @@ export default function Takes({ id, busy, playing, toggle }: Props) {
             overflow: "hidden",
             backgroundColor: "#f5494e",
           }}
-        >
-          {!recording && <Drift />}
-        </View>
+        ></View>
       </Key>
       {!recording && (
         <Key
