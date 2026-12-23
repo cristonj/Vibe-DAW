@@ -198,8 +198,12 @@ impl ContextSelection<'_> {
     }
 }
 
-fn context_row(ui: &mut Ui, selection: &ContextSelection<'_>) {
-    ui.horizontal(|ui| {
+/// Under the prompt: what is selected, then what gets shared or how recent the work is.
+fn foot_row(ui: &mut Ui, a: &Producer, selection: &ContextSelection<'_>) {
+    let layout = Layout::right_to_left(Align::Center);
+    ui.allocate_ui_with_layout(vec2(ui.available_width(), 22.), layout, |ui| {
+        ui.set_min_height(22.);
+        sharing_status(ui, a);
         if let Some(t) = selection.project.tracks.get(selection.track)
             && ui.available_width() > 90.
         {
@@ -210,7 +214,7 @@ fn context_row(ui: &mut Ui, selection: &ContextSelection<'_>) {
             let accent = tint(t.tint, color(selection.track));
             let ink = track_ink(accent);
             let label = selection.snapshot().label;
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(Label::new(RichText::new(label).size(12.).color(ink)).truncate())
                     .on_hover_ui(|ui| {
                         if let Some(bars) = bars {
@@ -270,22 +274,15 @@ fn sharing_status(ui: &mut Ui, a: &Producer) {
     } else {
         return;
     };
-    let (r, hint_hit) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::hover());
-    anchored_text(
-        &ui.painter().with_clip_rect(r),
-        r.right_center(),
-        Align::Max,
-        info,
-        FontId::proportional(11.5),
-        if live.is_some_and(|state| state.idle.as_secs() >= 60) {
-            AMBER
-        } else if a.audio {
-            MINT
-        } else {
-            DIM
-        },
-    );
-    hint_hit.on_hover_text(hint);
+    let ink = if live.is_some_and(|state| state.idle.as_secs() >= 60) {
+        AMBER
+    } else if a.audio {
+        MINT
+    } else {
+        DIM
+    };
+    ui.label(RichText::new(info).size(11.5).color(ink))
+        .on_hover_text(hint);
 }
 
 fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Response {
@@ -936,7 +933,6 @@ pub(super) fn composer(
         // Old threads stored a sticky mode. Producer now tells a question from a request.
         a.mode = Mode::Edit;
     }
-    context_row(ui, &selection);
     let locked = a.active_skills().clip_only;
     if !busy && (locked || a.audio) {
         ui.horizontal(|ui| {
@@ -1065,7 +1061,7 @@ pub(super) fn composer(
             );
         }
     }
-    sharing_status(ui, a);
+    foot_row(ui, a, &selection);
     if send {
         let snap = selection.snapshot();
         a.request_with_label(

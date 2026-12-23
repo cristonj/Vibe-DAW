@@ -807,8 +807,8 @@ pub(crate) const CONSOLE: Vec2 = vec2(15., 12.);
 const FADE: f32 = 32.;
 
 fn composer_height(a: &Producer) -> f32 {
-    const RUNNING: f32 = 167.;
-    const IDLE: f32 = 179.;
+    const RUNNING: f32 = 134.;
+    const IDLE: f32 = 146.;
     const ATTACHMENTS: f32 = 34.;
     let waiting = if a.followups.is_empty() {
         0.
