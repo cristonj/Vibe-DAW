@@ -201,4 +201,5 @@ pub(super) fn show(
             }
         });
     v.offset = view.state.offset.x;
+    s.follow_settled(ui, id_follow, v.offset);
 }

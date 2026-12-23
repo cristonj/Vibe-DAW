@@ -13,7 +13,11 @@ pub(crate) mod colors;
 
 pub(crate) fn submenu(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
     let hit = ui.add(InkButton::new(name).min_size(vec2(202., 24.)).submenu());
-    eframe::egui::containers::menu::SubMenu::new().show(ui, &hit, content);
+    let stay = eframe::egui::containers::menu::MenuConfig::new()
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    eframe::egui::containers::menu::SubMenu::new()
+        .config(stay)
+        .show(ui, &hit, content);
 }
 type Edit = Box<dyn FnOnce(&mut Studio)>;
 #[derive(Default)]
@@ -128,7 +132,7 @@ impl Menus {
         x: f32,
         scale: f32,
     ) {
-        hit.context_menu(|ui| {
+        crate::skin::context_menu(hit, |ui| {
             let t = &s.project.tracks[i];
             let c = &t.clips[j];
             let key = |k: &str| crate::skin::command_key(k);
@@ -334,7 +338,7 @@ impl Menus {
         scale: f32,
         snap: Snap,
     ) {
-        hit.context_menu(|ui| {
+        crate::skin::context_menu(hit, |ui| {
             let at = position(hit, x, scale, &p.meter, snap);
             let t = &p.tracks[i];
             if clicked(ui, "Slice all at playhead") {
@@ -370,7 +374,7 @@ impl Menus {
     }
 
     pub(super) fn track(&mut self, hit: &Response, s: &Studio, i: usize) {
-        hit.context_menu(|ui| {
+        crate::skin::context_menu(hit, |ui| {
             let tracks = &s.project.tracks;
             let t = &tracks[i];
             let selected = track_ids(s, i);
@@ -487,7 +491,7 @@ impl Menus {
         scale: f32,
         cue: Option<usize>,
     ) {
-        hit.context_menu(|ui| {
+        crate::skin::context_menu(hit, |ui| {
             let p = &s.project;
             let at = position(hit, x, scale, &p.meter, s.arrange_grid());
             if clicked(ui, "Move playhead here") {

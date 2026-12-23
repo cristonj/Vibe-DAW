@@ -37,7 +37,7 @@ pub(super) fn show(
         hit.ctx
             .data_mut(|d| d.insert_temp(hit.id.with("here"), pos));
     }
-    hit.context_menu(|ui| {
+    crate::skin::context_menu(hit, |ui| {
         let empty = (!matches!(Clipboard::read(ui.ctx()), Some(Clipboard::Notes(_))))
             .then_some("Copy notes first");
         let items: &[&'static str] = if note.is_some() {

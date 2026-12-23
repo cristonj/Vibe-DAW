@@ -248,9 +248,10 @@ impl Studio {
         }
         let origin = self.selected().unwrap().start;
         let head = self.cursor_beat() - origin;
+        let follow_id = zoom_id.with("follow");
         if let Some(to) = self.follow(
             ui,
-            zoom_id.with("follow"),
+            follow_id,
             offset,
             width - key,
             w - key,
@@ -297,9 +298,11 @@ impl Studio {
         let result = scroll.show_viewport(ui, |ui, viewport| {
             let (outer, _) =
                 ui.allocate_exact_size(vec2(w, row * rows as f32 + 19.), Sense::hover());
+            let dot = 1. / ui.ctx().pixels_per_point();
+            let snap = |v: f32| (v / dot).round() * dot;
             let r = Rect::from_min_max(outer.min + vec2(0., 19.), outer.max);
-            let top = outer.top() + viewport.top();
-            let fixed = r.left() + viewport.left();
+            let top = snap(outer.top() + viewport.top());
+            let fixed = snap(r.left() + viewport.left());
             let ruler = Rect::from_min_max(pos2(fixed + key, top), pos2(r.right(), top + 19.));
             let view = Rect::from_min_max(pos2(fixed, top + 19.), r.max);
             let x0 = r.left() + key;
@@ -920,6 +923,7 @@ impl Studio {
                 .on_hover_cursor(CursorIcon::PointingHand);
             self.ruler_input(&hit, x0, ppb, origin, self.snap);
         });
+        self.follow_settled(ui, follow_id, result.state.offset.x);
         ui.data_mut(|d| {
             d.insert_temp(zoom_id, (scale, result.state.offset.x));
             d.insert_temp(zoom_id.with("top"), result.state.offset.y);

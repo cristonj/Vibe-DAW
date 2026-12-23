@@ -136,13 +136,33 @@ impl Studio {
                     let same = Some("Same as editor");
                     menu::grid_choice(ui, &mut self.panes.arrange_grid, &label, same, tip, false);
                 }
-                if show_follow
-                    && ui
+                if show_follow {
+                    let tip = match self.follow_mode {
+                        FollowMode::Center => {
+                            "Follow · Center playhead (Right-click to switch to Page scroll)"
+                        }
+                        FollowMode::Page => {
+                            "Follow · Page scroll (Right-click to switch to Center playhead)"
+                        }
+                    };
+                    let hit = ui
                         .add(InkButton::selectable(self.follow, "Follow").frame_when_inactive(true))
-                        .on_hover_text("Keep the playhead in view while the song plays")
-                        .clicked()
-                {
-                    self.follow = !self.follow;
+                        .on_hover_text(tip);
+                    if hit.clicked() {
+                        self.follow = !self.follow;
+                    }
+                    crate::skin::context_menu(&hit, |ui| {
+                        for (mode, name) in [
+                            (FollowMode::Center, "Center playhead"),
+                            (FollowMode::Page, "Page scroll"),
+                        ] {
+                            if ui.ink_selectable(self.follow_mode == mode, name).clicked() {
+                                self.follow_mode = mode;
+                                self.follow = true;
+                                ui.close();
+                            }
+                        }
+                    });
                 }
                 let range = if show_range {
                     ui.add(InkButton::new(bars).dropdown())

@@ -93,6 +93,7 @@ pub struct Studio {
     pub(crate) panes: panes::Panes,
     /// Timelines scroll along while the song plays.
     pub(crate) follow: bool,
+    pub(crate) follow_mode: crate::editor::FollowMode,
     pub(super) autoscroll: super::autoscroll::Autoscroll,
     pub lane: crate::automation::LaneEditor,
     pub(crate) rack: crate::editor::rack::Rack,
@@ -148,6 +149,9 @@ pub struct Studio {
     pub(super) pin: taskbar::Pin,
 }
 impl Studio {
+    pub(crate) fn active_tab_id(&self) -> u64 {
+        self.workspace.id
+    }
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme(&cc.egui_ctx);
         // These keys zoom the timeline. Settings has the interface size.
@@ -205,6 +209,7 @@ impl Studio {
             floating: Floating::default(),
             panes: panes::Panes::default(),
             follow: true,
+            follow_mode: crate::editor::FollowMode::Center,
             autoscroll: Default::default(),
             lane: Default::default(),
             rack: Default::default(),

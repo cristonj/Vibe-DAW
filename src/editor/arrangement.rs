@@ -193,9 +193,10 @@ impl Studio {
                 self.lane.offset = (a * ppb - room * 0.25).clamp(0., (w - width).max(0.));
             }
         }
+        let follow_id = ui.id().with(("follow", self.active_tab_id()));
         if let Some(to) = self.follow(
             ui,
-            ui.id().with("follow"),
+            follow_id,
             self.lane.offset,
             width - left,
             w - left,
@@ -224,9 +225,14 @@ impl Studio {
             .auto_shrink([false, false])
             .show_viewport(ui, |ui, viewport| {
                 let (r, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+                let dot = 1. / ui.ctx().pixels_per_point();
+                let snap = |v: f32| (v / dot).round() * dot;
                 let x0 = r.left() + left;
                 let y0 = r.top() + 31. + cue_h;
-                let pinned = r.min + viewport.min.to_vec2();
+                let pinned = pos2(
+                    snap(r.min.x + viewport.min.x),
+                    snap(r.min.y + viewport.min.y),
+                );
                 let lane_top = pinned.y + 31. + cue_h;
                 let header = ui.painter().clone();
                 let view = Rect::from_min_max(pos2(pinned.x + left, r.top()), r.max);
@@ -843,6 +849,9 @@ impl Studio {
             });
         ui.spacing_mut().scroll = previous;
         self.lane.offset = scroll.state.offset.x;
+        if pan.is_none() {
+            self.follow_settled(ui, follow_id, self.lane.offset);
+        }
         state.scroll_y = scroll.state.offset.y;
         let lanes = Rect::from_min_max(
             scroll.inner_rect.min + vec2(left, 31. + cue_h),

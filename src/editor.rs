@@ -31,6 +31,7 @@ pub(crate) use grid::Snap;
 pub(crate) use roll::NoteGrip;
 pub(crate) use timeline::timeline_grid;
 use timeline::{pattern, playhead};
+pub(crate) use zoom::FollowMode;
 
 /// Keep at least two thirds of a short note or clip available for moving.
 fn on_edge(r: Rect, p: Pos2, width: f32) -> bool {

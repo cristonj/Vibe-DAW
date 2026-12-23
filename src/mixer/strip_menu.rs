@@ -63,7 +63,7 @@ impl Studio {
     }
 
     pub(super) fn strip_menu(&mut self, hit: &Response, i: usize, master: bool) {
-        hit.context_menu(|ui| {
+        crate::skin::context_menu(hit, |ui| {
             let idx = (!master).then_some(i);
             if menu_item(ui, "Effects", None) {
                 self.show_effects(idx);

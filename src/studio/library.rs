@@ -1535,7 +1535,7 @@ impl Studio {
                             if hit.row.clicked() && !hit.row.double_clicked() {
                                 show = first;
                             }
-                            hit.row.context_menu(|ui| {
+                            crate::skin::context_menu(&hit.row, |ui| {
                                 crate::editor::context::submenu(ui, "Rename…", |ui| {
                                     let mut name = row.name.clone();
                                     let r = field(ui, &mut name, 180., 60);

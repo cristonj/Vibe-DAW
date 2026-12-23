@@ -84,6 +84,7 @@ pub(crate) struct StudioPrefs {
     pub editor_collapsed: bool,
     /// Timelines scroll along while the song plays.
     pub follow: bool,
+    pub follow_mode: crate::editor::FollowMode,
     pub producer_listen: bool,
     pub expand_work: bool,
     pub web_research: bool,
@@ -108,6 +109,7 @@ impl Default for StudioPrefs {
             tracks_hidden: false,
             editor_collapsed: false,
             follow: true,
+            follow_mode: crate::editor::FollowMode::Center,
             producer_listen: true,
             expand_work: false,
             web_research: true,

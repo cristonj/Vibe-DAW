@@ -213,6 +213,7 @@ impl Studio {
         self.panes.tracks_hidden = p.tracks_hidden;
         self.panes.collapsed = p.editor_collapsed;
         self.follow = p.follow;
+        self.follow_mode = p.follow_mode;
     }
 
     /// Persist whatever the musician changed anywhere in the studio. Writes only on change.
@@ -232,6 +233,7 @@ impl Studio {
             tracks_hidden: self.panes.tracks_hidden,
             editor_collapsed: self.panes.collapsed,
             follow: self.follow,
+            follow_mode: self.follow_mode,
             ..old
         }
         .sanitized();
@@ -334,8 +336,23 @@ impl Studio {
         flag(
             ui,
             "Follow playhead",
-            "Keep it in the middle while the song plays.",
+            "Scroll timelines automatically while the song plays.",
             &mut self.follow,
+        );
+        row(
+            ui,
+            "Follow style",
+            "Right-click Follow in the arrangement to switch any time.",
+            |ui| {
+                use crate::editor::FollowMode;
+                let modes = [
+                    (FollowMode::Center, "Center playhead"),
+                    (FollowMode::Page, "Page scroll"),
+                ];
+                if let Some(mode) = choices(ui, &modes, |m| m == self.follow_mode) {
+                    self.follow_mode = mode;
+                }
+            },
         );
         self.panes.tracks_hidden = !tracks;
         self.panes.collapsed = !editor;

@@ -3,6 +3,8 @@
 use super::*;
 
 pub(crate) fn timeline_grid(p: &Painter, meter: &MeterMap, r: Rect, ppb: f32, label_y: f32) {
+    let dot = 1. / p.pixels_per_point();
+    let snap = |v: f32| (v / dot).round() * dot;
     let x0 = r.left();
     let first = meter.bar_at((p.clip_rect().left() - x0) / ppb);
     let last = meter.bar_before((p.clip_rect().right().min(r.right()) - x0) / ppb);
@@ -10,7 +12,7 @@ pub(crate) fn timeline_grid(p: &Painter, meter: &MeterMap, r: Rect, ppb: f32, la
     for bar in first..=last {
         let start = meter.bar_start(bar);
         let sig = meter.signature_at(start);
-        let x = x0 + start * ppb;
+        let x = snap(x0 + start * ppb);
         let change = (bar > 1 || sig != Signature::new(4, 4))
             && meter
                 .changes()
@@ -33,7 +35,7 @@ pub(crate) fn timeline_grid(p: &Painter, meter: &MeterMap, r: Rect, ppb: f32, la
             );
         }
         for i in 0..sig.numerator {
-            let x = x + i as f32 * sig.unit() * ppb;
+            let x = snap(x0 + (start + i as f32 * sig.unit()) * ppb);
             let color = if i == 0 {
                 if change {
                     MINT.gamma_multiply(0.5)
@@ -85,6 +87,8 @@ impl Studio {
 }
 
 pub(super) fn playhead(p: &Painter, x: f32, y: f32, bottom: f32) {
+    let dot = 1. / p.pixels_per_point();
+    let x = (x / dot).round() * dot;
     line(p, pos2(x, y), pos2(x, bottom), PLAYHEAD);
     p.add(Shape::convex_polygon(
         vec![pos2(x - 5., y), pos2(x + 5., y), pos2(x, y + 7.)],

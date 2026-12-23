@@ -45,6 +45,16 @@ pub(crate) fn wheel(ui: &Ui, area: Rect) -> Option<Wheel> {
     })
 }
 
+/// How timelines follow the playhead while the song plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum FollowMode {
+    /// Hold the playhead in the middle and scroll the timeline under it.
+    #[default]
+    Center,
+    /// Let the playhead cross the view, then turn the page.
+    Page,
+}
+
 /// How a timeline stood last frame.
 #[derive(Clone, Copy, Default)]
 struct Page {
@@ -53,15 +63,22 @@ struct Page {
     content: f32,
     /// The view moves with the song.
     locked: bool,
-    /// The playhead was right of the middle.
+    /// Center mode: playhead was right of the middle.
     ahead: bool,
+    /// Page mode: playhead was inside the visible span.
+    held: bool,
     playing: bool,
+    mode: FollowMode,
+    /// True when Follow moved the view on this frame, so ScrollArea clamping
+    /// is not mistaken for a user scroll on the next frame.
+    moved: bool,
 }
 
 impl Studio {
-    /// Holds the playhead in the middle of the view while the song plays, except
-    /// where the view would run past either end. Scrolling away lets go until the
-    /// playhead is back in the middle or playback starts again.
+    /// Scrolls a timeline with the playhead in the chosen [`FollowMode`],
+    /// letting go when the musician scrolls away until the playhead catches up
+    /// or playback restarts. Returns pixel-snapped offsets so clips, text and
+    /// pinned headers never shimmer.
     /// `head` is None while the playhead is not on this timeline at all.
     pub(super) fn follow(
         &self,
@@ -72,35 +89,92 @@ impl Studio {
         content: f32,
         head: Option<f32>,
     ) -> Option<f32> {
-        // Keep still under a drag on this timeline, but not under one elsewhere.
+        let dot = 1. / ui.ctx().pixels_per_point();
+        let snap = |v: f32| (v / dot).round() * dot;
+        // Keep still under a drag on this timeline, but never let clicks on
+        // floating panels or popups above it interfere with following.
         let area = ui.clip_rect();
-        if ui.input(|i| {
-            i.pointer.any_down() && i.pointer.press_origin().is_none_or(|p| area.contains(p))
-        }) {
+        let layer = ui.layer_id();
+        let press = ui.input(|i| {
+            i.pointer
+                .any_down()
+                .then(|| i.pointer.press_origin())
+                .flatten()
+        });
+        let on_timeline =
+            press.is_some_and(|p| area.contains(p) && ui.ctx().layer_id_at(p) == Some(layer));
+        if on_timeline {
             return None;
         }
         let last: Page = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         // Zooming and resizing move the view too. Only scrolling lets go.
         let resized = (content - last.content).abs() > 0.5 || (room - last.room).abs() > 0.5;
         let scrolled = !resized && (offset - last.offset).abs() >= 1.;
-        let ahead = head.map_or(last.ahead, |x| x > offset + room * 0.5);
-        let locked = !last.playing || last.locked && !scrolled || ahead != last.ahead;
-        let to = head
-            .filter(|_| self.follow && self.playing && locked && content > room)
-            .map(|x| (x - room * 0.5).clamp(0., content - room));
+        let max_offset = (content - room).max(0.);
+        let mode = self.follow_mode;
+        let switched = mode != last.mode;
+        let (to, locked, ahead, held) = match mode {
+            FollowMode::Center => {
+                let middle = snap(room * 0.5);
+                let ahead = head.map_or(last.ahead, |x| x > offset + middle);
+                let crossed = !resized && !switched && ahead != last.ahead;
+                let locked = !last.playing || switched || last.locked && !scrolled || crossed;
+                let to = head
+                    .filter(|_| self.follow && self.playing && locked && content > room)
+                    .map(|x| snap((x - middle).clamp(0., max_offset)));
+                let next_ahead = match (head, to) {
+                    (Some(x), Some(to)) => x > to + middle,
+                    _ => ahead,
+                };
+                (to, locked, next_ahead, true)
+            }
+            FollowMode::Page => {
+                let in_view = head.is_none_or(|x| (offset..offset + room).contains(&x));
+                let turn = self.follow
+                    && self.playing
+                    && !in_view
+                    && (!last.playing || switched || (last.held && !scrolled))
+                    && content > room;
+                let to = head
+                    .filter(|_| turn)
+                    .map(|x| snap((x - room * 0.08).clamp(0., max_offset)));
+                (to, true, false, in_view || to.is_some())
+            }
+        };
         let page = Page {
             offset: to.unwrap_or(offset),
             room,
             content,
             locked,
-            ahead: match (head, to) {
-                (Some(x), Some(to)) => x > to + room * 0.5,
-                _ => ahead,
-            },
+            ahead,
+            held,
             playing: self.playing,
+            mode,
+            moved: to.is_some(),
         };
         ui.data_mut(|d| d.insert_temp(id, page));
         to
+    }
+
+    /// Records the offset ScrollArea actually settled on after Follow moved it,
+    /// so clamping near the end of a song or closing a side panel never looks
+    /// like a manual scroll on the next frame.
+    pub(super) fn follow_settled(&self, ui: &Ui, id: Id, actual_offset: f32) {
+        let user_scroll = ui.input(|i| {
+            i.raw_scroll_delta.x != 0. || i.smooth_scroll_delta.x != 0. || i.pointer.any_down()
+        });
+        if user_scroll {
+            return;
+        }
+        ui.data_mut(|d| {
+            if let Some(mut page) = d.get_temp::<Page>(id)
+                && page.moved
+            {
+                page.offset = actual_offset;
+                page.moved = false;
+                d.insert_temp(id, page);
+            }
+        });
     }
 
     pub(crate) fn timeline_zoom(&mut self, ui: &mut Ui, width: f32) {

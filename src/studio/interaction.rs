@@ -1867,6 +1867,7 @@ fn several_lyrics_and_points_go_together() {
 
 #[test]
 fn timelines_follow_the_song_until_scrolled_away() {
+    use crate::editor::FollowMode;
     let mut h = Harness::new(1440., 1.);
     h.studio.project = Project::demo();
     h.studio.zoom = 6.;
@@ -1884,7 +1885,10 @@ fn timelines_follow_the_song_until_scrolled_away() {
     let on = go(&mut h, 21.);
     let beat = go(&mut h, 22.) - on;
     assert!(there > 0., "the view stayed behind");
-    assert!(beat > 1. && (on - there - beat).abs() < 0.01, "it glides");
+    // Offsets snap to whole physical pixels so clips and text never shimmer.
+    assert_eq!(there, there.round());
+    assert_eq!(on, on.round());
+    assert!(beat > 1. && (on - there - beat).abs() <= 1.01, "it glides");
     assert!(
         (there - go(&mut h, 20.)).abs() < 0.01,
         "the middle is exact"
@@ -1893,6 +1897,13 @@ fn timelines_follow_the_song_until_scrolled_away() {
     assert!(go(&mut h, 20.) > there, "zooming keeps the lock");
     h.studio.zoom = 6.;
     assert!((go(&mut h, 20.) - there).abs() < 0.01);
+    // Closing a floating panel over the arrangement never breaks follow.
+    h.studio.floating.master.open = true;
+    h.studio.playing = true;
+    h.studio.beat = 21.;
+    h.tick(vec![]);
+    h.studio.floating.master.open = false;
+    assert!(go(&mut h, 22.) > on, "closing a panel keeps follow locked");
     assert_eq!(go(&mut h, 0.), 0., "a loop goes back");
     h.studio.lane.offset = 900.;
     go(&mut h, 0.1);
@@ -1901,10 +1912,84 @@ fn timelines_follow_the_song_until_scrolled_away() {
     h.studio.lane.offset = gone;
     assert_eq!(go(&mut h, 20.), gone, "still let go");
     assert!(go(&mut h, 24.) > gone, "reaching the middle locks again");
+
+    // Page mode keeps the view still until the playhead leaves it, then turns.
+    h.studio.follow_mode = FollowMode::Page;
+    h.studio.lane.offset = 0.;
+    assert_eq!(go(&mut h, 0.), 0.);
+    let turned = go(&mut h, 20.);
+    assert!(turned > 0., "page mode turns when playhead leaves");
+    assert_eq!(go(&mut h, 20.1), turned, "page mode does not creep");
+    assert!(go(&mut h, 0.) < turned, "page mode follows a loop back");
+
     h.studio.follow = false;
     h.studio.lane.offset = 0.;
     go(&mut h, 0.);
     assert_eq!(go(&mut h, 20.), 0.);
+}
+
+#[test]
+fn right_click_track_rename_text_box_stays_open_on_click() {
+    let mut h = Harness::new(1440., 1.);
+    h.studio.project = Project::demo();
+    h.studio.dock = Dock::Editor;
+    h.studio.project.tracks[0].name = "Rename target".into();
+    h.studio.project.tracks[0].clips[0].name = "Rename row clip".into();
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let y = Harness::ink(&out, "Rename row clip").center().y;
+    let track = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Rename target" => {
+                Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
+            }
+            _ => None,
+        })
+        .min_by(|a, b| (a.y - y).abs().total_cmp(&(b.y - y).abs()))
+        .expect("track header should be visible");
+    h.tick(vec![Event::PointerMoved(track)]);
+    h.pointer_click(track, PointerButton::Secondary);
+    let out = h.tick(vec![]);
+    let rename = Harness::ink(&out, "Rename…").center();
+    // Hover over Rename… to open its submenu.
+    for _ in 0..4 {
+        h.tick(vec![Event::PointerMoved(rename)]);
+    }
+    let out = h.tick(vec![]);
+    // Find the text box inside the submenu (to the right of Rename…, on the same row).
+    let box_pos = out
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Rename target" => {
+                let r = t.galley.mesh_bounds.translate(t.pos.to_vec2());
+                (r.left() > rename.x + 20. && (r.center().y - rename.y).abs() < 24.)
+                    .then(|| r.center())
+            }
+            _ => None,
+        })
+        .next()
+        .expect("Rename submenu text box should be visible");
+    // Clicking into the text box must NOT close the submenu.
+    h.click_at(box_pos);
+    let out = h.tick(vec![]);
+    let still_open = out.shapes.iter().any(|s| match &s.shape {
+        Shape::Text(t) if t.galley.text() == "Rename target" => {
+            let r = t.galley.mesh_bounds.translate(t.pos.to_vec2());
+            r.left() > rename.x + 20. && (r.center().y - rename.y).abs() < 24.
+        }
+        _ => false,
+    });
+    assert!(still_open, "Clicking into Rename text box closed the menu");
+    h.tick(vec![Event::Text(" Warm".into())]);
+    h.tick(vec![]);
+    assert!(
+        h.studio.project.tracks[0].name.contains("Warm"),
+        "Track name should update while typing: {:?}",
+        h.studio.project.tracks[0].name
+    );
 }
 
 #[cfg(windows)]

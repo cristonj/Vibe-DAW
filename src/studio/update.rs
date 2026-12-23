@@ -20,7 +20,8 @@ impl Playhead {
             .map(|last| last + dt)
             .filter(|now| (heard - now).abs() < JUMP)
             .map_or(heard, |now| {
-                now + (heard - now) * (1. - (-dt / SETTLE).exp())
+                let target = now + (heard - now) * (1. - (-dt / SETTLE).exp());
+                target.max(self.0.unwrap_or(0.))
             });
         self.0 = Some(now);
         now

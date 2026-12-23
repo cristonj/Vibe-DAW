@@ -23,7 +23,7 @@ impl LaneEditor {
             hit.ctx
                 .data_mut(|d| d.insert_temp(id, plot.point(pos, snap, meter)));
         }
-        hit.context_menu(|ui| {
+        crate::skin::context_menu(hit, |ui| {
             let Some(point) = ui.data(|d| d.get_temp::<Point>(id)) else {
                 return;
             };

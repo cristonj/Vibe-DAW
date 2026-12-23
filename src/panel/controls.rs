@@ -120,20 +120,24 @@ fn insert_menu(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
     }
     ui.separator();
     let pin = ui.add(row(Icon::Pin, "Pinned skills & clip lock").submenu());
-    containers::menu::SubMenu::new().show(ui, &pin, |ui| {
-        let clip = s
-            .clip
-            .and_then(|j| s.project.tracks.get(s.track)?.clips.get(j))
-            .filter(|c| c.sample.is_none());
-        let guides = a.active_skills().guides(s.note.is_some(), a.audio);
-        skills_menu(
-            ui,
-            a,
-            clip.map(|c| c.name.as_str()),
-            a.skills.clip_only,
-            &guides,
-        );
-    });
+    let stay =
+        containers::menu::MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    containers::menu::SubMenu::new()
+        .config(stay)
+        .show(ui, &pin, |ui| {
+            let clip = s
+                .clip
+                .and_then(|j| s.project.tracks.get(s.track)?.clips.get(j))
+                .filter(|c| c.sample.is_none());
+            let guides = a.active_skills().guides(s.note.is_some(), a.audio);
+            skills_menu(
+                ui,
+                a,
+                clip.map(|c| c.name.as_str()),
+                a.skills.clip_only,
+                &guides,
+            );
+        });
     let starters = ui.add(row(Icon::Pen, "Prompt starters").submenu());
     containers::menu::SubMenu::new().show(ui,&starters,|ui|{
             ui.set_width(204.);

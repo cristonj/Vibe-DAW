@@ -261,7 +261,7 @@ impl Studio {
         if let Some(pos) = menu::opening_position(hit) {
             hit.ctx.data_mut(|d| d.insert_temp(id, place(pos)));
         }
-        hit.context_menu(|ui| {
+        crate::skin::context_menu(hit, |ui| {
             let Some((k, beat)) = ui.data(|d| d.get_temp::<(usize, f32)>(id)) else {
                 return;
             };
@@ -337,7 +337,7 @@ impl Studio {
             self.pick_track(row.track, &hit);
             self.audition_note(row.pitch, self.velocity);
         }
-        hit.context_menu(|ui| {
+        crate::skin::context_menu(&hit, |ui| {
             let at = (row.track, row.pitch);
             let velocity = self.velocity;
             for (name, every) in [

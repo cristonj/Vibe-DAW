@@ -235,7 +235,7 @@ impl Lane {
         if h.secondary_clicked() {
             ui.data_mut(|d| d.insert_temp(target, nearest));
         }
-        h.context_menu(|ui| {
+        crate::skin::context_menu(&h, |ui| {
             let Some(i) = ui.data(|d| d.get_temp::<Option<usize>>(target)).flatten() else {
                 ui.label("Right-click a point");
                 return;

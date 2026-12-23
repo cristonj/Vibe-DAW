@@ -411,10 +411,24 @@ pub trait InkUi {
     fn ink_menu_button(&mut self, label: impl Into<WidgetText>, content: impl FnOnce(&mut Ui));
 }
 
-/// A menu row that opens another menu beside it.
+/// A menu row that opens another menu beside it. Stays open for embedded text
+/// boxes, sliders and toggles; action items close the menu explicitly.
 pub(crate) fn submenu(ui: &mut Ui, label: impl Into<WidgetText>, content: impl FnOnce(&mut Ui)) {
     let hit = ui.add(InkButton::new(label).submenu());
-    containers::menu::SubMenu::new().show(ui, &hit, content);
+    let stay =
+        containers::menu::MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    containers::menu::SubMenu::new()
+        .config(stay)
+        .show(ui, &hit, content);
+}
+
+/// A right-click context menu that stays open when clicking embedded text boxes,
+/// drag values or toggles, while action rows (`menu_row`, `menu_item`, `clicked`)
+/// close it on click.
+pub(crate) fn context_menu(hit: &Response, content: impl FnOnce(&mut Ui)) {
+    Popup::context_menu(hit)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(content);
 }
 
 impl InkUi for Ui {
@@ -446,6 +460,7 @@ impl InkUi for Ui {
         }
         let frame = glass_menu(self);
         Popup::menu(&self.add(InkButton::new(label).dropdown()))
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .frame(frame)
             .show(content);
     }

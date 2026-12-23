@@ -112,7 +112,7 @@ pub(crate) fn control_menu(
     link: Option<Option<u8>>,
 ) -> Option<Ask> {
     let mut ask = None;
-    hit.context_menu(|ui| {
+    crate::skin::context_menu(hit, |ui| {
         let key = Id::new("control clipboard");
         let copied = ui.data(|d| d.get_temp::<f32>(key));
         if automation != Some(true) {

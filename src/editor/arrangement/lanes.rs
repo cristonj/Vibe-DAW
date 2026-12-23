@@ -184,7 +184,7 @@ impl Range {
         {
             change = Some((None, at(pos), Some(tempo(pos)), false))
         }
-        hit.context_menu(|ui| {
+        crate::skin::context_menu(&hit, |ui| {
             let opening = menu::opening_position(&hit);
             let b = ui.ctx().data_mut(|d| {
                 let b = d.get_temp_mut_or_default::<f32>(hit.id);
