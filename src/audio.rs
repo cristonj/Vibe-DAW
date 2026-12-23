@@ -42,7 +42,7 @@ mod live;
 #[cfg(target_os = "macos")]
 mod mac_timing;
 mod offline;
-pub(crate) use delivery::{Format, Mix as MixOptions};
+pub(crate) use delivery::{Format, Mix as MixOptions, ffmpeg};
 mod performance;
 mod rack;
 mod recording;

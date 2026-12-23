@@ -210,7 +210,7 @@ Press **L** outside a text field or choose **Prompter** in the lyrics dock. Drag
 
 The footer shows the format and percentage of a running export, with **Cancel**. When it is done, **Show in folder** opens the place. You can keep working meanwhile.
 
-- **Export audio** defaults to 48 kHz, 24-bit stereo WAV. Choose mono or stereo, 44.1–96 kHz and 16-bit, 24-bit or 32-bit float for WAV. FLAC, AIFF, MP3, AAC, Opus and Vorbis require an installed FFmpeg with the corresponding encoder on PATH. Rate, depth and bitrate options depend on the format. The window shows about how large the file will be.
+- **Export audio** defaults to 48 kHz, 24-bit stereo WAV. WAV, FLAC and AIFF work natively without extra software, in mono or stereo at 44.1–96 kHz (16-bit or 24-bit, plus 32-bit float for WAV). MP3, AAC, Opus and Vorbis need an installed FFmpeg. Rate, depth and bitrate options depend on the format. The window shows about how large the file will be.
 - **Vibe project** writes a separate `.vibe` copy with its audio included. You keep working in the original, unlike **Save as**. In compact windows use **File / Arrangement / Export Vibe project**.
 - **DAWproject** packages arrangement notes and source audio for another compatible editor. Use stems alongside it to preserve the sound of your mix.
 - **Stems** renders each track to its own WAV in a folder you choose, with or without master processing, an adjustable tail and optional normalization.

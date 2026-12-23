@@ -7,6 +7,7 @@
 //! reader and extension metadata. See docs/vibe-format.md.
 //! Missing and duplicate IDs are repaired from the original file bytes on disk
 //! or the serialized JSON value in the cloud. Keep these inputs distinct.
+pub(crate) mod aiff;
 pub(crate) mod exchange;
 pub(crate) mod flac;
 mod name;

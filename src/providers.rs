@@ -159,7 +159,7 @@ fn executable_file(path: &Path) -> bool {
 
 // Finder and Linux launchers may not inherit the login shell's PATH.
 #[cfg(unix)]
-fn desktop_bins() -> Vec<PathBuf> {
+pub(crate) fn desktop_bins() -> Vec<PathBuf> {
     let mut bins: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
         .into_iter()
         .map(PathBuf::from)
@@ -176,6 +176,11 @@ fn desktop_bins() -> Vec<PathBuf> {
         }
     }
     bins
+}
+
+#[cfg(not(unix))]
+pub(crate) fn desktop_bins() -> Vec<PathBuf> {
+    Vec::new()
 }
 fn t3_client_dir(home: &Path) -> Option<PathBuf> {
     let platform = match env::consts::OS {

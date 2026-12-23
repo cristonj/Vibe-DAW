@@ -1,8 +1,10 @@
-//! Native WAV rendering. Optional formats use the musician's installed FFmpeg.
+//! Native WAV, FLAC and AIFF rendering. Optional lossy formats use the
+//! musician's installed FFmpeg.
 use super::*;
 use crate::work::{Part, Progress};
 use std::{
     io::{BufWriter, Read},
+    path::PathBuf,
     process::{Command, Stdio},
     time::Duration,
 };
@@ -51,6 +53,9 @@ impl Format {
     pub fn lossy(self) -> bool {
         !matches!(self, Self::Wav | Self::Flac | Self::Aiff)
     }
+    pub fn needs_ffmpeg(self) -> bool {
+        self.lossy()
+    }
     pub fn rates(self) -> &'static [u32] {
         match self {
             Self::Opus => &[48000],
@@ -59,6 +64,58 @@ impl Format {
         }
     }
 }
+
+/// Finds FFmpeg on PATH or in standard desktop install folders (such as
+/// Homebrew on macOS when launched from Finder).
+pub(crate) fn ffmpeg() -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .chain(crate::providers::desktop_bins())
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|path| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                path.metadata()
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            }
+            #[cfg(not(unix))]
+            {
+                path.is_file()
+            }
+        })
+}
+
+fn render_frames(
+    p: &Project,
+    rate: u32,
+    progress: Part,
+    mut write_frame: impl FnMut([f32; 2]) -> Result<()>,
+) -> Result<()> {
+    let mut engine = Renderer::new(p, rate, false);
+    engine.check_plugins()?;
+    ensure!(
+        engine.position < engine.end,
+        "Place the playhead inside the song"
+    );
+    let frames = (engine.end + live::tail(p, rate)).max(1);
+    let mut n = 0u64;
+    while let Some(frame) = engine.next_offline() {
+        if n.is_multiple_of(4096) {
+            progress.step(n as f64 / frames as f64)?;
+        }
+        write_frame(frame)?;
+        n += 1;
+    }
+    engine.check_plugins()?;
+    progress.step(1.)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Mix {
     pub format: Format,
@@ -90,8 +147,8 @@ impl Mix {
         let coded = f64::from(self.kbps) * 125.;
         let per_second = match self.format {
             Format::Wav | Format::Aiff => pcm,
-            Format::Flac if self.bits == 16 => pcm * 0.4,
-            Format::Flac => pcm * 0.55,
+            Format::Flac if self.bits == 16 => pcm * 0.45,
+            Format::Flac => pcm * 0.62,
             Format::Opus => coded * 1.12,
             Format::Vorbis => coded * 0.85,
             Format::Mp3 | Format::Aac => coded,
@@ -104,6 +161,7 @@ impl Mix {
             self.format.rates().contains(&self.rate),
             "Unsupported sample rate"
         );
+        let channels = if self.mono { 1 } else { 2 };
         let pcm = |file: &mut std::fs::File, bits, part: Part| {
             let pcm = offline::Pcm {
                 rate: self.rate,
@@ -112,26 +170,45 @@ impl Mix {
             };
             offline::write_pcm(BufWriter::new(file), p, pcm, 0., u64::MAX, part)
         };
-        if self.format == Wav {
-            return files::atomic(path, |f| pcm(f, self.bits, progress.whole()));
+        match self.format {
+            Wav => return files::atomic(path, |f| pcm(f, self.bits, progress.whole())),
+            Flac => {
+                return files::atomic(path, |f| {
+                    let mut w = files::flac::Writer::new(
+                        BufWriter::new(f),
+                        self.rate,
+                        channels,
+                        self.bits,
+                    )?;
+                    render_frames(p, self.rate, progress.whole(), |frame| w.write_frame(frame))?;
+                    w.finalize()?;
+                    Ok(())
+                });
+            }
+            Aiff => {
+                return files::atomic(path, |f| {
+                    let mut w = files::aiff::Writer::new(
+                        BufWriter::new(f),
+                        self.rate,
+                        channels,
+                        self.bits,
+                    )?;
+                    render_frames(p, self.rate, progress.whole(), |frame| w.write_frame(frame))?;
+                    w.finalize()?;
+                    Ok(())
+                });
+            }
+            Mp3 | Aac | Opus | Vorbis => {}
         }
-        let exe = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .filter(|dir| dir.is_absolute())
-            .map(|dir| {
-                dir.join(if cfg!(windows) {
-                    "ffmpeg.exe"
-                } else {
-                    "ffmpeg"
-                })
-            })
-            .find(|path| path.is_file())
-            .context("Install FFmpeg on PATH or choose WAV, which works without FFmpeg.")?;
+        let exe = ffmpeg().context(
+            "Install FFmpeg to export MP3, AAC, Opus or Vorbis, or choose WAV, FLAC or AIFF.",
+        )?;
         let folder = tempfile::tempdir()?;
         let source = folder.path().join("render.wav");
         let dest = folder.path().join(format!("mix.{}", self.format.ext()));
         pcm(
             &mut std::fs::File::create(&source)?,
-            if self.format.lossy() { 32 } else { self.bits },
+            32,
             // Encoding is quick beside the render and reports nothing.
             progress.part(0., 0.9),
         )?;
@@ -142,21 +219,15 @@ impl Mix {
             cmd.creation_flags(0x08000000);
         }
         let codec = match self.format {
-            Flac => "flac",
             Mp3 => "libmp3lame",
             Opus => "libopus",
             Vorbis => "libvorbis",
             Aac => "aac",
-            Aiff if self.bits == 24 => "pcm_s24be",
-            Aiff => "pcm_s16be",
-            Wav => unreachable!(),
+            Wav | Flac | Aiff => unreachable!(),
         };
         cmd.args(["-nostdin", "-v", "error", "-i"])
             .arg(&source)
-            .args(["-c:a", codec]);
-        if self.format.lossy() {
-            cmd.args(["-b:a", &format!("{}k", self.kbps)]);
-        }
+            .args(["-c:a", codec, "-b:a", &format!("{}k", self.kbps)]);
         let mut child = cmd
             .arg(&dest)
             .stdout(Stdio::null())
@@ -196,20 +267,70 @@ impl Mix {
         })
     }
 }
-#[test]
-fn the_estimate_is_close_to_the_file_it_writes() {
-    let folder = tempfile::tempdir().unwrap();
-    let p = Project::default();
-    for (mono, bits, rate) in [(false, 24, 48000), (true, 16, 44100)] {
-        let mix = Mix {
-            mono,
-            bits,
-            rate,
-            ..Default::default()
-        };
-        let path = folder.path().join(format!("{bits}.wav"));
-        mix.export(&p, &path, &Progress::default()).unwrap();
-        let real = std::fs::metadata(path).unwrap().len() as f64;
-        assert!((mix.bytes(&p) as f64 / real - 1.).abs() < 0.03);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_estimate_is_close_to_the_file_it_writes() {
+        let folder = tempfile::tempdir().unwrap();
+        let p = Project::default();
+        for (mono, bits, rate) in [(false, 24, 48000), (true, 16, 44100)] {
+            let mix = Mix {
+                mono,
+                bits,
+                rate,
+                ..Default::default()
+            };
+            let path = folder.path().join(format!("{bits}.wav"));
+            mix.export(&p, &path, &Progress::default()).unwrap();
+            let real = std::fs::metadata(path).unwrap().len() as f64;
+            assert!((mix.bytes(&p) as f64 / real - 1.).abs() < 0.03);
+        }
+    }
+
+    #[test]
+    fn native_flac_and_aiff_match_wav_without_ffmpeg() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut p = Project::default();
+        let mut t = Track::new("Keys", Sound::Keys);
+        let mut c = Clip::new("Lead", 0., 2.);
+        c.add(60, 0., 1., 0.8);
+        t.clips.push(c);
+        p.tracks.push(t);
+        for (mono, bits, rate) in [
+            (false, 24, 48_000),
+            (false, 16, 44_100),
+            (true, 24, 88_200),
+            (true, 16, 96_000),
+        ] {
+            let wav_path = folder.path().join(format!("ref-{mono}-{bits}-{rate}.wav"));
+            Mix {
+                format: Format::Wav,
+                rate,
+                mono,
+                bits,
+                ..Default::default()
+            }
+            .export(&p, &wav_path, &Progress::default())?;
+            let wav = Sample::decode(std::fs::read(&wav_path)?, usize::MAX)?;
+            for format in [Format::Flac, Format::Aiff] {
+                let path = folder
+                    .path()
+                    .join(format!("out-{mono}-{bits}-{rate}.{}", format.ext()));
+                Mix {
+                    format,
+                    rate,
+                    mono,
+                    bits,
+                    ..Default::default()
+                }
+                .export(&p, &path, &Progress::default())?;
+                let got = Sample::decode(std::fs::read(&path)?, usize::MAX)?;
+                assert_eq!(got.rate, wav.rate);
+                assert_eq!(got.frames, wav.frames, "{format:?} {mono} {bits} {rate}");
+            }
+        }
+        Ok(())
     }
 }
