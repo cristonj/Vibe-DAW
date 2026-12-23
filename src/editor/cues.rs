@@ -311,21 +311,12 @@ fn cue_list(
     let top = Rect::from_min_size(r.min, vec2(r.width(), HEAD));
     let mut head = pane(ui, "cue add", top, Layout::left_to_right(Align::Center));
     for (name, lyric) in [("Note", false), ("Lyric", true)] {
-        let col = accent(lyric);
-        let add = InkButton::new(RichText::new(name).font(bold(13.)).color(if lyric {
-            BASE
-        } else {
-            col
-        }))
-        .leading(Icon::Plus, if lyric { BASE } else { col })
-        .fill(PANEL.lerp_to_gamma(col, 0.14))
-        .corner_radius(5.)
-        .min_size(vec2(0., 28.));
+        let add = InkButton::new(name)
+            .leading(Icon::Plus, accent(lyric))
+            .corner_radius(5.)
+            .min_size(vec2(0., 28.));
         if head
-            .add_enabled(
-                cues.len() < CUE_LIMIT,
-                if lyric { add.branded() } else { add },
-            )
+            .add_enabled(cues.len() < CUE_LIMIT, add)
             .on_hover_ui(|ui| {
                 ui.label(format!(
                     "Add at the playhead, {}",
@@ -513,10 +504,8 @@ fn cue_kind(ui: &mut Ui, lyric: bool) -> Option<bool> {
         });
         let p = ui.painter();
         let mut face = half;
-        if on && value {
-            face = brand_key(p, &hit, half, 5.);
-        } else if on {
-            p.rect_filled(half, 5., PANEL.lerp_to_gamma(col, 0.2));
+        if on {
+            face = chosen_face(p, half, &hit);
         }
         if hit.has_focus() {
             p.rect_stroke(half, 5., Stroke::new(1.0_f32, col), StrokeKind::Inside);
@@ -526,15 +515,7 @@ fn cue_kind(ui: &mut Ui, lyric: bool) -> Option<bool> {
             face.center(),
             name,
             bold(13.),
-            if on && value {
-                BASE
-            } else if on {
-                col
-            } else if hit.hovered() {
-                FG
-            } else {
-                DIM
-            },
+            if on || hit.hovered() { FG } else { DIM },
         );
         if hit.clicked() && !on {
             choice = Some(value)

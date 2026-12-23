@@ -99,9 +99,7 @@ impl Studio {
                 label(ui, &format!("≈ {}", file_size(m.bytes(&self.project))));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     export = ui
-                        .add_enabled_ui(self.exporting.is_none(), |ui| {
-                            button(ui, "Choose file…", MINT)
-                        })
+                        .add_enabled_ui(self.exporting.is_none(), |ui| primary(ui, "Choose file…"))
                         .inner
                         .clicked();
                 });

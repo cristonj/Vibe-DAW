@@ -18,6 +18,8 @@ pub const DIM: Color32 = Color32::from_rgb(174, 183, 210);
 pub const VIOLET: Color32 = Color32::from_rgb(165, 103, 255);
 /// Neutral interface accent for selection and emphasis.
 pub const ACCENT: Color32 = Color32::from_rgb(232, 234, 240);
+/// The playhead in every view. A score on white paper uses its ink instead.
+pub const PLAYHEAD: Color32 = FG;
 /// Playback and positive feedback.
 pub const MINT: Color32 = Color32::from_rgb(13, 235, 165);
 /// Warnings and meter peaks.

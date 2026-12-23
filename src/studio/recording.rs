@@ -373,7 +373,7 @@ impl Recorder {
                 if finishing {
                     ui.spinner();
                 } else if live {
-                    if button(ui, "Stop & keep", MINT).clicked() {
+                    if primary(ui, "Stop & keep").clicked() {
                         cmd = Some(Command::Stop);
                     }
                     if !self.confirm_discard && ui.ink_button("Keep & retry").clicked() {
@@ -384,7 +384,7 @@ impl Recorder {
                         if ui
                             .add(
                                 InkButton::new(RichText::new("Record").strong().color(BASE))
-                                    .fill(ACCENT),
+                                    .branded(),
                             )
                             .clicked()
                         {

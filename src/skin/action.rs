@@ -89,6 +89,7 @@ pub struct InkButton {
     small: bool,
     dropdown: bool,
     submenu: bool,
+    chosen: bool,
     right: Option<WidgetText>,
 }
 
@@ -111,6 +112,7 @@ impl InkButton {
             small: false,
             dropdown: false,
             submenu: false,
+            chosen: false,
             right: None,
         }
     }
@@ -134,6 +136,10 @@ impl InkButton {
     }
     pub fn branded(mut self) -> Self {
         self.branded = true;
+        self
+    }
+    pub(super) fn chosen(mut self, chosen: bool) -> Self {
+        self.chosen = chosen;
         self
     }
     pub fn fill(mut self, fill: impl Into<Color32>) -> Self {
@@ -266,7 +272,17 @@ impl Widget for InkButton {
                     || hit.has_focus()
                     || hit.is_pointer_button_down_on())
             {
-                if menu && self.fill.is_none() {
+                if self.chosen {
+                    face = super::chosen_face(p, hit.rect, hit);
+                    if hit.has_focus() {
+                        super::line(
+                            p,
+                            face.left_bottom() + vec2(8., -4.),
+                            face.right_bottom() + vec2(-8., -4.),
+                            super::FG,
+                        );
+                    }
+                } else if menu && self.fill.is_none() {
                     if let Some(fill) = glass_highlight(hit, lit) {
                         face = super::glass_face(p, hit.rect, hit, fill);
                     }

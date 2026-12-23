@@ -147,7 +147,7 @@ impl Inserts {
         let mut folder = None;
         ui.add_enabled_ui(self.busy.is_none(), |ui| {
             ui.horizontal(|ui| {
-                if button(ui, "Scan installed", MINT).clicked() {
+                if primary(ui, "Scan installed").clicked() {
                     self.work(|| Ok(Loaded::Paths(plugins::scan(None)?)));
                 }
                 if ui.add(InkButton::new("Choose file…")).clicked() {

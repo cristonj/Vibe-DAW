@@ -105,7 +105,7 @@ impl Projects {
                             ui.set_width(ui.available_width());
                             ui.label(title(format!("Pair a device · {}:{:02}", left/60, left%60),15.));
                             label(ui, "Scan with the Vibe app on your phone, or paste the code in Projects → Connect on another computer. Anyone with it can read and edit every project on this computer.");
-                            if button(ui, "Copy code", ACCENT).clicked() {
+                            if primary(ui, "Copy code").clicked() {
                                 ui.ctx().copy_text(code.clone());
                                 self.notice = "Code copied".into();
                             }
@@ -150,7 +150,7 @@ impl Projects {
             label(ui, &self.notice);
         }
         ui.add_space(4.);
-        if button(ui, "Host on this computer", ACCENT).clicked() {
+        if primary(ui, "Host on this computer").clicked() {
             if let Err(e) = self.start_pc(false) {
                 self.notice = e.to_string();
             }

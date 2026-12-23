@@ -378,7 +378,7 @@ impl Studio {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if m.recording {
-                        save = button(ui, "Stop & keep", MINT).clicked()
+                        save = primary(ui, "Stop & keep").clicked()
                             || ctx.input(|i| i.key_pressed(Key::Space))
                             || !self.playing;
                     } else if idle

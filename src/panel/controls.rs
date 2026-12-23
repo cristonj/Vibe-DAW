@@ -824,7 +824,7 @@ fn composer_actions(
                 .add_sized(
                     [63., 29.],
                     InkButton::new(title("Sign in", 13.).color(BASE))
-                        .fill(ACCENT.lerp_to_gamma(FG, 0.3))
+                        .fill(ACCENT)
                         .corner_radius(7.),
                 )
                 .on_hover_text(format!(

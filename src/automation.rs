@@ -700,7 +700,7 @@ impl Studio {
                         ui.painter(),
                         pos2(x, area.top() - 6.),
                         pos2(x, area.bottom() + 6.),
-                        AMBER,
+                        PLAYHEAD,
                     );
                     readout = selected
                         .map(|i| t.automation.lane(target).unwrap().points[i])

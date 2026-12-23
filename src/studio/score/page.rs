@@ -764,7 +764,7 @@ pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool
                     line.right_bottom(),
                     line.left_bottom(),
                 ],
-                if o.paper { Color32::DARK_GREEN } else { MINT },
+                if o.paper { Color32::BLACK } else { PLAYHEAD },
                 Stroke::NONE,
             ));
         }

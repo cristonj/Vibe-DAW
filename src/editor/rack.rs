@@ -188,7 +188,7 @@ impl Studio {
                 if (0.0..1.).contains(&cursor) {
                     let x = grid.left() + grid.width() * cursor;
                     ui.painter()
-                        .vline(x, grid.y_range(), Stroke::new(1.5_f32, FG));
+                        .vline(x, grid.y_range(), Stroke::new(1.5_f32, PLAYHEAD));
                 }
                 let hit = ui
                     .interact(grid, ui.id().with("steps"), Sense::click_and_drag())

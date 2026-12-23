@@ -69,8 +69,9 @@ impl Studio {
                 AppUpdate::Ready(version) => {
                     restart = ui
                         .add(
-                            InkButton::new(title("Restart to update", 13.))
-                                .leading(Icon::Update, MINT),
+                            InkButton::new(title("Restart to update", 13.).color(BASE))
+                                .leading(Icon::Update, BASE)
+                                .fill(ACCENT),
                         )
                         .on_hover_text(format!(
                             "Saves your work, installs {version} and reopens Vibe."

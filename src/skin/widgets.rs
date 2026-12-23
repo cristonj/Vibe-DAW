@@ -2,22 +2,38 @@
 
 use super::*;
 
-pub fn button(ui: &mut Ui, label: &str, accent: Color32) -> Response {
+/// The main action of a dialog or panel. Everything beside it is a plain key.
+/// The gradient belongs to Play and Record alone.
+pub fn primary(ui: &mut Ui, label: &str) -> Response {
     ui.add(
         InkButton::new(RichText::new(label).size(13.).strong().color(BASE))
-            .fill(accent)
+            .fill(ACCENT)
             .corner_radius(5.),
     )
 }
+
+/// The raised, outlined face of the choice in force.
+pub fn chosen_face(p: &Painter, r: Rect, hit: &Response) -> Rect {
+    let face = raised(
+        p,
+        r,
+        CornerRadius::same(5),
+        RAISED.lerp_to_gamma(FG, 0.12),
+        hit.is_pointer_button_down_on(),
+    );
+    p.rect_stroke(face, 5., Stroke::new(1_f32, ACCENT), StrokeKind::Inside);
+    face
+}
+
 /// A short row of mutually exclusive choices with a persistent selected face.
 pub fn choice_key(ui: &mut Ui, name: &str, active: bool) -> Response {
-    let label = RichText::new(name)
-        .font(bold(13.))
-        .color(if active { BASE } else { FG });
-    let key = InkButton::selectable(active, label)
-        .frame_when_inactive(true)
-        .min_size(vec2(46., 28.));
-    ui.add(if active { key.branded() } else { key })
+    let label = RichText::new(name).font(bold(13.)).color(FG);
+    ui.add(
+        InkButton::selectable(active, label)
+            .frame_when_inactive(true)
+            .chosen(active)
+            .min_size(vec2(46., 28.)),
+    )
 }
 
 pub fn tab(ui: &mut Ui, label: &str, active: bool) -> Response {

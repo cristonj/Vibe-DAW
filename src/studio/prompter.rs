@@ -231,7 +231,7 @@ impl Studio {
                     );
                     let hit = ui.add(
                         InkButton::new(RichText::new(word).font(bold(30.)).color(BASE))
-                            .branded()
+                            .fill(ACCENT)
                             .min_size(vec2(410., 82.)),
                     );
                     if hit.is_pointer_button_down_on() {

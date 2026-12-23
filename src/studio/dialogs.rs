@@ -276,7 +276,7 @@ impl Studio {
                 ui.set_width(380.);
                 ui.heading("Vibe");
                 ui.label(message);
-                if button(ui, "OK", ACCENT).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if primary(ui, "OK").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     self.error = None
                 }
             });
@@ -347,7 +347,7 @@ impl Studio {
                         self.projects.cancel_open();
                         self.dropped = None;
                     }
-                    if (self.dirty || temporary_here) && button(ui, "Save", ACCENT).clicked() {
+                    if (self.dirty || temporary_here) && primary(ui, "Save").clicked() {
                         self.save(false, Some(action));
                     }
                     if proceed {

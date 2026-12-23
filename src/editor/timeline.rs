@@ -100,10 +100,10 @@ impl Studio {
 }
 
 pub(super) fn playhead(p: &Painter, x: f32, y: f32, bottom: f32) {
-    line(p, pos2(x, y), pos2(x, bottom), FG);
+    line(p, pos2(x, y), pos2(x, bottom), PLAYHEAD);
     p.add(Shape::convex_polygon(
         vec![pos2(x - 5., y), pos2(x + 5., y), pos2(x, y + 7.)],
-        FG,
+        PLAYHEAD,
         Stroke::NONE,
     ));
 }

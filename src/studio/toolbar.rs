@@ -544,7 +544,7 @@ impl Studio {
                         edit = Some(None);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if button(ui, &format!("Apply {sig}"), ACCENT).clicked() {
+                        if primary(ui, &format!("Apply {sig}")).clicked() {
                             edit = Some(Some(sig));
                         }
                     });
