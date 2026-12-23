@@ -172,8 +172,7 @@ impl Studio {
                                                 path.map(|p| format!("\n{}", p.display()))
                                                     .unwrap_or_default()
                                             ));
-                                        if current {
-                                            if editing || begin {
+                                        if current && (editing || begin) {
                                                 let edit = ui.put(
                                                     body.shrink2(vec2(6., 3.)),
                                                     TextEdit::singleline(&mut self.project.name)
@@ -204,7 +203,6 @@ impl Studio {
                                                     }
                                                 }
                                             }
-                                        }
                                         cross.widget_info(|| {
                                             WidgetInfo::labeled(
                                                 WidgetType::Button,
