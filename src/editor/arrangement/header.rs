@@ -43,6 +43,7 @@ impl Studio {
             let show_range = fits(button_width(&bars) + 15. - 30.);
             let show_add = fits(text_width("Add track", 13.) + 56. - 30.);
             let show_import = fits(text_width("Import", 13.) + 42. - 30.);
+            let show_grid = fits(80. + gap);
             let hidden = self.panes.tracks_hidden;
             let hint = if hidden {
                 "Show track headers"
@@ -129,6 +130,12 @@ impl Studio {
                 .on_hover_text("Song key");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.timeline_zoom(ui, width - 10.);
+                if show_grid {
+                    let label = self.arrange_grid().label();
+                    let tip = "Grid for clips · Hold Shift while dragging to ignore it";
+                    let same = Some("Same as editor");
+                    menu::grid_choice(ui, &mut self.panes.arrange_grid, &label, same, tip, false);
+                }
                 if show_follow
                     && ui
                         .add(InkButton::selectable(self.follow, "Follow").frame_when_inactive(true))

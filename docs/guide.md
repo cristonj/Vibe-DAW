@@ -49,8 +49,8 @@ Vibe checks GitHub for a new release when it starts. When one is out, an **Updat
 
 1. **Play the demo.** Press **Space** to play or pause Afterglow. **Home** stops and goes back to where playback started. Press it again for bar 1.
 2. **Move around.** Click a ruler to seek immediately. Drag the timeline or piano roll ruler to preview a position while the music keeps playing, then release to jump there. **Loop** repeats the bar range shown above the timeline. Open that range to change it, adjust swing or fit the song.
-3. **Start your own.** **File → New project** opens a blank session. Choose **+ Add track**, drag in files or use **Import**. Several files come in together as one undo step. Audio starts at the playhead. MIDI becomes editable tracks from beat zero.
-4. **Arrange clips.** Double-click an empty bar to create a clip. Hover over a short clip to see its full name. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. **Ctrl+C** and **Ctrl+V** copy clips to the playhead, also into another project. Use separate tracks to layer parts at the same time.
+3. **Start your own.** **File → New project** opens a blank session. Choose **+ Add track**, drag in files or use **Import**. Several files come in together as one undo step. Files dropped on the arrangement land at that bar, and audio joins the audio track under the pointer when it has room. With **Import**, audio starts at the playhead and MIDI becomes editable tracks from beat zero.
+4. **Arrange clips.** Double-click an empty bar to create a clip. On an audio track that offers **Record here** and **Import here…**. Hover over a short clip to see its full name. The grid menu beside the zoom control sets where clips land. Hold **Shift** while dragging to ignore the grid. Hold a clip or a file at the edge to scroll. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. **Ctrl+C** and **Ctrl+V** copy clips to the playhead, also into another project. Use separate tracks to layer parts at the same time.
 5. **Come back tomorrow.** Close Vibe and reopen it. Your tabs come back in order with the same song in front. Vibe restores the window, panel sizes, editor, selection, zoom and playhead. Playback stays stopped.
 
 ### Where your work goes
@@ -73,7 +73,7 @@ Open or drop a DAWproject, REAPER RPP, Ableton Live ALS or LMMS MMP/MMPZ arrange
 
 On Windows 11, if the pointer catches where two displays don’t line up, try **Settings → System → Display → Multiple displays → [Ease cursor movement between displays](https://blogs.windows.com/windows-insider/2022/02/16/announcing-windows-11-insider-preview-build-22557/)**. This setting applies to all apps.
 
-Use the magnifiers in **Arrangement** or **Automation** for the shared timeline, from 1% to 6,400%. The piano roll, step grid and waveform have independent zoom controls. Drag the percentage left or right for continuous zoom, hold **Shift** for fine adjustments or click it to reset to 100%. **Ctrl+=** and **Ctrl+-** zoom the shared timeline and **Ctrl+0** fits the song. To make text and buttons larger, open **Settings → General → Interface size**.
+Use the magnifiers in **Arrangement** or **Automation** for the shared timeline, from 1% to 6,400%. The piano roll, step grid and waveform have independent zoom controls. Drag the percentage left or right for continuous zoom, hold **Shift** for fine adjustments or click it to fit the song or clip. **Ctrl+=** and **Ctrl+-** zoom the shared timeline, **Ctrl+0** fits the song and **Z** zooms to the selection. **Ctrl+wheel** or a pinch zooms around the pointer in any timeline. **Alt+wheel** changes the height of the tracks or piano keys. You can also drag the lower edge of a track name. **Fit notes** shows every pitch in the clip. Double-click an editor tab to fill the window with it, and again to go back. To make text and buttons larger, open **Settings → General → Interface size**.
 
 Drag the divider beside the track names, above the editor or beside Producer. Right-click the Producer button in the top bar to dock it on the left or right. Hide the track names with the button beside **Arrangement**. The arrow at the far right of the editor tabs folds the editor down to a strip. Click any tab to bring it back. The tabs share one height, so switching editors keeps the divider in place.
 
@@ -81,7 +81,7 @@ Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up 
 
 - **General** has the panels, Producer side, interface size, position display and what new projects open.
 - **Audio & MIDI** picks the device Vibe plays through and records from, tests the sound, lists connected keyboards and sets the control sounds.
-- **Editing** has snap, new-note defaults and Tab suggestions. **Shortcuts** changes any key, and tooltips and menus show the keys you chose.
+- **Editing** has the grid, new-note defaults and Tab suggestions. **Shortcuts** changes any key, and tooltips and menus show the keys you chose.
 - **Producer** sets what it may hear and look up, and **How you like to work** is sent with every message, such as your genre or how much to explain.
 - **Providers** and **Usage** show your plans. See [Plans, limits and usage](#plans-limits-and-usage).
 - **Files & sharing** shows what Vibe keeps on this computer and clears it.
@@ -110,9 +110,9 @@ Changing the meter redraws the bar lines. Clips, automation points and lyrics st
 
 Right-drag across the arrangement to pan. In any view that scrolls, **middle-click** and move the pointer to scroll in that direction, or hold and drag. Click to stop. **Follow** holds the playhead in the middle of the view while the song plays and moves the timeline under it. At the start and end of the song the view stays put and the playhead moves instead. Scroll away and it lets go until the playhead reaches the middle or you press Play again. **Ctrl+L** turns it on or off. Right-click a track header, clip or mixer strip and open **Color** to choose a hue, adjust saturation and brightness, enter RGB values or paste a hex color. **Apply** colors the selection in one edit. **Default** restores the track palette or lets clips and mixer strips follow their track. The picker remembers your last ten colors during the session.
 
-Select a clip to open its editor. **Listen** (Shift+Space) plays the selected clips once in isolation. **Loop selection** (Ctrl+Shift+Space) repeats them while you edit. Both are in the Clip menu and on the audio toolbar. Stop returns to the previous playhead without changing the song loop. Change these defaults in **Settings → Shortcuts**. Click a grid cell to write a note and drag it to change position or pitch. Drum steps toggle with a click. Scroll to reach all pitches, and click the keyboard to audition a note while stopped. Edit instrument and track settings from the colored track name in the dock.
+Select a clip to open its editor. **Listen** (Shift+Space) plays the selected clips once in isolation. **Loop selection** (Ctrl+Shift+Space) repeats them while you edit. Both are in the Clip menu and on the audio toolbar. Stop returns to the previous playhead without changing the song loop. Change these defaults in **Settings → Shortcuts**. Click a grid cell to write a note, press **B** (or the pen button) to drag out a note's length directly, and drag a note or either edge to move or resize it. The grid menu has whole bars, triplets, dotted values and **Off**. Hold **Shift** while dragging to ignore it once. Click or drag across drum steps to paint or clear hits in one stroke. Dragging **Vel** with several notes selected shifts them together so accents stay intact. Scroll or use the octave arrows above the keyboard to reach all pitches, and click the keyboard to audition a note while stopped. Edit instrument and track settings from the colored track name in the dock.
 
-**Select several notes** with **Ctrl+click** to toggle, **Shift+click** to extend or a drag on empty space to draw a selection box. **Ctrl+A** selects the whole clip. Drag, resize or delete the selection together. **Up/Down** moves it a semitone, **Shift+Up/Down** an octave, and **Left/Right** one snap step. The same selection works for clips in the arrangement, tracks in the arrangement, mixer and step rack, lines in **Notes & lyrics** and points in **Automation**. With several tracks selected, volume, pan, mute, solo, color, duplicate and delete apply to all of them. In **Automation**, hold **Ctrl** and drag to select points with a box.
+**Select several notes** with **Ctrl+click** to toggle, **Shift+click** to extend or a drag on empty space to draw a selection box. Hold **Shift** or **Ctrl** to add the box to what is selected. **Ctrl+A** selects the whole clip. Drag, resize or delete the selection together. **Up/Down** moves it a semitone, **Shift+Up/Down** an octave, and **Left/Right** one snap step. The same selection works for clips in the arrangement, tracks in the arrangement, mixer and step rack, lines in **Notes & lyrics** and points in **Automation**. With several tracks selected, volume, pan, mute, solo, color, duplicate and delete apply to all of them. In **Automation**, hold **Ctrl** and drag to select points with a box.
 
 **Tools** edits the selected notes. Clear the selection to edit the whole clip. Select several MIDI clips in the arrangement to transform them together. The other selected patterns appear faintly at the same local start. **Ghost notes** shows overlapping parts from other melodic tracks when editing one clip.
 
@@ -259,7 +259,9 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | **S** | Split selected clips at the playhead |
 | **M** / **Shift+S** | Mute / solo the selected tracks |
 | **Ctrl+Shift+T** | Add a track |
-| **Ctrl+=** / **Ctrl+-** / **Ctrl+0** | Zoom in / out / to fit |
+| **Ctrl+=** / **Ctrl+-** / **Ctrl+0** / **Z** | Zoom in / out / to fit / to the selection |
+| **B** | Draw notes by dragging in the piano roll |
+| **Ctrl+wheel** / **Alt+wheel** | Zoom the timeline / change row height |
 | **Alt+1** / **Alt+2** / **Alt+3** / **Alt+4** / **Alt+5** | Notes / rack / mixer / automation / lyrics |
 | **L** | Teleprompter |
 | **Ctrl+F** | Find and replace names, lyrics or pitches |
@@ -282,7 +284,7 @@ Drag along the bottom edge of the ruler to set and enable a loop. Shift-drag any
 
 In the same menu, enable **Tempo and key lane**. Double-click to add tempo, drag a point to change time and BPM, or right-click for a ramp or deletion. Right-click the lane to set a key. Drag a cue to move it, double-click to jump, or right-click to rename or delete it. **Check song** lists possible problems. Click a result to jump to its track and bar.
 
-Click a track name to select the track. **Delete** then removes it, and Undo brings it back. Drag a track name to reorder. Right-click it for color, playback and duplication controls. Give consecutive tracks the same folder in **Track settings**. Click the folder header to fold it or use its mute and solo buttons.
+Click a track name to select the track. **Delete** then removes it, and Undo brings it back. Drag a track name to reorder. A line shows where it will land. Right-click it for color, playback and duplication controls. Give consecutive tracks the same folder in **Track settings**. Click the folder header to fold it or use its mute and solo buttons.
 
 ### Edit a recording
 

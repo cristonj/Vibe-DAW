@@ -5,6 +5,7 @@ use eframe::App;
 
 mod clipboard;
 mod editing;
+mod grid;
 mod keys;
 
 struct Harness {
@@ -1118,7 +1119,7 @@ fn automation_aligns_to_the_arrangement_and_edits_only_its_points() {
         );
         h.click("1/16");
         h.click("1/32");
-        assert_eq!(h.studio.snap, 0.125);
+        assert_eq!(h.studio.snap, 0.125_f32.into());
     }
 }
 
@@ -1701,7 +1702,7 @@ fn a_stroke_across_the_rack_writes_steps_as_one_undo() {
 fn clips_move_and_resize_with_the_pointer() {
     let mut h = Harness::new(1440., 1.);
     h.studio.project = Project::demo();
-    h.studio.snap = 1.;
+    h.studio.snap = 1_f32.into();
     let first = &mut h.studio.project.tracks[1].clips[0];
     first.name = "Dragged clip".into();
     first.start = 0.;

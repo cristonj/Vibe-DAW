@@ -1,6 +1,6 @@
 //! A track-level envelope editor. Horizontal positions and snapping share the
 //! arrangement's quarter-note clock, including through changes of meter.
-use crate::{model::*, skin::*, studio::*};
+use crate::{editor::Snap, model::*, skin::*, studio::*};
 use AutomationPoint as Point;
 use AutomationTarget as Target;
 use eframe::egui::*;
@@ -237,20 +237,17 @@ impl Plot {
         pos2(self.x(p.beat), self.y(p.value))
     }
 
-    fn beat(self, x: f32, snap: f32, meter: &MeterMap) -> f32 {
+    fn beat(self, x: f32, snap: Snap, meter: &MeterMap) -> f32 {
         let max = (self.area.width() / self.ppb).min(MAX_BEATS);
         let beat = ((x - self.area.left()) / self.ppb).clamp(0., max);
-        if snap == 0. {
-            return beat;
-        }
-        crate::editor::snap_at(meter, 0., beat, snap).min(max)
+        snap.snap(meter, 0., beat).min(max)
     }
 
-    fn point(self, pos: Pos2, snap: f32, meter: &MeterMap) -> Point {
+    fn point(self, pos: Pos2, snap: Snap, meter: &MeterMap) -> Point {
         let mut value = self
             .target
             .value((self.area.bottom() - pos.y) / self.area.height());
-        if snap != 0.
+        if snap != Snap::OFF
             && matches!(self.target, Target::Pan | Target::Volume)
             && (pos.y - self.y(0.)).abs() <= 2.
         {
@@ -521,11 +518,7 @@ impl Studio {
     fn edit_envelope(&mut self, ui: &mut Ui, plot: Plot, hit: &Response) {
         let t = &mut self.project.tracks[self.track];
         let meter = &self.project.meter;
-        let snap = if ui.input(|i| i.modifiers.shift) {
-            0.
-        } else {
-            self.snap
-        };
+        let snap = self.snap.unless_shift(ui.ctx());
         self.lane.menu(hit, plot, t, snap, meter);
         let nearest = |pos| plot.nearest(t, pos);
         let add = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
@@ -605,9 +598,9 @@ impl Studio {
             });
             if dx != 0 || dy != 0 {
                 let mut k = t.automation.lane(plot.target).unwrap().points[i];
-                let step = if snap == 0. { 1. / 128. } else { snap };
+                let step = snap.nudge(meter, k.beat);
                 k.beat = (k.beat + dx as f32 * step).clamp(0., MAX_BEATS);
-                let scale = if snap == 0. { 0.001 } else { 0.01 };
+                let scale = if snap == Snap::OFF { 0.001 } else { 0.01 };
                 k.value = plot
                     .target
                     .value(plot.target.normalize(k.value) + dy as f32 * scale);
@@ -630,7 +623,15 @@ impl Studio {
         );
         // The dock and arrangement have 12pt and 10pt inner margins. Inset
         // the graph by eight more points for the handles on the end knots.
-        let (left, ppb, total) = self.arrangement_scale(row.width() - 6.);
+        let span = row.width() - 6.;
+        let left = self.panes.headers(span);
+        let chart = row.with_min_x(row.left() + left - 2.);
+        if let Some(wheel) = crate::editor::zoom::wheel(ui, chart)
+            && wheel.x != 1.
+        {
+            self.zoom_timeline(span, self.zoom * wheel.x, Some(wheel.at.x));
+        }
+        let (left, ppb, total) = self.arrangement_scale(span);
         let (gutter, chart) = row.split_left_right_at_x(row.left() + left - 10.);
         let axis = ui.painter().clone();
         let available = chart.width() - 16.;

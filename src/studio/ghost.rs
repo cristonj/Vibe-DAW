@@ -281,7 +281,7 @@ impl Studio {
         if self.project != v.project {
             return;
         }
-        let Some(mut idea) = v.current_mut().map(|s| std::mem::take(s)) else {
+        let Some(mut idea) = v.current_mut().map(std::mem::take) else {
             return;
         };
         let before = self.project.clone();
@@ -495,16 +495,14 @@ impl Studio {
             Some(paint::Press::Listen) => self.toggle_idea(),
             Some(paint::Press::Prev) => self.cycle_idea(-1),
             Some(paint::Press::Next) => self.cycle_idea(1),
-            Some(paint::Press::Track(track)) => {
-                if track < self.project.tracks.len() {
-                    self.track = track;
-                    self.clip = self.project.tracks[track].clips.len().checked_sub(1);
-                    self.note = None;
-                    self.dock = Dock::Editor;
-                    self.panes.collapsed = false;
-                }
+            Some(paint::Press::Track(track)) if track < self.project.tracks.len() => {
+                self.track = track;
+                self.clip = self.project.tracks[track].clips.len().checked_sub(1);
+                self.note = None;
+                self.dock = Dock::Editor;
+                self.panes.collapsed = false;
             }
-            None => {}
+            Some(paint::Press::Track(_)) | None => {}
         }
     }
 

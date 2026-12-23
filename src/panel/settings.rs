@@ -70,7 +70,7 @@ pub(crate) struct StudioPrefs {
     /// Open and pin master, lyrics and find in newly opened projects.
     pub auto_panels: [bool; 3],
     pub prompt: crate::studio::prompter::Options,
-    pub snap: f32,
+    pub snap: crate::editor::Snap,
     pub zoom: f32,
     /// How large the whole interface is drawn.
     pub interface: f32,
@@ -97,7 +97,7 @@ impl Default for StudioPrefs {
         Self {
             auto_panels: [false; 3],
             prompt: Default::default(),
-            snap: 0.25,
+            snap: crate::editor::Snap::SIXTEENTH,
             zoom: 1.,
             interface: 1.,
             velocity: 0.76,
@@ -122,7 +122,6 @@ impl StudioPrefs {
         let d = Self::default();
         let fix =
             |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
-        self.snap = fix(self.snap, 1. / 64., 4., d.snap);
         self.zoom = fix(
             self.zoom,
             crate::studio::ZOOM_MIN,

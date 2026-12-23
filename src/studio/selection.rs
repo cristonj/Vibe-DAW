@@ -49,6 +49,7 @@ impl Studio {
         self.tracks_selected.clear();
         self.note = None;
         self.drag = None;
+        self.note_drag = None;
         if let Some(c) = self.selected() {
             let high = c.notes.iter().map(|n| n.pitch).max().unwrap_or(65) as i32;
             self.pitch_top = (high + 2).clamp(13, 127)

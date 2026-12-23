@@ -120,7 +120,7 @@ impl Studio {
                 c.clone()
             };
             if c.words.is_empty() {
-                spread(&mut c, 8., self.snap);
+                spread(&mut c, 8., self.snap.step());
             }
             taps.queue.extend((0..c.words.len()).map(|j| (i, j)));
         }

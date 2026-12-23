@@ -63,7 +63,10 @@ pub struct Studio {
     pub error: Option<String>,
     pub(super) picker: super::picker::Picker,
     /// Files dropped on the window, waiting for the end of the frame.
-    pub(super) drops: Vec<PathBuf>,
+    pub(crate) drops: Vec<PathBuf>,
+    pub(super) drop_time: f64,
+    /// Where files over the arrangement would land.
+    pub(crate) drop_place: Option<super::library::Place>,
     pub(super) question: Option<super::import::Question>,
     pub(super) file_job: Option<storage::FileJob>,
     pub(super) projects: projects::Projects,
@@ -97,14 +100,22 @@ pub struct Studio {
     pub(super) plugged: plugged::Plugged,
     pub(crate) controls: controllers::Controllers,
     pub(crate) inserts: inserts::Inserts,
-    pub snap: f32,
+    pub(crate) snap: crate::editor::Snap,
     pub zoom: f32,
-    /// A zoom step from the keyboard, for the next arrangement frame.
+    /// A zoom step from the keyboard, for the next arrangement frame. Zero fits.
     pub(crate) zoom_by: Option<f32>,
+    /// Beats to fill the arrangement with, next frame.
+    pub(crate) zoom_range: Option<(f32, f32)>,
     pub pitch_top: i32,
     pub velocity: f32,
     pub length: f32,
+    /// A held clip: its start, its length and the edge.
     pub drag: Option<(f32, f32, u8)>,
+    pub(crate) note_drag: Option<(f32, f32, crate::editor::NoteGrip)>,
+    /// Dragging in the piano roll writes a note instead of selecting.
+    pub(crate) draw_notes: bool,
+    /// Whether the drum hits under the pointer are being added, and its last spot.
+    pub(crate) drum_stroke: Option<(bool, eframe::egui::Pos2)>,
     pub selected_cue: usize,
     pub producer: Producer,
     pub show_producer: bool,
@@ -170,6 +181,8 @@ impl Studio {
             error: None,
             picker: Default::default(),
             drops: vec![],
+            drop_time: 0.,
+            drop_place: None,
             question: None,
             file_job: None,
             projects: projects::Projects::new(capture.is_some()),
@@ -199,13 +212,17 @@ impl Studio {
             plugged: Default::default(),
             controls: Default::default(),
             inserts: Default::default(),
-            snap: 0.25,
+            snap: crate::editor::Snap::SIXTEENTH,
             zoom: 1.,
             zoom_by: None,
+            zoom_range: None,
             pitch_top: 65,
             velocity: 0.76,
             length: 0.5,
             drag: None,
+            note_drag: None,
+            draw_notes: false,
+            drum_stroke: None,
             selected_cue: 0,
             producer: if capture.is_none() && !cfg!(test) {
                 Producer::restore()

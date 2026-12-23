@@ -61,14 +61,22 @@ pub(super) fn pick_note(
 }
 
 pub(crate) fn marquee(hit: &Response, p: &Painter) -> Option<Rect> {
+    marquee_in(hit, p, Pos2::ZERO)
+}
+/// The same where the view scrolls under the drag. `origin` is where the
+/// content starts on screen now.
+pub(crate) fn marquee_in(hit: &Response, p: &Painter, origin: Pos2) -> Option<Rect> {
     if !hit.dragged_by(PointerButton::Primary) {
         return None;
     }
-    let rect = Rect::from_two_pos(
-        hit.ctx.input(|i| i.pointer.press_origin())?,
-        hit.interact_pointer_pos()?,
-    )
-    .intersect(p.clip_rect());
+    let press = hit.ctx.input(|i| i.pointer.press_origin())?;
+    let key = hit.id.with("band");
+    if hit.drag_started_by(PointerButton::Primary) {
+        hit.ctx.data_mut(|d| d.insert_temp(key, press - origin));
+    }
+    let from = hit.ctx.data(|d| d.get_temp::<Vec2>(key));
+    let from = from.map_or(press, |at| origin + at);
+    let rect = Rect::from_two_pos(from, hit.interact_pointer_pos()?).intersect(p.clip_rect());
     p.rect(
         rect,
         0.,
@@ -77,6 +85,41 @@ pub(crate) fn marquee(hit: &Response, p: &Painter) -> Option<Rect> {
         StrokeKind::Inside,
     );
     Some(rect)
+}
+
+/// What a selection box adds to. Shift or Ctrl keeps what was picked before.
+pub(crate) fn band_base<K: Clone + Send + Sync + 'static>(
+    hit: &Response,
+    picked: &BTreeSet<K>,
+) -> BTreeSet<K> {
+    let key = hit.id.with("band base");
+    if hit.drag_started_by(PointerButton::Primary) {
+        let keep = hit.ctx.input(|i| {
+            let m = i.modifiers;
+            m.shift || m.command || m.ctrl
+        });
+        let base = if keep {
+            picked.clone()
+        } else {
+            BTreeSet::new()
+        };
+        hit.ctx.data_mut(|d| d.insert_temp(key, base));
+    }
+    let base = hit.ctx.data(|d| d.get_temp::<BTreeSet<K>>(key));
+    base.unwrap_or_default()
+}
+
+/// How far to scroll this frame while something is held near an edge.
+pub(crate) fn edge_pull(at: Pos2, view: Rect) -> Vec2 {
+    let pull = |at: f32, low: f32, high: f32| {
+        const ZONE: f32 = 24.;
+        let past = (at - (high - ZONE)).max(0.) - (low + ZONE - at).max(0.);
+        (past * 0.5).clamp(-24., 24.)
+    };
+    vec2(
+        pull(at.x, view.left(), view.right()),
+        pull(at.y, view.top(), view.bottom()),
+    )
 }
 
 /// The channel controls that several tracks can share.
@@ -161,7 +204,9 @@ impl Studio {
         if self.note.is_none() || m.command || m.ctrl {
             return false;
         }
-        let dt = (key(Key::ArrowRight) as i16 - key(Key::ArrowLeft) as i16) as f32 * self.snap;
+        let dt = (key(Key::ArrowRight) as i16 - key(Key::ArrowLeft) as i16) as f32;
+        let at = self.selected().map_or(0., |c| c.start);
+        let dt = dt * self.snap.nudge(&self.project.meter, at);
         let dp =
             (key(Key::ArrowUp) as i16 - key(Key::ArrowDown) as i16) * if m.shift { 12 } else { 1 };
         if dt == 0. && dp == 0 {
@@ -196,6 +241,33 @@ impl Studio {
             n.start += dt;
             n.pitch = (i16::from(n.pitch) + dp) as u8;
             n.duration += resize;
+        }
+    }
+
+    /// Moves the starts of the selected notes and keeps their ends.
+    pub(super) fn trim_starts(&mut self, mut by: f32) {
+        let ids = self.note_indices();
+        let Some(c) = self.selected_mut() else { return };
+        for &i in &ids {
+            let n = c.notes[i];
+            by = by.clamp(-n.start, (n.duration - MIN_NOTE_BEATS).max(0.));
+        }
+        for i in ids {
+            let n = &mut c.notes[i];
+            n.start += by;
+            n.duration -= by;
+        }
+    }
+    /// Changes the velocity of the selected notes together, so accents stay.
+    pub(crate) fn shift_velocities(&mut self, mut by: f32) {
+        let ids = self.note_indices();
+        let Some(c) = self.selected_mut() else { return };
+        for &i in &ids {
+            let v = c.notes[i].velocity;
+            by = by.clamp((0.05 - v).min(0.), (1. - v).max(0.));
+        }
+        for i in ids {
+            c.notes[i].velocity += by;
         }
     }
 

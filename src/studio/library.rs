@@ -5,7 +5,6 @@ use super::*;
 use crate::{
     dsp::analysis,
     edit::{self, Pattern, PatternKey},
-    editor::snap_at,
     files::Sample,
     plugins,
     producer::{sample_catalog::RECORDINGS, sample_sources},
@@ -1300,7 +1299,7 @@ impl Studio {
                 self.fetch(ctx, item, Some(place));
                 Ok(())
             }
-            Item::File(path) if is_midi(&path) => self.import(vec![path]),
+            Item::File(path) if is_midi(&path) => self.import_at(vec![path], place),
             Item::File(_) => {
                 self.fetch(ctx, item, Some(place));
                 Ok(())
@@ -1615,7 +1614,10 @@ impl Studio {
             if add {
                 let mut beat = self.cursor_beat();
                 if matches!(item, Item::Pattern(_)) {
-                    beat = snap_at(&self.project.meter, 0., beat, self.snap).max(0.);
+                    beat = self
+                        .arrange_grid()
+                        .snap(&self.project.meter, 0., beat)
+                        .max(0.);
                 }
                 let place = Place { beat, track: None };
                 self.browser_add(&ctx, item, place);

@@ -18,12 +18,12 @@ pub(crate) fn submenu(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
 type Edit = Box<dyn FnOnce(&mut Studio)>;
 #[derive(Default)]
 pub(super) struct Menus(Option<Edit>);
-fn position(hit: &Response, x: f32, scale: f32, m: &MeterMap, snap: f32) -> f32 {
+fn position(hit: &Response, x: f32, scale: f32, m: &MeterMap, grid: Snap) -> f32 {
     let pointer = menu::opening_position(hit);
     hit.ctx.data_mut(|d| {
         let v = d.get_temp_mut_or_default::<f32>(hit.id.with("menu-time"));
         if let Some(p) = pointer {
-            *v = snap_at(m, 0., (p.x - x) / scale, snap).clamp(0., MAX_BEATS)
+            *v = grid.snap(m, 0., (p.x - x) / scale).clamp(0., MAX_BEATS)
         }
         *v
     })
@@ -165,7 +165,7 @@ impl Menus {
             }
             ui.separator();
             let ids: Vec<_> = s.clip_ids(i, j).into_iter().collect();
-            let here = position(hit, x, scale, &s.project.meter, s.snap);
+            let here = position(hit, x, scale, &s.project.meter, s.arrange_grid());
             let split = s.key_hint(Command::Split);
             for (name, key, at) in [
                 ("Split here", "Alt-click", here),
@@ -238,7 +238,7 @@ impl Menus {
                     }
                 });
             }
-            let start = snap_at(&s.project.meter, 0., c.start, s.snap);
+            let start = s.arrange_grid().snap(&s.project.meter, 0., c.start);
             if item(
                 ui,
                 "Quantize start to grid",
@@ -251,7 +251,7 @@ impl Menus {
                     for (a, b) in s.clip_ids(i, j) {
                         let t = &mut project.tracks[a];
                         let clip = &t.clips[b];
-                        let pos = snap_at(&project.meter, 0., clip.start, s.snap);
+                        let pos = s.arrange_grid().snap(&project.meter, 0., clip.start);
                         if !t.fits(pos, clip.length, Some(b)) {
                             s.status = "Snapping would overlap another clip".into();
                             return;
@@ -282,6 +282,49 @@ impl Menus {
         });
     }
 
+    /// Double-clicking a free spot on an audio track offers what can go there.
+    pub(super) fn audio_lane(
+        &mut self,
+        hit: &Response,
+        p: &Project,
+        i: usize,
+        x: f32,
+        scale: f32,
+        snap: Snap,
+    ) {
+        let key = hit.id.with("audio here");
+        let mut open = None;
+        if hit.double_clicked()
+            && let Some(at) = hit.interact_pointer_pos()
+        {
+            hit.ctx.data_mut(|d| d.insert_temp(key, at - vec2(x, 0.)));
+            open = Some(SetOpenCommand::Bool(true));
+        }
+        let Some(at) = hit.ctx.data(|d| d.get_temp::<Pos2>(key)) else {
+            return;
+        };
+        let beat = snap.snap(&p.meter, 0., at.x / scale).clamp(0., MAX_BEATS);
+        Popup::from_response(hit)
+            .id(key)
+            .at_position(at + vec2(x, 0.))
+            .open_memory(open)
+            .close_behavior(PopupCloseBehavior::CloseOnClick)
+            .show(|ui| self.audio_here(ui, i, beat));
+    }
+    fn audio_here(&mut self, ui: &mut Ui, i: usize, beat: f32) {
+        if clicked(ui, "Record here") {
+            self.edit(move |s| {
+                s.show_track(i);
+                s.seek(beat);
+                s.open_recording();
+            })
+        }
+        if clicked(ui, "Import here…") {
+            let track = Some(i);
+            self.edit(move |s| s.import_here(crate::studio::library::Place { beat, track }))
+        }
+    }
+
     pub(super) fn grid(
         &mut self,
         hit: &Response,
@@ -289,7 +332,7 @@ impl Menus {
         i: usize,
         x: f32,
         scale: f32,
-        snap: f32,
+        snap: Snap,
     ) {
         hit.context_menu(|ui| {
             let at = position(hit, x, scale, &p.meter, snap);
@@ -298,6 +341,9 @@ impl Menus {
                 self.edit(slice)
             }
             self.paste(ui, p, i, at, ("Paste here", ""));
+            if t.sound == Sound::Audio {
+                self.audio_here(ui, i, at);
+            }
             let mut c = pattern(&p.meter, at);
             let bar = c.start;
             let end = c.end().min(MAX_BEATS);
@@ -443,7 +489,7 @@ impl Menus {
     ) {
         hit.context_menu(|ui| {
             let p = &s.project;
-            let at = position(hit, x, scale, &p.meter, s.snap);
+            let at = position(hit, x, scale, &p.meter, s.arrange_grid());
             if clicked(ui, "Move playhead here") {
                 self.edit(move |s| s.seek(at))
             }

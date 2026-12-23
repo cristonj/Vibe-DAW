@@ -133,7 +133,8 @@ pub(crate) fn move_selection(s: &mut Studio, anchor: ClipId, to: usize, at: f32,
     };
     drop_clips(s, drag);
 }
-pub(crate) fn reorder(s: &mut Studio, i: usize, to: usize) {
+/// The order after dropping track `i` on row `to`, and where the tracks go in.
+pub(crate) fn landing(s: &Studio, i: usize, to: usize) -> (Vec<usize>, usize) {
     let ids = context::track_ids(s, i);
     let mut order: Vec<_> = (0..s.project.tracks.len())
         .filter(|k| !ids.contains(k))
@@ -142,6 +143,10 @@ pub(crate) fn reorder(s: &mut Studio, i: usize, to: usize) {
         .saturating_sub(ids.iter().position(|&k| k == i).unwrap_or(0))
         .min(order.len());
     order.splice(pos..pos, ids);
+    (order, pos)
+}
+pub(crate) fn reorder(s: &mut Studio, i: usize, to: usize) {
+    let (order, _) = landing(s, i, to);
     let remap = |k| order.iter().position(|&old| old == k).unwrap();
     let clips = s
         .clips_selected

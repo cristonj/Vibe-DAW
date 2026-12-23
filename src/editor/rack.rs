@@ -12,6 +12,10 @@ pub(crate) struct Rack {
     bars: u32,
     /// Turn the page with the song.
     follow: bool,
+    /// Step length. None takes it from the editor grid.
+    step: Option<Snap>,
+    /// The step on screen, which is longer when the chosen one does not fit.
+    shown: f32,
     /// Pitch of an instrument's line, by track.
     pitches: HashMap<u64, u8>,
     /// Kit lines that lost their last hit stay until the rack closes.
@@ -25,6 +29,8 @@ impl Default for Rack {
             first: 0,
             bars: 1,
             follow: true,
+            step: None,
+            shown: 0.25,
             pitches: HashMap::new(),
             kept: vec![],
             stroke: None,
@@ -102,7 +108,9 @@ impl Studio {
                 }
             }
             ui.add_space(8.);
-            crate::editor::menu::snap_spacing(ui, &mut self.snap, Some("Step length"), false);
+            let label = Snap::from(rack.shown).label();
+            let same = Some("Same as editor");
+            menu::grid_choice(ui, &mut rack.step, &label, same, "Step length", false);
             ui.add_space(8.);
             ui.add(switch(&mut rack.follow, "Follow", MINT))
                 .on_hover_text("Turn the page with the song");
@@ -127,18 +135,19 @@ impl Studio {
             self.rack.first = bar;
         }
         self.rack.first = self.rack.first.clamp(1, last);
-        self.rack_tools(ui, last);
-        ui.add_space(2.);
         let meter = self.project.meter.clone();
         let from = meter.bar_start(self.rack.first);
         let to = meter
             .bar_end((self.rack.first + self.rack.bars - 1).min(last))
             .min(MAX_BEATS);
         // Very short steps over many bars would be too thin to click.
-        let mut step = self.snap.clamp(0.125, 1.);
+        let mut step = self.rack.step.unwrap_or(self.snap).step().clamp(0.125, 2.);
         while (to - from) / step > MAX_STEPS as f32 {
             step *= 2.;
         }
+        self.rack.shown = step;
+        self.rack_tools(ui, last);
+        ui.add_space(2.);
         let steps = ((to - from) / step - 1e-3).ceil().max(1.) as usize;
         let names = if ui.available_width() < 620. {
             150.

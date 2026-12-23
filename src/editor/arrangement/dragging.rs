@@ -135,7 +135,7 @@ mod tests {
                 tracks: vec![a, b, Track::new("Voice", Sound::Audio)],
                 ..Default::default()
             };
-            s.snap = 1.;
+            s.snap = 1_f32.into();
             s.select(0, None);
             let mut lab = Self { ctx, s };
             for _ in 0..3 {
