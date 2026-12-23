@@ -181,7 +181,8 @@ impl Lane {
                 nearest = Some(i);
             }
         };
-        let accent = color(s.track);
+        let own = tint(s.project.tracks[s.track].tint, color(s.track));
+        let accent = track_ink(tint(c.tint, own));
         if let Some(k) = self.control {
             let mut prev = point(0., if k == Control::Expression { 1. } else { 0. });
             let mut glide = false;

@@ -22,6 +22,7 @@ mod tests;
 mod timeline;
 pub(crate) mod tools;
 mod tools_ui;
+mod wave_paint;
 mod zoom;
 
 use timeline::{grid_cell, pattern, playhead};

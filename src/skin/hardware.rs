@@ -468,7 +468,7 @@ pub fn latch(ui: &mut Ui, id: Id, r: Rect, key: &str, on: bool, color: Color32) 
     };
     let face = key_face(p, r, &hit, base, active);
     let ink = if active {
-        color
+        text_on(color, base)
     } else if hit.hovered() || hit.has_focus() {
         FG
     } else {

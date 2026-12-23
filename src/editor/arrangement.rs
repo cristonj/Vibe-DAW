@@ -542,7 +542,7 @@ impl Studio {
                         {
                             continue;
                         }
-                        let response = ui
+                        let mut response = ui
                             .interact(rect.intersect(view), id.with(j), Sense::click_and_drag())
                             .on_hover_cursor(CursorIcon::Grab);
                         menu.clip(&response, self, (i, j), x0, ppb);
@@ -570,7 +570,7 @@ impl Studio {
                                 .is_some_and(|pos| on_edge(rect, pos, RESIZE_WIDTH))
                         });
                         if !lifted.contains(&(i, j)) {
-                            draw_clip(
+                            let named = draw_clip(
                                 &p,
                                 rect,
                                 c,
@@ -585,6 +585,9 @@ impl Studio {
                                 },
                                 t.disabled || t.mute || c.muted,
                             );
+                            if !named && !c.name.is_empty() {
+                                response = response.on_hover_text(&c.name);
+                            }
                             light(&p, rect, 4., self.glow.level(Mark::Clip(c.id.0)));
                         }
                         let left_edge =

@@ -59,17 +59,13 @@ pub(super) fn show(
                 r.top() + 10.,
             );
             let visible = area.intersect(p.clip_rect());
-            for pixel in visible.left().ceil() as i32..visible.right().ceil() as i32 {
-                let xx = pixel as f32;
-                let b = (xx - area.left()) / scale;
-                let peak = recording.peak(time(b), time(b + 1. / scale), duration.into());
-                let amp = (peak * boost).min(1.) * area.height() * 0.47;
-                p.vline(
-                    xx,
-                    area.center().y - amp..=area.center().y + amp,
-                    Stroke::new(1_f32, MINT),
-                );
-            }
+            let track = &s.project.tracks[s.track];
+            let ink = track_ink(tint(c.tint, tint(track.tint, color(s.track))));
+            let body = area.shrink2(vec2(0., area.height() * 0.03));
+            wave_paint::wave(&p, body, ink, |x| {
+                let (from, to) = (time(x.start / scale), time(x.end / scale));
+                recording.peak(from, to, duration.into()) * boost
+            });
             if let Some(d) = v.analysis.get() {
                 for (list, h, col) in [(&d.hits, 9., AMBER), (&d.beats, 17., FG)] {
                     for &second in list {
