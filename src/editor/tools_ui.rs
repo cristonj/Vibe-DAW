@@ -211,7 +211,7 @@ impl Default for Settings {
 
 impl Studio {
     pub(super) fn piano_tools(&mut self, ui: &mut Ui) {
-        let hit = ui.ink_button("Tools");
+        let hit = ui.add(InkButton::new("Tools").dropdown());
         if self.capture_target("tools") {
             Popup::open_id(ui.ctx(), Popup::default_response_id(&hit));
         }
@@ -246,10 +246,8 @@ impl Studio {
     }
 }
 
-pub(super) fn submenu(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
-    let hit = ui.add(InkButton::new(name).right_text("\u{23f5}"));
-    eframe::egui::containers::menu::SubMenu::new().show(ui, &hit, content);
-}
+pub(super) use crate::skin::submenu;
+
 pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) {
     let id = Id::new("piano-tool-settings");
     let mut s = ui

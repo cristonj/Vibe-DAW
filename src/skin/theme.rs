@@ -60,7 +60,7 @@ pub(crate) fn theme(ctx: &Context) {
     v.disabled_alpha = 0.46;
     v.panel_fill = PANEL;
     // Native egui menus, submenus and context popovers all use window_fill.
-    v.window_fill = Color32::from_rgba_unmultiplied(22, 24, 39, 251);
+    v.window_fill = Color32::from_rgb(22, 24, 39);
     v.window_stroke = Stroke::new(1.0_f32, Color32::from_white_alpha(38));
     // Let the translucent window continue under the native title bar.
     v.window_highlight_topmost = false;

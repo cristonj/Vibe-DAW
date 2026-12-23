@@ -87,7 +87,7 @@ impl Studio {
                     self.inserts.panel.source = usize::MAX;
                     self.inserts.panel.zone = 0;
                 }
-                ui.menu_button("Channel", |ui| {
+                ui.ink_menu_button("Channel", |ui| {
                     tick(ui, &mut t.disabled, "Disabled");
                     ui.label("Folder");
                     ui.add(input_box(
@@ -141,7 +141,7 @@ impl Studio {
             }
             let live = self.live();
             let mut lane = None;
-            ui.menu_button("Routing and sends", |ui| {
+            ui.ink_menu_button("Routing and sends", |ui| {
                 let sends = self.project.tracks[i].routing.sends;
                 // Show what is in use, at least two sends, and one free slot after them.
                 let used = sends

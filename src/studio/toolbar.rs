@@ -100,21 +100,14 @@ fn action_item(ui: &mut Ui, title: &str, shortcut: &str) -> bool {
     } else {
         29.
     };
-    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    let face = quiet_face(ui.painter(), r, &hit, false);
-    let mut p = ui.painter().clone();
-    p.multiply_opacity(0.96);
-    for (label, size, color, align, x) in [
-        (title, 14., FG, Align::Min, face.left() + 10.),
-        (shortcut, 12.5, DIM, Align::Max, face.right() - 10.),
-    ] {
-        let g = p.layout_no_wrap(label.into(), FontId::proportional(size), color);
-        if g.mesh_bounds.is_positive() {
-            p.galley(ink_origin(&g, pos2(x, face.center().y), align), g, color);
-        }
+    let mut row = InkButton::new(title).min_size(vec2(ui.available_width(), height));
+    if height < 27. {
+        row = row.small();
     }
-    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), title));
-    hit.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    if !shortcut.is_empty() {
+        row = row.right_text(shortcut);
+    }
+    ui.add(row).clicked()
 }
 
 /// `axis` is the line the digits sit on. It can be off the middle of `r`, so
@@ -331,7 +324,11 @@ impl Studio {
         });
     }
     fn stem_menu(&mut self, ui: &mut Ui) {
-        ui.ink_menu_button("Stems\u{2026}", |ui| {
+        use eframe::egui::containers::menu::{MenuConfig, SubMenu};
+        let hit = ui.add(InkButton::new("Stems\u{2026}").submenu());
+        // Ticking an option leaves the menu open.
+        let stay = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        SubMenu::new().config(stay).show(ui, &hit, |ui| {
             let o = &mut self.stem_options;
             tick(ui, &mut o.master, "Include master processing");
             tick(ui, &mut o.normalize, "Normalize each stem");
@@ -367,7 +364,7 @@ impl Studio {
     }
     fn midi_menu_row(&self, ui: &mut Ui, title: &str, show_in_capture: bool) -> Response {
         use eframe::egui::containers::menu::{MenuState, SubMenu};
-        let hit = ui.add(InkButton::new(title).right_text("\u{23f5}"));
+        let hit = ui.add(InkButton::new(title).submenu());
         if show_in_capture
             && self.capture.is_some()
             && std::env::var("VIBE_MENU").as_deref() == Ok("midi-selection")

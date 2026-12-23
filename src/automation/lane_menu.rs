@@ -43,7 +43,7 @@ impl LaneEditor {
             if let Some(i) = self.selected(t) {
                 let mut p = t.automation.lane(target).unwrap().points[i];
                 let old = p;
-                ui.menu_button("Curve to next point", |ui| {
+                ui.ink_menu_button("Curve to next point", |ui| {
                     for (curve, name) in [
                         (Curve::Linear, "Linear"),
                         (Curve::Hold, "Hold"),

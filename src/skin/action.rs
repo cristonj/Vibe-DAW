@@ -88,6 +88,8 @@ pub struct InkButton {
     selected: Option<bool>,
     small: bool,
     dropdown: bool,
+    submenu: bool,
+    right: Option<WidgetText>,
 }
 
 impl InkButton {
@@ -108,6 +110,8 @@ impl InkButton {
             selected: None,
             small: false,
             dropdown: false,
+            submenu: false,
+            right: None,
         }
     }
     pub fn selectable(selected: bool, text: impl Into<WidgetText>) -> Self {
@@ -165,9 +169,12 @@ impl InkButton {
         self
     }
     pub fn right_text(mut self, text: impl Into<WidgetText>) -> Self {
-        let text: WidgetText = text.into();
-        self.layout.push_right(Atom::grow());
-        self.layout.push_right(text);
+        self.right = Some(text.into());
+        self
+    }
+    /// A menu row that opens another menu beside it. See [`submenu`].
+    pub fn submenu(mut self) -> Self {
+        self.submenu = true;
         self
     }
     pub fn dropdown(mut self) -> Self {
@@ -185,6 +192,12 @@ impl Widget for InkButton {
             Vec2::ZERO
         };
         let menu = containers::menu::is_in_menu(ui);
+        // Every row of a menu uses one weight and one left edge.
+        let menu_row = menu && ui.layout().horizontal_justify();
+        if menu_row {
+            self.layout = self.layout.fallback_font(TextStyle::Body);
+            padding.x = padding.x.max(10.);
+        }
         if menu
             || (ui.layout().horizontal_justify() && ui.layout().horizontal_align() == Align::Min)
         {
@@ -201,6 +214,18 @@ impl Widget for InkButton {
             self.layout = self.layout.gap(GAP);
             self.layout
                 .push_right(Atom::custom(Id::NULL, vec2(CHEVRON, 4.)));
+        }
+        if let Some(mut right) = self.right {
+            if menu_row && let WidgetText::Text(text) = right {
+                right = RichText::new(text).size(12.5).into();
+            }
+            self.layout.push_right(Atom::grow());
+            self.layout.push_right(right);
+        }
+        if self.submenu {
+            self.layout.push_right(Atom::grow());
+            self.layout
+                .push_right(Atom::custom(Id::NULL, vec2(4., CHEVRON)));
         }
         let leading_width = if menu { 25 } else { 22 };
         let mut margin = Margin::from(padding);
@@ -224,11 +249,13 @@ impl Widget for InkButton {
             None => WidgetInfo::labeled(WidgetType::Button, hit.enabled(), label.text()),
         });
         if ui.is_rect_visible(hit.rect) {
-            let mut painter = ui.painter().clone();
-            if super::in_popup(ui) {
-                painter.multiply_opacity(0.96);
-            }
-            let p = &painter;
+            let p = ui.painter();
+            let open = self.submenu
+                && containers::menu::MenuState::from_ui(ui, |state, _| {
+                    let id = containers::menu::SubMenu::id_from_widget_id(hit.id);
+                    state.open_item == Some(id)
+                });
+            let lit = open || self.selected.unwrap_or(false);
             let v = ui
                 .style()
                 .interact_selectable(hit, self.selected.unwrap_or(false));
@@ -240,7 +267,7 @@ impl Widget for InkButton {
                     || hit.is_pointer_button_down_on())
             {
                 if menu && self.fill.is_none() {
-                    if let Some(fill) = glass_highlight(hit, self.selected.unwrap_or(false)) {
+                    if let Some(fill) = glass_highlight(hit, lit) {
                         face = super::glass_face(p, hit.rect, hit, fill);
                     }
                 } else if self.branded {
@@ -290,6 +317,7 @@ impl Widget for InkButton {
             }
             let mut content = face.shrink2(padding);
             let row = trailing.is_some()
+                || self.submenu
                 || (ui.layout().horizontal_justify()
                     && ui.layout().horizontal_align() == Align::Min);
             // Center the visible group on the moving face, excluding the sidewall.
@@ -327,8 +355,14 @@ impl Widget for InkButton {
                 p.galley(
                     ink_origin(right, content.right_center(), Align::Max),
                     right.clone(),
-                    v.text_color(),
+                    if menu_row { super::DIM } else { v.text_color() },
                 );
+            } else if self.submenu {
+                let c = content.right_center() - vec2(2., 0.);
+                p.add(Shape::line(
+                    vec![c - vec2(2., 4.), c + vec2(2., 0.), c + vec2(-2., 4.)],
+                    Stroke::new(1.4_f32, super::DIM),
+                ));
             } else if self.dropdown {
                 let x = if row {
                     content.right() - CHEVRON * 0.5
@@ -356,7 +390,15 @@ pub trait InkUi {
         choice: T,
         label: impl Into<WidgetText>,
     ) -> Response;
+    /// A button with an arrow that opens a menu. Inside a menu it is a row that
+    /// opens a submenu.
     fn ink_menu_button(&mut self, label: impl Into<WidgetText>, content: impl FnOnce(&mut Ui));
+}
+
+/// A menu row that opens another menu beside it.
+pub(crate) fn submenu(ui: &mut Ui, label: impl Into<WidgetText>, content: impl FnOnce(&mut Ui)) {
+    let hit = ui.add(InkButton::new(label).submenu());
+    containers::menu::SubMenu::new().show(ui, &hit, content);
 }
 
 impl InkUi for Ui {
@@ -383,8 +425,11 @@ impl InkUi for Ui {
         hit
     }
     fn ink_menu_button(&mut self, label: impl Into<WidgetText>, content: impl FnOnce(&mut Ui)) {
+        if containers::menu::is_in_menu(self) {
+            return submenu(self, label, content);
+        }
         let frame = glass_menu(self);
-        Popup::menu(&self.ink_button(label))
+        Popup::menu(&self.add(InkButton::new(label).dropdown()))
             .frame(frame)
             .show(content);
     }
@@ -597,6 +642,61 @@ mod tests {
                     "{bounds:?} at {anchor:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn menu_rows_share_a_weight_and_edge_and_menu_buttons_have_arrows() {
+        let ctx = Context::default();
+        crate::skin::theme(&ctx);
+        assert!(ctx.style().visuals.window_fill.is_opaque());
+        let arrows = |out: &FullOutput| {
+            out.shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, Shape::Path(p) if p.points.len() == 3))
+                .count()
+        };
+        let mut frame = |open| {
+            ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let id = Id::new("menu button");
+                    ui.ink_menu_button("Clip", |_| {});
+                    let hit = ui.interact(
+                        Rect::from_min_size(pos2(20., 60.), vec2(60., 20.)),
+                        id,
+                        Sense::click(),
+                    );
+                    if open {
+                        Popup::open_id(ctx, Popup::default_response_id(&hit));
+                    }
+                    Popup::menu(&hit).show(|ui| {
+                        ui.set_width(200.);
+                        ui.add(InkButton::new("Audio mix").right_text("Ctrl+E"));
+                        ui.ink_button("Import");
+                        ui.ink_menu_button("Stems", |_| {});
+                    });
+                });
+            })
+        };
+        assert_eq!(arrows(&frame(false)), 1);
+        frame(true);
+        let out = frame(false);
+        assert_eq!(arrows(&out), 2);
+        let rows: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) if ["Audio mix", "Import", "Stems"].contains(&t.galley.text()) => {
+                    let font = t.galley.job.sections[0].format.font_id.clone();
+                    Some((font, t.pos.x + t.galley.mesh_bounds.left()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 3);
+        for (font, left) in &rows {
+            assert_eq!(*font, FontId::proportional(14.));
+            assert!((left - rows[0].1).abs() < 0.01);
         }
     }
 }

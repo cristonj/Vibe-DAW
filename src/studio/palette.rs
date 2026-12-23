@@ -217,7 +217,7 @@ impl Studio {
                                 left,
                                 from.x - left.x - 12.,
                                 &e.name,
-                                bold(13.5),
+                                FontId::proportional(14.),
                                 FG,
                             );
                         }
