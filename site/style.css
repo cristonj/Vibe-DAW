@@ -12,8 +12,8 @@
   --depth:inset 0 1px 0 #ffffff70,inset 0 -2px 0 #1b0f2e42,0 3px 0 #411a42,0 10px 32px #ff4b9029;
 }
 * {box-sizing:border-box;-webkit-user-select:none;user-select:none}
-html,body {overflow-x:clip}
-body {margin:0}
+html,body {overflow-x:clip;background:#080811}
+body {margin:0;min-height:100svh}
 h1,h2,p,figure {margin:0}
 main {isolation:isolate;overflow-x:clip}
 a {color:inherit;text-decoration:none;text-underline-offset:4px}
@@ -87,10 +87,7 @@ h2 {
           calc(16px + env(safe-area-inset-left,0px));
   text-align:center;
 }
-/* Keep the next heading below floating browser controls without moving the hero. */
-@media (hover:none) and (pointer:coarse) {
-  .hero {margin-bottom:calc(100lvh - 100svh + env(safe-area-inset-bottom,0px))}
-}
+/* Keep the hero cleanly sized on mobile without pushing a blank band below it. */
 .symbols {position:absolute}
 .vibe-layered {width:min(540px,75vw,59svh)}
 h1 {
@@ -323,10 +320,11 @@ kbd {
   .automation {--x:110;--y:380;--w:500;--h:330}
 }
 
-/* Each stop scrolls naturally down the page. Multi-step stops let you tap or
-   watch through each step in place without hijacking the scroll. */
+/* Each stop flows naturally with scroll-driven cinema: 2-step stops wipe live
+   under a glowing playhead, 3–4 step stops glide into a sticky 3D card stack,
+   and single shots tilt smoothly into focus. Zero buttons to click. */
 .track {margin-top:clamp(40px,5vw,64px)}
-.stops {display:grid;gap:clamp(76px,9vw,128px);max-width:calc(1040px + 2 * var(--gutter));margin:0 auto;padding:0 var(--gutter);list-style:none;text-align:center}
+.stops {display:grid;gap:clamp(88px,10vw,148px);max-width:calc(1040px + 2 * var(--gutter));margin:0 auto;padding:0 var(--gutter);list-style:none;text-align:center}
 .stops h3 {margin:0 auto;font-size:clamp(24px,2.4vw,36px);font-weight:650;line-height:1.2;letter-spacing:-.03em;text-wrap:balance}
 .stops figcaption {margin:18px auto 0;max-width:62ch;color:var(--muted)}
 .stops figure + figure {margin-top:52px}
@@ -338,7 +336,7 @@ kbd {
   overflow:hidden;
   border-radius:14px;
   background:#0b0b14;
-  box-shadow:0 24px 70px #0009;
+  box-shadow:0 28px 80px #000a,0 0 90px -28px #a567ff30;
 }
 .shot::after {content:"";position:absolute;inset:0;z-index:2;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff2e;pointer-events:none}
 .shot > :is(img,.wires) {
@@ -362,41 +360,120 @@ kbd {
 .listen:hover {filter:brightness(1.15)}
 .listen:focus-visible {outline:3px solid #ccb5ff;outline-offset:3px}
 
-/* Step switcher for before/after and multi-step stops. */
-.deck figure {margin-top:0}
-.deck figure:not(.active) {display:none}
-.deck figure.active {animation:step-in .32s cubic-bezier(.2,.8,.2,1)}
-.steps {
-  display:flex;
-  flex-wrap:wrap;
-  justify-content:center;
-  gap:8px;
-  margin:18px auto 0;
-}
-.steps button {
+/* Scroll-driven playhead wipe for 2-step Before -> After stops. */
+.wipe-pair {position:relative}
+.wipe-stage {
   position:relative;
+  margin:24px auto 0;
+  width:min(100%,calc(var(--w) * 1.45px));
+  aspect-ratio:calc(var(--w) / var(--h));
+  border-radius:14px;
   overflow:hidden;
-  min-height:38px;
-  padding:0 16px;
-  border-radius:999px;
-  background:#ffffff10;
-  border:1px solid #ffffff1c;
+  background:#0b0b14;
+  box-shadow:0 28px 80px #000a,0 0 90px -28px #ff3d9333;
+}
+.wipe-stage::after {content:"";position:absolute;inset:0;z-index:4;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff2e;pointer-events:none}
+.wipe-stage > figure {
+  position:absolute;
+  inset:0;
+  margin:0;
+}
+.wipe-stage > figure .shot {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  margin:0;
+  aspect-ratio:auto;
+  border-radius:0;
+  box-shadow:none;
+}
+.wipe-stage > figure .shot::after {display:none}
+.wipe-stage > figure figcaption {display:none}
+.wipe-stage > figure.after {
+  z-index:2;
+  clip-path:inset(0 calc((1 - var(--p,0)) * 100%) 0 0);
+}
+.needle {
+  position:absolute;
+  z-index:3;
+  top:0;
+  bottom:0;
+  left:calc(var(--p,0) * 100%);
+  width:2px;
+  margin-left:-1px;
+  background:#fff;
+  box-shadow:0 0 14px 2px #ff3d93cc,0 0 40px 6px #a567ff88;
+  opacity:0;
+  pointer-events:none;
+}
+.needle::before {
+  content:"";
+  position:absolute;
+  left:-6px;
+  top:0;
+  border:7px solid transparent;
+  border-top:10px solid #fff;
+  border-bottom:0;
+}
+.wipe-copy {
+  position:relative;
+  min-height:2.8em;
+  margin:18px auto 0;
+  max-width:62ch;
+}
+.wipe-copy p {
+  margin:0;
   color:var(--muted);
-  font-size:14px;
-  font-weight:600;
-  letter-spacing:-.01em;
-  transition:background .15s,color .15s,border-color .15s;
+  transition:opacity .25s ease,transform .25s ease;
 }
-.steps button:hover {background:#ffffff1c;color:#fff}
-.steps button[aria-pressed="true"] {
-  background:#ffffff24;
-  border-color:#ff6fae99;
+.wipe-copy p:last-child {
+  position:absolute;
+  inset:0;
+  opacity:0;
+  transform:translateY(6px);
+  pointer-events:none;
+}
+.wipe-pair.flipped .wipe-copy p:first-child {opacity:0;transform:translateY(-6px);pointer-events:none}
+.wipe-pair.flipped .wipe-copy p:last-child {opacity:1;transform:none;pointer-events:auto}
+
+/* Sticky 3D card stack for 3–4 step stories: scroll naturally and watch each
+   step glide up cleanly over the last. */
+.stack-list {
+  display:grid;
+  gap:clamp(28px,5svh,52px);
+  margin-top:26px;
+}
+.stack-list figure {
+  position:sticky;
+  top:calc(clamp(68px,11svh,116px) + env(safe-area-inset-top,0px) + var(--step,0) * 14px);
+  margin:0;
+  padding:clamp(12px,1.6vw,18px);
+  border-radius:20px;
+  background:linear-gradient(180deg,#161425f2,#0d0c18f7);
+  border:1px solid #ffffff1c;
+  box-shadow:0 28px 80px #000c,inset 0 1px 0 #ffffff1a;
+  transform-origin:50% 0;
+}
+.stack-list figure .shot {margin-top:0;width:100%}
+.stack-list figure figcaption {
+  margin:14px auto 2px;
+  font-size:clamp(15.5px,1.35vw,18.5px);
+}
+.step-tag {
+  position:absolute;
+  z-index:4;
+  top:12px;
+  left:12px;
+  padding:4px 10px;
+  border-radius:999px;
+  background:#0a0914cc;
+  border:1px solid #ffffff26;
+  font-size:12px;
+  font-weight:700;
+  letter-spacing:.04em;
   color:#fff;
-}
-.steps button:focus-visible {outline:2px solid #ccb5ff;outline-offset:2px}
-@keyframes step-in {from {opacity:.2;transform:translateY(6px)} to {opacity:1;transform:none}}
-@media(prefers-reduced-motion:reduce) {
-  .deck figure.active {animation:none}
+  font-variant-numeric:tabular-nums;
 }
 .wires {fill:none;overflow:visible;pointer-events:none}
 .wires path {stroke-width:2;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1}
@@ -459,8 +536,8 @@ kbd {
 .phones img:first-of-type {margin-top:8%;transform:rotate(-5deg)}
 .phones img:last-child {margin-top:8%;transform:rotate(5deg)}
 
-/* Light that drifts behind the page and stays out of the hero. */
-.drift {position:fixed;inset:0;z-index:-1;overflow:clip;pointer-events:none;opacity:0}
+/* Light that drifts behind the page, bleeding past iOS notch & bottom toolbar. */
+.drift {position:fixed;inset:-140px -40px;z-index:-1;overflow:clip;pointer-events:none;opacity:0}
 .drift i {position:absolute;width:90vmax;height:90vmax;border-radius:50%}
 .drift i:nth-child(1) {left:-45vmax;top:-20vmax;background:radial-gradient(closest-side,#7a3cff30,transparent)}
 .drift i:nth-child(2) {right:-45vmax;top:0;background:radial-gradient(closest-side,#ff3d9326,transparent)}
@@ -497,7 +574,9 @@ kbd {
     .drift i {animation:drift-a linear both;animation-timeline:scroll(root)}
     .drift i:nth-child(2) {animation-name:drift-b}
     .drift i:nth-child(3) {animation-name:drift-c}
-    main section h2 {animation:focus-in linear both;animation-timeline:view();animation-range:entry 0% cover 30%}
+    main section h2 {animation:focus-in linear both;animation-timeline:view();animation-range:entry -5% cover 28%}
+    .stops > li:not(.wipe-pair) > figure > .shot {animation:card-rise linear both;animation-timeline:view();animation-range:entry -5% cover 36%}
+    .stack-list figure {animation:stack-settle linear both;animation-timeline:view();animation-range:exit -20% exit 95%}
     .spoken {view-timeline:--line}
     .spoken span {animation:light linear both;animation-timeline:--line;animation-range:cover calc(16% + var(--i) * 1.7%) cover calc(23% + var(--i) * 1.7%)}
     /* The mixer slides past from the first channel to the master. */
@@ -516,7 +595,9 @@ kbd {
 @keyframes drift-a {50% {transform:translate(70vmax,30vmax)} 100% {transform:translate(10vmax,50vmax)}}
 @keyframes drift-b {50% {transform:translate(-60vmax,20vmax)} 100% {transform:translate(-20vmax,-20vmax)}}
 @keyframes drift-c {50% {transform:translate(20vmax,-50vmax)} 100% {transform:translate(-20vmax,-70vmax)}}
-@keyframes focus-in {from {opacity:0;filter:blur(12px);transform:translateY(70px) scale(.92)} to {opacity:1;filter:blur(0);transform:none}}
+@keyframes focus-in {from {opacity:.15;transform:translateY(32px) scale(.96)} to {opacity:1;transform:none}}
+@keyframes card-rise {from {opacity:.45;transform:perspective(1200px) rotateX(8deg) translateY(34px) scale(.95)} to {opacity:1;transform:none}}
+@keyframes stack-settle {from {transform:none;filter:none} to {transform:scale(.94);filter:brightness(.68)}}
 @keyframes light {from {opacity:.16} to {opacity:1}}
 @keyframes pan {from {transform:none} to {transform:translateX(calc(100vw - 100%))}}
 @keyframes up {from {transform:translateY(24%) scale(.9)} to {transform:none}}

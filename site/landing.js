@@ -304,27 +304,30 @@ const swarm = shot => {
   };
 };
 
-// Natural vertical scroll with clear, clickable steps for multi-part stories,
-// plus the live 8-agent merge animation when it scrolls into view.
+// Scroll-driven showcase: zero buttons to click, zero scroll-trapping.
+// - 2-step stops wipe seamlessly from Before -> After under a glowing playhead
+//   as you scroll past them.
+// - 3–4 step stops glide into a sticky 3D card stack as you scroll down.
+// - The 8-agent swarm scrubs live 0/8 -> 8/8 with your scroll.
+// - Upcoming images pre-warm gently ahead of the viewport so nothing pops in.
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
 const ease = t => t * t * (3 - 2 * t);
 (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const stepNames = {
-    'live-all': '1 · Studio',
-    'live-panel': '2 · Producer',
-    'live-mixer': '3 · Mixer',
-    suggest: '1 · Suggestion',
-    accepted: '2 · Press Tab',
-    providers: '1 · Plans',
-    usage: '2 · Usage',
-    history: '1 · History',
-    restore: '2 · Restore',
-    take: '1 · Recording',
-    notation: '2 · Sheet music',
-  };
-  const clipNames = ['1 · Original', '2 · Your edit', '3 · Producer', '4 · Merged'];
 
+  // Pre-warm lazy images ~1200px before they enter view so Safari never pops them in.
+  const preload = new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      if (!isIntersecting) continue;
+      target.loading = 'eager';
+      preload.unobserve(target);
+    }
+  }, {rootMargin: '1200px 0px'});
+  document.querySelectorAll('img[loading="lazy"]').forEach(img => preload.observe(img));
+
+  const scrubbers = [];
+
+  // Eight agents write one song: scrub 0/8 -> 8/8 directly with scroll position.
   for (const figure of document.querySelectorAll('figure.swarm')) {
     const shot = figure.querySelector('.shot');
     const scene = swarm(shot);
@@ -333,73 +336,96 @@ const ease = t => t * t * (3 - 2 * t);
       continue;
     }
     scene.draw(0);
-    let played = false;
-    new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) {
+    let maxReached = 0;
+    scrubbers.push(() => {
+      const r = shot.getBoundingClientRect();
+      const vh = innerHeight || 1;
+      if (r.bottom < 0 || r.top > vh) {
         scene.stop();
         return;
       }
-      if (played) return;
-      played = true;
-      const start = performance.now();
-      const duration = 2600;
-      const tick = now => {
-        const p = clamp((now - start) / duration);
-        scene.draw(p < 1 ? p : undefined);
-        if (p < 1) requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
-    }, {threshold: .35}).observe(shot);
+      // Sweep 0 -> 1 as the top of the shot travels from 78% down to 28% of the screen.
+      const p = clamp((vh * .78 - r.top) / (vh * .5));
+      maxReached = Math.max(maxReached, p);
+      // Let users scrub backward slightly, or settle fully merged once past center.
+      const shown = p >= .98 ? undefined : p;
+      scene.draw(shown);
+    });
   }
 
+  const wipeStops = new Set(['Autocomplete', 'Sheet music']);
+  const syncSizes = [];
+
   for (const stop of document.querySelectorAll('.stops li')) {
-    const figures = [...stop.querySelectorAll('figure')];
-    if (figures.length < 2) continue;
-    stop.classList.add('deck');
-    const nav = document.createElement('div');
-    nav.className = 'steps';
-    nav.setAttribute('role', 'group');
-    nav.setAttribute('aria-label', stop.querySelector('h3')?.textContent || 'Steps');
-    let index = 0;
-    let manual = false;
-    let timer = 0;
-    let visible = false;
-    const buttons = figures.map((figure, i) => {
-      const button = nav.appendChild(document.createElement('button'));
-      button.type = 'button';
-      const key = figure.classList[0];
-      button.textContent = key === 'clip'
-        ? (clipNames[i] || `Step ${i + 1}`)
-        : (stepNames[key] || `Step ${i + 1}`);
-      button.addEventListener('click', () => {
-        manual = true;
-        clearInterval(timer);
-        select(i);
+    const figures = [...stop.querySelectorAll(':scope > figure')];
+    if (figures.length === 2 && wipeStops.has(stop.dataset.mark) && !reduced.matches) {
+      // True Before -> After transformation: live scroll-driven glowing playhead wipe.
+      stop.classList.add('wipe-pair');
+      const [before, after] = figures;
+      after.classList.add('after');
+      const stage = document.createElement('div');
+      stage.className = 'wipe-stage';
+      const syncSize = () => {
+        const s = getComputedStyle(before);
+        stage.style.setProperty('--w', s.getPropertyValue('--w').trim() || '1280');
+        stage.style.setProperty('--h', s.getPropertyValue('--h').trim() || '768');
+      };
+      syncSizes.push(syncSize);
+      const needle = document.createElement('i');
+      needle.className = 'needle';
+      needle.setAttribute('aria-hidden', 'true');
+      const copy = document.createElement('div');
+      copy.className = 'wipe-copy';
+      const p1 = document.createElement('p');
+      p1.innerHTML = before.querySelector('figcaption')?.innerHTML || '';
+      const p2 = document.createElement('p');
+      p2.innerHTML = after.querySelector('figcaption')?.innerHTML || '';
+      copy.append(p1, p2);
+      stop.querySelector('h3').after(stage, copy);
+      stage.append(before, after, needle);
+      syncSize();
+      scrubbers.push(() => {
+        const r = stage.getBoundingClientRect();
+        const vh = innerHeight || 1;
+        if (r.bottom < -100 || r.top > vh + 100) return;
+        const center = r.top + r.height * .5;
+        const raw = clamp((vh * .72 - center) / (vh * .44));
+        const p = ease(raw);
+        stage.style.setProperty('--p', p.toFixed(4));
+        needle.style.opacity = Math.sin(p * Math.PI).toFixed(3);
+        stop.classList.toggle('flipped', p > .52);
       });
-      return button;
-    });
-    const select = next => {
-      index = next;
+    } else if (figures.length >= 2) {
+      // Multi-screen story: sticky 3D card stack, numbered cleanly with zero buttons.
+      const stack = document.createElement('div');
+      stack.className = 'stack-list';
+      stop.querySelector('h3').after(stack);
       figures.forEach((figure, i) => {
-        const on = i === index;
-        figure.classList.toggle('active', on);
-        if (on) {
-          for (const img of figure.querySelectorAll('img')) img.loading = 'eager';
-        }
+        figure.style.setProperty('--step', i);
+        const tag = document.createElement('span');
+        tag.className = 'step-tag';
+        tag.textContent = `${i + 1} / ${figures.length}`;
+        figure.querySelector('.shot')?.prepend(tag);
+        stack.append(figure);
       });
-      buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
-    };
-    stop.querySelector('h3').after(nav);
-    select(0);
-    if (!reduced.matches) {
-      new IntersectionObserver(([entry]) => {
-        visible = entry.isIntersecting;
-        clearInterval(timer);
-        if (visible && !manual) {
-          timer = setInterval(() => select((index + 1) % figures.length), 3600);
-        }
-      }, {threshold: .35}).observe(stop);
     }
+  }
+
+  if (scrubbers.length || syncSizes.length) {
+    let scheduled = 0;
+    const run = () => {
+      scheduled = 0;
+      for (const fn of scrubbers) fn();
+    };
+    const wake = () => {
+      if (!scheduled) scheduled = requestAnimationFrame(run);
+    };
+    addEventListener('scroll', wake, {passive: true});
+    addEventListener('resize', () => {
+      for (const fn of syncSizes) fn();
+      wake();
+    }, {passive: true});
+    run();
   }
 })();
 
@@ -435,10 +461,10 @@ document.querySelectorAll('.spoken').forEach(line => {
     for (const {target, isIntersecting} of entries) target.classList.toggle('live', isIntersecting);
   }, {threshold: .15});
   document.querySelectorAll('.phones, .stars').forEach(item => seen.observe(item));
-  // Bring in the last heading once it is well inside the window.
+  // Bring in the last heading as soon as it enters the viewport.
   new IntersectionObserver(entries => {
     for (const {target, isIntersecting} of entries) target.classList.toggle('away', !isIntersecting);
-  }, {rootMargin: '0px 0px -16%'}).observe(document.querySelector('.closing h2'));
+  }, {rootMargin: '0px 0px -3%'}).observe(document.querySelector('.closing h2'));
   // The scroll-linked motion lives in the stylesheet. Without support for it,
   // headings rise once as they arrive.
   if (CSS.supports('animation-timeline: view()') || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
