@@ -293,7 +293,7 @@ impl eframe::App for Studio {
                 .resizable(true)
                 .frame(frame(PANEL, 15, 12))
                 .show(ctx, |ui| {
-                    console_panel(ui, vec2(15., 12.), PANEL);
+                    console_panel(ui, crate::panel::CONSOLE, PANEL);
                     // Only the divider owns this width. A wide message or menu must
                     // never feed its measurements back into the persisted panel size.
                     ui.set_width(ui.available_width());

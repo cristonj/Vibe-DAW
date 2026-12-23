@@ -57,6 +57,74 @@ pub fn tinted_mask(
     p.add(layer);
 }
 
+/// Shade across a console panel, from its left edge to its right.
+const ACROSS: [(f32, f32); 4] = [(0., 0.38), (0.018, 0.), (0.94, 0.), (1., 0.28)];
+
+/// Color down a console panel, from its top edge to its foot.
+fn console_rows(base: Color32) -> [(f32, Color32); 5] {
+    let foot = base.lerp_to_gamma(BLACK, 0.48);
+    [
+        (0., base.lerp_to_gamma(EDGE, 0.085)),
+        (0.06, base.lerp_to_gamma(EDGE, 0.035)),
+        (0.22, base),
+        (0.97, foot),
+        (1., foot.lerp_to_gamma(BLACK, 0.4)),
+    ]
+}
+
+/// Which two stops surround `t`, and how far it is between them.
+fn between<T: Copy>(stops: &[(f32, T)], t: f32) -> (T, T, f32) {
+    let i = stops
+        .iter()
+        .position(|s| s.0 >= t)
+        .unwrap_or(stops.len() - 1)
+        .max(1);
+    let (a, b) = (stops[i - 1], stops[i]);
+    (a.1, b.1, ((t - a.0) / (b.0 - a.0)).clamp(0., 1.))
+}
+
+/// The color `console_panel` paints at one point of `panel`.
+fn console_at(panel: Rect, base: Color32, at: Pos2) -> Color32 {
+    let (a, b, t) = between(
+        &console_rows(base),
+        (at.y - panel.top()) / panel.height().max(1.),
+    );
+    let (l, r, u) = between(&ACROSS, (at.x - panel.left()) / panel.width().max(1.));
+    a.lerp_to_gamma(b, t).lerp_to_gamma(BLACK, l + (r - l) * u)
+}
+
+/// Lets scrolled content sink into its console panel instead of ending in a
+/// straight cut. `band` is solid at `edge` and clear on its other side.
+pub fn console_fade(p: &Painter, panel: Rect, base: Color32, band: Rect, edge: Align, amount: f32) {
+    if amount <= 0. || !band.is_positive() || !panel.is_positive() {
+        return;
+    }
+    const STEPS: u32 = 8;
+    let bend = panel.left() + ACROSS[2].0 * panel.width();
+    let columns = [
+        band.left(),
+        bend.clamp(band.left(), band.right()),
+        band.right(),
+    ];
+    let mut m = Mesh::default();
+    for i in 0..=STEPS {
+        let t = i as f32 / STEPS as f32;
+        let near = if edge == Align::Max { t } else { 1. - t };
+        // Ease both ends so the fade has no visible start.
+        let alpha = near * near * (3. - 2. * near) * amount.min(1.);
+        for (j, x) in columns.into_iter().enumerate() {
+            let at = pos2(x, band.top() + t * band.height());
+            m.colored_vertex(at, console_at(panel, base, at).gamma_multiply(alpha));
+            let n = i * 3 + j as u32;
+            if i > 0 && j > 0 {
+                m.add_triangle(n - 4, n - 3, n);
+                m.add_triangle(n - 4, n, n - 1);
+            }
+        }
+    }
+    p.add(m);
+}
+
 /// A shallow raised lip above a dark well. Never changes layout or hit testing.
 pub fn console_panel(ui: &Ui, padding: Vec2, base: Color32) {
     let rect = ui.max_rect().expand2(padding);
@@ -65,23 +133,10 @@ pub fn console_panel(ui: &Ui, padding: Vec2, base: Color32) {
         return;
     }
     let h = rect.height();
-    let lit = base.lerp_to_gamma(EDGE, 0.085);
     let foot = base.lerp_to_gamma(BLACK, 0.48);
     let mut m = Mesh::default();
-    for (i, (y, color)) in [
-        (0., lit),
-        (0.06, base.lerp_to_gamma(EDGE, 0.035)),
-        (0.22, base),
-        (0.97, foot),
-        (1., foot.lerp_to_gamma(BLACK, 0.4)),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        for (j, (x, shade)) in [(0., 0.38), (0.018, 0.), (0.94, 0.), (1., 0.28)]
-            .into_iter()
-            .enumerate()
-        {
+    for (i, (y, color)) in console_rows(base).into_iter().enumerate() {
+        for (j, (x, shade)) in ACROSS.into_iter().enumerate() {
             let pos = pos2(rect.left() + x * rect.width(), rect.top() + y * h);
             m.colored_vertex(pos, color.lerp_to_gamma(BLACK, shade));
             let n = (4 * i + j) as u32;

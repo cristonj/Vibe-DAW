@@ -801,6 +801,11 @@ fn request_error(ui: &mut Ui, a: &mut Producer) {
     }
 }
 
+/// Space between the Producer panel's edge and its contents.
+pub(crate) const CONSOLE: Vec2 = vec2(15., 12.);
+/// How far messages fade where the conversation continues out of view.
+const FADE: f32 = 32.;
+
 fn composer_height(a: &Producer) -> f32 {
     const RUNNING: f32 = 167.;
     const IDLE: f32 = 179.;
@@ -966,8 +971,26 @@ impl Studio {
                 {
                     ui.scroll_to_cursor(Some(Align::BOTTOM));
                 }
+                // The last message ends clear of the edge.
+                ui.add_space(14.);
             });
-        if chat.content_size.y - chat.inner_rect.height() - chat.state.offset.y > 80. {
+        // Scrolled content draws slightly past the view, so the fades reach as far.
+        let view = chat
+            .inner_rect
+            .with_max_x(chat.inner_rect.left() + w - 10.)
+            .expand(ui.visuals().clip_rect_margin);
+        let above = chat.state.offset.y;
+        let below = chat.content_size.y - chat.inner_rect.height() - above;
+        let console = ui.max_rect().expand2(CONSOLE);
+        for (edge, hidden) in [(Align::Min, above), (Align::Max, below)] {
+            let band = if edge == Align::Max {
+                view.with_min_y(view.bottom() - FADE)
+            } else {
+                view.with_max_y(view.top() + FADE)
+            };
+            console_fade(ui.painter(), console, PANEL, band, edge, hidden / FADE);
+        }
+        if below > 80. {
             let rect = Rect::from_center_size(
                 chat.inner_rect.center_bottom() - vec2(0., 18.),
                 vec2(114., 28.),
