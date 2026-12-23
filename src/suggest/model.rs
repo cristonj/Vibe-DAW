@@ -44,8 +44,10 @@ fn read_f32s(cursor: &mut &[u8], count: usize) -> Vec<f32> {
     let bytes = count * 4;
     let (head, rest) = cursor.split_at(bytes);
     *cursor = rest;
-    head.chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+    let (values, _) = head.as_chunks::<4>();
+    values
+        .iter()
+        .map(|&bytes| f32::from_le_bytes(bytes))
         .collect()
 }
 

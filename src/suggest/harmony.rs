@@ -278,9 +278,7 @@ pub(super) fn forecast(
             if n >= 2 { to_rel(seq[n - 2]) } else { None },
             if n >= 1 { to_rel(seq[n - 1]) } else { None },
         ];
-        if prev3[2].is_none() {
-            return None;
-        }
+        prev3[2]?;
         let bar_in_phrase = b.saturating_sub(origin);
         let ranked = super::model::predict_harmony(
             prev3,
