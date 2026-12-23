@@ -118,7 +118,18 @@ pub(super) fn outline(p: &Project) -> Value {
         .enumerate()
         .map(|(i, c)| json!([i, c.start, c.text]))
         .collect();
-    json!({"clip_fields":["clip","name","start","length"],"tracks":tracks,"cues":cues})
+    let (used_frames, used_bytes) = crate::files::used_audio(p);
+    let round2 = |v: f64| (v * 100.).round() / 100.;
+    let used_min = crate::files::audio_minutes(used_frames);
+    let limit_min = crate::files::max_audio_minutes();
+    let audio = json!({
+        "used_minutes": round2(used_min),
+        "limit_minutes": round2(limit_min),
+        "free_minutes": round2((limit_min - used_min).max(0.)),
+        "encoded_mb": round2(used_bytes as f64 / (1024. * 1024.)),
+        "file_limit_mb": crate::files::MAX_FILE / (1024 * 1024),
+    });
+    json!({"clip_fields":["clip","name","start","length"],"tracks":tracks,"cues":cues,"audio":audio})
 }
 fn changes(d: &crate::versions::Diff) -> Value {
     json!({"total":d.0.len(),"changes":d.0.iter().take(400).map(|c| json!({"part":c.key,"what":c.label})).collect::<Vec<_>>()})

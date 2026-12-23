@@ -2,7 +2,7 @@
 //! see an ordinary embedded stereo recording, with no live sampler to run.
 use crate::files::Sample;
 use anyhow::{Result, ensure};
-use std::{f64::consts::PI, io::Cursor, sync::Arc};
+use std::f64::consts::PI;
 
 const RATE: usize = 48_000;
 const MAX_LENGTH: usize = 180 * RATE;
@@ -111,13 +111,29 @@ impl Chop<'_> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn render(
     source: &Sample,
     bpm: f32,
     length: f32,
     hits: &[Hit],
     limit: usize,
-) -> Result<Arc<Sample>> {
+) -> Result<std::sync::Arc<Sample>> {
+    let output = render_frames(source, bpm, length, hits)?;
+    ensure!(
+        output.len() <= limit,
+        "{}",
+        crate::files::audio_limit_message(crate::files::MAX_FRAMES)
+    );
+    Sample::from_frames(output, RATE as u32)
+}
+
+pub(super) fn render_frames(
+    source: &Sample,
+    bpm: f32,
+    length: f32,
+    hits: &[Hit],
+) -> Result<Vec<[f32; 2]>> {
     ensure!((30.0..=300.).contains(&bpm), "Invalid sample tempo");
     ensure!((1..=256).contains(&hits.len()), "Use 1–256 sample hits");
     let frame = |beat: f32| (f64::from(beat) * 60. * RATE as f64 / f64::from(bpm)).round() as usize;
@@ -126,7 +142,6 @@ pub(super) fn render(
         length >= 0.01 && size <= MAX_LENGTH,
         "Sample clips must last at most 180 seconds"
     );
-    ensure!(size <= limit, "Project audio limit reached");
     let peak = source.peak(0, source.frames.len());
     ensure!(peak > 0., "The selected sample is silent");
     let onset = source
@@ -198,28 +213,17 @@ pub(super) fn render(
     ensure!(mix_peak > 1e-7, "The selected sample hits are silent");
     // One shared gain preserves the stereo image, accents and overlap.
     let gain = (0.68 / peak).min(8.).min(0.8 / mix_peak);
-    let mut wav = Cursor::new(Vec::with_capacity(size * 6 + 128));
-    let mut writer = hound::WavWriter::new(
-        &mut wav,
-        hound::WavSpec {
-            channels: 2,
-            sample_rate: RATE as u32,
-            bits_per_sample: 24,
-            sample_format: hound::SampleFormat::Int,
-        },
-    )?;
-    for frame in output {
-        for value in frame {
-            writer.write_sample((value * gain * 8_388_607.).round() as i32)?;
-        }
+    for frame in &mut output {
+        frame[0] *= gain;
+        frame[1] *= gain;
     }
-    writer.finalize()?;
-    Sample::decode(wav.into_inner(), limit)
+    Ok(output)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{io::Cursor, sync::Arc};
 
     fn recording(rate: u32, len: usize, frame: impl Fn(usize) -> [i16; 2]) -> Arc<Sample> {
         let mut data = Cursor::new(Vec::new());

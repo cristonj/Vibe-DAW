@@ -499,14 +499,13 @@ impl Studio {
                             return Ok("Import cancelled".into());
                         }
                         for path in paths {
-                            let remaining = files::MAX_FRAMES
-                                .saturating_sub(p.samples.iter().map(|s| s.frames.len()).sum());
+                            let (used_frames, _) = files::used_audio(p);
+                            let remaining = files::MAX_FRAMES.saturating_sub(used_frames);
                             let s = Sample::decode(
                                 files::read_limited(&path, files::MAX_FILE / 2)?,
                                 remaining,
                             )?;
-                            let n = p.samples.len();
-                            p.samples.push(s);
+                            let n = files::push_or_reuse(p, s);
                             add_zone(p, i, n, 0., 0.)?;
                         }
                     }

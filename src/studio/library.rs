@@ -1123,14 +1123,10 @@ impl Studio {
         let mut at = (0, 0);
         let done = self.arrange_edit(|p| {
             let mut c = clip_of(p, name, &sample, place.beat, bpm);
-            let known = p.samples.iter().position(|s| Arc::ptr_eq(s, &sample));
+            let known = p.samples.iter().position(|s| s.same_audio(&sample));
             c.sample = Some(known.unwrap_or(p.samples.len()));
             if known.is_none() {
-                let used: usize = p.samples.iter().map(|s| s.frames.len()).sum();
-                ensure!(
-                    used + sample.frames.len() <= files::MAX_FRAMES,
-                    "Project audio limit reached"
-                );
+                files::check_audio_room(p, sample.frames.len(), sample.encoded_len())?;
                 p.samples.push(sample);
             }
             let room = place.track.filter(|&i| {

@@ -7,7 +7,7 @@ use super::{
     sample_sources,
 };
 use crate::{
-    files::{MAX_FILE, MAX_FRAMES, Sample},
+    files::{MAX_FRAMES, Sample},
     model::*,
 };
 use anyhow::{Context, Result, ensure};
@@ -146,17 +146,14 @@ impl<'a> Sampler<'a> {
         let (sample, origin) = self.find(&original.samples, &source)?;
         ensure!(!(self.cancel)(), "Cancelled");
         (self.progress)("Chopping and pitching samples");
-        let remaining = MAX_FRAMES.saturating_sub(p.samples.iter().map(|s| s.frames.len()).sum());
-        let audio = sample_render::render(&sample, p.bpm, length, &hits, remaining)?;
-        let mut clip = Clip::new(&name, start, length);
-        clip.sample = Some(p.samples.len());
-        p.samples.push(audio);
-        t.clips.push(clip);
-        let track = t.name.clone();
+        let frames = sample_render::render_frames(&sample, p.bpm, length, &hits)?;
+        let clips = crate::edit::print::store_clips(p, &name, start, 48_000, frames)?;
+        let track_name = p.tracks[track].name.clone();
+        p.tracks[track].clips.extend(clips);
         room(p)?;
         Ok(format!(
             "{} / {} · {} cuts · {}",
-            track,
+            track_name,
             name,
             hits.len(),
             origin
@@ -166,13 +163,7 @@ impl<'a> Sampler<'a> {
 
 /// Keeps the song within what one portable file can hold.
 pub(super) fn room(p: &Project) -> Result<()> {
-    let frames: usize = p.samples.iter().map(|s| s.frames.len()).sum();
-    let bytes: usize = p.samples.iter().map(|s| s.encoded_len()).sum();
-    ensure!(
-        frames <= MAX_FRAMES && bytes < (MAX_FILE as usize * 3 / 4).saturating_sub(1024 * 1024),
-        "Too much audio for a portable Vibe project"
-    );
-    Ok(())
+    crate::files::check_audio_room(p, 0, 0)
 }
 
 #[derive(Debug, serde::Deserialize)]

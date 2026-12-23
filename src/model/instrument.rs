@@ -206,13 +206,32 @@ pub struct Keyswitch {
     pub pitch: u8,
 }
 
+/// One audible span inside a frozen track print, positioned in exact 48 kHz frames
+/// from beat 0 so stretches of digital silence do not have to be stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrozenSpan {
+    pub start: u64,
+    pub sample: usize,
+}
+
 /// The rendered sound of a track, played from beat 0 in place of its clips,
 /// instrument, inserts and channel effects. Fader, pan, mute, solo, sends and
 /// output still apply. The original material stays and returns on unfreeze.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Frozen {
     pub sample: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spans: Vec<FrozenSpan>,
+}
+impl Frozen {
+    pub fn single(sample: usize) -> Self {
+        Self {
+            sample,
+            spans: Vec::new(),
+        }
+    }
 }
 
 /// Timing and accent feel taken from a performance, on a repeating grid.

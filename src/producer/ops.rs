@@ -711,25 +711,45 @@ impl Op {
                 let c = p.tracks[i].clips[j].clone();
                 let s = p.samples[c.sample.context("Choose recorded audio")?].clone();
                 let stems = separate::stems(&s.frames, s.rate, cancel).context("Cancelled")?;
+                let plain_clip = c.offset == 0.
+                    && !c.reverse
+                    && !c.repeat
+                    && c.semitones == 0.
+                    && c.loop_region.is_none()
+                    && c.time.is_default()
+                    && c.fade_in == 0.
+                    && c.fade_out == 0.;
                 for (part, frames) in [
                     ("Drums", stems.drums),
                     ("Bass", stems.bass),
                     ("Vocals", stems.vocals),
                     ("Other", stems.other),
                 ] {
-                    let mut copy = c.clone();
-                    copy.id = ObjectId::new();
-                    copy.name = part.into();
-                    copy.link = None;
-                    copy.group = None;
-                    copy.takes = Default::default();
-                    copy.sample = Some(store(p, frames, s.rate)?);
                     let mut t = Track::new(&format!("{} {part}", c.name), Sound::Audio);
                     let from = &p.tracks[i];
                     t.volume_db = from.volume_db;
                     t.pan = from.pan;
                     t.folder = from.folder.clone();
-                    t.clips.push(copy);
+                    if plain_clip {
+                        let mut clips = edit::print::store_clips(p, part, c.start, s.rate, frames)?;
+                        for out in &mut clips {
+                            out.gain_db = c.gain_db;
+                            out.tint = c.tint;
+                        }
+                        t.clips = clips.into();
+                    } else {
+                        let mut copy = c.clone();
+                        copy.id = ObjectId::new();
+                        copy.name = part.into();
+                        copy.link = None;
+                        copy.group = None;
+                        copy.takes = Default::default();
+                        copy.sample = Some(crate::files::push_or_reuse(
+                            p,
+                            Sample::from_frames(frames, s.rate)?,
+                        ));
+                        t.clips.push(copy);
+                    }
                     p.tracks.push(t);
                 }
                 p.tracks[i].clips[j].muted = true;

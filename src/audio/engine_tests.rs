@@ -77,7 +77,7 @@ fn freeze_matches_before_fader() -> Result<()> {
     let expected = render_range(&p, 0., 2., None, false, &|| false)?;
     let frames = render_track(&p, 0, &|| false)?;
     p.samples.push(Sample::from_frames(frames, 48000)?);
-    p.tracks[0].frozen = Some(Frozen { sample: 0 });
+    p.tracks[0].frozen = Some(Frozen::single(0));
     let frozen = render_range(&p, 0., 2., None, false, &|| false)?;
     assert!(
         expected

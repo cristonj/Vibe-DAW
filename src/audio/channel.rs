@@ -36,24 +36,39 @@ impl Channel {
             return vec![];
         }
         if let Some(frozen) = &t.frozen {
-            let sample = p.samples[frozen.sample].clone();
-            let end = (sample.frames.len() as f64 * sr as f64 / sample.rate as f64).ceil() as u64;
-            let mut r = Recording::new(sample, &Clip::new("", 0., 1.));
-            r.raw = true;
-            r.tune(sr, 1.);
-            return vec![Event {
-                performance: None,
-                touch: None,
-                midi: None,
-                beat: 0.,
-                start: 0,
-                end,
-                pitch: 0,
-                hz: 0.,
-                velocity: 1.,
-                recording: Some(Box::new(r)),
-                through: end,
-            }];
+            let make = |start_frame: u64, sample_index: usize| {
+                let sample = p.samples[sample_index].clone();
+                let start = (start_frame as f64 * sr as f64 / sample.rate as f64).round() as u64;
+                let len =
+                    (sample.frames.len() as f64 * sr as f64 / sample.rate as f64).ceil() as u64;
+                let end = start + len;
+                let mut r = Recording::new(sample, &Clip::new("", 0., 1.));
+                r.raw = true;
+                r.tune(sr, 1.);
+                Event {
+                    performance: None,
+                    touch: None,
+                    midi: None,
+                    beat: 0.,
+                    start,
+                    end,
+                    pitch: 0,
+                    hz: 0.,
+                    velocity: 1.,
+                    recording: Some(Box::new(r)),
+                    through: end,
+                }
+            };
+            if frozen.spans.is_empty() {
+                return vec![make(0, frozen.sample)];
+            }
+            let mut events: Vec<_> = frozen
+                .spans
+                .iter()
+                .map(|span| make(span.start, span.sample))
+                .collect();
+            events.sort_by_key(|e| e.start);
+            return events;
         }
         static FREQUENCIES: std::sync::OnceLock<[f32; 128]> = std::sync::OnceLock::new();
         let hz = FREQUENCIES.get_or_init(|| {

@@ -237,6 +237,14 @@ pub(super) fn run(s: &Studio, ids: Vec<edit::ClipId>, tool: Tool) {
                 }
                 Stems => {
                     let parts = separate::stems(f, r, cancel).context("Separation stopped")?;
+                    let plain_clip = c.offset == 0.
+                        && !c.reverse
+                        && !c.repeat
+                        && c.semitones == 0.
+                        && c.loop_region.is_none()
+                        && c.time.is_default()
+                        && c.fade_in == 0.
+                        && c.fade_out == 0.;
                     for (name, part) in [
                         ("Drums", parts.drums),
                         ("Bass", parts.bass),
@@ -245,15 +253,26 @@ pub(super) fn run(s: &Studio, ids: Vec<edit::ClipId>, tool: Tool) {
                     ] {
                         ensure!(!cancel(), "Cancelled");
                         let mut t = Track::new(name, Sound::Audio);
-                        let mut out = c.clone();
-                        out.id = ObjectId::new();
-                        out.link = None;
-                        out.group = None;
-                        out.name = name.into();
-                        out.takes.clear();
-                        out.sample = Some(p.samples.len());
-                        p.samples.push(Sample::from_frames(part, r)?);
-                        t.clips.push(out);
+                        if plain_clip {
+                            let mut clips = edit::print::store_clips(p, name, c.start, r, part)?;
+                            for out in &mut clips {
+                                out.gain_db = c.gain_db;
+                                out.tint = c.tint;
+                            }
+                            t.clips = clips.into();
+                        } else {
+                            let mut out = c.clone();
+                            out.id = ObjectId::new();
+                            out.link = None;
+                            out.group = None;
+                            out.name = name.into();
+                            out.takes.clear();
+                            out.sample = Some(crate::files::push_or_reuse(
+                                p,
+                                Sample::from_frames(part, r)?,
+                            ));
+                            t.clips.push(out);
+                        }
                         p.tracks.push(t);
                     }
                     edit::mute_clips(p, &[(i, j)], false, true)?;

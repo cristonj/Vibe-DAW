@@ -45,6 +45,7 @@ pub struct Sample {
     pub frames: Vec<[f32; 2]>,
     pub(crate) source: Arc<[u8]>,
     source_hash: std::sync::OnceLock<String>,
+    audio_hash: std::sync::OnceLock<String>,
     peaks: Vec<f32>,
     top: std::sync::OnceLock<f32>,
 }
@@ -65,6 +66,26 @@ impl Sample {
         use sha2::{Digest, Sha256};
         self.source_hash
             .get_or_init(|| format!("{:x}", Sha256::digest(&self.source)))
+    }
+    /// Identity of the decoded stereo audio regardless of container encoding.
+    pub(crate) fn audio_hash(&self) -> &str {
+        use sha2::{Digest, Sha256};
+        self.audio_hash.get_or_init(|| {
+            let mut h = Sha256::new();
+            h.update(self.rate.to_le_bytes());
+            h.update((self.frames.len() as u64).to_le_bytes());
+            for f in &self.frames {
+                h.update(f[0].to_bits().to_le_bytes());
+                h.update(f[1].to_bits().to_le_bytes());
+            }
+            format!("{:x}", h.finalize())
+        })
+    }
+    pub(crate) fn same_audio(&self, other: &Self) -> bool {
+        self.rate == other.rate
+            && self.frames.len() == other.frames.len()
+            && self.audio_hash() == other.audio_hash()
+            && self.frames == other.frames
     }
     pub(crate) fn encoded_len(&self) -> usize {
         self.source.len()
@@ -117,6 +138,7 @@ impl Sample {
             peaks: frames.chunks(64).map(max_abs).collect(),
             source: Arc::new([]),
             source_hash: Default::default(),
+            audio_hash: Default::default(),
             rate,
             frames,
         })
@@ -128,6 +150,7 @@ impl Sample {
             peaks: vec![],
             source: Arc::new([]),
             source_hash: Default::default(),
+            audio_hash: Default::default(),
             rate,
             frames,
         })
@@ -199,7 +222,8 @@ impl Sample {
             );
             ensure!(
                 frames.len() + audio.frames() <= limit,
-                "Project audio limit reached (10 minutes at 48 kHz)"
+                "{}",
+                audio_limit_message(MAX_FRAMES)
             );
             let mut buf = SampleBuffer::<f32>::new(audio.frames() as u64, spec);
             buf.copy_interleaved_ref(audio);
@@ -227,6 +251,7 @@ impl Sample {
             peaks: frames.chunks(64).map(max_abs).collect(),
             source,
             source_hash: Default::default(),
+            audio_hash: Default::default(),
             rate,
             frames,
         };
@@ -317,16 +342,75 @@ pub fn add_audio(p: &mut Project, path: &Path, start: f32) -> Result<Option<Stri
     add_sample(p, &name, sample, start)?;
     Ok((channels > 2).then(|| format!("Folded {channels} channels to stereo")))
 }
+pub(crate) fn audio_minutes(frames: usize) -> f64 {
+    frames as f64 / (48_000. * 60.)
+}
+pub(crate) fn max_audio_minutes() -> f64 {
+    audio_minutes(MAX_FRAMES)
+}
+/// Decoded frames and encoded bytes held by recordings referenced by this song.
+/// Recordings kept alive only by undo snapshots are excluded.
+pub(crate) fn used_audio(p: &Project) -> (usize, usize) {
+    let mut frames = 0usize;
+    let mut bytes = 0usize;
+    for i in p.used_sample_indices() {
+        if let Some(s) = p.samples.get(i) {
+            frames = frames.saturating_add(s.frames.len());
+            bytes = bytes.saturating_add(s.encoded_len());
+        }
+    }
+    (frames, bytes)
+}
+pub(crate) fn audio_limit_message(used_frames: usize) -> String {
+    let used = audio_minutes(used_frames).min(max_audio_minutes());
+    format!(
+        "This song has {used:.1} of {:.0} minutes of recorded audio",
+        max_audio_minutes()
+    )
+}
+pub(crate) fn file_limit_message(used_bytes: usize) -> String {
+    let used_mb = used_bytes as f64 / (1024. * 1024.);
+    let cap_mb = MAX_FILE as f64 / (1024. * 1024.);
+    format!(
+        "This song has reached the {cap_mb:.0} MiB project file size limit ({used_mb:.0} MiB of audio)"
+    )
+}
+pub(crate) fn check_audio_room(p: &Project, extra_frames: usize, extra_bytes: usize) -> Result<()> {
+    let (used_frames, used_bytes) = used_audio(p);
+    let total_frames = used_frames.saturating_add(extra_frames);
+    ensure!(
+        total_frames <= MAX_FRAMES,
+        "{}",
+        audio_limit_message(used_frames)
+    );
+    let max_encoded = (MAX_FILE as usize * 3 / 4).saturating_sub(1024 * 1024);
+    let total_bytes = used_bytes.saturating_add(extra_bytes);
+    ensure!(
+        total_bytes < max_encoded,
+        "{}",
+        file_limit_message(total_bytes)
+    );
+    Ok(())
+}
+/// Adds a sample or returns the index of an identical recording already in the pool.
+pub(crate) fn push_or_reuse(p: &mut Project, sample: Arc<Sample>) -> usize {
+    if let Some(i) = p.samples.iter().position(|s| s.same_audio(&sample)) {
+        return i;
+    }
+    p.samples.push(sample);
+    p.samples.len() - 1
+}
+
 pub(crate) fn add_sample(
     p: &mut Project,
     name: &str,
     sample: Arc<Sample>,
     start: f32,
 ) -> Result<()> {
-    ensure!(
-        p.samples.iter().map(|s| s.frames.len()).sum::<usize>() + sample.frames.len() <= MAX_FRAMES,
-        "Project audio limit reached"
-    );
+    let reused = p.samples.iter().position(|s| s.same_audio(&sample));
+    if reused.is_none() {
+        check_audio_room(p, sample.frames.len(), sample.encoded_len())?;
+    }
     let mut t = Track::new(name, Sound::Audio);
     let clock = p.clock();
     let mut clip = Clip::new(
@@ -335,13 +419,18 @@ pub(crate) fn add_sample(
         (clock.beat(clock.seconds(start as f64) + sample.seconds() as f64) as f32 - start)
             .max(0.01),
     );
-    clip.sample = Some(p.samples.len());
+    let index = reused.unwrap_or_else(|| {
+        p.samples.push(sample);
+        p.samples.len() - 1
+    });
+    clip.sample = Some(index);
     t.clips.push(clip);
-    p.samples.push(sample);
     p.tracks.push(t);
     if let Err(e) = p.validate() {
         p.tracks.pop();
-        p.samples.pop();
+        if reused.is_none() {
+            p.samples.pop();
+        }
         return Err(e);
     }
     Ok(())

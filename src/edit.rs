@@ -18,6 +18,7 @@ pub mod lyrics;
 pub use lint::problems;
 pub mod midi;
 pub mod patterns;
+pub(crate) mod print;
 pub mod rack;
 pub mod sections;
 pub mod takes;

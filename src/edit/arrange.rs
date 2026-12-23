@@ -165,13 +165,9 @@ pub fn bounce(
     frames: Vec<[f32; 2]>,
 ) -> Result<String> {
     tracks(p, ids)?;
-    let index = store_frames(p, frames)?;
-    let k = p.clock();
-    let end = k.beat(k.seconds(at.into()) + p.samples[index].seconds() as f64) as f32;
+    let clips = print::store_clips(p, name, at, 48000, frames)?;
     let mut t = Track::new(name, Sound::Audio);
-    let mut c = Clip::new(name, at, end - at);
-    c.sample = Some(index);
-    t.clips.push(c);
+    t.clips = clips.into();
     p.tracks.push(t);
     done(p, "Bounced audio", at)
 }
@@ -202,8 +198,7 @@ pub fn consolidate(p: &mut Project, ids: &[ClipId], frames: Vec<[f32; 2]>) -> Re
 /// Substitute rendered playback while retaining editable sources.
 pub fn freeze(p: &mut Project, i: usize, frames: Vec<[f32; 2]>) -> Result<String> {
     track(p, i)?;
-    let sample = store_frames(p, frames)?;
-    p.tracks[i].frozen = Some(Frozen { sample });
+    print::store_frozen(p, i, frames)?;
     done(p, "Froze track", 0.)
 }
 /// Resume live playback from the retained sources.

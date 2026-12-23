@@ -420,10 +420,17 @@ impl Workspace<'_> {
                     "Only notes in the locked clip can change"
                 );
                 let p = &mut self.draft.project;
-                p.samples.push(Sample::from_frames(frames, measure::RATE)?);
+                let sample = Sample::from_frames(frames, measure::RATE)?;
+                let reused = p.samples.iter().position(|s| s.same_audio(&sample));
+                if reused.is_none() {
+                    crate::files::check_audio_room(p, sample.frames.len(), sample.encoded_len())?;
+                }
+                let idx = reused.unwrap_or_else(|| {
+                    p.samples.push(sample);
+                    p.samples.len() - 1
+                });
                 self.sampler.credit(p);
-                sampling::room(p)?;
-                json!(format!("project-{}", p.samples.len() - 1))
+                json!(format!("project-{idx}"))
             }
         }))
     }

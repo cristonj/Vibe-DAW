@@ -513,7 +513,7 @@ mod tests {
         files::add_audio(&mut p, &audio, 0.)?;
         files::add_audio(&mut p, &audio, 1.)?;
         p.tracks[0].clips[0].notes[0].expression.pressure = 0.42;
-        p.tracks[0].frozen = Some(crate::model::Frozen { sample: 1 });
+        p.tracks[0].frozen = Some(crate::model::Frozen::single(1));
         p.tracks[0].sampler = Some(Box::new(serde_json::from_value(
             serde_json::json!({"zones":[{"sample":1,"root":60,"low":0,"high":127}]}),
         )?));

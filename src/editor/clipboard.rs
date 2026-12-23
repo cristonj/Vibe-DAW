@@ -1,10 +1,7 @@
 //! Copy and paste for clips and notes, from the keyboard and from menus.
 
 use super::*;
-use crate::{
-    edit::ClipId,
-    files::{MAX_FRAMES, Sample},
-};
+use crate::{edit::ClipId, files::Sample};
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::text_selection::LabelSelectionState;
 use std::{collections::BTreeSet, sync::Arc};
@@ -119,18 +116,13 @@ impl Studio {
                     .iter_mut()
                     .chain(c.takes.iter_mut().map(|t| &mut t.sample));
                 for (index, sample) in used.zip(samples) {
-                    let held = p.samples.iter().position(|x| Arc::ptr_eq(x, &sample));
-                    *index = held.unwrap_or_else(|| {
-                        p.samples.push(sample);
-                        p.samples.len() - 1
-                    });
+                    *index = crate::files::push_or_reuse(p, sample);
                 }
                 let t = &mut p.tracks[track + row];
                 ids.insert((track + row, t.clips.len()));
                 t.clips.push(c);
             }
-            let frames: usize = p.samples.iter().map(|s| s.frames.len()).sum();
-            ensure!(frames <= MAX_FRAMES, "Project audio limit reached");
+            crate::files::check_audio_room(p, 0, 0)?;
             p.validate()?;
             Ok(format!(
                 "Pasted {count} clip{} at bar {}",

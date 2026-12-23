@@ -225,7 +225,12 @@ impl Project {
                 s.validate(self.samples.len())?;
             }
             ensure!(
-                track.frozen.is_none_or(|f| f.sample < self.samples.len())
+                track
+                    .frozen
+                    .as_ref()
+                    .is_none_or(|f| f.sample < self.samples.len()
+                        && f.spans.len() <= 4096
+                        && f.spans.iter().all(|s| s.sample < self.samples.len()))
                     && track.folder.len() <= 256
                     && track.swing.is_none_or(|s| (0.0..=1.).contains(&s))
                     && track.keyswitches.len() <= 32
@@ -289,9 +294,38 @@ impl Project {
             if let Some(s) = &mut t.sampler {
                 refs.extend(s.zones.iter_mut().map(|z| &mut z.sample));
             }
-            refs.extend(t.frozen.iter_mut().map(|f| &mut f.sample));
+            if let Some(f) = &mut t.frozen {
+                refs.push(&mut f.sample);
+                refs.extend(f.spans.iter_mut().map(|s| &mut s.sample));
+            }
         }
         refs
+    }
+    /// Unique sample indices currently referenced by the song.
+    pub fn used_sample_indices(&self) -> std::collections::BTreeSet<usize> {
+        let mut used = std::collections::BTreeSet::new();
+        for t in &self.tracks {
+            for c in &t.clips {
+                if let Some(i) = c.sample {
+                    used.insert(i);
+                }
+                for take in &c.takes {
+                    used.insert(take.sample);
+                }
+            }
+            if let Some(s) = &t.sampler {
+                for z in &s.zones {
+                    used.insert(z.sample);
+                }
+            }
+            if let Some(f) = &t.frozen {
+                used.insert(f.sample);
+                for span in &f.spans {
+                    used.insert(span.sample);
+                }
+            }
+        }
+        used
     }
     /// Older readers reject extra sends and new note fields, but silently
     /// discard parked patterns and hardware bindings. Protect both cases.
