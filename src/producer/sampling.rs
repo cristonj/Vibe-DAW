@@ -19,6 +19,10 @@ use std::{
     },
 };
 
+/// Per request. The song is bounded by its audio length and file size instead.
+const MAX_SOURCES: usize = 256;
+const MAX_RENDERS: usize = 384;
+
 pub(super) struct Sampler<'a> {
     pub attachments: &'a [super::attachments::File],
     cache: HashMap<String, (Arc<Sample>, String, Option<String>)>,
@@ -58,9 +62,12 @@ impl<'a> Sampler<'a> {
             return Ok((sample.clone(), format!("Project sample {}", i + 1)));
         }
         if !self.cache.contains_key(source) {
+            // These bound the memory of one request, not what a song may hold.
+            let held: usize = self.cache.values().map(|(s, _, _)| s.frames.len()).sum();
             ensure!(
-                self.cache.len() < 32,
-                "Use at most 32 source recordings in one pass"
+                self.cache.len() < MAX_SOURCES && held < MAX_FRAMES,
+                "This request has loaded all the recordings it can. The song itself has room: \
+                 finish this reply, then add more in the next message"
             );
             (self.progress)("Finding a recording");
             let found = if let Some(id) = source.strip_prefix("attachment-") {
@@ -123,8 +130,8 @@ impl<'a> Sampler<'a> {
             "Sample clips need empty space on an audio track"
         );
         ensure!(
-            !(self.cancel)() && self.rendered.fetch_add(1, Ordering::Relaxed) < 96,
-            "Sample pass cancelled or over 96 clips"
+            !(self.cancel)() && self.rendered.fetch_add(1, Ordering::Relaxed) < MAX_RENDERS,
+            "Cancelled, or this request has made {MAX_RENDERS} sample clips. More fit in the next message"
         );
         if hits.is_empty() {
             hits.push(Hit {
