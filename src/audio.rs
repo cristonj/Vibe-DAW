@@ -331,6 +331,9 @@ pub struct Renderer {
     dry: bool,
     tracks: Vec<(usize, Channel)>,
     peaks: [f32; MAX_TRACKS],
+    /// Pre-allocated routed scratch buffers (cleared only for active graph nodes).
+    inputs: Box<[[f32; 2]; MAX_TRACKS]>,
+    levels: Box<[f32; MAX_TRACKS]>,
     /// The channel a display follows and its latest frame.
     tap: usize,
     tapped: Frame,

@@ -308,11 +308,18 @@ impl Recorder {
             );
             let written = self.live.as_ref().map_or(0, Capture::frames);
             let remaining = timer(limit.saturating_sub(written) as f32 / rate as f32);
+            let used = self.room.used_minutes();
+            let cap = files::max_audio_minutes();
+            let budget = if used >= 0.05 {
+                format!("{used:.1} of {cap:.0} min used   ·   {remaining} available")
+            } else {
+                format!("0 of {cap:.0} min used   ·   {remaining} available")
+            };
             text(
                 ui.painter(),
                 spec.right_center(),
                 Align2::RIGHT_CENTER,
-                format!("{remaining} available"),
+                budget,
                 12.5,
                 DIM,
             );

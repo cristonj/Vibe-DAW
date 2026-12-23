@@ -24,7 +24,7 @@ pub use presets::{Preset, Program, Source};
 pub(crate) use presets::{files as preset_files, load as load_preset, stored};
 
 pub const QUANTUM: usize = 128;
-pub const MAX_INSERTS: usize = 8;
+pub const MAX_INSERTS: usize = 16;
 const MAX_PARAMS: usize = 4096;
 /// How far most instruments bend for a whole turn of the pitch wheel.
 pub const WHEEL: u8 = 2;

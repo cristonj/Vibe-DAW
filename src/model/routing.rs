@@ -76,8 +76,8 @@ impl Project {
         if n > MAX_TRACKS {
             return None;
         }
-        let mut deps = [0u64; MAX_TRACKS];
-        let mut feeds = [0u64; MAX_TRACKS];
+        let mut deps = [0u128; MAX_TRACKS];
+        let mut feeds = [0u128; MAX_TRACKS];
         for (i, t) in self.tracks.iter().enumerate() {
             let r = t.routing;
             if (t.bus && !t.clips.is_empty())
@@ -94,22 +94,22 @@ impl Project {
                     if !self.tracks.get(j)?.bus {
                         return None;
                     }
-                    deps[j] |= 1 << i;
-                    feeds[i] |= 1 << j;
+                    deps[j] |= 1u128 << i;
+                    feeds[i] |= 1u128 << j;
                 }
             }
             if let Some(j) = r.duck {
                 self.tracks.get(j)?;
-                deps[i] |= 1 << j;
-                feeds[j] |= 1 << i;
+                deps[i] |= 1u128 << j;
+                feeds[j] |= 1u128 << i;
             }
         }
         // Kahn's algorithm. Always take the lowest available track so
         // summation order stays identical, including after reordering buses.
-        let mut ready = 0u64;
+        let mut ready = 0u128;
         for (i, &incoming) in deps[..n].iter().enumerate() {
             if incoming == 0 {
-                ready |= 1 << i;
+                ready |= 1u128 << i;
             }
         }
         let mut order = Vec::with_capacity(n);
@@ -121,9 +121,9 @@ impl Project {
             while out != 0 {
                 let j = out.trailing_zeros() as usize;
                 out &= out - 1;
-                deps[j] &= !(1 << i);
+                deps[j] &= !(1u128 << i);
                 if deps[j] == 0 {
-                    ready |= 1 << j;
+                    ready |= 1u128 << j;
                 }
             }
         }
@@ -148,4 +148,31 @@ fn sends_read_older_songs_and_write_only_what_is_used() {
     assert_eq!(serde_json::from_str::<Routing>(&text).unwrap(), r);
     let many = serde_json::json!({ "sends": vec![(None::<usize>, 0.25); SENDS + 1] });
     assert!(serde_json::from_value::<Routing>(many).is_err());
+}
+
+#[test]
+fn routing_orders_128_tracks_and_buses() {
+    let mut p = Project::default();
+    let mut bus0 = Track::new("Master Bus", Sound::Audio);
+    bus0.bus = true;
+    p.tracks.push(bus0);
+    for i in 1..126 {
+        let mut t = Track::new(&format!("T{i}"), Sound::Keys);
+        t.routing.output = Some(126);
+        p.tracks.push(t);
+    }
+    let mut sub = Track::new("Sub Bus", Sound::Audio);
+    sub.bus = true;
+    sub.routing.output = Some(0);
+    p.tracks.push(sub);
+    let mut top = Track::new("Top", Sound::Keys);
+    top.routing.sends[0] = (Some(126), 0.5);
+    top.routing.output = Some(0);
+    p.tracks.push(top);
+    assert_eq!(p.tracks.len(), 128);
+    let order = p.order().expect("128 tracks should order cleanly");
+    assert_eq!(order.len(), 128);
+    let pos = |idx: usize| order.iter().position(|&x| x == idx).unwrap();
+    assert!(pos(127) < pos(126));
+    assert!(pos(126) < pos(0));
 }

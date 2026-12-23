@@ -38,7 +38,7 @@ use std::sync::Arc;
 
 pub const MAX_BEATS: f32 = 4096.;
 pub const MIN_NOTE_BEATS: f32 = 0.001;
-pub const MAX_TRACKS: usize = 48;
+pub const MAX_TRACKS: usize = 128;
 
 /// A marker or lyric at an absolute quarter-note position.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -326,6 +326,15 @@ impl Project {
             }
         }
         used
+    }
+    /// Older readers refuse songs exceeding the v5 track, insert, audio length,
+    /// or multi-span frozen limits. Raise to reader 6 only when needed.
+    pub(crate) fn needs_v6(&self) -> bool {
+        self.tracks.len() > 48
+            || self.tracks.iter().any(|t| {
+                t.inserts.len() > 8 || t.frozen.as_ref().is_some_and(|f| !f.spans.is_empty())
+            })
+            || crate::files::used_audio(self).0 > 48_000 * 60 * 10
     }
     /// Older readers reject extra sends and new note fields, but silently
     /// discard parked patterns and hardware bindings. Protect both cases.

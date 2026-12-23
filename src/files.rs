@@ -38,7 +38,7 @@ use symphonia::core::{
 };
 
 pub(crate) const MAX_FILE: u64 = 256 * 1024 * 1024;
-pub(crate) const MAX_FRAMES: usize = 48_000 * 60 * 10;
+pub(crate) const MAX_FRAMES: usize = 48_000 * 60 * 30;
 /// Decoded stereo frames and the original encoded bytes used when saving.
 #[derive(Debug)]
 pub struct Sample {
@@ -485,6 +485,7 @@ const DESKTOP: u32 = 2;
 const EXTENDED: u32 = 3;
 const MODERN: u32 = 4;
 const COMPATIBLE: u32 = 5;
+const EXPANDED: u32 = 6;
 
 #[derive(Serialize, Deserialize)]
 struct Document {
@@ -499,7 +500,9 @@ struct Document {
 }
 fn header(p: &Project) -> Result<Document> {
     p.validate()?;
-    let version = if p.needs_v5() {
+    let version = if p.needs_v6() {
+        EXPANDED
+    } else if p.needs_v5() {
         COMPATIBLE
     } else if p.modern() {
         MODERN
@@ -515,7 +518,7 @@ fn header(p: &Project) -> Result<Document> {
     Ok(Document {
         format: FORMAT.into(),
         version,
-        min_reader: (version >= COMPATIBLE).then_some(COMPATIBLE),
+        min_reader: (version >= COMPATIBLE).then_some(version),
         insert_ids: if p.tracks.iter().any(|t| !t.inserts.is_empty()) {
             p.tracks
                 .iter()
@@ -800,7 +803,7 @@ fn restore<'de>(
     let imported = version == WEB;
     let floor = header.min_reader.unwrap_or(version);
     ensure!(
-        floor <= COMPATIBLE,
+        floor <= EXPANDED,
         "This song requires Vibe file reader {floor}. Update Vibe to open it safely."
     );
     ensure!(floor <= version, "Invalid Vibe reader version");
@@ -809,7 +812,9 @@ fn restore<'de>(
         DESKTOP | EXTENDED | MODERN => restore_document(Document::deserialize(input)?)?,
         COMPATIBLE.. => {
             ensure!(
-                header.min_reader == Some(COMPATIBLE),
+                header
+                    .min_reader
+                    .is_some_and(|m| (COMPATIBLE..=EXPANDED).contains(&m)),
                 "Missing or invalid Vibe compatibility information"
             );
             // Future writers can opt into this reader only when the core is
@@ -1058,13 +1063,13 @@ mod tests {
     #[test]
     fn incompatible_files_fail_before_editing() -> Result<()> {
         let mut f = cloud_file(&Project::demo())?;
-        f["version"] = 6.into();
-        for floor in [Value::Null, 4.into(), 6.into()] {
+        f["version"] = 7.into();
+        for floor in [Value::Null, 4.into(), 7.into()] {
             f["min_reader"] = floor;
             assert!(from_cloud(f.clone()).is_err());
             assert!(from_bytes(&serde_json::to_vec(&f)?).is_err());
         }
-        f["min_reader"] = 5.into();
+        f["min_reader"] = 6.into();
         f["project"]["tracks"][0]["future_fx"] = true.into();
         assert!(
             from_cloud(f.clone())
@@ -1078,6 +1083,35 @@ mod tests {
                 .to_string()
                 .contains("future_fx")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn expanded_limits_write_v6_and_ordinary_songs_stay_compatible() -> Result<()> {
+        let mut song = Project::demo();
+        assert!(header(&song)?.version < COMPATIBLE);
+        // 49 tracks requires reader 6; dropping back to 48 restores older format.
+        while song.tracks.len() < 49 {
+            song.tracks.push(Track::new("Extra", Sound::Keys));
+        }
+        let doc = cloud_file(&song)?;
+        assert_eq!(doc["version"], EXPANDED);
+        assert_eq!(doc["min_reader"], EXPANDED);
+        let (reloaded, _) = from_cloud(doc)?;
+        assert_eq!(reloaded.tracks.len(), 49);
+        song.tracks.truncate(48);
+        assert!(header(&song)?.version < COMPATIBLE);
+        // 9 inserts on one track requires reader 6.
+        let slot: crate::plugins::Slot = serde_json::from_value(serde_json::json!({
+            "uid": "a".repeat(32), "instrument": false, "bypass": false,
+            "settings": [], "name": "EQ"
+        }))?;
+        for _ in 0..9 {
+            song.tracks[0].inserts.push(slot.clone());
+        }
+        assert_eq!(header(&song)?.version, EXPANDED);
+        song.tracks[0].inserts.truncate(8);
+        assert!(header(&song)?.version < COMPATIBLE);
         Ok(())
     }
 

@@ -8,13 +8,17 @@ use eframe::{App, egui::*};
 use std::{hint::black_box, time::Instant};
 
 pub(crate) fn dense() -> Project {
+    dense_tracks(48)
+}
+pub(crate) fn dense_tracks(count: usize) -> Project {
     let mut song = Project::default();
-    for i in 0..48 {
+    let clips = (32 * 48 / count.max(1)).max(1);
+    for i in 0..count {
         let mut t = Track::new(&format!("Channel {i}"), Sound::SYNTHS[i % 6]);
         t.volume_db = -28.;
         t.space = 0.18;
         t.delay = 0.12;
-        for k in 0..32 {
+        for k in 0..clips {
             let mut c = Clip::new("Sequence", k as f32 * 64., 64.);
             for j in 0..64 {
                 c.add(36 + ((i + j) % 36) as u8, j as f32, 1., 0.7);
@@ -113,8 +117,16 @@ fn studio_performance() {
     );
     render(&demo, "Demo");
     render(&song, "48 channels, 48 voices + FX");
+    let song64 = dense_tracks(64);
+    song64.validate().unwrap();
+    render(&song64, "64 channels, 64 voices + FX");
+    let song128 = dense_tracks(128);
+    song128.validate().unwrap();
+    render(&song128, "128 channels, 128 voices + FX");
     ui(&demo, Dock::Mixer, "Demo");
     ui(&song, Dock::Mixer, "48 tracks / 98,304 notes");
+    ui(&song64, Dock::Mixer, "64 tracks");
+    ui(&song128, Dock::Mixer, "128 tracks");
     let mut t = Track::new("Long MIDI", Sound::Keys);
     let mut c = Clip::new("Continuous", 0., 4096.);
     for i in 0..100_000 {

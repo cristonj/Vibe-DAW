@@ -41,6 +41,8 @@ impl Renderer {
             env: [0.; MAX_TRACKS],
             dry: false,
             peaks: [0.; MAX_TRACKS],
+            inputs: Box::new([[0.; 2]; MAX_TRACKS]),
+            levels: Box::new([0.; MAX_TRACKS]),
             tap: usize::MAX,
             tapped: [0.; 2],
             rate: sr as f64,
@@ -133,8 +135,12 @@ impl Renderer {
     fn mix<const ROUTED: bool>(&mut self) -> Frame {
         let mut out = [0.; 2];
         self.tapped = [0.; 2];
-        let mut inputs = [[0.; 2]; MAX_TRACKS];
-        let mut levels = [0.; MAX_TRACKS];
+        if ROUTED {
+            for &(idx, ..) in &self.graph {
+                self.inputs[idx] = [0.; 2];
+                self.levels[idx] = 0.;
+            }
+        }
         for &(idx, r, release) in &self.graph {
             let (i, t) = &mut self.tracks[idx];
             let ahead = self.ahead.get(idx);
@@ -147,7 +153,7 @@ impl Renderer {
                     self.position,
                     self.rate,
                     &self.clock,
-                    if ROUTED { inputs[idx] } else { [0.; 2] },
+                    if ROUTED { self.inputs[idx] } else { [0.; 2] },
                 )
             } else {
                 continue;
@@ -162,13 +168,13 @@ impl Renderer {
                 continue;
             }
             if let Some(j) = r.duck {
-                let g = duck(&mut self.env[idx], levels[j], release, r.amount);
+                let g = duck(&mut self.env[idx], self.levels[j], release, r.amount);
                 x = x.map(|v| v * g);
             }
             if idx == self.tap {
                 self.tapped = x;
             }
-            levels[idx] = x[0].abs().max(x[1].abs());
+            self.levels[idx] = x[0].abs().max(x[1].abs());
             self.peaks[*i] = self.peaks[*i].max(x[0].abs()).max(x[1].abs());
             for (k, (dest, mut g)) in r.sends.into_iter().enumerate() {
                 if dest.is_some()
@@ -181,12 +187,12 @@ impl Renderer {
                     g = value;
                 }
                 if let Some(j) = dest {
-                    inputs[j][0] += x[0] * g;
-                    inputs[j][1] += x[1] * g;
+                    self.inputs[j][0] += x[0] * g;
+                    self.inputs[j][1] += x[1] * g;
                 }
             }
             let dest = if let Some(j) = r.output {
-                &mut inputs[j]
+                &mut self.inputs[j]
             } else {
                 &mut out
             };

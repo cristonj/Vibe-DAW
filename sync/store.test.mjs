@@ -153,18 +153,18 @@ test('unsafe paths, malformed saves and oversized Firestore payloads fail before
 })
 
 test('reader floor, optional metadata and insert IDs survive inline and chunked audio', async () => {
-  for (const version of [5, 300]) {
+  for (const [version, minReader] of [[5, 5], [6, 6], [300, 5], [300, 6]]) {
     const db = fixture()
     const file = native([wav(version === 5 ? 10 : 400000).toString('base64')])
     file.version = version
-    file.min_reader = 5
+    file.min_reader = minReader
     file.project.extensions = { 'org.example.score': { layers: [true, null, 1] } }
     file.insert_ids = [['deafbeef12345678']]
     const saved = await db.save({ ...fresh, file })
     assert.deepEqual(await db.open(saved.id, saved.revision), file)
-    file.min_reader = 6
+    file.min_reader = version === 5 ? 6 : 7
     await assert.rejects(db.save({ ...saved, file }), /native Vibe project/)
-    file.min_reader = 5
+    file.min_reader = minReader
     assert.deepEqual(await db.open(saved.id, saved.revision), file)
   }
 })

@@ -70,12 +70,13 @@ function dataSize(data) {
 }
 
 // Keep the storage envelope stable. Newer song writers may explicitly
-// target reader 5 when their additions live in project.extensions.
+// target reader 5 or 6 when their additions live in project.extensions or
+// stay within that reader's limits.
 function compatible(version, minReader) {
   if (!Number.isInteger(version) || version < 2 || version > 0xffffffff) return false
   return version < 5
     ? minReader === undefined || (Number.isInteger(minReader) && minReader >= 2 && minReader <= version)
-    : minReader === 5
+    : Number.isInteger(minReader) && minReader >= 5 && minReader <= Math.min(version, 6)
 }
 
 async function pack(file) {

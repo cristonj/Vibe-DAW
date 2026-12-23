@@ -101,7 +101,10 @@ impl Import {
         Ok(())
     }
     fn track(&mut self, t: Track) -> Result<()> {
-        ensure!(self.song.tracks.len() < MAX_TRACKS, "More than 48 tracks");
+        ensure!(
+            self.song.tracks.len() < MAX_TRACKS,
+            "More than {MAX_TRACKS} tracks"
+        );
         self.song.tracks.push(t);
         Ok(())
     }

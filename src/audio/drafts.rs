@@ -60,7 +60,7 @@ pub(super) struct Drafts {
     pub(super) cycle: Option<(f32, f32)>,
     /// The track being compiled.
     pub(super) track: usize,
-    tracks: [HashMap<u64, Draft>; MAX_TRACKS],
+    tracks: Box<[HashMap<u64, Draft>]>,
 }
 
 /// The parts of a recording that sound within `ahead` seconds of the playhead,
@@ -106,7 +106,7 @@ impl Drafts {
             beat,
             cycle: None,
             track: 0,
-            tracks: std::array::from_fn(|_| HashMap::new()),
+            tracks: (0..MAX_TRACKS).map(|_| HashMap::new()).collect(),
         }
     }
     pub(super) fn is_empty(&self) -> bool {
@@ -117,7 +117,10 @@ impl Drafts {
         if self.is_empty() {
             return;
         }
-        let mut old = std::mem::replace(&mut self.tracks, std::array::from_fn(|_| HashMap::new()));
+        let mut old = std::mem::replace(
+            &mut self.tracks,
+            (0..MAX_TRACKS).map(|_| HashMap::new()).collect(),
+        );
         for (to, &index) in from.iter().enumerate() {
             if let Some(i) = index {
                 self.tracks[to] = std::mem::take(&mut old[i]);

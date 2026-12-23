@@ -56,6 +56,7 @@ pub(super) fn inputs() -> Result<Vec<Input>> {
 /// track, clip, and document wrapper. The frame budget is shared with imports.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Room {
+    used_frames: usize,
     frames: usize,
     bytes: usize,
     seconds: f64,
@@ -75,11 +76,12 @@ impl Room {
             start >= 0. && MAX_BEATS - start >= 0.01,
             "Move the playhead earlier in the song to record."
         );
-        let frames =
-            files::MAX_FRAMES.saturating_sub(p.samples.iter().map(|s| s.frames.len()).sum());
+        let (used_frames, _) = files::used_audio(p);
+        let frames = files::MAX_FRAMES.saturating_sub(used_frames);
         let encoded: usize = p
-            .samples
-            .iter()
+            .used_sample_indices()
+            .into_iter()
+            .filter_map(|i| p.samples.get(i))
             .map(|s| s.encoded_len().div_ceil(3) * 4 + 3)
             .sum();
         let left = (files::MAX_FILE as usize)
@@ -88,15 +90,18 @@ impl Room {
             .min(files::MAX_FILE as usize / 2)
             .saturating_sub(68);
         let seconds = p.clock().span(start as f64, MAX_BEATS as f64);
-        ensure!(
-            frames > 0 && bytes >= 3,
-            "Project audio is full. Remove unused clips or start another project."
-        );
+        ensure!(frames > 0, "{}", files::audio_limit_message(used_frames));
+        ensure!(bytes >= 3, "{}", files::file_limit_message(encoded * 3 / 4));
         Ok(Self {
+            used_frames,
             frames,
             bytes,
             seconds,
         })
+    }
+
+    pub fn used_minutes(self) -> f64 {
+        files::audio_minutes(self.used_frames)
     }
 
     pub fn limit(self, rate: u32, route: Route) -> usize {
@@ -634,7 +639,10 @@ mod tests {
             stereo: true,
         };
         let room = Room::available(&p, 0.)?;
-        assert_eq!(room.limit(48_000, mono), files::MAX_FRAMES);
+        assert_eq!(
+            room.limit(48_000, mono),
+            files::MAX_FRAMES.min((files::MAX_FILE as usize / 2 - 68) / 3)
+        );
         assert_eq!(
             room.limit(48_000, stereo),
             (files::MAX_FILE as usize / 2 - 68) / 6

@@ -178,7 +178,7 @@ Vibe hosts VST® 3 instruments and effects. VST is a registered trademark of Ste
 
 Select a track and open **Mixer → + VST 3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. **Load** inspects a bundle. **Add** places the chosen instrument or effect on the track.
 
-- A MIDI track can start with one instrument in place of its built-in sound. MIDI and audio tracks can both host effects. The rack holds up to eight inserts in total and feeds the built-in mixer.
+- A MIDI track can start with one instrument in place of its built-in sound. MIDI and audio tracks can both host effects. The rack holds up to 16 inserts in total and feeds the built-in mixer.
 - Pick a slot to search its controls, drag a slider, or double-click to restore its starting value. Use the switch to bypass it. **Earlier** changes the order of the effects.
 - Load only trusted plug-ins. They run inside Vibe and a faulty plug-in can interrupt the app. Wait for the saved check before trying a new plug-in. Vibe hosts them in stereo.
 - **Open window** shows the plug-in's own window. Moves there reach the song as you make them and can be undone. The window runs on a silent copy, so keys and meters in it make no sound.
@@ -300,10 +300,10 @@ Select an audio clip and open **Audio**. Use the magnifiers or drag the percenta
 | --- | --- |
 | Import | WAV, FLAC, MP3, OGG, M4A, AIF, AIFF, MID and MIDI. MP4, M4V and MOV bring in their soundtrack |
 | Open | VIBE, DAWPROJECT, ALS, RPP, MMP and MMPZ projects |
-| Song | Tempo from 30 to 300 BPM, with changes and ramps. Up to 48 tracks and 4,096 quarter notes (1,024 bars in 4/4) |
+| Song | Tempo from 30 to 300 BPM, with changes and ramps. Up to 128 tracks and 4,096 quarter notes (1,024 bars in 4/4) |
 | Time signatures | 1–32 beats per bar, with a denominator of 1, 2, 4, 8 or 16. Changes start on a bar line |
 | Automation | Six lanes per track, up to 4,096 points per lane |
-| Audio | 8 to 192 kHz. Mono or stereo, with surround folded to stereo. Up to ten minutes of total decoded audio at 48 kHz |
+| Audio | 8 to 192 kHz. Mono or stereo, with surround folded to stereo. Up to 30 minutes of total decoded audio at 48 kHz (stored losslessly as FLAC) |
 | Project file | Up to 256 MiB |
 | MIDI | PPQ format 0 or 1 with tempo changes, lyrics, pitch bends and controllers |
 | Voices | Up to 128 at once on each channel |

@@ -119,7 +119,7 @@ impl Inserts {
             self.note = Some("Located. Switch on the insert to hear it.".into());
         } else {
             if t.inserts.len() >= MAX_INSERTS {
-                anyhow::bail!("This track has eight inserts already")
+                anyhow::bail!("This track has {MAX_INSERTS} inserts already")
             }
             if entry.instrument && t.inserts.first().is_some_and(|s| s.instrument) {
                 anyhow::bail!("Remove the existing instrument to replace it")
