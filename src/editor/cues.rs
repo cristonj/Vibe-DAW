@@ -276,16 +276,17 @@ impl Studio {
                     let n = self.cues_with(i).len();
                     self.remove_cues(i);
                     view.edited = None;
-                    self.status = format!(shortcut!("Removed {} lines · ", "Z", " to undo"), n)
+                    self.status = self.undo_note(&format!("Removed {n} lines"))
                 }
                 Act::Remove(i) => {
                     let lyric = self.project.cues.remove(i).lyric;
                     self.selected_cue = view.after_removing(i);
                     view.edited = None;
-                    self.status = format!(
-                        shortcut!("Removed {} · ", "Z", " to undo"),
-                        if lyric { "lyric" } else { "note" }
-                    )
+                    self.status = self.undo_note(if lyric {
+                        "Removed lyric"
+                    } else {
+                        "Removed note"
+                    })
                 }
             }
             ui.ctx().request_repaint()
@@ -645,7 +646,7 @@ fn cue_editor(
                     .corner_radius(5.)
                     .min_size(vec2(0., 28.)),
             )
-            .on_hover_text(shortcut!("Remove this cue. ", "Z", " brings it back."))
+            .on_hover_text("Remove this cue. Undo brings it back.")
             .clicked()
         {
             *act = Some(Act::Remove(index))

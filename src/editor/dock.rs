@@ -1,6 +1,7 @@
 //! Lower panel navigation and selected audio clip controls.
 
 use super::*;
+use crate::studio::shortcuts::Command;
 
 impl Studio {
     pub(super) fn listen_buttons(&mut self, ui: &mut Ui) {
@@ -113,7 +114,7 @@ impl Studio {
                     if self.dock == Dock::Cues
                         && ui
                             .add(InkButton::new("Prompter").on_baseline())
-                            .on_hover_text("Teleprompter L")
+                            .on_hover_text(Command::Teleprompter.tip("Teleprompter", &self.producer))
                             .clicked()
                     {
                         self.prompt.open = true;
@@ -129,12 +130,13 @@ impl Studio {
                             ui,
                             Icon::Copy,
                             if compact { "" } else { "Duplicate" },
-                            shortcut!("Duplicate clip · ", "D"),
+                            &Command::Duplicate.tip("Duplicate clip", &self.producer),
                             Color32::TRANSPARENT,
                             DIM,
                         )
                         .clicked()
                         {
+                            self.picked = Picked::Clip;
                             self.duplicate()
                         }
                         ui.ink_menu_button("Clip", |ui| {
@@ -201,6 +203,8 @@ impl Studio {
                             }
                             if ui.ink_button("Delete clip").clicked() {
                                 self.note = None;
+                                self.tracks_selected.clear();
+                                self.picked = Picked::Clip;
                                 self.delete_selection();
                                 ui.close()
                             }
@@ -251,8 +255,7 @@ impl Studio {
                                 }
                                 if ui.ink_button("Remove track").clicked() {
                                     let ids = context::track_ids(self, self.track);
-                                    self.arrange_edit(|p| crate::edit::delete_tracks(p, &ids));
-                                    self.select(self.track, None);
+                                    self.delete_tracks(&ids);
                                     ui.close()
                                 }
                             },

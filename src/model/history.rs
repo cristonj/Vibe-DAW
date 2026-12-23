@@ -1,11 +1,22 @@
 use super::*;
 
+/// What the user last picked. A clip can be shown in the editor without being
+/// picked, and keys such as Delete act only on the pick.
+#[derive(Default, Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub enum Picked {
+    #[default]
+    Nothing,
+    Track,
+    Clip,
+}
+
 /// Indices into one project snapshot, from track to optional clip and note.
 #[derive(Default, Clone, Copy)]
 pub struct Selection {
     pub track: usize,
     pub clip: Option<usize>,
     pub note: Option<usize>,
+    pub picked: Picked,
 }
 
 /// Primary focus plus selected note indices and (track, clip) pairs for undo.

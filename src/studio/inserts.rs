@@ -26,6 +26,8 @@ pub(crate) struct Inserts {
     choices: Entries,
     busy: Option<Receiver<Result<Loaded>>>,
     note: Option<String>,
+    /// A plug-in, or a folder of them, from the file dialog.
+    chosen: Option<PathBuf>,
     asked: Option<(AutomationTarget, Ask)>,
     /// Open plug-in windows by channel and slot.
     windows: Vec<(u64, u64, Editor)>,
@@ -144,17 +146,23 @@ impl Inserts {
             "Only load VST 3 plug-ins you trust. They run inside Vibe.",
         );
         let mut file = None;
-        let mut folder = None;
         ui.add_enabled_ui(self.busy.is_none(), |ui| {
             ui.horizontal(|ui| {
                 if button(ui, "Scan installed", MINT).clicked() {
                     self.work(|| Ok(Loaded::Paths(plugins::scan(None)?)));
                 }
                 if ui.add(InkButton::new("Choose file…")).clicked() {
-                    file = FileDialog::new().add_filter("VST 3", &["vst3"]).pick_file();
+                    let dialog = Dialog::file().filter("VST 3", &["vst3"]);
+                    picker::ask(ui.ctx(), dialog, |s, paths| {
+                        s.inserts.chosen = paths.into_iter().next();
+                        Ok(())
+                    });
                 }
                 if ui.add(InkButton::new("Choose folder…")).clicked() {
-                    folder = FileDialog::new().pick_folder();
+                    picker::ask(ui.ctx(), Dialog::folder(), |s, paths| {
+                        s.inserts.chosen = paths.into_iter().next();
+                        Ok(())
+                    });
                 }
                 if !t.inserts.is_empty() && tab(ui, "Back to rack", false).clicked() {
                     self.browsing = false;
@@ -162,7 +170,9 @@ impl Inserts {
                 }
             });
         });
-        if let Some(path) = folder {
+        if self.busy.is_none()
+            && let Some(path) = self.chosen.take()
+        {
             if path
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("vst3"))

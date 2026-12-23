@@ -194,7 +194,7 @@ fn split_shortcut_and_failed_edit_are_transactional() {
             ..Default::default()
         },
         |ctx| {
-            assert!(s.selection_keys(ctx));
+            s.shortcuts(ctx);
         },
     );
     for i in 0..2 {

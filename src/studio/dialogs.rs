@@ -283,6 +283,8 @@ impl Studio {
                     self.error = None
                 }
             });
+        } else if self.question.is_some() {
+            self.ask_question(ctx);
         } else if let Some(job) = &self.file_job
             && job.reading
         {
@@ -364,7 +366,7 @@ impl Studio {
         }
     }
 }
-pub(super) fn dialog(title: &str, ext: &str, name: &str) -> Option<PathBuf> {
+pub(super) fn dialog(title: &str, ext: &str, name: &str) -> Dialog {
     let clean: String = name
         .chars()
         .map(|c| {
@@ -376,8 +378,5 @@ pub(super) fn dialog(title: &str, ext: &str, name: &str) -> Option<PathBuf> {
         })
         .take(64)
         .collect();
-    FileDialog::new()
-        .add_filter(title, &[ext])
-        .set_file_name(format!("{clean}.{ext}"))
-        .save_file()
+    Dialog::save(format!("{clean}.{ext}")).filter(title, &[ext])
 }

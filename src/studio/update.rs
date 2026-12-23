@@ -69,7 +69,7 @@ impl Studio {
                 self.changed();
                 self.status = applied
                     .map(|(_, msg)| msg)
-                    .unwrap_or_else(|| shortcut!("Restored checkpoint · ", "Z", " to undo").into())
+                    .unwrap_or_else(|| self.undo_note("Restored checkpoint"))
             }
             Err(e) => self.status = format!("History · {e:#}"),
             Ok(None) => {
@@ -196,7 +196,7 @@ impl eframe::App for Studio {
         self.autoscroll.input(raw);
     }
 
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &Context, native: &mut eframe::Frame) {
         self.autoscroll.paint(ctx);
         self.window.minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         if self.capture.is_some() && std::env::var("VIBE_VIEW").as_deref() == Ok("loading") {
@@ -243,8 +243,14 @@ impl eframe::App for Studio {
                 self.closing = true
             }
         }
-        let auto_panels = self.producer.studio_prefs().auto_panels;
+        let prefs = self.producer.studio_prefs();
+        let auto_panels = prefs.auto_panels;
+        // Screenshots set their own scale.
+        if self.capture.is_none() && ctx.zoom_factor() != prefs.interface {
+            ctx.set_zoom_factor(prefs.interface);
+        }
         let dock = self.dock;
+        let field = typing::field(ctx);
         let before = self.project.clone();
         let focus = self.editor_selection();
         // No hashing draft text on playback-only frames.
@@ -325,6 +331,7 @@ impl eframe::App for Studio {
             self.lyric_files(ctx);
         }
         history::show(ctx, self);
+        self.palette_window(ctx);
         self.prompter_ui(ctx);
         self.recording_ui(ctx);
         if dock != self.dock || focus.primary.track != self.track || focus.primary.clip != self.clip
@@ -333,6 +340,8 @@ impl eframe::App for Studio {
         }
         let down = ctx.input(|i| i.pointer.primary_down());
         let held = down || self.riding() || self.writing_pass();
+        let field = field.filter(|&id| !held && typing::field(ctx) == Some(id));
+        self.settle_folder(ctx);
         self.write_tick(&before, down);
         let changed = before != self.project;
         if changed {
@@ -341,6 +350,7 @@ impl eframe::App for Studio {
                 Ok(()) => {
                     files::compact(&mut self.project);
                     self.history.versions.edit(&before, &self.project, None);
+                    let held = self.group_typing(ctx, field) || held;
                     self.history.record(before, focus, held);
                     self.changed()
                 }
@@ -355,62 +365,57 @@ impl eframe::App for Studio {
         self.history.versions.proposal = None;
         if !down {
             self.drag = None;
-            if !self.riding() {
+            if !self.riding() && field.is_none() {
+                self.typing = None;
                 self.history.finish()
             }
         }
-        if self.pending.is_none() && self.error.is_none() && !self.recording.open {
-            if let Some(path) =
-                ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+        // The Producer has already taken what was dropped on its message box.
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        self.drops = dropped.into_iter().filter_map(|f| f.path).collect();
+        self.take_drops();
+        self.poll_picker(ctx, native);
+        if self.pending.is_none()
+            && self.error.is_none()
+            && self.question.is_none()
+            && !self.recording.open
+            && let Some(a) = self.action.take()
+        {
+            if self.file_job.is_some() && !matches!(a, Action::Undo | Action::Redo) {
+                self.dropped = None;
+                self.error = Some("Wait for the current file operation to finish.".into())
+            } else if self.projects.saving()
+                && !matches!(a, Action::Undo | Action::Redo | Action::SaveAs)
             {
-                if files::exchange::supports(&path)
-                    || path
-                        .extension()
-                        .is_some_and(|s| s.eq_ignore_ascii_case("vibe"))
-                {
-                    self.dropped = Some(path);
-                    self.queue(Action::Open);
-                } else if let Err(e) = self.import(&path) {
-                    self.error = Some(e.to_string())
-                }
-            }
-            if let Some(a) = self.action.take() {
-                if self.file_job.is_some() && !matches!(a, Action::Undo | Action::Redo) {
+                if !self.projects.defer_during_autosave(a) {
                     self.dropped = None;
-                    self.error = Some("Wait for the current file operation to finish.".into())
-                } else if self.projects.saving()
-                    && !matches!(a, Action::Undo | Action::Redo | Action::SaveAs)
-                {
-                    if !self.projects.defer_during_autosave(a) {
-                        self.dropped = None;
-                        self.projects.show_pending_save();
-                    }
-                } else if matches!(a, Action::Close) && self.exporting.is_some() {
-                    self.error = Some("Wait for the export to finish before closing.".into())
-                } else if self.sync_before_switch(a) || self.wait_for_save(ctx, a) {
-                    // The worker will requeue this action after saving.
-                } else if matches!(a, Action::Save)
-                    && self.autosaving()
-                    && !self.projects.linked()
-                    && !self.projects.awaiting_link()
-                {
-                    self.status = "Saved on this device".into();
-                } else if matches!(a, Action::Close | Action::CloseProject)
-                    && self.closing_work(matches!(a, Action::Close))
-                    && (!self.autosaving()
-                        || (0..self.project_count()).any(|i| {
-                            (matches!(a, Action::Close) || self.project_index() == i)
-                                && self.project_at(i).1.has_work()
-                        })
-                        || (matches!(a, Action::CloseProject) && self.dirty))
-                {
-                    if matches!(a, Action::Close) && !self.autosaving() {
-                        self.prepare_close();
-                    }
-                    self.pending = Some(a);
-                } else if let Err(e) = self.perform(a) {
-                    self.error = Some(e.to_string())
+                    self.projects.show_pending_save();
                 }
+            } else if matches!(a, Action::Close) && self.exporting.is_some() {
+                self.error = Some("Wait for the export to finish before closing.".into())
+            } else if self.sync_before_switch(a) || self.wait_for_save(ctx, a) {
+                // The worker will requeue this action after saving.
+            } else if matches!(a, Action::Save)
+                && self.autosaving()
+                && !self.projects.linked()
+                && !self.projects.awaiting_link()
+            {
+                self.status = "Saved on this device".into();
+            } else if matches!(a, Action::Close | Action::CloseProject)
+                && self.closing_work(matches!(a, Action::Close))
+                && (!self.autosaving()
+                    || (0..self.project_count()).any(|i| {
+                        (matches!(a, Action::Close) || self.project_index() == i)
+                            && self.project_at(i).1.has_work()
+                    })
+                    || (matches!(a, Action::CloseProject) && self.dirty))
+            {
+                if matches!(a, Action::Close) && !self.autosaving() {
+                    self.prepare_close();
+                }
+                self.pending = Some(a);
+            } else if let Err(e) = self.perform(a) {
+                self.error = Some(e.to_string())
             }
         }
         if self.credits {
@@ -430,7 +435,6 @@ impl eframe::App for Studio {
                 );
             });
         }
-        self.palette_window(ctx);
         self.project_window(ctx);
         self.sound_controls(ctx);
         self.settings_window(ctx);

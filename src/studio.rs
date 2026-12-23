@@ -13,6 +13,7 @@ mod footer;
 pub(crate) mod ghost;
 pub(crate) mod glow;
 mod history;
+mod import;
 mod inserts;
 #[cfg(test)]
 mod interaction;
@@ -21,6 +22,7 @@ mod link;
 mod mix;
 mod palette;
 mod panes;
+pub(crate) mod picker;
 mod playback;
 mod plugged;
 mod projects;
@@ -31,6 +33,7 @@ pub(crate) use recording::{RECORD_SECONDS, dictate, record};
 mod score;
 pub(crate) use score::inspect_score;
 mod selection;
+pub(crate) use selection::EditTarget;
 mod settings;
 pub(crate) const ZOOM_MIN: f32 = 0.01;
 pub(crate) const ZOOM_MAX: f32 = 64.;
@@ -43,6 +46,7 @@ mod taskbar;
 mod thread_browser;
 mod thread_store;
 mod toolbar;
+pub(crate) mod typing;
 mod update;
 mod updater;
 mod window_memory;
@@ -63,7 +67,7 @@ pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};
 use floating::Floating;
 pub(crate) use floating::PanelState;
 pub(crate) use glow::{Mark, Place as Edited, ghost, light};
-use rfd::FileDialog;
+use picker::Dialog;
 use std::{
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver},

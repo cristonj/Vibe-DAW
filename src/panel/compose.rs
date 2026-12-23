@@ -2,6 +2,7 @@
 use super::*;
 use crate::producer::attachments::{COUNT, File, Kind, LIMIT};
 use crate::speech::Stage;
+use crate::studio::picker;
 use std::{
     borrow::Cow,
     path::PathBuf,
@@ -37,16 +38,16 @@ enum Event {
 }
 pub(super) enum Source {
     Pick,
+    /// The open file dialog.
+    Picked(mpsc::Receiver<Vec<PathBuf>>),
     Drop(Vec<PathBuf>),
     Clipboard,
 }
 
 fn load(source: Source, count: usize, mut room: usize) -> anyhow::Result<Vec<File>> {
     let paths = match source {
-        Source::Pick => rfd::FileDialog::new()
-            .set_title("Attach to Producer")
-            .pick_files()
-            .unwrap_or_default(),
+        Source::Pick => vec![],
+        Source::Picked(answer) => picker::chosen(&answer),
         Source::Drop(paths) => paths,
         Source::Clipboard => {
             let mut clipboard = arboard::Clipboard::new()?;
@@ -127,6 +128,13 @@ impl Inputs {
         if self.pending() {
             return;
         }
+        let source = match source {
+            Source::Pick => Source::Picked(picker::paths(
+                ctx,
+                picker::Dialog::files().title("Attach to Producer"),
+            )),
+            source => source,
+        };
         let count = COUNT - self.files.len();
         let room = LIMIT - self.files.iter().map(|f| f.size()).sum::<usize>();
         self.run(ctx, "Preparing files…", move |_| {

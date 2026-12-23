@@ -7,7 +7,7 @@ use crate::{
         skills::{self, Guide, STYLES, TASKS},
     },
     providers::{Connected, Job, Output, Provider},
-    studio::*,
+    studio::{shortcuts::Command, *},
 };
 use eframe::egui::*;
 use std::time::Duration;
@@ -534,11 +534,7 @@ impl Producer {
             }
         }
         if self.landed.is_some() {
-            msg.push_str(shortcut!(
-                " The edits it already made are in the song. ",
-                "Z",
-                " takes them back."
-            ));
+            msg.push_str(" The edits it already made are in the song. Undo takes them back.");
         }
         self.chain = None;
         self.ready = false;
@@ -854,7 +850,8 @@ impl Studio {
                 if tool(ui, Icon::Close, "Hide Producer").clicked() {
                     self.show_producer = false;
                 }
-                new_thread = tool(ui, Icon::NewChat, shortcut!("New thread · ", "T")).clicked();
+                new_thread =
+                    tool(ui, Icon::NewChat, &Command::NewThread.tip("New thread", a)).clicked();
                 let threads = ui.add(
                     InkButton::new(title("Threads", 13.).color(DIM)).frame_when_inactive(false),
                 );
@@ -863,7 +860,7 @@ impl Studio {
                         .circle_filled(threads.rect.right_top() + vec2(-2., 5.), 3., col);
                 }
                 browse = threads
-                    .on_hover_text(shortcut!("Browse all threads · ", "P"))
+                    .on_hover_text(Command::Threads.tip("Browse all threads", a))
                     .clicked();
             });
         });
@@ -871,11 +868,16 @@ impl Studio {
         // resizable side panel's saved width on every repaint.
         ui.allocate_ui_with_layout(vec2(w, 30.), Layout::right_to_left(Align::Center), |ui| {
             let chats = tool(ui, Icon::More, "Rename, pin or manage threads");
-            show_history = tool(ui, Icon::History, shortcut!("Project history · ", "H")).clicked();
+            show_history = tool(
+                ui,
+                Icon::History,
+                &Command::History.tip("Project history", a),
+            )
+            .clicked();
             toggle_column = tool(
                 ui,
                 Icon::ThreadColumn,
-                shortcut!("Toggle thread column · ", "B"),
+                &Command::Sidebar.tip("Toggle thread column", a),
             )
             .clicked();
             let name = if !a.chat_name.trim().is_empty() {
@@ -910,7 +912,7 @@ impl Studio {
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(name);
             browse |= details
-                .on_hover_text(shortcut!("Browse all threads · ", "P"))
+                .on_hover_text(Command::Threads.tip("Browse all threads", a))
                 .clicked();
             Popup::menu(&chats)
                 .gap(4.)

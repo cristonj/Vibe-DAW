@@ -4,6 +4,7 @@
 use super::*;
 use crate::panel::{Brief, ThreadEdit};
 use crate::studio::closed_threads::Want;
+use shortcuts::Command;
 use std::collections::{HashMap, HashSet};
 
 #[test]
@@ -242,7 +243,13 @@ impl Studio {
                         if tool(ui, Icon::Close, "Hide thread column").clicked() {
                             self.workspace.sidebar.open = false
                         }
-                        if tool(ui, Icon::Folder, shortcut!("Projects · ", "Shift+O")).clicked() {
+                        if tool(
+                            ui,
+                            Icon::Folder,
+                            &Command::Projects.tip("Projects", &self.producer),
+                        )
+                        .clicked()
+                        {
                             self.projects.open = true;
                         }
                     });
@@ -394,7 +401,7 @@ impl Sidebar {
         let down = navigating && key(Key::ArrowDown);
         let up = navigating && key(Key::ArrowUp);
         let enter = navigating && key(Key::Enter);
-        let rename = navigating && key(Key::F2);
+        let rename = navigating && studio.pressed(ui.ctx(), Command::Rename);
         // With nothing to clear, Escape belongs to whoever shows the list.
         let clear =
             navigating && (!self.query.is_empty() || self.confirm.is_some()) && key(Key::Escape);

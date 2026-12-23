@@ -13,9 +13,7 @@ impl Studio {
         self.history = History::default();
         self.selected_cue = 0;
         self.producer.clear_project();
-        self.select(0, None);
-        self.repair_selection();
-        self.select(self.track, self.clip);
+        self.show_track(0);
         self.dock = Dock::Editor;
         self.zoom = 1.;
         self.lane = Default::default();
@@ -57,6 +55,7 @@ impl Studio {
                         self.history.versions.edit(&old, &self.project, None);
                     }
                     self.select(back.primary.track, back.primary.clip);
+                    self.picked = back.primary.picked;
                     self.note = back.primary.note;
                     self.notes_selected = back.notes;
                     self.clips_selected = back.clips;
@@ -69,17 +68,17 @@ impl Studio {
                 self.open(&file)
             }
             Action::Open => {
-                if let Some(path) = FileDialog::new()
-                    .add_filter(
+                let dialog = Dialog::file()
+                    .filter(
                         "All supported projects",
                         &["vibe", "dawproject", "als", "rpp", "mmp", "mmpz"],
                     )
-                    .add_filter("Vibe project", &["vibe"])
-                    .add_filter("Other DAW projects", files::exchange::EXTENSIONS)
-                    .pick_file()
-                {
-                    self.open(&path)
-                }
+                    .filter("Vibe project", &["vibe"])
+                    .filter("Other DAW projects", files::exchange::EXTENSIONS);
+                self.ask_path(dialog, |s, path| {
+                    s.open(&path);
+                    Ok(())
+                })
             }
             Action::New
             | Action::SwitchProject(_)
@@ -93,36 +92,33 @@ impl Studio {
                 self.save(matches!(a, Action::SaveAs), None);
             }
             Action::Import => {
-                if let Some(path) = FileDialog::new()
-                    .add_filter("Audio or MIDI", &super::library::PLAYABLE)
-                    .pick_file()
-                {
-                    self.import(&path)?
-                }
+                let dialog = Dialog::files().filter("Audio or MIDI", &super::library::PLAYABLE);
+                self.ask(dialog, |s, paths| s.import(paths))
             }
             Action::ExportProject => {
-                if let Some(path) = dialog("Vibe project", "vibe", &self.project.name) {
-                    self.export_project(&path)?
-                }
+                let dialog = dialog("Vibe project", "vibe", &self.project.name);
+                self.ask_path(dialog, |s, path| s.export_project(&path))
             }
             Action::Wav => self.mix.open = true,
             scope @ (Action::Midi | Action::MidiTrack | Action::MidiClip) => {
-                if let Some(path) = dialog("MIDI", "mid", &self.project.name) {
-                    let mut song = self.project.clone();
-                    if !matches!(scope, Action::Midi) {
-                        let mut t = song.tracks[self.track].clone();
-                        if matches!(scope, Action::MidiClip) {
-                            let c = self
-                                .selected()
-                                .ok_or_else(|| anyhow::anyhow!("Select a MIDI clip"))?
-                                .clone();
-                            t.clips = vec![c].into();
-                        }
-                        song.tracks = vec![t];
+                let mut song = self.project.clone();
+                if !matches!(scope, Action::Midi) {
+                    let mut t = song.tracks[self.track].clone();
+                    if matches!(scope, Action::MidiClip) {
+                        let c = self
+                            .selected()
+                            .ok_or_else(|| anyhow::anyhow!("Select a MIDI clip"))?
+                            .clone();
+                        t.clips = vec![c].into();
                     }
-                    midi::export(&song, &path)?;
-                    self.status = format!("Exported · {}", path.display())
+                    song.tracks = vec![t];
                 }
+                let dialog = dialog("MIDI", "mid", &self.project.name);
+                self.ask_path(dialog, move |s, path| {
+                    midi::export(&song, &path)?;
+                    s.status = format!("Exported · {}", path.display());
+                    Ok(())
+                })
             }
             Action::Close => self.closing = true,
         }
@@ -214,10 +210,8 @@ impl Studio {
                 Export::Mix => self.perform(Action::Wav)?,
                 Export::Midi => self.perform(Action::Midi)?,
                 Export::Stems => {
-                    if self.exporting.is_none()
-                        && let Some(folder) = FileDialog::new().pick_folder()
-                    {
-                        self.export_stem_folder(folder)
+                    if self.exporting.is_none() {
+                        self.ask_stem_folder()
                     }
                 }
             },

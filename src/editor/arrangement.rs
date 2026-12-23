@@ -87,6 +87,9 @@ impl Studio {
         let mut move_cue = None;
         let mut picked = None;
         let width = ui.available_width() - 10.;
+        if let Some(by) = self.zoom_by.take() {
+            self.zoom_timeline(width, self.zoom * by);
+        }
         let (left, ppb, w) = self.arrangement_scale(width);
         // Let row backgrounds meet the panel divider without moving beat zero
         // relative to the automation editor or the inset toolbar.
@@ -576,7 +579,7 @@ impl Studio {
                                 c,
                                 &self.project,
                                 tint(c.tint, col),
-                                if (selected && self.clip == Some(j))
+                                if (selected && self.clip == Some(j) && self.picked == Picked::Clip)
                                     || self.clips_selected.contains(&(i, j))
                                 {
                                     ClipState::Selected

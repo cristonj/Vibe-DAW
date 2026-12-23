@@ -3,6 +3,9 @@
 use super::*;
 use eframe::App;
 
+mod editing;
+mod keys;
+
 struct Harness {
     ctx: Context,
     studio: Studio,

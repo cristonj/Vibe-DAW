@@ -24,9 +24,11 @@ impl Studio {
         });
     }
     pub(super) fn export_exchange(&mut self) {
-        if let Some(path) = dialog("DAWproject", "dawproject", &self.project.name) {
-            self.write_export(path, files::exchange::write);
-        }
+        let dialog = dialog("DAWproject", "dawproject", &self.project.name);
+        self.ask_path(dialog, |s, path| {
+            s.write_export(path, files::exchange::write);
+            Ok(())
+        });
     }
     pub(super) fn mix_window(&mut self, ctx: &Context) {
         if !self.mix.open {
@@ -127,9 +129,13 @@ impl Studio {
             }
         });
         let options = *m;
-        if export && let Some(path) = dialog(m.format.label(), m.format.ext(), &self.project.name) {
-            self.write_export(path, move |p, path| options.export(p, path));
-            open = false;
+        if export {
+            let dialog = dialog(m.format.label(), m.format.ext(), &self.project.name);
+            self.ask_path(dialog, move |s, path| {
+                s.write_export(path, move |p, path| options.export(p, path));
+                s.mix.open = false;
+                Ok(())
+            });
         }
         self.mix.open = open;
     }

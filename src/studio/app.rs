@@ -46,6 +46,7 @@ pub struct Studio {
     pub(super) path: Option<PathBuf>,
     pub(super) dirty: bool,
     pub(crate) history: History,
+    pub(super) typing: Option<super::typing::Typing>,
     pub(super) action: Option<Action>,
     pub(super) pending: Option<Action>,
     pub(super) closing: bool,
@@ -58,6 +59,10 @@ pub struct Studio {
     pub(super) last_status: String,
     pub(super) status_until: Option<std::time::Instant>,
     pub error: Option<String>,
+    pub(super) picker: super::picker::Picker,
+    /// Files dropped on the window, waiting for the end of the frame.
+    pub(super) drops: Vec<PathBuf>,
+    pub(super) question: Option<super::import::Question>,
     pub(super) file_job: Option<storage::FileJob>,
     pub(super) projects: projects::Projects,
     pub(super) stems: Option<audio::Stems>,
@@ -67,6 +72,7 @@ pub struct Studio {
     pub(super) exporting: Option<Receiver<Result<String>>>,
     pub track: usize,
     pub clip: Option<usize>,
+    pub(crate) picked: Picked,
     pub notes_selected: std::collections::BTreeSet<usize>,
     pub selected_range: Option<(f32, f32)>,
     pub clips_selected: std::collections::BTreeSet<(usize, usize)>,
@@ -89,6 +95,8 @@ pub struct Studio {
     pub(crate) inserts: inserts::Inserts,
     pub snap: f32,
     pub zoom: f32,
+    /// A zoom step from the keyboard, for the next arrangement frame.
+    pub(crate) zoom_by: Option<f32>,
     pub pitch_top: i32,
     pub velocity: f32,
     pub length: f32,
@@ -127,6 +135,8 @@ pub struct Studio {
 impl Studio {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme(&cc.egui_ctx);
+        // These keys zoom the timeline. Settings has the interface size.
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let capture = std::env::var_os("VIBE_SCREENSHOT").map(PathBuf::from);
         let demo = capture
             .as_ref()
@@ -140,6 +150,7 @@ impl Studio {
             dirty: false,
             history: History::default(),
             ghost: Default::default(),
+            typing: None,
             action: None,
             pending: None,
             closing: false,
@@ -152,6 +163,9 @@ impl Studio {
             last_status: String::new(),
             status_until: None,
             error: None,
+            picker: Default::default(),
+            drops: vec![],
+            question: None,
             file_job: None,
             projects: projects::Projects::new(capture.is_some()),
             stems: None,
@@ -161,6 +175,7 @@ impl Studio {
             exporting: None,
             track: 0,
             clip: Some(0),
+            picked: Picked::Nothing,
             notes_selected: Default::default(),
             clips_selected: Default::default(),
             tracks_selected: Default::default(),
@@ -180,6 +195,7 @@ impl Studio {
             inserts: Default::default(),
             snap: 0.25,
             zoom: 1.,
+            zoom_by: None,
             pitch_top: 65,
             velocity: 0.76,
             length: 0.5,

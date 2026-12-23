@@ -111,6 +111,7 @@ struct Session {
     status: String,
     track: usize,
     clip: Option<usize>,
+    picked: Picked,
     note: Option<usize>,
     notes_selected: std::collections::BTreeSet<usize>,
     clips_selected: std::collections::BTreeSet<(usize, usize)>,
@@ -150,6 +151,7 @@ impl Session {
             status: String::new(),
             track: 0,
             clip,
+            picked: Picked::Nothing,
             note: None,
             notes_selected: Default::default(),
             clips_selected: Default::default(),
@@ -184,6 +186,7 @@ impl Session {
             status,
             track,
             clip,
+            picked,
             note,
             notes_selected,
             clips_selected,
@@ -363,7 +366,7 @@ impl Studio {
             self.workspace.active = self.workspace.parked.len();
         }
         self.workspace.browser = false;
-        self.select(0, self.clip);
+        self.show_track(0);
         if let Some(key) = key {
             self.bind_threads(key, true);
         }
@@ -555,12 +558,13 @@ impl Studio {
             self.projects.edited();
             self.dirty = self.baseline.as_ref() != Some(&self.project);
             self.refocus(place);
-            self.status = shortcut!("Producer edited the song · ", "Z", " to undo").into();
+            self.status = self.undo_note("Producer edited the song");
             if let Some(old) = self.producer.take_replaced() {
                 self.glow.follow(&old, &self.project);
             }
             self.refresh_playback();
         }
+        let edited = self.undo_note("Producer edited the song");
         let w = &mut self.workspace;
         let mut failure = w.store.error();
         if let Err(e) = w.memory.tick(&w.store, &mut self.producer, ctx) {
@@ -571,6 +575,7 @@ impl Studio {
                 track: s.track,
                 clip: s.clip,
                 note: s.note,
+                picked: s.picked,
             };
             s.history.versions.bind(ctx, s.path.as_deref());
             if let Err(e) = s.history.versions.poll(ctx, false) {
@@ -586,7 +591,7 @@ impl Studio {
             );
             if changed {
                 s.dirty = s.baseline.as_ref() != Some(&s.project);
-                s.status = shortcut!("Producer edited the song · ", "Z", " to undo").into();
+                s.status = edited.clone();
             }
             if update {
                 s.memory.mark();

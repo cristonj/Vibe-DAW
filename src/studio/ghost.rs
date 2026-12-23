@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::suggest::{self, Suggestion};
+use shortcuts::Command;
 use std::{cell::Cell, sync::mpsc, time::Duration};
 
 mod apply;
@@ -203,7 +204,7 @@ impl Studio {
         }
     }
 
-    fn cycle_idea(&mut self, delta: isize) {
+    pub(super) fn cycle_idea(&mut self, delta: isize) {
         let listening = self.ghost.listen_origin.is_some();
         if listening {
             self.stop_idea();
@@ -259,11 +260,11 @@ impl Studio {
         if plain && press(Modifiers::NONE, Key::Escape) {
             self.stop_idea();
             self.ghost.preview = None;
-        } else if press(Modifiers::ALT, Key::P) {
+        } else if self.pressed(ctx, Command::IdeaListen) {
             self.toggle_idea();
-        } else if press(Modifiers::ALT, Key::CloseBracket) {
+        } else if self.pressed(ctx, Command::IdeaOn) {
             self.cycle_idea(1);
-        } else if press(Modifiers::ALT, Key::OpenBracket) {
+        } else if self.pressed(ctx, Command::IdeaBack) {
             self.cycle_idea(-1);
         } else if plain && press(Modifiers::NONE, Key::Tab) {
             self.ghost_accept(ctx, false);
@@ -479,7 +480,7 @@ impl Studio {
             self.ghost.spot.set(None);
             return;
         }
-        match self.ghost.control(ctx, &self.project) {
+        match self.ghost.control(ctx, &self.project, &self.producer) {
             Some(paint::Press::Accept) => {
                 // Outside the frame's own before and after comparison.
                 let (before, focus) = (self.project.clone(), self.editor_selection());

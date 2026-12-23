@@ -42,6 +42,8 @@ struct Tab {
     beat: f32,
     track: usize,
     clip: Option<usize>,
+    #[serde(default)]
+    picked: Picked,
     note: Option<usize>,
     cue: usize,
     #[serde(default)]
@@ -87,6 +89,7 @@ impl Window {
                     beat: s.beat,
                     track: s.track,
                     clip: s.clip,
+                    picked: s.picked,
                     note: s.note,
                     cue: s.selected_cue,
                     floating: Some(s.floating),
@@ -162,6 +165,7 @@ impl Window {
                     .get(p.track)
                     .is_some_and(|t| i < t.clips.len())
             });
+            p.picked = t.picked;
             p.note = t.note.filter(|&i| {
                 p.clip
                     .is_some_and(|j| i < p.project.tracks[p.track].clips[j].notes.len())

@@ -645,6 +645,9 @@ impl Studio {
                 }
             }
             self.drag = drag;
+            if response.clicked() || band.is_some() || selected.is_some() {
+                self.release_track();
+            }
             self.note = selected;
             self.notes_selected = ids;
             let cell_at = |x: f32| grid_cell(&meter, origin, origin + (x - x0) / ppb, self.snap);

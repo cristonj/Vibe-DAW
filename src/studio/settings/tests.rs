@@ -189,6 +189,8 @@ fn choices_reach_the_studio_and_survive_a_restart() {
     d.s.producer.set_wishes("Keep replies short.".into());
     d.open(Page::About);
     d.click("Restore defaults");
+    assert!(d.s.count_time, "it asks first");
+    d.click("Reset");
     assert!(!d.s.producer_left && !d.s.count_time);
     assert!(d.s.producer.devices().output.is_none());
     assert_eq!(d.s.producer.wishes(), "Keep replies short.");

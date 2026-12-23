@@ -188,7 +188,16 @@ const GRIDS: [(f32, &str); 6] = [
     (1. / 6., "1/16 triplet"),
 ];
 
+pub(super) const GUIDE: &str = "https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md";
+
 impl Studio {
+    pub(super) fn restore_defaults(&mut self, ctx: &Context) {
+        self.producer.set_studio_prefs(StudioPrefs::default());
+        self.producer.set_devices(Default::default());
+        self.apply_devices();
+        self.apply_prefs();
+        self.reset_layout(ctx);
+    }
     fn reset_layout(&mut self, ctx: &Context) {
         self.panes = Default::default();
         self.show_producer = true;
@@ -298,6 +307,7 @@ impl Studio {
                 });
             });
         });
+        self.confirm_reset(ctx);
         if !open {
             self.settings_open = false;
         }
@@ -362,6 +372,16 @@ impl Studio {
             ui.label(format!("{:.0}%", self.zoom * 100.));
             zoom_slider(ui, &mut self.zoom);
         });
+        let mut prefs = self.producer.studio_prefs();
+        row(ui, "Interface size", "", |ui| {
+            let sizes = [0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2.];
+            let names = sizes.map(|s| format!("{:.0}%", s * 100.));
+            let all: Vec<_> = sizes.into_iter().zip(names.iter().map(|n| &**n)).collect();
+            if let Some(size) = menu(ui, &all, prefs.interface) {
+                prefs.interface = size;
+            }
+        });
+        self.producer.set_studio_prefs(prefs);
         row(
             ui,
             "Panels and sizes",
@@ -508,7 +528,7 @@ impl Studio {
             const HOME: &str = "https://github.com/cristonj/Vibe-DAW";
             ui.hyperlink_to("Report a problem", format!("{HOME}/issues"));
             ui.hyperlink_to("What’s new", format!("{HOME}/releases"));
-            ui.hyperlink_to("Guide", format!("{HOME}/blob/main/docs/guide.md"));
+            ui.hyperlink_to("Guide", GUIDE);
         });
         row(ui, "Licenses", "Everything Vibe is built from.", |ui| {
             if ui.ink_button("Open").clicked() {
@@ -518,12 +538,7 @@ impl Studio {
         let note = "Your projects, accounts and what you wrote to Producer stay.";
         row(ui, "Restore defaults", note, |ui| {
             if ui.ink_button("Restore defaults").clicked() {
-                self.producer.set_studio_prefs(StudioPrefs::default());
-                self.producer.reset_keys();
-                self.producer.set_devices(Default::default());
-                self.apply_devices();
-                self.apply_prefs();
-                self.reset_layout(&ctx);
+                self.keys.reset = Some(super::shortcuts::Reset::Everything);
             }
         });
         ui.add_space(8.);

@@ -115,23 +115,12 @@ impl Studio {
     }
 
     pub(crate) fn selection_keys(&mut self, ctx: &Context) -> bool {
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
-            ctx.data_mut(|d| d.insert_temp(Id::new("find-song"), true));
-            return true;
-        }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::S))
-            && let Some(j) = self.clip
-        {
-            let ids: Vec<_> = self.clip_ids(self.track, j).into_iter().collect();
-            let at = self.beat;
-            self.arrange_edit(|p| crate::edit::split_clips(p, &ids, true, &[at]));
-            return true;
-        }
         let m = ctx.input(|i| i.modifiers);
         let key = |k| ctx.input(|i| i.key_pressed(k));
         let all = (m.command || m.ctrl) && key(Key::A);
         if key(Key::Escape) && self.tracks_selected.len() > 1 {
             self.tracks_selected.clear();
+            self.release_track();
             return true;
         }
         match self.dock {
@@ -166,6 +155,7 @@ impl Studio {
             self.note = None;
             self.notes_selected.clear();
             self.clips_selected.clear();
+            self.picked = Picked::Nothing;
             return true;
         }
         if self.note.is_none() || m.command || m.ctrl {
@@ -179,6 +169,16 @@ impl Studio {
         }
         self.shift_notes(dt, dp, 0.);
         true
+    }
+
+    pub(crate) fn split_selection(&mut self) {
+        let ids = self.target_clips();
+        if ids.is_empty() {
+            self.status = "Select a clip to split".into();
+            return;
+        }
+        let at = self.beat;
+        self.arrange_edit(|p| crate::edit::split_clips(p, &ids, true, &[at]));
     }
 
     pub(super) fn shift_notes(&mut self, mut dt: f32, mut dp: i16, mut resize: f32) {
@@ -199,7 +199,7 @@ impl Studio {
         }
     }
 
-    pub(super) fn clip_ids(&self, i: usize, j: usize) -> BTreeSet<(usize, usize)> {
+    pub(crate) fn clip_ids(&self, i: usize, j: usize) -> BTreeSet<(usize, usize)> {
         if self.clips_selected.contains(&(i, j)) {
             self.clips_selected.clone()
         } else {
@@ -225,12 +225,13 @@ impl Studio {
     }
 
     pub(super) fn pick_clip(&mut self, i: usize, j: usize, hit: &Response) {
-        let mut ids = self
-            .clip
+        // Only a picked clip joins the group, not one that is merely shown.
+        let held = self.clip.filter(|_| self.picked == Picked::Clip);
+        let mut ids = held
             .map(|k| self.clip_ids(self.track, k))
             .unwrap_or_default();
         let key = (i, j);
-        let anchor = self.clip.map(|k| (self.track, k));
+        let anchor = held.map(|k| (self.track, k));
         pick(&mut ids, key, anchor, hit, |ids, (_, k)| {
             let a = self.project.tracks[self.track].clips[k].start;
             let b = self.project.tracks[i].clips[j].start;
@@ -295,8 +296,8 @@ impl Studio {
             ids.extend(from.min(i)..=from.max(i))
         });
         let at = first.unwrap_or(i);
-        let clips = self.project.tracks.get(at).map_or(0, |t| t.clips.len());
-        self.select(at, (clips > 0).then_some(0));
+        self.show_track(at);
+        self.picked = Picked::Track;
         if ids.len() > 1 {
             self.tracks_selected = ids.iter().map(|&k| self.project.tracks[k].id.0).collect();
         }
@@ -393,10 +394,16 @@ impl Studio {
         if matches!(self.dock, Dock::Cues | Dock::Automation) {
             return;
         }
-        if self.tracks_selected.len() > 1 {
-            let ids = self.tracks_with(self.track);
-            self.arrange_edit(|p| crate::edit::duplicate_tracks(p, &ids, true));
-            return;
+        match self.edit_target() {
+            EditTarget::Tracks(ids) => {
+                self.arrange_edit(|p| crate::edit::duplicate_tracks(p, &ids, true));
+                return;
+            }
+            EditTarget::Nothing => {
+                self.status = "Select a clip or track to duplicate".into();
+                return;
+            }
+            EditTarget::Notes | EditTarget::Clips(_) => {}
         }
         if self.clips_selected.len() > 1 {
             self.duplicate_clips();
@@ -424,7 +431,7 @@ impl Studio {
         let id = t.clips.len() - 1;
         self.select(self.track, Some(id));
         self.suggest_after_clips();
-        self.status = shortcut!("Duplicated clip · ", "D").into()
+        self.status = self.undo_note("Duplicated clip");
     }
 
     pub fn delete_selection(&mut self) {
@@ -436,40 +443,43 @@ impl Studio {
             self.remove_cues(self.selected_cue);
             return;
         }
-        if self.tracks_selected.len() > 1 && self.note.is_none() {
-            let ids = self.tracks_with(self.track);
-            if self.arrange_edit(|p| crate::edit::delete_tracks(p, &ids)) {
-                self.select(ids[0], None);
-            }
-            return;
-        }
-        if matches!(self.dock, Dock::Mixer | Dock::Rack) {
-            return;
-        }
-        if self.note.is_some() {
-            let ids = self.note_indices();
-            if let Some(c) = self.selected_mut() {
-                for i in ids.into_iter().rev() {
-                    c.notes.remove(i);
+        match self.edit_target() {
+            EditTarget::Tracks(ids) => self.delete_tracks(&ids),
+            // The mixer and rack show no clips, so their keys leave clips alone.
+            _ if matches!(self.dock, Dock::Mixer | Dock::Rack) => {}
+            EditTarget::Nothing => {}
+            EditTarget::Notes => {
+                let ids = self.note_indices();
+                if let Some(c) = self.selected_mut() {
+                    for i in ids.into_iter().rev() {
+                        c.notes.remove(i);
+                    }
                 }
+                self.note = None;
+                self.notes_selected.clear();
+                self.release_track();
             }
-            self.note = None;
-            self.notes_selected.clear();
-            return;
-        }
-        if self.clips_selected.len() > 1 {
-            for (i, j) in std::mem::take(&mut self.clips_selected).into_iter().rev() {
-                self.project.tracks[i].clips.remove(j);
+            EditTarget::Clips(ids) => {
+                for (i, j) in ids.into_iter().rev() {
+                    self.project.tracks[i].clips.remove(j);
+                }
+                self.clips_selected.clear();
+                self.clip = None;
+                self.picked = Picked::Nothing;
             }
-            self.clip = None;
-            return;
         }
-        self.clips_selected.clear();
-        if let Some(i) = self.clip.take()
-            && let Some(t) = self.project.tracks.get_mut(self.track)
-            && i < t.clips.len()
-        {
-            t.clips.remove(i);
+    }
+
+    pub(crate) fn delete_tracks(&mut self, ids: &[usize]) {
+        let name = match ids {
+            &[i] => self.project.tracks.get(i).map(|t| t.name.clone()),
+            _ => None,
+        };
+        if self.arrange_edit(|p| crate::edit::delete_tracks(p, ids)) {
+            self.show_track(ids[0]);
+            if let Some(name) = name {
+                self.status = format!("Deleted track {name}");
+            }
         }
     }
 }

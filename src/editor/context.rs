@@ -5,6 +5,8 @@ use super::menu::clicked;
 pub(crate) use super::menu::item;
 use super::*;
 use crate::edit;
+use crate::studio::shortcuts::Command;
+use crate::studio::typing::folder_field;
 use std::sync::Arc;
 
 pub(crate) mod colors;
@@ -50,9 +52,9 @@ pub(crate) fn actions(ui: &mut Ui, s: &mut Studio) {
     if clicked(ui, "Slice all at playhead") {
         slice(s)
     }
-    if let Some(j) = s.clip {
-        let ids: Vec<_> = s.clip_ids(s.track, j).into_iter().collect();
-        if item(ui, "Split at playhead", "S", None) {
+    let ids = s.target_clips();
+    if !ids.is_empty() {
+        if item(ui, "Split at playhead", &s.key_hint(Command::Split), None) {
             let at = s.beat;
             s.arrange_edit(|p| edit::split_clips(p, &ids, true, &[at]));
         }
@@ -60,7 +62,7 @@ pub(crate) fn actions(ui: &mut Ui, s: &mut Studio) {
             audio::jobs::render(ui.ctx(), s, ids, false)
         }
     }
-    if item(ui, "Find and replace", shortcut!("", "F"), None) {
+    if item(ui, "Find and replace", &s.key_hint(Command::Find), None) {
         ui.ctx()
             .data_mut(|d| d.insert_temp(Id::new("find-song"), true));
     }
@@ -212,7 +214,7 @@ impl Menus {
             if item(
                 ui,
                 "Duplicate",
-                shortcut!("", "D"),
+                &s.key_hint(Command::Duplicate),
                 (s.clip_ids(i, j).len() == 1 && !t.fits(c.end(), c.length, None))
                     .then_some("No room immediately after this clip"),
             ) {
@@ -221,7 +223,7 @@ impl Menus {
                     s.duplicate()
                 })
             }
-            if cut || item(ui, "Delete", "Del", None) {
+            if cut || item(ui, "Delete", &s.key_hint(Command::Delete), None) {
                 self.edit(move |s| {
                     s.set_clips(s.clip_ids(i, j), Some((i, j)));
                     s.delete_selection()
@@ -230,9 +232,10 @@ impl Menus {
             ui.separator();
             let ids: Vec<_> = s.clip_ids(i, j).into_iter().collect();
             let here = position(hit, x, scale, &s.project.meter, s.snap);
+            let split = s.key_hint(Command::Split);
             for (name, key, at) in [
                 ("Split here", "Alt-click", here),
-                ("Split at playhead", "S", s.beat),
+                ("Split at playhead", &*split, s.beat),
             ] {
                 let inside = at > c.start && at < c.end();
                 if item(ui, name, key, (!inside).then_some("Not inside this clip")) {
@@ -392,19 +395,9 @@ impl Menus {
             let t = &tracks[i];
             let selected = track_ids(s, i);
             submenu(ui, "Track settings", |ui| {
-                let mut folder = t.folder.clone();
                 label(ui, "Folder");
-                if field(ui, &mut folder, 170., 48).changed() {
-                    let ids = selected.clone();
-                    self.edit(move |s| {
-                        s.arrange_edit(|p| {
-                            for &i in &ids {
-                                edit::track_style(p, &[i], &folder, p.tracks[i].tint)?;
-                            }
-                            Ok("Changed folder".into())
-                        });
-                    })
-                }
+                let ids = selected.iter().map(|&k| tracks[k].id.0).collect();
+                folder_field(ui, ids, &t.folder);
                 if clicked(ui, if t.disabled { "Enable" } else { "Disable" }) {
                     let ids = selected.clone();
                     let on = !t.disabled;
@@ -500,8 +493,7 @@ impl Menus {
             if clicked(ui, delete) {
                 self.edit(move |s| {
                     let ids = track_ids(s, i);
-                    s.arrange_edit(|p| edit::delete_tracks(p, &ids));
-                    s.select(i, None)
+                    s.delete_tracks(&ids)
                 })
             }
         });

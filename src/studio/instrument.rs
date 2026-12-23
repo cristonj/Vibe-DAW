@@ -472,12 +472,15 @@ impl Studio {
             content,
         );
         if let Some(op) = op {
+            let files = matches!(op, Operation::Files)
+                .then(|| picker::paths(ctx, Dialog::files().filter("Audio", library::AUDIO)));
             self.instrument_job(move |p| {
                 match op {
                     Operation::Files => {
-                        let Some(paths) = FileDialog::new().pick_files() else {
+                        let paths = files.map(|f| picker::chosen(&f)).unwrap_or_default();
+                        if paths.is_empty() {
                             return Ok("Import cancelled".into());
-                        };
+                        }
                         for path in paths {
                             let remaining = files::MAX_FRAMES
                                 .saturating_sub(p.samples.iter().map(|s| s.frames.len()).sum());
