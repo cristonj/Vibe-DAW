@@ -626,9 +626,15 @@ impl Studio {
                             InkButton::new("Export MusicXML"),
                         )
                         .clicked()
-                        && let Some(path) = dialog("MusicXML", "musicxml", &self.project.name)
                     {
-                        self.export_score(path, opt.clone());
+                        let options = opt.clone();
+                        self.ask_path(
+                            dialog("MusicXML", "musicxml", &self.project.name),
+                            move |s, path| {
+                                s.export_score(path, options);
+                                Ok(())
+                            },
+                        );
                     }
                 });
                 ui.separator();

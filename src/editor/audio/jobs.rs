@@ -157,11 +157,15 @@ pub(crate) fn render(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>, bounce: 
     });
 }
 pub(crate) fn export(ctx: &Context, s: &Studio, a: f32, b: f32) {
+    if ctx.data(|d| d.get_temp::<Job>(key()).is_some()) {
+        return;
+    }
+    let dialog = picker::Dialog::save("Selection.wav").filter("WAV", &["wav"]);
+    let answer = picker::paths(ctx, dialog);
     start(ctx, s, move |p, cancel, progress| {
-        let path = rfd::FileDialog::new()
-            .add_filter("WAV", &["wav"])
-            .set_file_name("Selection.wav")
-            .save_file()
+        let path = picker::chosen(&answer)
+            .into_iter()
+            .next()
             .context("Export cancelled")?;
         progress.store(15, Relaxed);
         let frames = crate::audio::render_range(p, a, b, None, true, cancel)?;

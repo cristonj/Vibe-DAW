@@ -1,6 +1,7 @@
 //! Handle channel strip menu actions and routing choices.
 
 use super::*;
+use crate::studio::typing::folder_field;
 use eframe::egui;
 #[derive(Clone, Copy, PartialEq)]
 enum Route {
@@ -90,10 +91,7 @@ impl Studio {
                 ui.menu_button("Channel", |ui| {
                     ui.checkbox(&mut t.disabled, "Disabled");
                     ui.label("Folder");
-                    ui.add(input_box(
-                        TextEdit::singleline(&mut t.folder).char_limit(64),
-                        false,
-                    ));
+                    folder_field(ui, vec![t.id.0], &t.folder);
                     let mut local = t.swing.is_some();
                     if ui.checkbox(&mut local, "Override swing").changed() {
                         t.swing = local.then_some(self.project.swing);

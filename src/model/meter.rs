@@ -156,6 +156,30 @@ impl MeterMap {
         format!("{bar:03}.{beat}.{sub}")
     }
 
+    /// Keeps every change that starts a bar. Returns the bar and name of each
+    /// one that cannot be used, without moving the others.
+    pub fn from_starts_lossy(
+        changes: impl IntoIterator<Item = (f32, Option<Signature>, String)>,
+    ) -> (Self, Vec<(u32, String)>) {
+        let mut map = Self::default();
+        let mut skipped = vec![];
+        for (start, signature, name) in changes {
+            let bar = map.bar_at(start);
+            match signature.filter(|s| s.validate().is_ok()) {
+                Some(signature) if start == 0. => map.0[0].signature = signature,
+                Some(signature) if start < MAX_BEATS && map.bar_start(bar) == start => {
+                    map.0.push(MeterChange {
+                        bar,
+                        start,
+                        signature,
+                    })
+                }
+                _ => skipped.push((bar, name)),
+            }
+        }
+        (map, skipped)
+    }
+
     // MIDI uses absolute ticks. Reject an unrepresentable change rather than
     // rounding it to another bar and shifting the rest of the score.
     pub fn from_starts(changes: impl IntoIterator<Item = (f32, Signature)>) -> Result<Self> {

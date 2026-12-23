@@ -72,6 +72,8 @@ pub(crate) struct StudioPrefs {
     pub prompt: crate::studio::prompter::Options,
     pub snap: f32,
     pub zoom: f32,
+    /// How large the whole interface is drawn.
+    pub interface: f32,
     pub velocity: f32,
     pub length: f32,
     pub show_producer: bool,
@@ -97,6 +99,7 @@ impl Default for StudioPrefs {
             prompt: Default::default(),
             snap: 0.25,
             zoom: 1.,
+            interface: 1.,
             velocity: 0.76,
             length: 0.5,
             show_producer: true,
@@ -128,6 +131,7 @@ impl StudioPrefs {
         );
         self.velocity = fix(self.velocity, 0.05, 1., d.velocity);
         self.length = fix(self.length, 1. / 64., 16., d.length);
+        self.interface = fix(self.interface, 0.75, 3., d.interface);
         self
     }
 }

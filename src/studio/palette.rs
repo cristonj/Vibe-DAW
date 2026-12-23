@@ -13,7 +13,6 @@ pub(super) struct Palette {
 #[derive(Clone)]
 enum Go {
     Run(Command),
-    Show(Dock),
     Browser,
     Open(Page),
     Thread(usize, u64),
@@ -28,9 +27,15 @@ struct Entry {
     go: Go,
 }
 
+impl Entry {
+    fn rank(&self, query: &str) -> Option<usize> {
+        rank(&self.name, &[self.also, &self.note], query)
+    }
+}
+
 /// How well a name answers a search. Every word has to appear. Lower is better.
-fn rank(entry: &Entry, query: &str) -> Option<usize> {
-    let name = entry.name.to_lowercase();
+pub(super) fn rank(name: &str, others: &[&str], query: &str) -> Option<usize> {
+    let name = name.to_lowercase();
     let mut worst = 0;
     for word in query.split_whitespace() {
         let score = if name.starts_with(word) {
@@ -39,7 +44,7 @@ fn rank(entry: &Entry, query: &str) -> Option<usize> {
             1
         } else if name.contains(word) {
             2
-        } else if entry.also.contains(word) || entry.note.to_lowercase().contains(word) {
+        } else if others.iter().any(|o| o.to_lowercase().contains(word)) {
             3
         } else {
             return None;
@@ -60,32 +65,6 @@ impl Studio {
                 go: Go::Run(c),
             })
             .collect();
-        for (name, also, dock) in [
-            (
-                "Show notes and steps",
-                "piano roll editor midi drums",
-                Dock::Editor,
-            ),
-            ("Show mixer", "volume pan levels loudness", Dock::Mixer),
-            (
-                "Show automation",
-                "change over time envelope curve",
-                Dock::Automation,
-            ),
-            (
-                "Show lyrics and notes",
-                "words text sections cues",
-                Dock::Cues,
-            ),
-            ("Show rack", "instruments steps patterns", Dock::Rack),
-        ] {
-            all.push(Entry {
-                name: name.into(),
-                note: String::new(),
-                also,
-                go: Go::Show(dock),
-            });
-        }
         all.push(Entry {
             name: "Browse sounds and files".into(),
             note: String::new(),
@@ -124,7 +103,6 @@ impl Studio {
     fn go(&mut self, ctx: &Context, go: Go) {
         match go {
             Go::Run(command) => self.run_command(ctx, command),
-            Go::Show(dock) => self.dock = dock,
             Go::Browser => self.library.open = true,
             Go::Open(page) => {
                 self.settings_open = true;
@@ -148,7 +126,7 @@ impl Studio {
         let mut found: Vec<_> = self
             .palette_entries()
             .into_iter()
-            .filter_map(|e| Some((rank(&e, &query)?, e)))
+            .filter_map(|e| Some((e.rank(&query)?, e)))
             .collect();
         found.sort_by_key(|(rank, _)| *rank);
         let last = found.len().saturating_sub(1);
@@ -253,7 +231,7 @@ fn the_palette_finds_actions_by_everyday_words() {
         let mut all: Vec<_> = s
             .palette_entries()
             .into_iter()
-            .filter_map(|e| Some((rank(&e, query)?, e)))
+            .filter_map(|e| Some((e.rank(query)?, e)))
             .collect();
         all.sort_by_key(|(rank, _)| *rank);
         all.into_iter().next().map(|(_, e)| e.name)

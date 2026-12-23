@@ -1,8 +1,8 @@
 //! Stores conversations and renders turns, work logs, and revert controls.
 
 use super::*;
+use crate::studio::picker::{Dialog, chosen, paths};
 use anyhow::ensure;
-use rfd::FileDialog;
 use std::{
     io::{Read, Write},
     sync::mpsc,
@@ -243,12 +243,18 @@ impl Library {
     fn transfer(&mut self, save: Option<Conversation>, ctx: Context) {
         let (tx, rx) = mpsc::sync_channel(1);
         self.transfer = Some(rx);
+        let dialog = if save.is_some() {
+            Dialog::save("Producer.vibechat")
+        } else {
+            Dialog::file()
+        };
+        let answer = paths(&ctx, dialog.filter("Vibe chat", &["vibechat"]));
         std::thread::spawn(move || {
             let result = (|| -> Transfer {
-                let picker = FileDialog::new().add_filter("Vibe chat", &["vibechat"]);
+                let path = chosen(&answer).into_iter().next();
                 if let Some(chat) = save {
                     validate_chat(&chat)?;
-                    if let Some(path) = picker.set_file_name("Producer.vibechat").save_file() {
+                    if let Some(path) = path {
                         let data = serde_json::to_vec(&chat)?;
                         ensure!(data.len() as u64 <= MAX_BYTES, "Chat exceeds 2 MB.");
                         let mut file = tempfile::NamedTempFile::new_in(
@@ -258,7 +264,7 @@ impl Library {
                         file.write_all(&data)?;
                         file.persist(path)?;
                     }
-                } else if let Some(path) = picker.pick_file() {
+                } else if let Some(path) = path {
                     return parse(std::fs::File::open(path)?).map(Some);
                 }
                 Ok(None)

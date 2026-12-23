@@ -1,5 +1,6 @@
 //! Every project's Producer threads, shown in the Producer panel.
 use super::*;
+use shortcuts::Command;
 mod sidebar;
 pub(super) use sidebar::Sidebar;
 
@@ -124,7 +125,13 @@ impl Studio {
         ui.horizontal(|ui| {
             back = heading(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if tool(ui, Icon::Plus, shortcut!("New project · ", "N")).clicked() {
+                if tool(
+                    ui,
+                    Icon::Plus,
+                    &Command::New.tip("New project", &self.producer),
+                )
+                .clicked()
+                {
                     self.queue(Action::New);
                 }
                 if ui
@@ -132,7 +139,7 @@ impl Studio {
                         InkButton::new(title("Projects…", 13.).color(DIM))
                             .frame_when_inactive(false),
                     )
-                    .on_hover_text(shortcut!("Open a project · ", "Shift+O"))
+                    .on_hover_text(Command::Projects.tip("Open a project", &self.producer))
                     .clicked()
                 {
                     self.projects.open = true;

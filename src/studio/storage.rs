@@ -4,10 +4,11 @@ use super::workspace::recovery::{Stamp, stamp};
 use super::*;
 use anyhow::ensure;
 
-enum Finished {
+pub(super) enum Finished {
     Exported(PathBuf),
     Opened(Project, PathBuf, bool, Option<Stamp>, Option<String>),
-    Imported(Project, usize, bool),
+    Imported(import::Added),
+    MidiTempo(import::Request),
     Saved(PathBuf, Option<Action>, Option<Stamp>),
 }
 pub(super) struct FileJob {
@@ -18,7 +19,7 @@ pub(super) struct FileJob {
 }
 
 impl Studio {
-    fn file_job(
+    pub(super) fn file_job(
         &mut self,
         label: &'static str,
         reading: bool,
@@ -106,90 +107,42 @@ impl Studio {
             self.save_cloud(false, then);
             return;
         }
-        let dest = if save_as || self.path.is_none() {
-            dialog("Vibe project", "vibe", &self.project.name)
-        } else {
-            self.path.clone()
-        };
-        if let Some(path) = dest {
-            let path = std::path::absolute(&path).unwrap_or(path);
-            if self
-                .key_in_use(&thread_store::Key::local(&path))
-                .is_some_and(|i| i != self.project_index())
-            {
-                self.error = Some("That file is open in another tab. Choose another name.".into());
-                return;
-            }
-            if save_as && self.projects.saving() {
-                self.stop_waiting();
-            }
-            self.pending = None;
-            let expected = (self.path.as_ref() == Some(&path))
-                .then(|| self.disk_stamp())
-                .flatten();
-            self.file_job("Saving project…", false, move |p| {
-                files::save_checked(&p, &path, || {
-                    ensure!(expected.is_none() || stamp(&path) == expected,
-                        "Another app changed this song. Save a copy or reopen the updated file before merging.");
+        match self.path.clone().filter(|_| !save_as) {
+            Some(path) => self.save_to(path, then),
+            None => {
+                let dialog = dialog("Vibe project", "vibe", &self.project.name);
+                // Closing or switching after the save waits for the answer too.
+                self.ask_path(dialog, move |s, path| {
+                    if save_as && s.projects.saving() {
+                        s.stop_waiting();
+                    }
+                    s.save_to(path, then);
                     Ok(())
-                })?;
-                Ok(Finished::Saved(path.clone(), then, stamp(&path)))
-            })
+                })
+            }
         }
     }
-    pub(super) fn import(&mut self, path: &Path) -> Result<()> {
-        ensure!(
-            self.file_job.is_none(),
-            "Another file is still being processed."
-        );
-        let path = path.to_owned();
-        let beat = self.beat;
-        let use_map = if !self.project.tracks.is_empty()
-            && path
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("mid") || s.eq_ignore_ascii_case("midi"))
+    fn save_to(&mut self, path: PathBuf, then: Option<Action>) {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        if self
+            .key_in_use(&thread_store::Key::local(&path))
+            .is_some_and(|i| i != self.project_index())
         {
-            match rfd::MessageDialog::new()
-                .set_title("Import MIDI")
-                .set_description(
-                    "Use the MIDI file\u{2019}s tempo map? Choose No to keep the song tempo.",
-                )
-                .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
-                    "File tempo".into(),
-                    "Keep song tempo".into(),
-                    "Cancel".into(),
-                ))
-                .show()
-            {
-                rfd::MessageDialogResult::Custom(s) if s == "File tempo" => true,
-                rfd::MessageDialogResult::Custom(s) if s == "Keep song tempo" => false,
-                rfd::MessageDialogResult::Yes => true,
-                rfd::MessageDialogResult::No => false,
-                _ => return Ok(()),
-            }
-        } else {
-            false
-        };
-        self.file_job("Importing…", true, move |mut next| {
-            let index = next.tracks.len();
-            let midi = path
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("mid") || s.eq_ignore_ascii_case("midi"));
-            if midi {
-                let bytes = files::read_limited(&path, 8 * 1024 * 1024)?;
-                if use_map {
-                    let mut source = Project::default();
-                    midi::import(&mut source, &bytes)?;
-                    next.bpm = source.bpm;
-                    next.tempo = source.tempo;
-                }
-                midi::import(&mut next, &bytes)?
-            } else {
-                files::add_audio(&mut next, &path, beat)?
-            }
-            Ok(Finished::Imported(next, index, midi))
-        });
-        Ok(())
+            self.error = Some("That file is open in another tab. Choose another name.".into());
+            return;
+        }
+        self.pending = None;
+        let expected = (self.path.as_ref() == Some(&path))
+            .then(|| self.disk_stamp())
+            .flatten();
+        self.file_job("Saving project…", false, move |p| {
+            files::save_checked(&p, &path, || {
+                ensure!(expected.is_none() || stamp(&path) == expected,
+                    "Another app changed this song. Save a copy or reopen the updated file before merging.");
+                Ok(())
+            })?;
+            Ok(Finished::Saved(path.clone(), then, stamp(&path)))
+        })
     }
     pub(super) fn poll_files(&mut self, ctx: &Context) {
         let Some(job) = &self.file_job else {
@@ -250,22 +203,9 @@ impl Studio {
                     self.legacy_notice();
                 }
             }
-            Ok(Finished::Imported(next, index, midi)) => {
-                self.history
-                    .versions
-                    .edit(&self.project, &next, Some("import"));
-                let focus = self.selection();
-                self.history
-                    .record(std::mem::replace(&mut self.project, next), focus, false);
-                self.select(index, Some(0));
-                self.dock = Dock::Editor;
-                self.changed();
-                self.status = if midi {
-                    "Imported MIDI"
-                } else {
-                    "Added audio at the playhead"
-                }
-                .into();
+            Ok(Finished::Imported(added)) => self.finish_import(added),
+            Ok(Finished::MidiTempo(request)) => {
+                self.question = Some(import::Question::MidiTempo(request));
             }
         }
     }
@@ -308,6 +248,26 @@ mod tests {
         finish(&mut s, &ctx);
         assert!(!s.dirty);
         assert!(files::load(&path)?.1);
+        Ok(())
+    }
+    #[test]
+    fn choosing_a_name_saves_and_then_goes_on() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("named.vibe");
+        let ctx = Context::default();
+        let frame = eframe::Frame::_new_kittest();
+        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        s.pending = Some(Action::Close);
+        s.save(false, Some(Action::Close));
+        s.poll_picker(&ctx, &frame);
+        assert!(s.file_job.is_none() && s.pending.is_some());
+        let answer = s.picker.answer.take().unwrap();
+        answer.send(vec![path.clone()]).unwrap();
+        s.poll_picker(&ctx, &frame);
+        assert!(s.pending.is_none());
+        finish(&mut s, &ctx);
+        assert!(matches!(s.action, Some(Action::Close)) && !s.dirty);
+        assert_eq!(files::load(&path)?.0, s.project);
         Ok(())
     }
     #[test]

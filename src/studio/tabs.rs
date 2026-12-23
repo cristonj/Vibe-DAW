@@ -1,6 +1,7 @@
 //! Draw project tabs and handle switching and renaming.
 
 use super::*;
+use shortcuts::Command;
 
 impl Studio {
     pub(super) fn project_strip(&mut self, ctx: &Context) {
@@ -8,7 +9,9 @@ impl Studio {
         self.advance_tab_menu(ctx);
         let edit_id = Id::new(("project-name", self.workspace.id));
         let editing = ctx.memory(|m| m.has_focus(edit_id));
-        let rename = !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::F2));
+        let rename = ctx
+            .data_mut(|d| d.remove_temp::<bool>(Id::new("rename song")))
+            .is_some();
         let reveal = ctx.data_mut(|d| {
             let last = d.get_temp_mut_or_default::<u64>(Id::new("last-project-tab"));
             let reveal = *last != self.workspace.id;
@@ -205,7 +208,7 @@ impl Studio {
                                             });
                                             if hit
                                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                                .on_hover_text(shortcut!("Close project · ", "W"))
+                                                .on_hover_text(Command::Close.tip("Close project", &self.producer))
                                                 .clicked()
                                             {
                                                 action = Some(Action::CloseProject);
@@ -240,13 +243,13 @@ impl Studio {
                                 });
                             });
                     });
-                    if tool(ui, Icon::Plus, shortcut!("New project · ", "N")).clicked() {
+                    if tool(ui, Icon::Plus, &Command::New.tip("New project", &self.producer)).clicked() {
                         self.queue(Action::New);
                     }
-                    if tool(ui, Icon::Folder, shortcut!("Open projects · ", "Shift+O")).clicked() {
+                    if tool(ui, Icon::Folder, &Command::Projects.tip("Open projects", &self.producer)).clicked() {
                         self.projects.open = true;
                     }
-                    if tool(ui, Icon::Threads, shortcut!("All project threads · ", "P")).clicked()
+                    if tool(ui, Icon::Threads, &Command::Threads.tip("All project threads", &self.producer)).clicked()
                     {
                         self.open_threads();
                     }

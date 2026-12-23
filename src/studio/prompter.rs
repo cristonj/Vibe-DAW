@@ -160,7 +160,7 @@ impl Studio {
             }
             return true;
         }
-        if !ctx.wants_keyboard_input() && key(Key::L) {
+        if !ctx.wants_keyboard_input() && self.pressed(ctx, shortcuts::Command::Teleprompter) {
             self.prompt.open ^= true;
             return true;
         }

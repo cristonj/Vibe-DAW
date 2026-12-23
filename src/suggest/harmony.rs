@@ -1,5 +1,6 @@
 //! Read chords from the song and predict where the progression goes next.
 use super::*;
+use crate::model::{flats, note_name, parse_key};
 
 /// A diatonic major or natural minor key.
 #[derive(Clone, Copy, Debug)]
@@ -7,43 +8,21 @@ pub(super) struct Scale {
     root: u8,
     steps: [u8; 7],
     minor: bool,
+    flats: bool,
 }
 
 impl Scale {
     pub fn parse(key: &str) -> Option<Self> {
-        let key = key
-            .trim()
-            .to_lowercase()
-            .replace('♭', "b")
-            .replace('♯', "#");
-        let mut chars = key.chars();
-        let mut root = match chars.next()? {
-            'c' => 0,
-            'd' => 2,
-            'e' => 4,
-            'f' => 5,
-            'g' => 7,
-            'a' => 9,
-            'b' => 11,
-            _ => return None,
-        };
-        let mut mode = chars.as_str();
-        if let Some(rest) = mode.strip_prefix('#') {
-            root += 1;
-            mode = rest;
-        } else if let Some(rest) = mode.strip_prefix('b') {
-            root += 11;
-            mode = rest;
-        }
-        let (steps, minor) = match mode.trim() {
-            "" | "major" | "maj" => ([0, 2, 4, 5, 7, 9, 11], false),
-            "minor" | "min" | "m" => ([0, 2, 3, 5, 7, 8, 10], true),
-            _ => return None,
-        };
+        let (root, minor) = parse_key(key)?;
         Some(Self {
-            root: root % 12,
-            steps,
+            root,
+            steps: if minor {
+                [0, 2, 3, 5, 7, 8, 10]
+            } else {
+                [0, 2, 4, 5, 7, 9, 11]
+            },
             minor,
+            flats: flats(key),
         })
     }
     pub fn degree(&self, pc: u8) -> Option<usize> {
@@ -95,11 +74,6 @@ impl Scale {
         };
         index(to) - index(from)
     }
-    fn flats(&self) -> bool {
-        // Relative major on the flat side of the circle of fifths.
-        let major = if self.minor { self.root + 3 } else { self.root } % 12;
-        matches!(major, 1 | 3 | 5 | 8 | 10)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,15 +104,7 @@ impl Chord {
             .unwrap_or(pitch)
     }
     pub fn name(&self, scale: Option<Scale>) -> String {
-        let names = if scale.is_some_and(|s| s.flats()) {
-            [
-                "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
-            ]
-        } else {
-            [
-                "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-            ]
-        };
+        let root = note_name(self.root, scale.is_some_and(|s| s.flats));
         let quality = match (self.third, self.fifth, self.seventh) {
             (3, 6, _) => "dim",
             (3, _, Some(_)) => "m7",
@@ -147,7 +113,7 @@ impl Chord {
             (_, _, Some(_)) => "7",
             _ => "",
         };
-        format!("{}{quality}", names[self.root as usize % 12])
+        format!("{root}{quality}")
     }
 }
 

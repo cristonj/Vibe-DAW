@@ -56,7 +56,7 @@ impl Studio {
         true
     }
 
-    pub(super) fn toggle_idea(&mut self) {
+    pub(in crate::studio) fn toggle_idea(&mut self) {
         if self.stop_idea() || self.recording.open {
             return;
         }

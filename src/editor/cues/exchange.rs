@@ -1,5 +1,5 @@
 use super::*;
-use rfd::FileDialog;
+use crate::studio::picker::Dialog;
 
 fn paste(p: &Project, s: &str, mut beat: f32, bars: u32) -> Vec<Cue> {
     let mut out = vec![];
@@ -112,6 +112,8 @@ impl Studio {
             .data_mut(|d| d.remove_temp::<LyricDraft>(draft))
             .unwrap_or_default();
         let mut add = None;
+        let mut load = false;
+        let mut save = None;
         crate::studio::floating_window(
             ctx,
             id,
@@ -140,48 +142,49 @@ impl Studio {
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if ui.ink_button("Import LRC").clicked()
-                        && let Some(path) =
-                            FileDialog::new().add_filter("Lyrics", &["lrc"]).pick_file()
-                    {
-                        match std::fs::read_to_string(path) {
-                            Ok(s) => add = Some(parse(&self.project, &s)),
-                            Err(e) => self.error = Some(e.to_string()),
-                        }
+                    if ui.ink_button("Import LRC").clicked() {
+                        load = true;
                     }
                     for ext in ["lrc", "txt"] {
-                        if ui.ink_button(format!("Export .{ext}")).clicked()
-                            && let Some(path) = FileDialog::new()
-                                .set_file_name(format!("lyrics.{ext}"))
-                                .save_file()
-                            && let Err(e) =
-                                std::fs::write(path, export(&self.project, ext == "lrc"))
-                        {
-                            self.error = Some(e.to_string());
+                        if ui.ink_button(format!("Export .{ext}")).clicked() {
+                            save = Some(ext);
                         }
                     }
                 });
             },
         );
+        if load {
+            self.ask_path(Dialog::file().filter("Lyrics", &["lrc"]), |s, path| {
+                let cues = parse(&s.project, &std::fs::read_to_string(path)?);
+                s.add_lyrics(cues)
+            });
+        }
+        if let Some(ext) = save {
+            self.ask_path(
+                Dialog::save(format!("lyrics.{ext}")).filter("Lyrics", &[ext]),
+                move |s, path| Ok(std::fs::write(path, export(&s.project, ext == "lrc"))?),
+            );
+        }
         if let Some(cues) = add {
-            let mut draft = self.project.clone();
-            let index = draft.cues.len();
-            draft.cues.extend(cues);
-            if draft.cues.len() == index
-                || draft.cues.len() > CUE_LIMIT
-                || draft.validate().is_err()
-            {
-                self.error = Some(
-                    "Check lyric timestamps, line lengths and available project space.".into(),
-                );
-            } else {
-                self.project = draft;
-                self.selected_cue = index;
-                v.paste.clear();
-                self.floating.lyrics.open = self.floating.lyrics.pinned;
+            match self.add_lyrics(cues) {
+                Ok(()) => v.paste.clear(),
+                Err(e) => self.error = Some(e.to_string()),
             }
         }
         ctx.data_mut(|d| d.insert_temp(draft, v));
+    }
+    fn add_lyrics(&mut self, cues: Vec<Cue>) -> anyhow::Result<()> {
+        let mut draft = self.project.clone();
+        let index = draft.cues.len();
+        draft.cues.extend(cues);
+        anyhow::ensure!(
+            draft.cues.len() > index && draft.cues.len() <= CUE_LIMIT && draft.validate().is_ok(),
+            "Check lyric timestamps, line lengths and available project space."
+        );
+        self.project = draft;
+        self.selected_cue = index;
+        self.floating.lyrics.open = self.floating.lyrics.pinned;
+        Ok(())
     }
 }
 #[cfg(test)]

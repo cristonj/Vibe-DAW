@@ -25,8 +25,13 @@ use std::{
     time::SystemTime,
 };
 use symphonia::core::{
-    audio::SampleBuffer, codecs::DecoderOptions, errors::Error, formats::FormatOptions,
-    io::MediaSourceStream, meta::MetadataOptions, probe::Hint,
+    audio::{Channels, SampleBuffer},
+    codecs::DecoderOptions,
+    errors::Error,
+    formats::FormatOptions,
+    io::MediaSourceStream,
+    meta::MetadataOptions,
+    probe::Hint,
 };
 
 pub(crate) const MAX_FILE: u64 = 256 * 1024 * 1024;
@@ -126,6 +131,10 @@ impl Sample {
         })
     }
     pub(crate) fn decode(data: Vec<u8>, limit: usize) -> Result<Arc<Self>> {
+        Self::decode_channels(data, limit).map(|(sample, _)| sample)
+    }
+    /// The recording in stereo, and how many channels the file has.
+    fn decode_channels(data: Vec<u8>, limit: usize) -> Result<(Arc<Self>, usize)> {
         ensure!(
             !data.is_empty() && data.len() as u64 <= MAX_FILE / 2,
             "Empty or oversized audio"
@@ -156,6 +165,7 @@ impl Sample {
             .context("No supported audio track. For video use MP4 with AAC audio.")?;
         let mut frames = Vec::new();
         let mut rate = 0;
+        let mut widest = 0;
         loop {
             let packet = match format.next_packet() {
                 Ok(p) => p,
@@ -178,8 +188,12 @@ impl Sample {
             }
             let channels = spec.channels.count();
             ensure!(
-                (1..=2).contains(&channels) && (8000..=192000).contains(&rate),
-                "Use mono or stereo audio at 8â€“192 kHz"
+                (8000..=192000).contains(&rate),
+                "Use audio from 8 to 192 kHz"
+            );
+            ensure!(
+                (1..=8).contains(&channels),
+                "Use audio with 8 channels or fewer"
             );
             ensure!(
                 frames.len() + audio.frames() <= limit,
@@ -187,25 +201,72 @@ impl Sample {
             );
             let mut buf = SampleBuffer::<f32>::new(audio.frames() as u64, spec);
             buf.copy_interleaved_ref(audio);
+            widest = widest.max(channels);
+            let fold = (channels > 2).then(|| fold_weights(spec.channels));
             for f in buf.samples().chunks_exact(channels) {
                 ensure!(f.iter().all(|x| x.is_finite()), "Non-finite audio");
+                if let Some(weights) = &fold {
+                    let side =
+                        |k: usize| -> f32 { f.iter().zip(weights).map(|(x, w)| x * w[k]).sum() };
+                    frames.push([side(0).clamp(-4., 4.), side(1).clamp(-4., 4.)]);
+                    continue;
+                }
                 frames.push([f[0].clamp(-4., 4.), f[channels - 1].clamp(-4., 4.)]);
             }
         }
         ensure!(!frames.is_empty(), "No audio frames");
         // Never embed unrelated video or alternate tracks in a shared song.
-        if multitrack {
-            return Self::from_frames(frames, rate);
+        // Older versions of Vibe cannot open surround sources, so save the stereo.
+        if multitrack || widest > 2 {
+            return Ok((Self::from_frames(frames, rate)?, widest));
         }
-        Ok(Arc::new(Self {
+        let sample = Self {
             top: Default::default(),
             peaks: frames.chunks(64).map(max_abs).collect(),
             source,
             source_hash: Default::default(),
             rate,
             frames,
-        }))
+        };
+        Ok((Arc::new(sample), widest))
     }
+}
+/// How much of each channel goes to the left and right. The weights of a side
+/// add up to one, so the fold cannot clip.
+fn fold_weights(channels: Channels) -> Vec<[f32; 2]> {
+    const SHARED: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let mut weights: Vec<_> = channels
+        .iter()
+        .map(|c| match c {
+            Channels::FRONT_LEFT => [1., 0.],
+            Channels::FRONT_RIGHT => [0., 1.],
+            Channels::LFE1 | Channels::LFE2 => [0., 0.],
+            Channels::REAR_LEFT
+            | Channels::SIDE_LEFT
+            | Channels::FRONT_LEFT_CENTRE
+            | Channels::REAR_LEFT_CENTRE
+            | Channels::FRONT_LEFT_WIDE
+            | Channels::FRONT_LEFT_HIGH
+            | Channels::TOP_FRONT_LEFT
+            | Channels::TOP_REAR_LEFT => [SHARED, 0.],
+            Channels::REAR_RIGHT
+            | Channels::SIDE_RIGHT
+            | Channels::FRONT_RIGHT_CENTRE
+            | Channels::REAR_RIGHT_CENTRE
+            | Channels::FRONT_RIGHT_WIDE
+            | Channels::FRONT_RIGHT_HIGH
+            | Channels::TOP_FRONT_RIGHT
+            | Channels::TOP_REAR_RIGHT => [0., SHARED],
+            _ => [SHARED, SHARED],
+        })
+        .collect();
+    for side in 0..2 {
+        let sum: f32 = weights.iter().map(|w| w[side]).sum();
+        for w in &mut weights {
+            w[side] /= sum.max(1.);
+        }
+    }
+    weights
 }
 pub fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>> {
     ensure!(fs::metadata(path)?.len() <= limit, "File is too large");
@@ -243,14 +304,16 @@ pub fn atomic(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Resul
     tmp.persist(path)?;
     Ok(())
 }
-pub fn add_audio(p: &mut Project, path: &Path, start: f32) -> Result<()> {
+/// Adds a recording on a new track. Returns a note when its channels were folded.
+pub fn add_audio(p: &mut Project, path: &Path, start: f32) -> Result<Option<String>> {
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
     let bytes = read_limited(path, MAX_FILE / 2)?;
-    let sample = Sample::decode(
+    let (sample, channels) = Sample::decode_channels(
         bytes,
         MAX_FRAMES.saturating_sub(p.samples.iter().map(|s| s.frames.len()).sum()),
     )?;
-    add_sample(p, &name, sample, start)
+    add_sample(p, &name, sample, start)?;
+    Ok((channels > 2).then(|| format!("Folded {channels} channels to stereo")))
 }
 pub(crate) fn add_sample(
     p: &mut Project,
@@ -839,5 +902,42 @@ fn cached_saves_follow_sample_order_and_keep_original_json() -> Result<()> {
         assert_eq!(fs::read(&path)?, serde_json::to_vec(&expected)?);
         p.samples.reverse();
     }
+    Ok(())
+}
+
+#[test]
+fn surround_folds_to_stereo_and_low_rates_say_what_works() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let write =
+        |name: &str, channels: u16, rate: u32, frame: &[f32]| -> Result<std::path::PathBuf> {
+            let path = dir.path().join(name);
+            let spec = hound::WavSpec {
+                channels,
+                sample_rate: rate,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            };
+            let mut w = hound::WavWriter::create(&path, spec)?;
+            for _ in 0..4800 {
+                for &x in frame {
+                    w.write_sample(x)?;
+                }
+            }
+            w.finalize()?;
+            Ok(path)
+        };
+    // Left, right, centre, bass, back left and back right. Only the centre plays.
+    let six = write("surround.wav", 6, 48_000, &[0., 0., 0.5, 0., 0., 0.])?;
+    let mut p = Project::demo();
+    let note = add_audio(&mut p, &six, 0.)?;
+    assert_eq!(note.as_deref(), Some("Folded 6 channels to stereo"));
+    let [l, r] = p.samples.last().unwrap().frames[2400];
+    assert!(l > 0.05 && (l - r).abs() < 1e-6, "{l} {r}");
+    let song = dir.path().join("song.vibe");
+    save(&p, &song)?;
+    assert_eq!(load(&song)?.0.samples.last().unwrap().frames[2400], [l, r]);
+    let low = write("low.wav", 1, 4_000, &[0.1])?;
+    let e = add_audio(&mut p, &low, 0.).unwrap_err();
+    assert!(e.to_string().contains("8 to 192 kHz"), "{e}");
     Ok(())
 }

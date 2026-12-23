@@ -20,6 +20,8 @@ use std::{
 pub(crate) const PLAYABLE: [&str; 12] = [
     "wav", "flac", "mp3", "ogg", "m4a", "mp4", "m4v", "mov", "aif", "aiff", "mid", "midi",
 ];
+/// Everything playable except MIDI.
+pub(crate) const AUDIO: &[&str] = PLAYABLE.split_at(10).0;
 const MAX_FOLDERS: usize = 16;
 const MAX_FILES: usize = 20_000;
 /// The least room the arrangement keeps beside the docked browser.
@@ -1298,7 +1300,7 @@ impl Studio {
                 self.fetch(ctx, item, Some(place));
                 Ok(())
             }
-            Item::File(path) if is_midi(&path) => self.import(&path),
+            Item::File(path) if is_midi(&path) => self.import(vec![path]),
             Item::File(_) => {
                 self.fetch(ctx, item, Some(place));
                 Ok(())
@@ -1341,9 +1343,11 @@ impl Studio {
             }
             Item::SavePreset => self.save_preset(ctx),
             Item::AddFolder => {
-                if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                    self.add_folder(folder, ctx);
-                }
+                let ctx = ctx.clone();
+                self.ask_path(Dialog::folder(), move |s, folder| {
+                    s.add_folder(folder, &ctx);
+                    Ok(())
+                });
                 Ok(())
             }
         };

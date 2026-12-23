@@ -10,6 +10,16 @@ pub(crate) fn menu_item(ui: &mut Ui, name: &str, disabled: Option<&str>) -> bool
     menu_row(ui, name, key, disabled, vec2(174., 23.))
 }
 
+/// A letter pressed with the key that starts commands on this system.
+pub(crate) fn command_key(letter: &str) -> String {
+    let command = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    format!("{command}+{letter}")
+}
+
 /// One context-menu row with an optional shortcut. A disabled row explains
 /// why on hover. Returns true, and closes the menu, when the row is clicked.
 pub(crate) fn menu_row(

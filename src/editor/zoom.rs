@@ -70,9 +70,14 @@ impl Studio {
     }
 
     pub(crate) fn timeline_zoom(&mut self, ui: &mut Ui, width: f32) {
+        let mut zoom = self.zoom;
+        zoom_controls(ui, &mut zoom, ZOOM_MIN);
+        self.zoom_timeline(width, zoom);
+    }
+    pub(super) fn zoom_timeline(&mut self, width: f32, zoom: f32) {
         let (left, ppb, _) = self.arrangement_scale(width);
         let old = self.zoom;
-        zoom_controls(ui, &mut self.zoom, ZOOM_MIN);
+        self.zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
         if old != self.zoom {
             self.lane.offset = anchored(
                 self.lane.offset,

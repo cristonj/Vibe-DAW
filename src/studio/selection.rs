@@ -1,6 +1,16 @@
 //! Keep editor selection valid as tracks, clips and notes change.
 
 use super::*;
+use crate::edit::ClipId;
+
+/// What a key such as Delete or Duplicate acts on.
+#[derive(Debug, PartialEq)]
+pub(crate) enum EditTarget {
+    Nothing,
+    Notes,
+    Clips(Vec<ClipId>),
+    Tracks(Vec<usize>),
+}
 
 impl Studio {
     pub(super) fn editor_selection(&self) -> EditorSelection {
@@ -16,6 +26,7 @@ impl Studio {
             track: self.track,
             clip: self.clip,
             note: self.note,
+            picked: self.picked,
         }
     }
     pub fn select(&mut self, track: usize, clip: Option<usize>) {
@@ -28,6 +39,11 @@ impl Studio {
                 .get(self.track)
                 .is_some_and(|t| i < t.clips.len())
         });
+        self.picked = if self.clip.is_some() {
+            Picked::Clip
+        } else {
+            Picked::Nothing
+        };
         self.notes_selected.clear();
         self.clips_selected.clear();
         self.tracks_selected.clear();
@@ -36,6 +52,43 @@ impl Studio {
         if let Some(c) = self.selected() {
             let high = c.notes.iter().map(|n| n.pitch).max().unwrap_or(65) as i32;
             self.pitch_top = (high + 2).clamp(13, 127)
+        }
+    }
+    /// Shows the first clip of a track without picking it.
+    pub(crate) fn show_track(&mut self, track: usize) {
+        self.select(track, Some(0));
+        self.picked = Picked::Nothing;
+    }
+    pub(crate) fn edit_target(&self) -> EditTarget {
+        if self.note.is_some() {
+            return EditTarget::Notes;
+        }
+        if self.tracks_selected.len() > 1 {
+            return EditTarget::Tracks(self.tracks_with(self.track));
+        }
+        match (self.picked, self.clip) {
+            (Picked::Clip, Some(j)) => {
+                EditTarget::Clips(self.clip_ids(self.track, j).into_iter().collect())
+            }
+            (Picked::Track, _) if self.track < self.project.tracks.len() => {
+                EditTarget::Tracks(vec![self.track])
+            }
+            _ => EditTarget::Nothing,
+        }
+    }
+    /// The picked clips, or the clip whose notes are being edited.
+    pub(crate) fn target_clips(&self) -> Vec<ClipId> {
+        match (self.edit_target(), self.clip) {
+            (EditTarget::Clips(ids), _) => ids,
+            (EditTarget::Notes, Some(j)) => self.clip_ids(self.track, j).into_iter().collect(),
+            _ => vec![],
+        }
+    }
+    /// Work inside the clip editor lets go of a picked track, so a second
+    /// Delete never reaches the track behind the notes.
+    pub(crate) fn release_track(&mut self) {
+        if self.picked == Picked::Track {
+            self.picked = Picked::Nothing;
         }
     }
     pub fn selected(&self) -> Option<&Clip> {
@@ -97,6 +150,10 @@ impl Studio {
         }
         self.track = self.track.min(self.project.tracks.len().saturating_sub(1));
         if self.selected().is_none() {
+            // Another clip may be shown in its place, but it is not picked.
+            if self.picked == Picked::Clip {
+                self.picked = Picked::Nothing;
+            }
             self.clip = self
                 .project
                 .tracks

@@ -1,11 +1,13 @@
 //! Arrangement menus queue edits until the track and clip drawing pass ends.
 
 use super::arrangement::commands;
+use super::clipboard::{Clipboard, room};
 use super::menu::clicked;
 pub(crate) use super::menu::item;
 use super::*;
 use crate::edit;
-use std::sync::Arc;
+use crate::studio::shortcuts::Command;
+use crate::studio::typing::folder_field;
 
 pub(crate) mod colors;
 
@@ -20,10 +22,6 @@ pub(crate) fn submenu(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
 type Edit = Box<dyn FnOnce(&mut Studio)>;
 #[derive(Default)]
 pub(super) struct Menus(Option<Edit>);
-#[derive(Clone)]
-struct Clipboard(Vec<CopiedClip>);
-#[derive(Clone)]
-struct CopiedClip(usize, Clip, Vec<Arc<crate::files::Sample>>);
 fn position(hit: &Response, x: f32, scale: f32, m: &MeterMap, snap: f32) -> f32 {
     let pointer = menu::opening_position(hit);
     hit.ctx.data_mut(|d| {
@@ -50,9 +48,9 @@ pub(crate) fn actions(ui: &mut Ui, s: &mut Studio) {
     if clicked(ui, "Slice all at playhead") {
         slice(s)
     }
-    if let Some(j) = s.clip {
-        let ids: Vec<_> = s.clip_ids(s.track, j).into_iter().collect();
-        if item(ui, "Split at playhead", "S", None) {
+    let ids = s.target_clips();
+    if !ids.is_empty() {
+        if item(ui, "Split at playhead", &s.key_hint(Command::Split), None) {
             let at = s.beat;
             s.arrange_edit(|p| edit::split_clips(p, &ids, true, &[at]));
         }
@@ -60,7 +58,7 @@ pub(crate) fn actions(ui: &mut Ui, s: &mut Studio) {
             audio::jobs::render(ui.ctx(), s, ids, false)
         }
     }
-    if item(ui, "Find and replace", shortcut!("", "F"), None) {
+    if item(ui, "Find and replace", &s.key_hint(Command::Find), None) {
         ui.ctx()
             .data_mut(|d| d.insert_temp(Id::new("find-song"), true));
     }
@@ -111,63 +109,18 @@ impl Menus {
         }
     }
 
-    fn paste(&mut self, ui: &mut Ui, t: &Track, i: usize, at: f32, name: &str) {
-        let data = ui
-            .ctx()
-            .data(|d| d.get_temp::<Clipboard>(Id::new("clip-copy")));
-        let reason = match &data {
-            None => Some("Copy or cut a clip first"),
-            Some(Clipboard(items))
-                if items.iter().any(|CopiedClip(row, c, _)| {
-                    *row == 0
-                        && (c.sample.is_some() != (t.sound == Sound::Audio)
-                            || !t.fits(at + c.start, c.length, None))
-                }) =>
-            {
-                Some("Choose a compatible empty range")
-            }
-            _ => None,
+    fn paste(&mut self, ui: &mut Ui, p: &Project, i: usize, at: f32, (name, key): (&str, &str)) {
+        let clips = match Clipboard::read(ui.ctx()) {
+            Some(Clipboard::Clips(clips)) => clips,
+            _ => vec![],
         };
-        if item(ui, name, "", reason)
-            && let Some(Clipboard(items)) = data
-        {
-            self.edit(move |s| {
-                if items.iter().any(|CopiedClip(row, c, _)| {
-                    s.project.tracks.get(i + row).is_none_or(|t| {
-                        c.sample.is_some() != (t.sound == Sound::Audio)
-                            || !t.fits(at + c.start, c.length, None)
-                    })
-                }) {
-                    s.status = "Choose compatible empty tracks for all clips".into();
-                    return;
-                }
-                let mut ids = std::collections::BTreeSet::new();
-                for CopiedClip(row, mut c, sample) in items {
-                    let i = i + row;
-                    c.start += at;
-                    for (index, a) in c
-                        .sample
-                        .iter_mut()
-                        .chain(c.takes.iter_mut().map(|t| &mut t.sample))
-                        .zip(sample)
-                    {
-                        let samples = &mut s.project.samples;
-                        *index = samples
-                            .iter()
-                            .position(|x| Arc::ptr_eq(x, &a))
-                            .unwrap_or_else(|| {
-                                samples.push(a);
-                                samples.len() - 1
-                            });
-                    }
-                    let t = &mut s.project.tracks[i];
-                    ids.insert((i, t.clips.len()));
-                    c.id = crate::model::ObjectId::new();
-                    t.clips.push(c);
-                }
-                s.set_clips(ids, None);
-                s.panes.collapsed = false;
-            })
+        let reason = if clips.is_empty() {
+            Some("Copy or cut a clip first".into())
+        } else {
+            room(p, &clips, i, at).err().map(|e| e.to_string())
+        };
+        if item(ui, name, key, reason.as_deref()) {
+            self.edit(move |s| s.paste_clips(clips, i, at))
         }
     }
 
@@ -182,37 +135,24 @@ impl Menus {
         hit.context_menu(|ui| {
             let t = &s.project.tracks[i];
             let c = &t.clips[j];
-            let cut = clicked(ui, "Cut");
-            if cut || clicked(ui, "Copy") {
-                let ids = s.clip_ids(i, j);
-                let top = ids.first().unwrap().0;
-                let left = ids
-                    .iter()
-                    .map(|&(a, b)| s.project.tracks[a].clips[b].start)
-                    .fold(f32::INFINITY, f32::min);
-                let data = Clipboard(
-                    ids.into_iter()
-                        .map(|(a, b)| {
-                            let mut c = s.project.tracks[a].clips[b].clone();
-                            c.start -= left;
-                            let sample = c
-                                .sample
-                                .into_iter()
-                                .chain(c.takes.iter().map(|t| t.sample))
-                                .map(|k| s.project.samples[k].clone())
-                                .collect();
-                            CopiedClip(a - top, c, sample)
-                        })
-                        .collect(),
-                );
-                ui.ctx()
-                    .data_mut(|d| d.insert_temp(Id::new("clip-copy"), data))
+            let key = |k: &str| crate::skin::command_key(k);
+            let cut = item(ui, "Cut", &key("X"), None);
+            if cut || item(ui, "Copy", &key("C"), None) {
+                let ids: Vec<_> = s.clip_ids(i, j).into_iter().collect();
+                let ctx = ui.ctx().clone();
+                self.edit(move |s| {
+                    s.copy_clips(&ctx, &ids);
+                    if cut {
+                        s.set_clips(ids.into_iter().collect(), Some((i, j)));
+                        s.delete_selection()
+                    }
+                })
             }
-            self.paste(ui, t, i, s.beat, "Paste");
+            self.paste(ui, &s.project, i, s.beat, ("Paste", &key("V")));
             if item(
                 ui,
                 "Duplicate",
-                shortcut!("", "D"),
+                &s.key_hint(Command::Duplicate),
                 (s.clip_ids(i, j).len() == 1 && !t.fits(c.end(), c.length, None))
                     .then_some("No room immediately after this clip"),
             ) {
@@ -221,7 +161,7 @@ impl Menus {
                     s.duplicate()
                 })
             }
-            if cut || item(ui, "Delete", "Del", None) {
+            if item(ui, "Delete", &s.key_hint(Command::Delete), None) {
                 self.edit(move |s| {
                     s.set_clips(s.clip_ids(i, j), Some((i, j)));
                     s.delete_selection()
@@ -230,9 +170,10 @@ impl Menus {
             ui.separator();
             let ids: Vec<_> = s.clip_ids(i, j).into_iter().collect();
             let here = position(hit, x, scale, &s.project.meter, s.snap);
+            let split = s.key_hint(Command::Split);
             for (name, key, at) in [
                 ("Split here", "Alt-click", here),
-                ("Split at playhead", "S", s.beat),
+                ("Split at playhead", &*split, s.beat),
             ] {
                 let inside = at > c.start && at < c.end();
                 if item(ui, name, key, (!inside).then_some("Not inside this clip")) {
@@ -360,7 +301,7 @@ impl Menus {
             if clicked(ui, "Slice all at playhead") {
                 self.edit(slice)
             }
-            self.paste(ui, t, i, at, "Paste here");
+            self.paste(ui, p, i, at, ("Paste here", ""));
             let mut c = pattern(&p.meter, at);
             let bar = c.start;
             let end = c.end().min(MAX_BEATS);
@@ -392,19 +333,9 @@ impl Menus {
             let t = &tracks[i];
             let selected = track_ids(s, i);
             submenu(ui, "Track settings", |ui| {
-                let mut folder = t.folder.clone();
                 label(ui, "Folder");
-                if field(ui, &mut folder, 170., 48).changed() {
-                    let ids = selected.clone();
-                    self.edit(move |s| {
-                        s.arrange_edit(|p| {
-                            for &i in &ids {
-                                edit::track_style(p, &[i], &folder, p.tracks[i].tint)?;
-                            }
-                            Ok("Changed folder".into())
-                        });
-                    })
-                }
+                let ids = selected.iter().map(|&k| tracks[k].id.0).collect();
+                folder_field(ui, ids, &t.folder);
                 if clicked(ui, if t.disabled { "Enable" } else { "Disable" }) {
                     let ids = selected.clone();
                     let on = !t.disabled;
@@ -500,8 +431,7 @@ impl Menus {
             if clicked(ui, delete) {
                 self.edit(move |s| {
                     let ids = track_ids(s, i);
-                    s.arrange_edit(|p| edit::delete_tracks(p, &ids));
-                    s.select(i, None)
+                    s.delete_tracks(&ids)
                 })
             }
         });

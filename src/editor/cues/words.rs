@@ -262,6 +262,8 @@ impl Studio {
             }
         });
         let i = v.unit;
+        let key = self.project.key_at(c.start).to_owned();
+        let named = |n| pitch_name_in(n, &key);
         let count = c.words.len();
         let w = &mut c.words[i];
         ui.horizontal_wrapped(|ui| {
@@ -275,7 +277,7 @@ impl Studio {
             ));
             ui.add(switch(&mut w.stress, "Stress", MINT));
             ui.ink_menu_button(
-                w.pitch.map(pitch_name).unwrap_or_else(|| "Melody".into()),
+                w.pitch.map(named).unwrap_or_else(|| "Melody".into()),
                 |ui| {
                     if ui.ink_button("Clear pitch").clicked() {
                         w.pitch = None;
@@ -306,7 +308,7 @@ impl Studio {
                                 InkButton::new(format!(
                                     "{}  {}",
                                     track.name,
-                                    pitch.map(pitch_name).unwrap_or_default()
+                                    pitch.map(named).unwrap_or_default()
                                 )),
                             )
                             .clicked()

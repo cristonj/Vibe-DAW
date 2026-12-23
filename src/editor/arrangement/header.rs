@@ -1,4 +1,5 @@
 use super::*;
+use crate::studio::shortcuts::Command;
 impl Studio {
     pub(super) fn arrangement_header(
         &mut self,
@@ -57,15 +58,23 @@ impl Studio {
                 ui.label(title("Arrangement", 16.));
                 ui.add_space(7.);
             }
+            let import_hint = Command::Import.tip("Import audio or MIDI", &self.producer);
+            let add_hint = Command::AddTrack.tip("Add track", &self.producer);
             ui.add_enabled_ui(self.project.tracks.len() < MAX_TRACKS, |ui| {
                 let add = control(
                     ui,
                     Icon::Plus,
                     if show_add { "Add track" } else { "" },
-                    "Add track",
+                    &add_hint,
                     RAISED,
                     FG,
                 );
+                if ui
+                    .data_mut(|d| d.remove_temp::<bool>(Id::new("add track")))
+                    .is_some()
+                {
+                    Popup::open_id(ui.ctx(), Popup::default_response_id(&add));
+                }
                 Popup::menu(&add).show(|ui| {
                     for sound in Sound::SYNTHS {
                         let row =
@@ -97,7 +106,7 @@ impl Studio {
                 ui,
                 Icon::Import,
                 if show_import { "Import" } else { "" },
-                shortcut!("Import audio or MIDI  ·  ", "I"),
+                &import_hint,
                 RAISED,
                 FG,
             )

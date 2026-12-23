@@ -49,8 +49,8 @@ Vibe checks GitHub for a new release when it starts. When one is out, an **Updat
 
 1. **Play the demo.** Press **Space** to play or pause Afterglow. **Home** stops playback.
 2. **Move around.** Click a ruler to seek immediately. Drag the timeline or piano roll ruler to preview a position while the music keeps playing, then release to jump there. **Loop** repeats the bar range shown above the timeline. Open that range to change it, adjust swing or fit the song.
-3. **Start your own.** **File → New project** opens a blank session. Choose **+ Add track**, drag in a file or use **Import**. Audio starts at the playhead. MIDI becomes editable tracks from beat zero.
-4. **Arrange clips.** Double-click an empty bar to create a clip. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. Use separate tracks to layer parts at the same time.
+3. **Start your own.** **File → New project** opens a blank session. Choose **+ Add track**, drag in files or use **Import**. Several files come in together as one undo step. Audio starts at the playhead. MIDI becomes editable tracks from beat zero.
+4. **Arrange clips.** Double-click an empty bar to create a clip. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. **Ctrl+C** and **Ctrl+V** copy clips to the playhead, also into another project. Use separate tracks to layer parts at the same time.
 5. **Come back tomorrow.** Close Vibe and reopen it. Your tabs come back in order with the same song in front. Vibe restores the window, panel sizes, editor, selection, zoom and playhead. Playback stays stopped.
 
 ### Where your work goes
@@ -73,15 +73,15 @@ Open or drop a DAWproject, REAPER RPP, Ableton Live ALS or LMMS MMP/MMPZ arrange
 
 On Windows 11, if the pointer catches where two displays don’t line up, try **Settings → System → Display → Multiple displays → [Ease cursor movement between displays](https://blogs.windows.com/windows-insider/2022/02/16/announcing-windows-11-insider-preview-build-22557/)**. This setting applies to all apps.
 
-Use the magnifiers in **Arrangement** or **Automation** for the shared timeline, from 1% to 6,400%. The piano roll, step grid and waveform have independent zoom controls. Drag the percentage left or right for continuous zoom, hold **Shift** for fine adjustments or click it to reset to 100%.
+Use the magnifiers in **Arrangement** or **Automation** for the shared timeline, from 1% to 6,400%. The piano roll, step grid and waveform have independent zoom controls. Drag the percentage left or right for continuous zoom, hold **Shift** for fine adjustments or click it to reset to 100%. **Ctrl+=** and **Ctrl+-** zoom the shared timeline and **Ctrl+0** fits the song. To make text and buttons larger, open **Settings → General → Interface size**.
 
 Drag the divider beside the track names, above the editor or beside Producer. Right-click the Producer button in the top bar to dock it on the left or right. Hide the track names with the button beside **Arrangement**. The arrow at the far right of the editor tabs folds the editor down to a strip. Click any tab to bring it back. The tabs share one height, so switching editors keeps the divider in place.
 
 Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up Vibe. Settings are remembered between launches.
 
-- **General** has the panels, Producer side, zoom, position display and what new projects open.
+- **General** has the panels, Producer side, interface size, position display and what new projects open.
 - **Audio & MIDI** picks the device Vibe plays through and records from, tests the sound, lists connected keyboards and sets the control sounds.
-- **Editing** has snap, new-note defaults and Tab suggestions. **Shortcuts** changes any key.
+- **Editing** has snap, new-note defaults and Tab suggestions. **Shortcuts** changes any key, and tooltips and menus show the keys you chose.
 - **Producer** sets what it may hear and look up, and **How you like to work** is sent with every message, such as your genre or how much to explain.
 - **Providers** and **Usage** show your plans. See [Plans, limits and usage](#plans-limits-and-usage).
 - **Files & sharing** shows what Vibe keeps on this computer and clears it.
@@ -234,6 +234,8 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | Keys | Action |
 | --- | --- |
 | **Space** / **Home** | Play or pause / stop |
+| **R** / **C** | Record / turn the loop on or off |
+| **Page Up** / **Page Down** | Back / forward one bar (**Shift** for one section) |
 | **Ctrl+,** | Open Settings |
 | **Ctrl+L** | Follow the playhead |
 | **Ctrl+N** / **Ctrl+O** | New / open project |
@@ -244,19 +246,25 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | **Ctrl+Shift+P** | Find any action, setting, thread or project by name |
 | **F2** | Rename the active project |
 | **Ctrl+S** / **Ctrl+Shift+S** | Save immediately / choose a new local file |
-| **Ctrl+I** / **Ctrl+E** | Import / export WAV |
+| **Ctrl+I** / **Ctrl+E** | Import / export audio |
 | **Ctrl+Z** / **Ctrl+Y** | Undo / redo |
+| **Ctrl+C** / **Ctrl+X** / **Ctrl+V** | Copy / cut / paste clips or notes |
 | **S** | Split selected clips at the playhead |
+| **M** / **Shift+S** | Mute / solo the selected tracks |
+| **Ctrl+Shift+T** | Add a track |
+| **Ctrl+=** / **Ctrl+-** / **Ctrl+0** | Zoom in / out / to fit |
+| **Alt+1** to **Alt+5** | Notes, rack, mixer, automation, lyrics |
+| **L** | Teleprompter |
 | **Ctrl+F** | Find and replace names, lyrics or pitches |
 | **Shift+drag** on the ruler | Select whole bars across tracks |
 | **Alt+drag** a clip | Copy the selection to a compatible track |
-| **Ctrl+D** / **Delete** | Duplicate clip / delete selection |
+| **Ctrl+D** / **Delete** | Duplicate the selection / delete it |
 | **Ctrl+K** / **Ctrl+Enter** | Focus the Producer prompt / send |
 | **Ctrl+B** | Show or hide the Producer thread list |
 | **Ctrl+H** | Open the history |
 | **Ctrl+A** / **Esc** | Select all notes in the clip / clear the selection |
 | **Arrows** | Nudge selected notes by a semitone or snap step (**Shift** for an octave) |
-| **Alt+P** | Start or stop a Tab preview |
+| **Alt+P** / **Alt+[** / **Alt+]** | Hear a suggestion / previous / next |
 | **Tab** / **Ctrl+Right** / **Esc** | Accept / partly accept / dismiss an autocomplete suggestion |
 
 ### Arrange a section
@@ -267,7 +275,7 @@ Drag along the bottom edge of the ruler to set and enable a loop. Shift-drag any
 
 In the same menu, enable **Tempo and key lane**. Double-click to add tempo, drag a point to change time and BPM, or right-click for a ramp or deletion. Right-click the lane to set a key. Drag a cue to move it, double-click to jump, or right-click to rename or delete it. **Check song** lists possible problems. Click a result to jump to its track and bar.
 
-Drag a track name to reorder. Right-click it for color, playback and duplication controls. Give consecutive tracks the same folder in **Track settings**. Click the folder header to fold it or use its mute and solo buttons.
+Click a track name to select the track. **Delete** then removes it, and Undo brings it back. Drag a track name to reorder. Right-click it for color, playback and duplication controls. Give consecutive tracks the same folder in **Track settings**. Click the folder header to fold it or use its mute and solo buttons.
 
 ### Edit a recording
 
@@ -285,12 +293,12 @@ Select an audio clip and open **Audio**. Use the magnifiers or drag the percenta
 | Song | One tempo from 30 to 300 BPM, up to 48 tracks and 4,096 quarter notes (1,024 bars in 4/4) |
 | Time signatures | 1–32 beats per bar, with a denominator of 1, 2, 4, 8 or 16. Changes start on a bar line |
 | Automation | Six lanes per track, up to 4,096 points per lane |
-| Audio | Mono or stereo, up to ten minutes of total decoded audio at 48 kHz |
+| Audio | 8 to 192 kHz. Mono or stereo, with surround folded to stereo. Up to ten minutes of total decoded audio at 48 kHz |
 | Project file | Up to 256 MiB |
 | MIDI | PPQ format 0 or 1 with tempo changes, lyrics, pitch bends and controllers |
 | Voices | Up to 128 at once on each channel |
 
-An empty project adopts the MIDI tempo map and bar-aligned time signatures. In an existing song choose whether to adopt the file tempo map or keep the current one. The existing meter stays in place. Vibe flags unsupported mid-bar signature changes during meter import.
+An empty project adopts the MIDI tempo map and bar-aligned time signatures. In an existing song choose whether to adopt the file tempo map or keep the current one. The existing meter stays in place. Vibe skips a time signature it cannot use, keeps the notes and says which one it skipped.
 
 The logo responds to the pointer and follows the beat during playback. It stays still when Windows animation effects are off at launch.
 

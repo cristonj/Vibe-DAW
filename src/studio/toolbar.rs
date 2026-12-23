@@ -280,7 +280,12 @@ impl Studio {
                             self.open_score(ui.ctx());
                             ui.close();
                         }
-                        if crate::editor::context::item(ui, "Teleprompter", "L", None) {
+                        if crate::editor::context::item(
+                            ui,
+                            "Teleprompter",
+                            &self.key_hint(Hotkey::Teleprompter),
+                            None,
+                        ) {
                             self.prompt.open = true;
                             ui.close();
                         }
@@ -321,6 +326,16 @@ impl Studio {
                         self.settings_open = true;
                         ui.close();
                     }
+                    // A narrow window has little room. Settings links to both.
+                    if !history && action_item(ui, "Keyboard shortcuts…", "") {
+                        self.settings_open = true;
+                        self.book.page = super::settings::Page::Shortcuts;
+                        ui.close();
+                    }
+                    if !history && action_item(ui, "Guide", "") {
+                        ui.ctx().open_url(OpenUrl::new_tab(super::settings::GUIDE));
+                        ui.close();
+                    }
                     if action_item(ui, "Control sounds…", "") {
                         self.sounds.open = true;
                         ui.close();
@@ -353,14 +368,23 @@ impl Studio {
                     egui::Button::new("Choose folder\u{2026}"),
                 )
                 .clicked()
-                && let Some(folder) = rfd::FileDialog::new().pick_folder()
             {
-                self.export_stem_folder(folder);
+                self.ask_stem_folder();
                 ui.close();
             }
         });
     }
-    pub(super) fn export_stem_folder(&mut self, folder: std::path::PathBuf) {
+    pub(super) fn ask_stem_folder(&mut self) {
+        self.ask_path(Dialog::folder(), |s, folder| {
+            anyhow::ensure!(
+                s.exporting.is_none(),
+                "Wait for the current export to finish."
+            );
+            s.export_stem_folder(folder);
+            Ok(())
+        });
+    }
+    fn export_stem_folder(&mut self, folder: std::path::PathBuf) {
         let o = &self.stem_options;
         let job = audio::Stems {
             master: o.master,
@@ -612,6 +636,7 @@ impl Studio {
                 .is_none_or(|range| range == (self.project.loop_start, self.project.loop_end));
         let stop = format!("Stop · {}", self.key_hint(Hotkey::Stop));
         let play = format!("Play or pause · {}", self.key_hint(Hotkey::Play));
+        let looping = Hotkey::LoopToggle.tip("Loop selected bars", &self.producer);
         let keys = [
             (Icon::Start, "Return to the beginning"),
             (Icon::Stop, stop.as_str()),
@@ -623,7 +648,7 @@ impl Studio {
                 },
                 play.as_str(),
             ),
-            (Icon::Loop, "Loop selected bars"),
+            (Icon::Loop, looping.as_str()),
         ];
         let compact = r.width() < STRIP - 1.;
         let key_size = if compact { 28. } else { 34. };

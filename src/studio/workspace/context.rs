@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::editor::context::item;
+use shortcuts::Command;
 
 #[derive(Clone)]
 enum Step {
@@ -23,7 +24,7 @@ impl Studio {
         hit.context_menu(|ui| {
             let (id, path) = self.tab_info(i);
             let mut steps = Vec::new();
-            if item(ui, "Close", shortcut!("", "W"), None) {
+            if item(ui, "Close", &self.key_hint(Command::Close), None) {
                 steps.extend([Step::Switch(id), Step::Close(id)])
             }
             for (caption, start) in [("Close others", 0), ("Close to the right", i + 1)] {
@@ -47,7 +48,7 @@ impl Studio {
                 }
             }
             ui.separator();
-            if item(ui, "Duplicate project", shortcut!("", "Shift+N"), None) {
+            if item(ui, "Duplicate project", &self.key_hint(Command::Fork), None) {
                 steps.extend([Step::Switch(id), Step::Fork(id)])
             }
             #[cfg(windows)]

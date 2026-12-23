@@ -158,7 +158,7 @@ pub(super) fn show(ctx: &Context, studio: &mut Studio) {
             |ui| {
                 switcher(ui, history, project, shot == Some("history-versions"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    export(ui, history, project, shot == Some("history-export"));
+                    export(ui, history, shot == Some("history-export"));
                     if !narrow
                         && let Some(base) = &since
                         && ui.add(thread_start()).clicked()
@@ -399,7 +399,7 @@ fn blank(ui: &mut Ui, heading: &str, detail: &str) {
     ui.label(title(heading, 14.));
     label(ui, detail);
 }
-fn export(ui: &mut Ui, h: &mut Timeline, p: &Project, open: bool) {
+fn export(ui: &mut Ui, h: &mut Timeline, open: bool) {
     let key = InkButton::new("Export").min_size(vec2(0., 32.));
     menu(ui, key, RectAlign::BOTTOM_END, open, |ui| {
         ui.set_width(168.);
@@ -410,11 +410,15 @@ fn export(ui: &mut Ui, h: &mut Timeline, p: &Project, open: bool) {
                  Vibe never uploads it.",
             )
             .clicked()
-            && let Some(folder) = FileDialog::new()
-                .set_title("Save song, recordings and history to a local vibeprojects folder")
-                .pick_folder()
         {
-            h.save_to_git(folder, p);
+            let dialog = Dialog::folder()
+                .title("Save song, recordings and history to a local vibeprojects folder");
+            picker::ask(ui.ctx(), dialog, |s, folder| {
+                for folder in folder {
+                    s.history.versions.save_to_git(folder, &s.project);
+                }
+                Ok(())
+            });
         }
         if item(ui, Icon::Branch, "GitHub…").clicked() {
             h.github_open = true;
@@ -422,12 +426,14 @@ fn export(ui: &mut Ui, h: &mut Timeline, p: &Project, open: bool) {
         if item(ui, Icon::File, "Export log…")
             .on_hover_text("Save the full change log as JSON")
             .clicked()
-            && let Some(path) = FileDialog::new()
-                .add_filter("JSON", &["json"])
-                .set_file_name("history.json")
-                .save_file()
         {
-            h.export_log(path);
+            let dialog = Dialog::save("history.json").filter("JSON", &["json"]);
+            picker::ask(ui.ctx(), dialog, |s, path| {
+                for path in path {
+                    s.history.versions.export_log(path);
+                }
+                Ok(())
+            });
         }
     });
 }

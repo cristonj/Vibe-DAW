@@ -570,7 +570,12 @@ impl Ghost {
     }
 
     /// Name the suggestion and its keys, with buttons for the same actions.
-    pub(super) fn control(&mut self, ctx: &Context, project: &Project) -> Option<Press> {
+    pub(super) fn control(
+        &mut self,
+        ctx: &Context,
+        project: &Project,
+        producer: &Producer,
+    ) -> Option<Press> {
         self.pill = None;
         let spot = self.spot.take()?;
         let (idx, total) = self.count();
@@ -610,15 +615,15 @@ impl Ghost {
                                 if listening { FG } else { MINT },
                             );
                             let tip = if listening {
-                                "Stop preview  Alt+P"
+                                "Stop preview"
                             } else if bars == 0 {
-                                "Play the backing track for these lines  Alt+P"
+                                "Play the backing track for these lines"
                             } else {
-                                "Hear this idea in the mix  Alt+P"
+                                "Hear this idea in the mix"
                             };
                             if hit
                                 .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text(tip)
+                                .on_hover_text(Command::IdeaListen.tip(tip, producer))
                                 .clicked()
                             {
                                 press = Some(Press::Listen);
@@ -632,15 +637,14 @@ impl Ghost {
                             }
                             if total > 1 {
                                 if word(ui, "‹", true, DIM)
-                                    .on_hover_text("Previous idea  Alt+[")
+                                    .on_hover_text(Command::IdeaBack.tip("Previous idea", producer))
                                     .clicked()
                                 {
                                     press = Some(Press::Prev);
                                 }
-                                word(ui, &format!("{}/{total}", idx + 1), false, DIM)
-                                    .on_hover_text("Cycle alternatives with Alt+[ and Alt+]");
+                                word(ui, &format!("{}/{total}", idx + 1), false, DIM);
                                 if word(ui, "›", true, DIM)
-                                    .on_hover_text("Next idea  Alt+]")
+                                    .on_hover_text(Command::IdeaOn.tip("Next idea", producer))
                                     .clicked()
                                 {
                                     press = Some(Press::Next);
