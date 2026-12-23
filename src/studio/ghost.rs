@@ -43,7 +43,7 @@ impl Anchor {
         }
     }
 
-    fn predict(self, p: &Project, s: Selection) -> Option<Suggestion> {
+    fn predict(self, p: &Project, s: Selection) -> Vec<Suggestion> {
         let candidates = match self {
             Self::Roll { beat, edited, .. } => s
                 .clip
@@ -51,21 +51,21 @@ impl Anchor {
             Self::Lyric(i, _) => suggest::lyric(p, i),
             Self::Arrange { beat, until, scope } => suggest::sections(p, beat, until, scope),
         };
-        let mut choices = candidates.into_iter();
-        let mut best = choices.next()?;
-        // Keep the highest-ranked ending. Include its following lines when
-        // the predictor has also supplied a longer version of that same text.
-        if let Some(first) = best.text.first().cloned() {
-            for candidate in choices {
-                if candidate.text.first() == Some(&first)
-                    && candidate.text.len() + candidate.cues.len()
-                        > best.text.len() + best.cues.len()
-                {
-                    best = candidate;
+        let mut out: Vec<Suggestion> = Vec::new();
+        for candidate in candidates {
+            if let Some(first) = candidate.text.first()
+                && let Some(prev) = out
+                    .iter_mut()
+                    .find(|existing| existing.text.first() == Some(first))
+            {
+                if candidate.text.len() + candidate.cues.len() > prev.text.len() + prev.cues.len() {
+                    *prev = candidate;
                 }
+                continue;
             }
+            out.push(candidate);
         }
-        Some(best)
+        out
     }
 }
 
@@ -73,13 +73,25 @@ struct Preview {
     anchor: Anchor,
     project: Project,
     selection: Selection,
-    /// The song tab and editor this belongs to.
-    place: (u64, Dock),
+    /// The song tab this suggestion belongs to. Survives dock/track switches so
+    /// the musician can preview across screens before accepting or ignoring.
+    workspace: u64,
     due: f64,
-    worker: Option<mpsc::Receiver<Option<Suggestion>>>,
-    idea: Option<Suggestion>,
+    worker: Option<mpsc::Receiver<Vec<Suggestion>>>,
+    ideas: Vec<Suggestion>,
+    index: usize,
     asked: bool,
     announced: bool,
+}
+
+impl Preview {
+    fn current(&self) -> Option<&Suggestion> {
+        self.ideas.get(self.index)
+    }
+
+    fn current_mut(&mut self) -> Option<&mut Suggestion> {
+        self.ideas.get_mut(self.index)
+    }
 }
 
 #[derive(Default)]
@@ -157,7 +169,14 @@ impl Ghost {
 
     fn idea(&self) -> Option<&Suggestion> {
         let v = self.preview.as_ref()?;
-        v.idea.as_ref()
+        v.current()
+    }
+
+    fn count(&self) -> (usize, usize) {
+        let Some(v) = self.preview.as_ref() else {
+            return (0, 0);
+        };
+        (v.index, v.ideas.len())
     }
 }
 
@@ -180,40 +199,57 @@ impl Studio {
                     && self.selected_cue == i
                     && (self.capture.is_some() || self.ghost.caret && focus == Some(id))
             }
-            Anchor::Roll { .. } => {
-                self.dock == Dock::Editor && !self.panes.collapsed && focus.is_none()
-            }
-            Anchor::Arrange { .. } => focus.is_none(),
+            Anchor::Roll { .. } | Anchor::Arrange { .. } => focus.is_none(),
+        }
+    }
+
+    fn cycle_idea(&mut self, delta: isize) {
+        let listening = self.ghost.listen_origin.is_some();
+        if listening {
+            self.stop_idea();
+        }
+        let Some(v) = self.ghost.preview.as_mut() else {
+            return;
+        };
+        if v.ideas.len() <= 1 {
+            return;
+        }
+        let len = v.ideas.len() as isize;
+        v.index = (v.index as isize + delta).rem_euclid(len) as usize;
+        v.announced = false;
+        if listening {
+            self.toggle_idea();
         }
     }
 
     pub(super) fn ghost_keys(&mut self, ctx: &Context) {
         let visible = self.ghost.visible.replace(false);
         let Some(v) = &self.ghost.preview else { return };
-        let s = v.selection;
+        let lyric = matches!(v.anchor, Anchor::Lyric(..));
         let card = self.ghost.lyric_card.take();
         let on_control = |p: Pos2| {
             self.ghost.pill.is_some_and(|r| r.contains(p)) || card.is_some_and(|r| r.contains(p))
         };
-        let moved = ctx.input(|i| {
+        let typed = ctx.input(|i| {
             i.events.iter().any(|e| match e {
                 Event::PointerButton {
                     pos, pressed: true, ..
-                } => !on_control(*pos),
+                } if lyric => !on_control(*pos),
                 Event::Ime(_) | Event::Text(_) => true,
                 _ => false,
             })
         });
-        if moved
+        if typed
             || !self.ghost_valid(ctx, v.anchor)
-            || v.place != (self.workspace.id, self.dock)
-            || (self.track, self.clip, self.note) != (s.track, s.clip, s.note)
+            || v.workspace != self.workspace.id
+            || v.project != self.project
         {
             self.stop_idea();
             self.ghost.preview = None;
             return;
         }
-        if !visible {
+        let has_idea = v.current().is_some();
+        if !visible && !has_idea {
             self.ghost.caret = false;
             return;
         }
@@ -225,6 +261,10 @@ impl Studio {
             self.ghost.preview = None;
         } else if press(Modifiers::ALT, Key::P) {
             self.toggle_idea();
+        } else if press(Modifiers::ALT, Key::CloseBracket) {
+            self.cycle_idea(1);
+        } else if press(Modifiers::ALT, Key::OpenBracket) {
+            self.cycle_idea(-1);
         } else if plain && press(Modifiers::NONE, Key::Tab) {
             self.ghost_accept(ctx, false);
         } else if press(Modifiers::CTRL, Key::ArrowRight) {
@@ -240,20 +280,23 @@ impl Studio {
         if self.project != v.project {
             return;
         }
-        let Some(mut idea) = v.idea.take() else {
+        let Some(mut idea) = v.current_mut().map(|s| std::mem::take(s)) else {
             return;
         };
-        let mut next = self.project.clone();
+        let before = self.project.clone();
+        let mut next = before.clone();
         let rest = apply::accept(&mut next, &mut idea, partial);
-        if next.validate().is_err() || next == self.project {
+        if next.validate().is_err() || next == before {
             return;
         }
         self.history.finish();
         self.project = next;
+        self.glow.follow(&before, &self.project);
         self.ghost.accepted = self.ghost.accepted.saturating_add(1);
         if rest {
             v.project = self.project.clone();
-            v.idea = Some(idea);
+            v.ideas = vec![idea];
+            v.index = 0;
             self.ghost.preview = Some(v);
         } else if let Anchor::Roll { drums, .. } = v.anchor
             && let Some(c) = self.selected()
@@ -392,7 +435,8 @@ impl Studio {
 
     fn capture_ghost(&mut self, anchor: Anchor, accept: usize) {
         let selection = self.selection();
-        let Some(mut idea) = anchor.predict(&self.project, selection) else {
+        let mut ideas = anchor.predict(&self.project, selection);
+        let Some(mut idea) = (!ideas.is_empty()).then(|| ideas.remove(0)) else {
             return;
         };
         for _ in 0..accept {
@@ -400,14 +444,16 @@ impl Studio {
                 return;
             }
         }
+        ideas.insert(0, idea);
         self.ghost.preview = Some(Preview {
             anchor,
             selection,
             project: self.project.clone(),
-            place: (self.workspace.id, self.dock),
+            workspace: self.workspace.id,
             due: 0.,
             worker: None,
-            idea: Some(idea),
+            ideas,
+            index: 0,
             asked: false,
             announced: true,
         });
@@ -446,6 +492,17 @@ impl Studio {
                 }
             }
             Some(paint::Press::Listen) => self.toggle_idea(),
+            Some(paint::Press::Prev) => self.cycle_idea(-1),
+            Some(paint::Press::Next) => self.cycle_idea(1),
+            Some(paint::Press::Track(track)) => {
+                if track < self.project.tracks.len() {
+                    self.track = track;
+                    self.clip = self.project.tracks[track].clips.len().checked_sub(1);
+                    self.note = None;
+                    self.dock = Dock::Editor;
+                    self.panes.collapsed = false;
+                }
+            }
             None => {}
         }
     }
@@ -474,27 +531,33 @@ impl Studio {
                 anchor,
                 project: self.project.clone(),
                 selection: self.selection(),
-                place: (self.workspace.id, self.dock),
+                workspace: self.workspace.id,
                 due: now + if asked { 0. } else { delay },
                 worker: None,
-                idea: None,
+                ideas: vec![],
+                index: 0,
                 asked,
                 announced: false,
             });
         }
         let Some(v) = &self.ghost.preview else { return };
         if !self.ghost_valid(ctx, v.anchor)
-            || v.place != (self.workspace.id, self.dock)
+            || v.workspace != self.workspace.id
             || (changed && v.project != self.project)
         {
             self.ghost.preview = None;
             return;
         }
         let v = self.ghost.preview.as_mut().unwrap();
-        if let Some(idea) = v.idea.as_ref() {
+        if let Some(idea) = v.current() {
             if !v.announced && self.ghost.visible.get() {
+                let more = if v.ideas.len() > 1 {
+                    format!(" · Alt+] for {}/{}", v.index + 1, v.ideas.len())
+                } else {
+                    String::new()
+                };
                 self.status = format!(
-                    "{} · Tab accepts, Ctrl+Right takes {}, Esc dismisses",
+                    "{} · Tab accepts, Ctrl+Right takes {}{more}, Esc dismisses",
                     idea.title,
                     if idea.text.is_empty() {
                         "one bar"
@@ -512,8 +575,9 @@ impl Studio {
         }
         if let Some(rx) = &v.worker {
             match rx.try_recv() {
-                Ok(Some(idea)) => {
-                    v.idea = Some(idea);
+                Ok(ideas) if !ideas.is_empty() => {
+                    v.ideas = ideas;
+                    v.index = 0;
                     self.ghost.reveal = v.asked;
                     ctx.request_repaint()
                 }

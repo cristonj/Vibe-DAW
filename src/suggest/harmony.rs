@@ -300,7 +300,46 @@ pub(super) fn forecast(
     } else {
         matching.nth(variant)
     };
-    if variant > 0 && row.is_none() {
+    let neural_chord = |seq: &[Option<Chord>], b: usize, rank: usize| -> Option<Chord> {
+        let s = scale?;
+        let to_rel = |c: Option<Chord>| -> Option<(u8, bool)> {
+            let c = c?;
+            Some(((c.root + 12 - s.root) % 12, c.third == 3))
+        };
+        let n = seq.len();
+        let prev3 = [
+            if n >= 3 { to_rel(seq[n - 3]) } else { None },
+            if n >= 2 { to_rel(seq[n - 2]) } else { None },
+            if n >= 1 { to_rel(seq[n - 1]) } else { None },
+        ];
+        if prev3[2].is_none() {
+            return None;
+        }
+        let bar_in_phrase = b.saturating_sub(origin);
+        let ranked = super::model::predict_harmony(
+            prev3,
+            s.minor,
+            bar_in_phrase % 8,
+            bar_in_phrase % 4 == 3,
+        );
+        let (rel_pc, is_min, _) = *ranked.get(rank).or_else(|| ranked.first())?;
+        let root = (s.root + rel_pc) % 12;
+        let third = if is_min { 3 } else { 4 };
+        let fifth =
+            if is_min && s.degree((root + 6) % 12).is_some() && s.degree((root + 7) % 12).is_none()
+            {
+                6
+            } else {
+                7
+            };
+        Some(Chord {
+            root,
+            third,
+            fifth,
+            seventh: seventh.then_some(if is_min { 10 } else { 11 }),
+        })
+    };
+    if variant > 0 && row.is_none() && scale.is_none() {
         return None;
     }
     let heard = out.iter().any(Option::is_some);
@@ -322,14 +361,15 @@ pub(super) fn forecast(
             Some(scale?.chord(row[step % 4], seventh))
         };
         let next = if variant > 0 {
-            from_table()
+            from_table().or_else(|| neural_chord(&out, b, variant.min(3)))
         } else if heard {
             recall(&out)
                 .or_else(|| (b >= origin + 4).then(|| out[b - 4]).flatten())
+                .or_else(|| neural_chord(&out, b, 0))
                 .or_else(from_table)
                 .or_else(|| out.iter().rev().flatten().next().copied())
         } else {
-            from_table()
+            from_table().or_else(|| neural_chord(&out, b, 0))
         };
         out.push(next);
     }

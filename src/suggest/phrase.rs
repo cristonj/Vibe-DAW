@@ -72,9 +72,11 @@ pub(super) fn ideas(at: &Place) -> Vec<Suggestion> {
         out.extend(m.develop(&targets, 0, Shape::Rise));
         out.extend(m.develop(&targets, 0, Shape::Broken));
     } else if bass {
+        out.extend(m.neural(&targets));
         out.extend(m.develop(&targets, 0, Shape::Walk));
         out.extend(m.develop(&targets, 1, Shape::Plain));
     } else {
+        out.extend(m.neural(&targets));
         out.extend(m.develop(&targets, 0, Shape::Answer));
         out.extend(m.develop(&targets, 0, Shape::Climb));
     }
@@ -98,6 +100,120 @@ enum Shape {
 }
 
 impl Phrase<'_> {
+    /// Neural phrase continuation guided by the embedded offline MelodyNet.
+    fn neural(&self, targets: &[Bar]) -> Option<Suggestion> {
+        let first = targets[0];
+        let last = targets[targets.len() - 1];
+        let origin = self.origin(first.index);
+        let begun = first.from > first.start + TIGHT && !self.bars[first.index].is_empty();
+        let at = first.index + usize::from(begun);
+        let plan = forecast(
+            &self.chords,
+            self.scale.filter(|_| self.backed),
+            origin,
+            at,
+            last.index + 1 - at,
+            0,
+        )?;
+        let role = match self.at.source().sound {
+            Sound::Bass => 1,
+            Sound::Keys | Sound::Pad => 2,
+            Sound::Pluck => 3,
+            _ => 0,
+        };
+        let history: Vec<Note> = self.bars[..=first.index]
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        let mut last_pitch = history.last()?.pitch as i32;
+        let (lo, hi) = if role == 1 { (28, 55) } else { (52, 84) };
+        let mut last_ints = [0i32; 4];
+        for (slot, w) in history.windows(2).rev().take(4).enumerate() {
+            last_ints[3 - slot] = w[1].pitch as i32 - w[0].pitch as i32;
+        }
+        let mut prev_onsets = [0.0f32; 16];
+        let seed_bar = self.bars[..=first.index]
+            .iter()
+            .rev()
+            .find(|b| !b.is_empty());
+        if let Some(sb) = seed_bar {
+            for n in sb {
+                let s = ((n.start * 4.0).round() as usize).min(15);
+                prev_onsets[s] = 1.0;
+            }
+        }
+        let scale_root = self.scale.map_or(0, |s| s.degree(0).map_or(0, |_| 0));
+        let _ = scale_root;
+        let is_minor = self
+            .at
+            .p
+            .key_at(self.at.clip().start + self.at.cursor)
+            .to_lowercase()
+            .contains("min");
+        let mut out = vec![];
+        for (idx, target) in targets.iter().enumerate() {
+            let start = self.at.p.meter.bar_start(target.index as u32 + 1);
+            let offset = start - self.at.clip().start;
+            let from = (target.from - offset).max(0.0);
+            let end = (target.end - offset).max(from);
+            let cur_ch = plan.get(target.index).copied().flatten();
+            let nxt_ch = plan.get(target.index + 1).copied().flatten();
+            let to_rel = |c: Option<Chord>| c.map(|c| (c.root % 12, c.third == 3));
+            let reg = ((last_pitch - lo) as f32 / (hi - lo) as f32).clamp(0.0, 1.0);
+            let closes = self.at.closes_phrase(target.index);
+            let pred = super::model::predict_melody(
+                to_rel(cur_ch),
+                to_rel(nxt_ch),
+                &prev_onsets,
+                last_ints,
+                reg,
+                is_minor,
+                target.index.saturating_sub(origin),
+                closes,
+                role,
+            );
+            let mut steps: Vec<usize> = (0..16)
+                .filter(|&s| pred.onsets[s] >= 0.48)
+                .filter(|&s| {
+                    let b = s as f32 * 0.25;
+                    b >= from - 1e-3 && b < end - MIN_NOTE_BEATS
+                })
+                .collect();
+            if steps.is_empty() && from < end - MIN_NOTE_BEATS {
+                steps.push(((from * 4.0).ceil() as usize).min(15));
+            }
+            let mut bar_onsets = [0.0f32; 16];
+            for (k, &s) in steps.iter().enumerate() {
+                bar_onsets[s] = 1.0;
+                let beat = s as f32 * 0.25;
+                let next_beat = steps
+                    .get(k + 1)
+                    .map_or(end, |&ns| (ns as f32 * 0.25).min(end));
+                let dur = pred.duration.min(next_beat - beat).max(MIN_NOTE_BEATS);
+                let delta = pred.intervals.get((idx + k) % 3).map_or(0, |&(d, _)| d);
+                let mut p = (last_pitch + delta).clamp(lo, hi);
+                // Strong beats snap to chord tones; weak beats snap to the active scale.
+                if s % 4 == 0 {
+                    if let Some(ch) = cur_ch {
+                        p = ch.nearest(p).clamp(lo, hi);
+                    }
+                } else if let Some(sc) = self.scale {
+                    p = sc.snap(p).clamp(lo, hi);
+                }
+                let vel = (pred.velocity + if s % 4 == 0 { 0.06 } else { -0.04 }).clamp(0.42, 0.95);
+                out.push(Note::new(fold(p), beat + offset, dur, vel));
+                last_ints.rotate_left(1);
+                last_ints[3] = p - last_pitch;
+                last_pitch = p;
+            }
+            if !steps.is_empty() {
+                prev_onsets = bar_onsets;
+            }
+        }
+        Suggestion::notes("Melodic answer", self.at, out)
+    }
+
     /// Repeat the phrase's rhythm on the coming chords and close the last bar.
     fn develop(&self, targets: &[Bar], variant: usize, shape: Shape) -> Option<Suggestion> {
         let first = targets[0];

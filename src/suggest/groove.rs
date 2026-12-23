@@ -33,6 +33,7 @@ pub(super) fn ideas(at: &Place, edited: Option<u8>) -> Vec<Suggestion> {
         out.extend(develop(at, &bars, edited, Shape::Fill));
     }
     out.extend(develop(at, &bars, edited, Shape::Plain));
+    out.extend(neural(at, &bars, if turns { 1 } else { 3 }));
     if at.bars.len() > 1 {
         out.extend(develop(at, &bars, edited, Shape::Build));
         out.extend(develop(at, &bars, edited, Shape::Half));
@@ -129,6 +130,80 @@ fn develop(
         Shape::Half => "Half-time",
     };
     Suggestion::notes(title, at, out)
+}
+
+/// Neural drum pocket & fill continuation powered by the embedded GrooveNet.
+fn neural(at: &Place, history: &[Vec<Note>], style: usize) -> Option<Suggestion> {
+    let meter = &at.p.meter;
+    let first = at.bars.first()?.index;
+    let seed = history[..=first].iter().rev().find(|b| !b.is_empty())?;
+    let mut prev_grid = [[0.0f32; 16]; 4];
+    let lane_of = |pitch: u8| -> Option<usize> {
+        match pitch {
+            35 | KICK => Some(0),
+            SNARE | CLAP | 37 | 40 => Some(1),
+            42 | 44 => Some(2),
+            46 | CRASH => Some(3),
+            _ => None,
+        }
+    };
+    for n in seed {
+        if let Some(lane) = lane_of(n.pitch) {
+            let step = ((n.start * 4.0).round() as usize).min(15);
+            prev_grid[lane][step] = 1.0;
+        }
+    }
+    const PITCHES: [u8; 4] = [KICK, SNARE, 42, 46];
+    let mut out = vec![];
+    for (i, target) in at.bars.iter().enumerate() {
+        let start = meter.bar_start(target.index as u32 + 1);
+        let offset = start - at.clip().start;
+        let from = if i == 0 {
+            (at.cursor - offset).max(0.0)
+        } else {
+            0.0
+        };
+        let end = (target.end - offset).max(from);
+        if (end - 4.0).abs() > 0.05 {
+            return None;
+        }
+        let bar_in_phrase = target.index.saturating_sub(at.origin()) % 4;
+        let bar_style = if at.closes_phrase(target.index) {
+            style
+        } else {
+            0
+        };
+        let pred = super::model::predict_groove(&prev_grid, at.p.bpm, bar_in_phrase, bar_style);
+        let mut next_grid = [[0.0f32; 16]; 4];
+        for lane in 0..4 {
+            for step in 0..16 {
+                let beat = step as f32 * 0.25;
+                if pred.hits[lane][step] < 0.5 || beat < from - 1e-3 || beat >= end - MIN_NOTE_BEATS
+                {
+                    continue;
+                }
+                next_grid[lane][step] = 1.0;
+                out.push(Note::new(
+                    PITCHES[lane],
+                    beat + offset,
+                    0.25,
+                    pred.velocities[lane][step],
+                ));
+            }
+        }
+        if bar_style == 0 {
+            prev_grid = next_grid;
+        }
+    }
+    Suggestion::notes(
+        if style == 1 {
+            "Pocket + fill"
+        } else {
+            "Pocket groove"
+        },
+        at,
+        out,
+    )
 }
 
 /// The bar one period back, unless that was a one-off and the bars around it agree.

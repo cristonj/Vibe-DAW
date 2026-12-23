@@ -61,7 +61,7 @@ impl Desk {
         while std::time::Instant::now() < deadline {
             self.idle(1);
             match &self.studio.ghost.preview {
-                Some(v) if v.idea.is_none() => std::thread::sleep(Duration::from_millis(2)),
+                Some(v) if v.ideas.is_empty() => std::thread::sleep(Duration::from_millis(2)),
                 Some(_) => {
                     self.idle(2);
                     return self.studio.ghost.visible.get();
@@ -140,12 +140,13 @@ impl Desk {
     fn propose(&mut self, ending: &str, next: &[&str]) {
         let v = self.studio.ghost.preview.as_mut().unwrap();
         let cue = |(i, t): (usize, &&str)| Cue::new(24. + 8. * i as f32, *t, true);
-        v.idea = Some(Suggestion {
+        v.ideas = vec![Suggestion {
             title: "Next lines".into(),
             text: vec![(2, ending.into())],
             cues: next.iter().enumerate().map(cue).collect(),
             ..Default::default()
-        });
+        }];
+        v.index = 0;
         self.idle(3);
         assert!(self.studio.ghost.active());
     }
@@ -246,21 +247,41 @@ fn navigation_and_playback_never_start_a_preview() {
 }
 
 #[test]
-fn a_context_switch_or_escape_clears_the_preview() {
-    for step in 0..4 {
+fn preview_survives_view_inspection_and_clears_on_escape_or_new_song() {
+    // Switching docks or inspecting another track keeps the preview alive.
+    let mut d = Desk::chords();
+    d.key(Key::Space, CTRL);
+    assert!(d.settle());
+    let before = d.studio.project.clone();
+    d.studio.dock = Dock::Mixer;
+    d.idle(2);
+    assert!(d.studio.ghost.active());
+    d.studio.select(0, None);
+    d.idle(2);
+    assert!(d.studio.ghost.active());
+    assert_eq!(d.studio.project, before);
+
+    // Alt+] cycles through multiple ranked alternatives when available.
+    let (_, total) = d.studio.ghost.count();
+    if total > 1 {
+        d.key(Key::CloseBracket, Modifiers::ALT);
+        d.idle(1);
+        assert_eq!(d.studio.ghost.count().0, 1);
+    }
+
+    // Escape or switching to another song tab clears the preview.
+    for step in 0..2 {
         let mut d = Desk::chords();
         d.key(Key::Space, CTRL);
         assert!(d.settle());
         let before = d.studio.project.clone();
         match step {
-            0 => d.studio.dock = Dock::Mixer,
-            1 => d.studio.select(0, None),
-            2 => d.key(Key::Escape, Modifiers::NONE),
+            0 => d.key(Key::Escape, Modifiers::NONE),
             _ => d.studio.workspace_action(Action::New),
         }
         d.idle(3);
         assert!(!d.studio.ghost.active(), "step {step}");
-        if step < 3 {
+        if step == 0 {
             assert_eq!(d.studio.project, before);
         }
     }

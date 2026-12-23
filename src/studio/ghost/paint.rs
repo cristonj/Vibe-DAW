@@ -33,6 +33,9 @@ const CONTROL: Vec2 = vec2(360., 40.);
 pub(super) enum Press {
     Accept,
     Listen,
+    Prev,
+    Next,
+    Track(usize),
 }
 
 impl Ghost {
@@ -62,7 +65,7 @@ impl Ghost {
         self.preview
             .iter()
             .filter(|v| matches!(v.anchor, Anchor::Arrange { .. }))
-            .flat_map(|v| &v.idea)
+            .flat_map(|v| &v.ideas)
             .flat_map(|s| &s.clips)
             .map(|(_, c)| c.end())
             .fold(0., f32::max)
@@ -128,7 +131,7 @@ impl Ghost {
         let x = o.x + (project.meter.bar_start(bar) - clip.start).clamp(0., clip.length) * scale;
         let size = vec2(CONTROL.x.min(view.width()), CONTROL.y);
         let left = (x + 8.).min(view.right() - size.x).max(view.left());
-        let ideas = self.preview.iter().flat_map(|v| &v.idea);
+        let ideas = self.preview.iter().flat_map(|v| &v.ideas);
         let taken: Vec<Rect> = ideas
             .filter_map(|s| s.notes.as_ref())
             .flat_map(|s| &s.notes)
@@ -570,14 +573,17 @@ impl Ghost {
     pub(super) fn control(&mut self, ctx: &Context, project: &Project) -> Option<Press> {
         self.pill = None;
         let spot = self.spot.take()?;
-        let v = self.preview.as_ref()?;
-        let idea = v.idea.as_ref()?;
+        let (idx, total) = self.count();
+        let idea = self.idea()?.clone();
         let bars = idea.bars(project);
         let name = match bars {
             0 => idea.title.clone(),
             1 => format!("{} · 1 bar", idea.title),
             n => format!("{} · {n} bars", idea.title),
         };
+        let mut tracks: Vec<usize> = idea.clips.iter().map(|(i, _)| *i).collect();
+        tracks.sort_unstable();
+        tracks.dedup();
         let learned = self.accepted >= 4 || spot.bounds.width() < 390.;
         let listening = self.listen_origin.is_some();
         let mut press = None;
@@ -588,14 +594,14 @@ impl Ghost {
             .constrain_to(spot.bounds)
             .show(ctx, |ui| {
                 Frame::NONE
-                    .fill(PANEL)
+                    .fill(PANEL.gamma_multiply(0.94))
                     .stroke(Stroke::new(1.0_f32, BORDER))
-                    .corner_radius(6.)
-                    .inner_margin(Margin::symmetric(4, 3))
+                    .corner_radius(7.)
+                    .inner_margin(Margin::symmetric(5, 3))
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = 5.;
+                        ui.spacing_mut().item_spacing.x = 4.;
                         ui.horizontal(|ui| {
-                            let (r, hit) = ui.allocate_exact_size(vec2(30., 26.), Sense::CLICK);
+                            let (r, hit) = ui.allocate_exact_size(vec2(28., 24.), Sense::CLICK);
                             let face = key_face(ui.painter(), r, &hit, RAISED, listening);
                             icon(
                                 ui.painter(),
@@ -624,11 +630,43 @@ impl Ghost {
                             {
                                 press = Some(Press::Accept);
                             }
+                            if total > 1 {
+                                if word(ui, "‹", true, DIM)
+                                    .on_hover_text("Previous idea  Alt+[")
+                                    .clicked()
+                                {
+                                    press = Some(Press::Prev);
+                                }
+                                word(ui, &format!("{}/{total}", idx + 1), false, DIM)
+                                    .on_hover_text("Cycle alternatives with Alt+[ and Alt+]");
+                                if word(ui, "›", true, DIM)
+                                    .on_hover_text("Next idea  Alt+]")
+                                    .clicked()
+                                {
+                                    press = Some(Press::Next);
+                                }
+                            }
                             word(ui, &name, false, DIM).on_hover_text(if bars > 0 {
                                 "Ctrl+Right takes one bar at a time. Esc dismisses."
                             } else {
                                 "Ctrl+Right takes one word at a time. Esc dismisses."
                             });
+                            if tracks.len() > 1 {
+                                for &ti in tracks.iter().take(4) {
+                                    if let Some(t) = project.tracks.get(ti) {
+                                        let col = Self::ink(project, ti);
+                                        if word(ui, &t.name, true, col)
+                                            .on_hover_text(format!(
+                                                "Inspect {} in Editor before accepting",
+                                                t.name
+                                            ))
+                                            .clicked()
+                                        {
+                                            press = Some(Press::Track(ti));
+                                        }
+                                    }
+                                }
+                            }
                         });
                     });
             });

@@ -19,7 +19,6 @@ impl Studio {
         }
     }
     pub fn select(&mut self, track: usize, clip: Option<usize>) {
-        self.ghost.invalidate();
         self.roll_focus = true;
         self.drum_lanes.clear();
         self.track = track.min(self.project.tracks.len().saturating_sub(1));

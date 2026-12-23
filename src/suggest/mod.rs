@@ -7,6 +7,7 @@ mod arrangement;
 mod groove;
 mod harmony;
 mod lyrics;
+mod model;
 mod part;
 mod phrase;
 mod phrasebook;
