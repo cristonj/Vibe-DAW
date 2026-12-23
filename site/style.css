@@ -234,7 +234,8 @@ h1 {
   .pitch h2 + p {margin:0;text-wrap:pretty}
   .pitch .studio,.pitch .prompt {grid-column:1 / -1;text-align:center}
 }
-.vision .plan {margin-top:36px;max-width:70ch;font-size:15px}
+.vision .plan {max-width:58ch;font-size:15px}
+.soon {display:inline-block;margin-bottom:18px;color:#ff97ba;font-size:15px;font-weight:650;letter-spacing:.1em;text-transform:uppercase}
 .views {display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(15px,3vw,46px);margin-top:34px}
 .views a {
   display:flex;
@@ -331,6 +332,61 @@ h1 {
 .card.tall > img {max-width:340px}
 .card.wide > img,.card.tall > img {margin-block:auto}
 .card.wide,.card.tall {padding-bottom:clamp(24px,2.6vw,36px)}
+.ideas .card {
+  --light:#9468ff29;
+  background:radial-gradient(ellipse at 85% 100%,var(--light),transparent 72%),linear-gradient(150deg,#1c1b2b,#0f0e19);
+  min-width:0;
+}
+.ideas :is(.history,.tall,.half:last-child) {--light:#ff54722b}
+.ideas .card h3 {font-size:clamp(24px,2.1vw,32px);text-wrap:balance}
+.ideas .card p {max-width:50ch}
+.card.groove[hidden] {display:none}
+.card.groove {
+  grid-column:1 / -1;
+  display:grid;
+  grid-template-columns:2fr 3fr;
+  align-items:center;
+  min-height:0;
+  padding:clamp(28px,4vw,60px);
+  gap:clamp(28px,4vw,60px);
+}
+.groove .copy {padding:0}
+.beatbox {padding:clamp(14px,2vw,28px);border:1px solid #ffffff20;border-radius:16px;background:#0c0b15;box-shadow:0 16px 40px #0004}
+.transport,.patterns,.lanes div {display:flex;align-items:center}
+.transport {gap:14px;margin-bottom:24px}
+.transport > span {margin-left:auto;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.patterns {padding:3px;background:#1b1927;border-radius:12px}
+.patterns button {min-height:38px;padding:0 14px;border-radius:9px;font-weight:600;font-size:14px;color:var(--muted)}
+.patterns [aria-pressed="true"] {color:white;background:#413459;box-shadow:inset 0 1px #ffffff24}
+.listen {display:grid;place-items:center;flex:none;width:46px;height:46px;padding:0;background:var(--glaze);border-radius:50%;color:#100913;box-shadow:0 4px 18px #ff4b9026}
+.listen svg {fill:currentColor;width:22px}
+.transport button:hover {filter:brightness(1.25)}
+.transport button:focus-visible {outline:3px solid #ccb5ff;outline-offset:3px}
+.lanes {display:grid;gap:8px}
+.lanes div {gap:clamp(2px,.35vw,5px);color:#ffad5c;font-size:13px;font-weight:600}
+.lanes div:nth-child(2) {color:#ff739b}
+.lanes div:nth-child(3) {color:#bc90ff}
+.lanes div:nth-child(4) {color:#76dbe8}
+.lanes span {width:46px}
+.lanes i {flex:1;min-width:0;height:26px;border-radius:4px;background:#242332}
+.lanes i:nth-of-type(4n+5) {margin-left:1%}
+.lanes .hit {background:currentColor;box-shadow:inset 0 -3px #0002}
+.lanes .now {outline:2px solid white;outline-offset:1px}
+.audio-error:not(:empty) {display:block;margin-top:12px;font-size:14px}
+@media(max-width:960px) {
+  .card.groove {grid-template-columns:1fr}
+}
+@media(max-width:600px) {
+  .card.groove {padding:24px 12px 12px;gap:20px}
+  .groove .copy {padding-inline:12px}
+  .transport {gap:10px;margin-bottom:18px}
+  .transport > span {display:none}
+  .patterns {flex:1}
+  .patterns button {padding:0 5px;flex:1;font-size:13px}
+  .lanes span {width:36px;font-size:11px}
+  .lanes i {height:20px;border-radius:2px}
+  .lanes .now {outline-width:1px;outline-offset:0}
+}
 kbd {
   display:inline-block;
   min-width:1.7em;
@@ -356,7 +412,7 @@ kbd {
 .chord [hidden],.cycle[hidden] {display:none}
 .cycle {margin-top:10px;min-height:40px;padding:0 16px;background:none;border:0;color:var(--subtle);font:inherit;font-size:14px;cursor:pointer}
 .cycle:hover {color:white}
-.chord img {max-width:400px;width:100%;height:auto;border-radius:10px;outline:1px solid #ffffff24}
+.chord img {width:100%;height:auto;border-radius:10px;outline:1px solid #ffffff24}
 .chord button {
   font:inherit;font-weight:600;font-size:15px;color:#fff;cursor:pointer;
   padding:12px 20px;border-radius:12px;border:1px solid #ffffff26;
@@ -365,8 +421,9 @@ kbd {
 .chord button:hover {filter:brightness(1.2)}
 .chord button:active {transform:translateY(2px)}
 .chord button:focus-visible,.links .star:focus-visible {outline:3px solid #bf9aff;outline-offset:5px}
-.card.complete,.card.history {justify-content:space-evenly}
-.card.history > img {margin-top:0;max-width:430px}
+.card.complete .chord {margin-block:auto}
+.card.complete {padding-bottom:28px}
+.card.history > img {max-width:355px}
 
 /* Lyrics, prompter and score. Small screens get the widest possible crops. */
 .shot {display:block;margin:auto clamp(24px,2.6vw,36px) clamp(24px,2.6vw,36px);cursor:zoom-in}
@@ -409,11 +466,8 @@ kbd {
 .card pre b {font-weight:500;color:#ff7db4}
 .card pre i {font-style:normal;color:var(--accent)}
 
-/* Stress test results. */
-.proof > p:not(.plan) {margin:24px auto 0;max-width:58ch}
-.proof .plan {margin:34px auto 0;font-size:15px}
-.proof .plan a {text-decoration:underline #ffffff59 1px}
-.proof .plan a:hover {color:#fff}
+/* Project and export limits. */
+.proof > p {margin:24px auto 0;max-width:58ch}
 .stats {
   display:grid;
   grid-template-columns:repeat(3,1fr);
@@ -431,6 +485,7 @@ kbd {
   font-variant-numeric:lining-nums;
 }
 .stats dt {font-size:clamp(15px,1.4vw,18px);line-height:1.4;color:var(--muted)}
+.stats small {font-size:.5em;letter-spacing:-.025em;margin-left:-.16em}
 
 /* Everything else, grouped by the job. */
 .specs {
@@ -442,8 +497,8 @@ kbd {
   text-align:left;
 }
 .specs h3 {margin:0 0 16px;font-size:clamp(20px,1.7vw,23px);font-weight:650;letter-spacing:-.02em;color:#fff}
-.specs ul {list-style:none;margin:0;padding:0}
-.specs li {padding:11px 0;border-top:1px solid #ffffff1c;font-size:16px;line-height:1.45;color:var(--muted);text-wrap:pretty}
+.specs p {font-size:17px;line-height:1.55;color:var(--muted);text-wrap:pretty}
+.specs h3::before {content:"";display:block;width:38px;height:4px;border-radius:2px;background:var(--glaze);margin-bottom:20px}
 
 /* Open source and donations. */
 .community > p {margin:24px auto 0;max-width:52ch}
@@ -535,9 +590,10 @@ footer {
   .views a {font-size:14px}
   .tools figcaption {margin-top:26px}
   .specs {grid-template-columns:1fr;gap:44px}
-  .stats {grid-template-columns:1fr;gap:30px}
-  .stats div + div {border-left:0}
-  .stats dd {font-size:62px}
+  .stats {margin-inline:-8px}
+  .stats div {padding:0 5px;justify-content:flex-end;gap:10px}
+  .stats dd {font-size:clamp(32px,9.8vw,50px);white-space:nowrap}
+  .stats dt {font-size:14px;text-wrap:balance}
   .wallet {flex-direction:column;align-items:center;text-align:center}
   .wallet > div {width:100%}
   .links {gap:18px;flex-direction:column}
