@@ -126,23 +126,49 @@ pub(super) fn turns(s: Spent) -> String {
 }
 /// How much of one limit is used, and when it starts over.
 fn limit_bar(ui: &mut Ui, limit: &crate::providers::Limit) {
-    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 21.), Sense::hover());
-    let p = ui.painter();
-    let mid = r.center().y;
-    let say =
-        |x: f32, align: Align2, s: String, ink: Color32| text(p, pos2(x, mid), align, s, 12.5, ink);
-    let name = p.layout_no_wrap(limit.name.clone(), FontId::proportional(12.5), FG);
-    let left = (name.size().x + 12.).max(64.);
-    say(r.left(), Align2::LEFT_CENTER, limit.name.clone(), FG);
+    let used = format!("{:.0}% used", limit.used * 100.);
     let resets = limit
         .resets
         .and_then(crate::clock::upcoming)
         .map(|t| format!("resets {t}"))
         .unwrap_or_default();
-    say(r.right(), Align2::RIGHT_CENTER, resets, DIM);
+    let width = |s: &str| {
+        ui.painter()
+            .layout_no_wrap(s.to_owned(), FontId::proportional(12.5), FG)
+            .size()
+            .x
+    };
+    let left = (width(&limit.name) + 12.).max(64.);
+    let used_space = width(&used) + 12.;
+    let reset_space = width(&resets) + 12.;
+    let stacked = ui.available_width() < left + 40. + used_space + reset_space;
+    let right = used_space + if stacked { 0. } else { reset_space };
+    let (r, hit) = ui.allocate_exact_size(
+        vec2(ui.available_width(), if stacked { 40. } else { 21. }),
+        Sense::hover(),
+    );
+    let p = ui.painter();
+    let mid = r.top() + 10.5;
+    text(
+        p,
+        pos2(r.left(), mid),
+        Align2::LEFT_CENTER,
+        limit.name.clone(),
+        12.5,
+        FG,
+    );
+    let reset_y = if stacked { mid + 19. } else { mid };
+    text(
+        p,
+        pos2(r.right(), reset_y),
+        Align2::RIGHT_CENTER,
+        resets,
+        12.5,
+        DIM,
+    );
     let lane = Rect::from_min_max(
         pos2(r.left() + left, mid - 3.),
-        pos2((r.right() - 210.).max(r.left() + left + 40.), mid + 3.),
+        pos2(r.right() - right, mid + 3.),
     );
     let ink = match limit.used {
         u if u >= 0.9 => PINK,
@@ -155,8 +181,14 @@ fn limit_bar(ui: &mut Ui, limit: &crate::providers::Limit) {
         let full = lane.with_max_x(lane.left() + end.max(4.));
         p.rect_filled(full, 3., ink);
     }
-    let used = format!("{:.0}% used", limit.used * 100.);
-    say(lane.right() + 12., Align2::LEFT_CENTER, used.clone(), FG);
+    text(
+        p,
+        pos2(lane.right() + 12., mid),
+        Align2::LEFT_CENTER,
+        used.clone(),
+        12.5,
+        FG,
+    );
     hit.widget_info(|| {
         WidgetInfo::labeled(WidgetType::Label, true, format!("{} {used}", limit.name))
     });
