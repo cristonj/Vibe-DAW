@@ -119,7 +119,7 @@ fn insert_menu(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
         a.audio_beat = s.beat;
     }
     ui.separator();
-    let pin = ui.add(row(Icon::Pin, "Pinned skills & clip lock").right_text("›"));
+    let pin = ui.add(row(Icon::Pin, "Pinned skills & clip lock").submenu());
     containers::menu::SubMenu::new().show(ui, &pin, |ui| {
         let clip = s
             .clip
@@ -134,7 +134,7 @@ fn insert_menu(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
             &guides,
         );
     });
-    let starters = ui.add(row(Icon::Pen, "Prompt starters").right_text("›"));
+    let starters = ui.add(row(Icon::Pen, "Prompt starters").submenu());
     containers::menu::SubMenu::new().show(ui,&starters,|ui|{
             ui.set_width(204.);
             for (label, text) in [
@@ -824,7 +824,7 @@ fn composer_actions(
                 .add_sized(
                     [63., 29.],
                     InkButton::new(title("Sign in", 13.).color(BASE))
-                        .fill(ACCENT.lerp_to_gamma(FG, 0.3))
+                        .fill(ACCENT)
                         .corner_radius(7.),
                 )
                 .on_hover_text(format!(

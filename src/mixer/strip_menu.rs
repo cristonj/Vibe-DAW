@@ -88,12 +88,12 @@ impl Studio {
                     self.inserts.panel.source = usize::MAX;
                     self.inserts.panel.zone = 0;
                 }
-                ui.menu_button("Channel", |ui| {
-                    ui.checkbox(&mut t.disabled, "Disabled");
+                ui.ink_menu_button("Channel", |ui| {
+                    tick(ui, &mut t.disabled, "Disabled");
                     ui.label("Folder");
                     folder_field(ui, vec![t.id.0], &t.folder);
                     let mut local = t.swing.is_some();
-                    if ui.checkbox(&mut local, "Override swing").changed() {
+                    if tick(ui, &mut local, "Override swing").changed() {
                         t.swing = local.then_some(self.project.swing);
                     }
                     if let Some(x) = &mut t.swing {
@@ -139,7 +139,7 @@ impl Studio {
             }
             let live = self.live();
             let mut lane = None;
-            ui.menu_button("Routing and sends", |ui| {
+            ui.ink_menu_button("Routing and sends", |ui| {
                 let sends = self.project.tracks[i].routing.sends;
                 // Show what is in use, at least two sends, and one free slot after them.
                 let used = sends

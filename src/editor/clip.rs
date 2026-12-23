@@ -8,6 +8,7 @@ pub(super) enum ClipState {
     Selected,
 }
 
+/// Returns whether the whole name shows, so the caller can offer it on hover.
 pub(super) fn draw_clip(
     p: &Painter,
     r: Rect,
@@ -16,9 +17,9 @@ pub(super) fn draw_clip(
     col: Color32,
     state: ClipState,
     muted: bool,
-) {
+) -> bool {
     if !p.clip_rect().intersects(r) {
-        return;
+        return true;
     }
     let selected = matches!(state, ClipState::Selected);
     let col = if muted { DIM } else { col };
@@ -43,53 +44,16 @@ pub(super) fn draw_clip(
         Stroke::new(if selected { 1.8_f32 } else { 1.0_f32 }, outline),
         StrokeKind::Inside,
     );
-    if r.width() < 8. {
-        return;
-    }
     let p = &p.with_clip_rect(p.clip_rect().intersect(r));
-    let height = if r.height() < 47. { 15. } else { 18. };
-    let head = Rect::from_min_size(r.min, vec2(r.width(), height));
-    p.rect_filled(
-        head,
-        CornerRadius {
-            nw: 4,
-            ne: 4,
-            sw: 0,
-            se: 0,
-        },
-        col,
-    );
-    // Keep the rounded cap uninterrupted. Reserve badge space before laying out
-    // the name so the preview stays readable even on linked or very short clips.
-    let ink = if Rgba::from(col).intensity() < 0.19 {
-        FG
-    } else {
-        BASE
+    // A clip too narrow for a header still shows its sound, over its full height.
+    let height = match (r.width(), r.height()) {
+        (..8., _) => 0.,
+        (_, ..47.) => 15.,
+        _ => 18.,
     };
-    let mut title = head.shrink2(vec2(5., 0.));
-    if c.link.is_some() && title.width() >= 18. {
-        for dx in [5., 11.] {
-            p.rect_stroke(
-                Rect::from_center_size(title.left_center() + vec2(dx, 0.), vec2(9., 6.)),
-                3.,
-                Stroke::new(1.3_f32, ink),
-                StrokeKind::Inside,
-            );
-        }
-        title.min.x += 19.;
-    }
-    if title.width() >= 12. {
-        let mut job =
-            eframe::egui::text::LayoutJob::simple_singleline(c.name.clone(), bold(11.8), ink);
-        job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(title.width());
-        let label = p.layout_job(job);
-        p.galley(
-            ink_origin(&label, title.left_center(), Align::Min),
-            label,
-            ink,
-        );
-    }
-    let area = Rect::from_min_max(r.min + vec2(3., height + 3.), r.max - vec2(3., 4.));
+    let named = height > 0. && header(p, r, height, c, col);
+    let side = if height > 0. { 3. } else { 1. };
+    let area = Rect::from_min_max(r.min + vec2(side, height + 3.), r.max - vec2(side, 4.));
     let col = col.lerp_to_gamma(FG, if selected { 0.65 } else { 0.32 });
     if let Some(s) = c.sample.and_then(|i| project.samples.get(i)) {
         let clock = project.clock();
@@ -102,36 +66,21 @@ pub(super) fn draw_clip(
             }
         });
         let recording = crate::audio::Recording::prepared(data, c);
-        let pixels = area.width().ceil() as usize;
-        let first = (p.clip_rect().left() - area.left()).max(0.) as usize;
-        let last = ((p.clip_rect().right() - area.left()).ceil() as usize).min(pixels);
-        let duration = clock.span(c.start as f64, c.end() as f64);
-        let time = |i: usize| {
-            clock.span(
-                c.start as f64,
-                c.start as f64 + i as f64 * c.length as f64 / pixels as f64,
-            )
-        };
-        // One centre on the pixel grid and whole-pixel heights. Rounding each end
-        // on its own made quiet recordings shimmer while the lanes scrolled.
-        let dot = 1. / p.ctx().pixels_per_point();
-        let middle = (area.center().y / dot).round() * dot;
+        let (start, beats) = (f64::from(c.start), f64::from(c.length));
+        let duration = clock.span(start, c.end() as f64);
+        let time = |x: f32| clock.span(start, start + f64::from(x / area.width()) * beats);
         let boost = s.boost();
-        let step = area.width() / pixels as f32;
-        let mut wave = Mesh::default();
-        let mut from = time(first);
-        for i in first..last {
-            let to = time(i + 1);
-            let peak = (recording.peak(from, to, duration) * boost).min(1.);
-            from = to;
-            let x = area.left() + i as f32 * step;
-            let amp = (area.height() * 0.5 * peak / dot).round().max(0.5) * dot;
-            wave.add_colored_rect(
-                Rect::from_x_y_ranges(x..=x + step, middle - amp..=middle + amp),
-                col,
-            );
-        }
-        p.add(wave);
+        let mut last = None;
+        wave_paint::wave(p, area, col, |x| {
+            // Each column starts where the one before it ended.
+            let from = match last {
+                Some((end, at)) if end == x.start => at,
+                _ => time(x.start),
+            };
+            let to = time(x.end);
+            last = Some((x.end, to));
+            recording.peak(from, to, duration) * boost
+        });
     } else if !c.notes.is_empty() {
         let step = area.width() / c.length;
         let start = (p.clip_rect().left() - area.left() - 2.) / step;
@@ -166,5 +115,117 @@ pub(super) fn draw_clip(
                 col,
             );
         }
+    }
+    named
+}
+
+/// The colored cap with the clip's name. Returns whether the whole name fits.
+fn header(p: &Painter, r: Rect, height: f32, c: &Clip, col: Color32) -> bool {
+    let head = Rect::from_min_size(r.min, vec2(r.width(), height));
+    p.rect_filled(
+        head,
+        CornerRadius {
+            nw: 4,
+            ne: 4,
+            sw: 0,
+            se: 0,
+        },
+        col,
+    );
+    // Keep the rounded cap uninterrupted. Reserve badge space before laying out
+    // the name so the preview stays readable even on linked or very short clips.
+    let ink = readable_on(col);
+    let mut title = head.shrink2(vec2(5., 0.));
+    if c.link.is_some() && title.width() >= 18. {
+        for dx in [5., 11.] {
+            p.rect_stroke(
+                Rect::from_center_size(title.left_center() + vec2(dx, 0.), vec2(9., 6.)),
+                3.,
+                Stroke::new(1.3_f32, ink),
+                StrokeKind::Inside,
+            );
+        }
+        title.min.x += 19.;
+    }
+    let mut job = eframe::egui::text::LayoutJob::simple_singleline(c.name.clone(), bold(11.8), ink);
+    job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(title.width().max(1.));
+    let label = p.layout_job(job);
+    if !label.elided || (!is_chord(&c.name) && label.rows[0].glyphs.len() > 3) {
+        p.galley(
+            ink_origin(&label, title.left_center(), Align::Min),
+            label.clone(),
+            ink,
+        );
+    }
+    !label.elided
+}
+
+/// "Dbmaj9" cut to "Dbm…" reads as another chord, so a chord shows whole or not at all.
+fn is_chord(name: &str) -> bool {
+    let Some(mut rest) = name
+        .trim()
+        .strip_prefix(['A', 'B', 'C', 'D', 'E', 'F', 'G'])
+    else {
+        return false;
+    };
+    const PARTS: [&str; 22] = [
+        "maj", "min", "dim", "aug", "sus", "add", "alt", "omit", "no", "m", "M", "b", "#", "♭",
+        "♯", "+", "-", "(", ")", "°", "ø", "△",
+    ];
+    while !rest.is_empty() {
+        rest = if let Some(end) = PARTS.iter().find_map(|part| rest.strip_prefix(part)) {
+            end
+        } else if let Some(end) = rest.strip_prefix(|c: char| c.is_ascii_digit()) {
+            end
+        } else if let Some(bass) = rest.strip_prefix('/') {
+            bass.strip_prefix(|c: char| c.is_ascii_uppercase())
+                .unwrap_or(bass)
+        } else {
+            return false;
+        };
+    }
+    true
+}
+
+#[cfg(test)]
+#[test]
+fn short_clips_drop_a_name_before_it_misleads() {
+    for name in ["Dbmaj9", "Abmaj7/C", "Eb6/9", "Fm9", "C7sus", "G", "F#m7b5"] {
+        assert!(is_chord(name), "{name}");
+    }
+    for name in [
+        "Call",
+        "Backbeat",
+        "Bass",
+        "Drop",
+        "Chorus",
+        "Acoustic guitar",
+        "Pulse",
+    ] {
+        assert!(!is_chord(name), "{name}");
+    }
+    let ctx = Context::default();
+    crate::skin::theme(&ctx);
+    let _ = ctx.run(RawInput::default(), |_| {});
+    let project = Project::demo();
+    for (name, width, expected) in [
+        ("Backbeat", 90., Some("Backbeat")),
+        ("Backbeat", 24., None),
+        ("Dbmaj9", 90., Some("Dbmaj9")),
+        ("Dbmaj9", 40., None),
+    ] {
+        let clip = Clip::new(name, 0., 4.);
+        let mut whole = false;
+        let out = ctx.run(RawInput::default(), |ctx| {
+            let r = Rect::from_min_size(pos2(10., 10.), vec2(width, 48.));
+            let p = ctx.debug_painter();
+            whole = draw_clip(&p, r, &clip, &project, MINT, ClipState::Normal, false);
+        });
+        let shown = out.shapes.iter().find_map(|s| match &s.shape {
+            Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        });
+        assert_eq!(shown.as_deref(), expected, "{name} at {width}");
+        assert_eq!(whole, expected.is_some());
     }
 }

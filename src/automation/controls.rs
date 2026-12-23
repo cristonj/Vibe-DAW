@@ -44,7 +44,7 @@ impl Studio {
                 let bypass =
                     ui.painter()
                         .layout_no_wrap("Bypass".into(), FontId::proportional(13.), FG);
-                let reserved = 66.
+                let reserved = 81.
                     + 63.
                     + 39.
                     + bypass.size().x
@@ -85,7 +85,6 @@ impl Studio {
                     let lane = t.automation.lane(target);
                     let changed = glow(t, target);
                     if lane.is_some() || changed {
-                        let y = face.bottom() - 3.;
                         let tint = if changed {
                             VIOLET.lerp_to_gamma(FG, 0.28)
                         } else if lane.is_some_and(|l| l.bypass) {
@@ -93,10 +92,9 @@ impl Studio {
                         } else {
                             accent
                         };
-                        ui.painter().line_segment(
-                            [pos2(face.left() + 7., y), pos2(face.right() - 7., y)],
-                            Stroke::new(1.5_f32, tint),
-                        );
+                        // A dot beside the name says this lane has points.
+                        let at = face.right_center() - vec2(padding.min(12.) * 0.5, 0.);
+                        ui.painter().circle_filled(at, 2., tint);
                     }
                     if hit.clicked() {
                         self.lane.target = target;

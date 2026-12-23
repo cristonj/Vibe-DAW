@@ -157,9 +157,8 @@ fn chip(ui: &mut Ui, name: &str, ink: Color32) -> Response {
     let lit = hit.hovered() || hit.has_focus();
     p.rect_filled(r, 6., Color32::from_white_alpha(if lit { 28 } else { 13 }));
     p.circle_filled(pos2(r.left() + 13., r.center().y), 3.5, ink);
-    // Names share a baseline, with or without a descender.
-    let at = pos2(r.left() + 10. + dot, r.center().y - g.size().y / 2. - 1.);
-    p.galley(at, g, color);
+    let at = r.left_center() + vec2(10. + dot, 0.);
+    p.galley(ink_origin(&g, at, Align::Min), g, color);
     hit.on_hover_cursor(CursorIcon::PointingHand)
 }
 

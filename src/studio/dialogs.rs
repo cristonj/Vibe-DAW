@@ -50,7 +50,7 @@ pub(crate) fn floating_window(
                     right: 9,
                 })
                 .corner_radius(12.)
-                .fill(Color32::from_rgba_unmultiplied(20, 22, 35, 250)),
+                .fill(Color32::from_rgb(20, 22, 35)),
         )
         .max_size(limit);
     if let Some(pos) = state.position.map(Pos2::from).filter(|p| p.is_finite()) {
@@ -137,10 +137,7 @@ pub(crate) fn floating_window(
         if allow_auto {
             let more = button(bar.right() - 78., Icon::More, "Panel options", state.auto);
             Popup::menu(&more).frame(glass_menu(ui)).show(|ui| {
-                if ui
-                    .checkbox(&mut state.auto, "Open pinned on new projects")
-                    .changed()
-                    && state.auto
+                if tick(ui, &mut state.auto, "Open pinned on new projects").changed() && state.auto
                 {
                     state.pinned = true;
                 }
@@ -191,7 +188,7 @@ pub(crate) fn studio_window(
         .open(open)
         .frame(
             Frame::window(&ctx.style())
-                .fill(Color32::from_rgba_unmultiplied(16, 18, 29, 251))
+                .fill(PANEL)
                 .shadow(Shadow {
                     offset: [0, 12],
                     blur: 32,
@@ -279,7 +276,7 @@ impl Studio {
                 ui.set_width(380.);
                 ui.heading("Vibe");
                 ui.label(message);
-                if button(ui, "OK", ACCENT).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if primary(ui, "OK").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     self.error = None
                 }
             });
@@ -352,7 +349,7 @@ impl Studio {
                         self.projects.cancel_open();
                         self.dropped = None;
                     }
-                    if (self.dirty || temporary_here) && button(ui, "Save", ACCENT).clicked() {
+                    if (self.dirty || temporary_here) && primary(ui, "Save").clicked() {
                         self.save(false, Some(action));
                     }
                     if proceed {

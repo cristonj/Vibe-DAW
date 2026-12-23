@@ -18,6 +18,8 @@ pub const DIM: Color32 = Color32::from_rgb(174, 183, 210);
 pub const VIOLET: Color32 = Color32::from_rgb(165, 103, 255);
 /// Neutral interface accent for selection and emphasis.
 pub const ACCENT: Color32 = Color32::from_rgb(232, 234, 240);
+/// The playhead in every view. A score on white paper uses its ink instead.
+pub const PLAYHEAD: Color32 = FG;
 /// Playback and positive feedback.
 pub const MINT: Color32 = Color32::from_rgb(13, 235, 165);
 /// Warnings and meter peaks.
@@ -29,13 +31,37 @@ pub fn tint(value: Option<[u8; 3]>, fallback: Color32) -> Color32 {
     value.map_or(fallback, |[r, g, b]| Color32::from_rgb(r, g, b))
 }
 
-/// Preserve custom fills exactly, lifting only ink that disappears on dark panels.
-pub fn track_ink(c: Color32) -> Color32 {
-    if Rgba::from(c).intensity() < 0.18 {
-        c.lerp_to_gamma(FG, 0.56)
+/// The WCAG contrast between two opaque colors, from 1 to 21.
+pub(crate) fn contrast(a: Color32, b: Color32) -> f32 {
+    let light = |c: Color32| {
+        let c = Rgba::from(c);
+        0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() + 0.05
+    };
+    let (a, b) = (light(a), light(b));
+    a.max(b) / a.min(b)
+}
+
+/// Black or white, whichever reads better on this fill. Always at least 4.5:1.
+pub fn readable_on(fill: Color32) -> Color32 {
+    if contrast(fill, Color32::BLACK) >= contrast(fill, Color32::WHITE) {
+        Color32::BLACK
     } else {
-        c
+        Color32::WHITE
     }
+}
+
+/// The nearest shade of a color that reads as small text on `fill`, 4.5:1.
+/// Colors that already do stay exact.
+pub(crate) fn text_on(c: Color32, fill: Color32) -> Color32 {
+    (0..=20)
+        .map(|i| c.lerp_to_gamma(FG, i as f32 * 0.05))
+        .find(|&ink| contrast(ink, fill) >= 4.5)
+        .unwrap_or(FG)
+}
+
+/// A track's color as ink on the dark panels and raised keys.
+pub fn track_ink(c: Color32) -> Color32 {
+    text_on(c, RAISED)
 }
 
 /// Cycle through track colors in project order.
@@ -60,7 +86,7 @@ pub(crate) fn theme(ctx: &Context) {
     v.disabled_alpha = 0.46;
     v.panel_fill = PANEL;
     // Native egui menus, submenus and context popovers all use window_fill.
-    v.window_fill = Color32::from_rgba_unmultiplied(22, 24, 39, 251);
+    v.window_fill = Color32::from_rgb(22, 24, 39);
     v.window_stroke = Stroke::new(1.0_f32, Color32::from_white_alpha(38));
     // Let the translucent window continue under the native title bar.
     v.window_highlight_topmost = false;
@@ -123,5 +149,31 @@ fn studio_palette_survives_a_light_desktop_and_theme_changes() {
                 assert_eq!(style.text_styles[&TextStyle::Button], bold(13.));
             },
         );
+    }
+}
+
+#[test]
+fn text_and_control_colors_meet_their_contrast() {
+    for fill in [BASE, PANEL, RAISED] {
+        for ink in [FG, DIM, ACCENT, MINT, AMBER] {
+            assert!(contrast(ink, fill) >= 4.5, "{ink:?} on {fill:?}");
+        }
+        for i in 0..6 {
+            assert!(
+                contrast(track_ink(color(i)), fill) >= 4.5,
+                "{i} on {fill:?}"
+            );
+        }
+    }
+    for fill in [PANEL, Color32::from_rgb(22, 24, 39)] {
+        assert!(contrast(BOX_EDGE, fill) >= 3.);
+    }
+    assert!(contrast(BASE, ACCENT) >= 4.5);
+    // Any color a musician can pick for a clip or a track.
+    for i in 0..4096u32 {
+        let part = |shift: u32| ((i >> shift & 15) * 17) as u8;
+        let fill = Color32::from_rgb(part(8), part(4), part(0));
+        assert!(contrast(readable_on(fill), fill) >= 4.5, "{fill:?}");
+        assert!(contrast(track_ink(fill), RAISED) >= 4.5, "{fill:?}");
     }
 }

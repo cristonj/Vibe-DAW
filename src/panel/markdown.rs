@@ -2,8 +2,41 @@
 use super::*;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
-pub(super) fn reply(source: &str) -> Label {
-    Label::new(layout(source)).wrap().selectable(true)
+pub(super) fn reply(source: &str) -> impl Widget + '_ {
+    move |ui: &mut Ui| ui.add(label(ui, layout(source)))
+}
+
+fn label(ui: &Ui, mut job: text::LayoutJob) -> Label {
+    share_baseline(ui, &mut job);
+    Label::new(job).wrap().selectable(true)
+}
+
+/// Egui stacks fonts of one line height by their tops. Shorten inline code by
+/// the difference in ascent, so it rests on the baseline of the words around it.
+fn share_baseline(ui: &Ui, job: &mut text::LayoutJob) {
+    let ascent = |font: &FontId| {
+        let g = ui.painter().layout_no_wrap("H".into(), font.clone(), FG);
+        let c = &g.rows[0].glyphs[0];
+        c.font_impl_ascent + 0.5 * (c.font_height - c.font_impl_height)
+    };
+    let mut words = FontId::proportional(14.);
+    for i in 0..job.sections.len() {
+        let s = &job.sections[i];
+        let font = s.format.font_id.clone();
+        if font.family != FontFamily::Monospace {
+            words = font;
+            continue;
+        }
+        let line = job.text[..s.byte_range.start]
+            .rfind('\n')
+            .map_or(0, |n| n + 1);
+        let end = job.text[s.byte_range.end..].chars().next();
+        let alone = line == s.byte_range.start && end.is_none_or(|c| c == '\n');
+        if !alone {
+            let drop = ascent(&words) - ascent(&font);
+            job.sections[i].format.line_height = Some(21. - drop);
+        }
+    }
 }
 
 /// A table with a header row. Every cell keeps its own formatting.
@@ -77,7 +110,7 @@ impl Table {
                             Layout::top_down(Align::Min),
                             |ui| {
                                 ui.set_width(*width);
-                                ui.add(Label::new(cell).wrap().selectable(true));
+                                ui.add(label(ui, cell));
                             },
                         );
                     }
@@ -237,4 +270,25 @@ fn formats_nested_markdown_without_changing_code() {
     let job = layout("## Mix\n\n1. **Bass** at `-3 dB`\n2. *Keys*\n\n```\n**raw**\n```");
     assert_eq!(job.text.trim(), "Mix\n1. Bass at -3 dB\n2. Keys\n\n**raw**");
     assert!(job.sections.iter().any(|s| s.format.italics));
+}
+#[cfg(test)]
+#[test]
+fn inline_code_rests_on_the_line_of_text() {
+    for scale in [1., 1.25, 1.5, 2.] {
+        let ctx = Context::default();
+        crate::skin::theme(&ctx);
+        ctx.set_pixels_per_point(scale);
+        for _ in 0..2 {
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let mut job = layout("Set it to `-3 dB` now");
+                    share_baseline(ui, &mut job);
+                    let g = ui.painter().layout_job(job);
+                    let mut lines = g.rows[0].glyphs.iter().map(|c| c.pos.y);
+                    let first = lines.next().unwrap();
+                    assert!(lines.all(|y| (y - first).abs() * scale < 0.51));
+                });
+            });
+        }
+    }
 }

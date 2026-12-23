@@ -70,7 +70,7 @@ impl Studio {
                 if ui.available_size_before_wrap().x > 525. {
                     expression::inspector(ui, self);
                 } else {
-                    ui.menu_button("Note", |ui| expression::inspector(ui, self));
+                    ui.ink_menu_button("Note", |ui| expression::inspector(ui, self));
                 }
             }
             if self.note.is_some() && ui.available_size_before_wrap().x >= 32. {
@@ -128,7 +128,7 @@ impl Studio {
                 lane.header(ui);
                 if self.note.is_some() {
                     if ui.available_width() < 510. {
-                        ui.menu_button("Note", |ui| expression::inspector(ui, self));
+                        ui.ink_menu_button("Note", |ui| expression::inspector(ui, self));
                     } else {
                         expression::inspector(ui, self);
                     }

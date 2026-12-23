@@ -523,7 +523,7 @@ pub fn latch(ui: &mut Ui, id: Id, r: Rect, key: &str, on: bool, color: Color32) 
     };
     let face = key_face(p, r, &hit, base, active);
     let ink = if active {
-        color
+        text_on(color, base)
     } else if hit.hovered() || hit.has_focus() {
         FG
     } else {
@@ -553,16 +553,24 @@ fn disc(p: &Painter, c: Pos2, r: f32, top: Color32, bottom: Color32) {
 
 /// Mechanical slide switch for settings. Clicking the label or dragging the
 /// thumb changes the state. The short travel animation follows the actual value.
+/// Pass AMBER for a switch that silences or bypasses something. Every other
+/// switch turns on in mint, and a mark on the thumb says so without color.
 pub fn switch<'a>(on: &'a mut bool, name: &'a str, accent: Color32) -> impl Widget + 'a {
+    let accent = if accent == AMBER { AMBER } else { MINT };
     move |ui: &mut Ui| {
         let galley = ui
             .painter()
             .layout_no_wrap(name.to_owned(), FontId::proportional(13.), FG);
-        let (r, mut hit) =
-            ui.allocate_exact_size(vec2(39. + galley.size().x, 23.), Sense::click_and_drag());
+        const SLOT: f32 = 31.;
+        let width = if name.is_empty() {
+            SLOT
+        } else {
+            SLOT + 8. + galley.size().x
+        };
+        let (r, mut hit) = ui.allocate_exact_size(vec2(width, 23.), Sense::click_and_drag());
         let scale = ui.painter().pixels_per_point();
         let mid = (r.center().y * scale).round() / scale;
-        let slot = Rect::from_center_size(pos2(r.left() + 16., mid), vec2(31., 15.));
+        let slot = Rect::from_center_size(pos2(r.left() + SLOT * 0.5, mid), vec2(SLOT, 15.));
         let desired = if let Some(v) = super::switch_menu(&hit, *on) {
             v
         } else if hit.dragged_by(PointerButton::Primary) {
@@ -599,7 +607,9 @@ pub fn switch<'a>(on: &'a mut bool, name: &'a str, accent: Color32) -> impl Widg
             6.,
             Stroke::new(0.8_f32, if hit.hovered() { FG } else { ALLOY }),
         );
-        line(p, pos - vec2(0., 3.), pos + vec2(0., 3.), EDGE);
+        if *on {
+            line(p, pos - vec2(0., 3.), pos + vec2(0., 3.), EDGE);
+        }
         p.galley(
             ink_origin(&galley, pos2(r.left() + 39., slot.center().y), Align::Min),
             galley,
@@ -610,6 +620,19 @@ pub fn switch<'a>(on: &'a mut bool, name: &'a str, accent: Color32) -> impl Widg
         }
         hit.on_hover_cursor(CursorIcon::PointingHand)
     }
+}
+
+/// The edge of an empty box, clear enough to find on every panel and popup.
+pub(crate) const BOX_EDGE: Color32 = Color32::from_rgb(124, 131, 156);
+
+/// A box to tick, for menus and lists where several choices can be on.
+/// Lasting settings in a dialog use a [`switch`].
+pub fn tick(ui: &mut Ui, on: &mut bool, name: impl Into<WidgetText>) -> Response {
+    let plain = ui.visuals().widgets.inactive.bg_stroke;
+    ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1_f32, BOX_EDGE);
+    let hit = ui.checkbox(on, name.into());
+    ui.visuals_mut().widgets.inactive.bg_stroke = plain;
+    hit.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 pub fn rotary(p: &Painter, c: Pos2, r: f32, norm: f32, col: Color32, drag: bool) {

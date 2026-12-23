@@ -131,3 +131,32 @@ fn switch_accepts_label_click_and_thumb_drag_and_respects_disabled_state() {
     frame(70., Some(true), false);
     assert!(!frame(70., Some(false), false));
 }
+
+#[test]
+fn switches_use_one_color_mark_only_on_and_reserve_no_empty_label() {
+    for (accent, expected) in [(ACCENT, MINT), (VIOLET, MINT), (AMBER, AMBER)] {
+        for on in [false, true] {
+            let ctx = Context::default();
+            crate::skin::theme(&ctx);
+            ctx.style_mut(|s| s.animation_time = 0.);
+            let mut width = 0.;
+            let out = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    width = ui.add(switch(&mut on.clone(), "", accent)).rect.width();
+                });
+            });
+            assert_eq!(width, 31.);
+            let marks = out
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, Shape::LineSegment { .. }))
+                .count();
+            assert_eq!(marks, usize::from(on));
+            let filled = out
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == expected));
+            assert_eq!(filled, on);
+        }
+    }
+}

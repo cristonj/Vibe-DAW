@@ -225,7 +225,7 @@ impl Studio {
             ui.heading("Import MIDI");
             ui.label("The file has a different tempo from this song.");
             ui.horizontal(|ui| {
-                if button(ui, "Keep song tempo", ACCENT).clicked() {
+                if primary(ui, "Keep song tempo").clicked() {
                     answer = Some(false);
                 }
                 if ui.ink_button("File tempo").clicked() {

@@ -98,31 +98,17 @@ impl Studio {
                                             pick.scroll_to_me(None);
                                         }
                                         let p = ui.painter();
-                                        if current || pick.hovered() || pick.has_focus() {
-                                            p.rect_filled(
-                                                rect,
-                                                CornerRadius {
-                                                    nw: 5,
-                                                    ne: 5,
-                                                    sw: 0,
-                                                    se: 0,
-                                                },
-                                                if current {
-                                                    RAISED
-                                                } else {
-                                                    RAISED.gamma_multiply(0.58)
-                                                },
-                                            );
-                                        }
+                                        let slot = rect.shrink2(vec2(1., 2.));
                                         if current {
-                                            p.rect_filled(
-                                                Rect::from_min_size(
-                                                    rect.left_bottom() - vec2(0., 2.),
-                                                    vec2(rect.width(), 2.),
-                                                ),
-                                                0.,
-                                                ACCENT,
+                                            raised(
+                                                p,
+                                                slot,
+                                                CornerRadius::same(5),
+                                                RAISED.lerp_to_gamma(FG, 0.055),
+                                                false,
                                             );
+                                        } else if pick.hovered() || pick.has_focus() {
+                                            p.rect_filled(slot, 5., RAISED.gamma_multiply(0.58));
                                         }
                                         if let Some(col) = indicator {
                                             p.circle_filled(

@@ -23,8 +23,46 @@ pub(super) fn glass_highlight(hit: &Response, selected: bool) -> Option<Color32>
     Some(Color32::from_white_alpha(alpha))
 }
 
-/// Position the visible glyphs at a vertical midline and a horizontal anchor.
+/// The height of a capital in this font, from its own metrics.
+pub(crate) fn cap_height(font: &FontId) -> f32 {
+    let mono = font.family == FontFamily::Monospace;
+    font.size
+        * match (cfg!(windows), mono) {
+            (true, false) => 0.700,
+            (true, true) => 0.638,
+            (false, false) => 0.727,
+            (false, true) => 0.729,
+        }
+}
+
+/// Center the capitals of a line on `at.y` and its visible glyphs on a
+/// horizontal anchor. Every label in a row then shares one baseline, whatever
+/// its letters. Wrapped text centers from its first capital to its last baseline.
 pub fn ink_origin(g: &Galley, at: Pos2, align: Align) -> Pos2 {
+    let mut origin = glyph_origin(g, at, align);
+    let baseline = |row: &epaint::text::PlacedRow| {
+        // A symbol from a fallback font sits on its own line.
+        let glyphs = &row.glyphs;
+        glyphs
+            .iter()
+            .find(|c| c.font_impl_ascent == c.font_ascent)
+            .or(glyphs.first())
+            .map(|c| row.pos.y + c.pos.y)
+    };
+    if let (Some(first), Some(last), Some(section)) = (
+        g.rows.iter().find_map(baseline),
+        g.rows.iter().rev().find_map(baseline),
+        g.job.sections.first(),
+    ) {
+        let scale = g.pixels_per_point;
+        let line = at.y + (cap_height(&section.format.font_id) - (last - first)) * 0.5;
+        origin.y = (line * scale).round() / scale - first;
+    }
+    origin
+}
+
+/// Center a lone symbol, such as a note head, on its own ink.
+pub fn glyph_origin(g: &Galley, at: Pos2, align: Align) -> Pos2 {
     let bounds = if g.mesh_bounds.is_positive() {
         g.mesh_bounds
     } else {
@@ -33,19 +71,6 @@ pub fn ink_origin(g: &Galley, at: Pos2, align: Align) -> Pos2 {
     at - Align2([align, Align::Center])
         .pos_in_rect(&bounds)
         .to_vec2()
-}
-
-/// Center the same cap-height and descender sample for every label in a row.
-/// Individual words keep their horizontal ink bounds and share one baseline.
-pub(crate) fn row_origin(p: &Painter, g: &Galley, at: Pos2) -> Pos2 {
-    let mut pos = ink_origin(g, at, Align::Center);
-    if let Some(section) = g.job.sections.first()
-        && g.rows.len() == 1
-    {
-        let sample = p.layout_no_wrap("Ag".into(), section.format.font_id.clone(), Color32::WHITE);
-        pos.y = ink_origin(&sample, at, Align::Center).y;
-    }
-    pos
 }
 
 /// Keep egui's button layout and interaction, but paint the ink instead of
@@ -63,7 +88,9 @@ pub struct InkButton {
     selected: Option<bool>,
     small: bool,
     dropdown: bool,
-    baseline: bool,
+    submenu: bool,
+    chosen: bool,
+    right: Option<WidgetText>,
 }
 
 impl InkButton {
@@ -84,7 +111,9 @@ impl InkButton {
             selected: None,
             small: false,
             dropdown: false,
-            baseline: false,
+            submenu: false,
+            chosen: false,
+            right: None,
         }
     }
     pub fn selectable(selected: bool, text: impl Into<WidgetText>) -> Self {
@@ -105,12 +134,12 @@ impl InkButton {
         self.leading = Some((icon, color));
         self
     }
-    pub fn on_baseline(mut self) -> Self {
-        self.baseline = true;
-        self
-    }
     pub fn branded(mut self) -> Self {
         self.branded = true;
+        self
+    }
+    pub(super) fn chosen(mut self, chosen: bool) -> Self {
+        self.chosen = chosen;
         self
     }
     pub fn fill(mut self, fill: impl Into<Color32>) -> Self {
@@ -146,9 +175,12 @@ impl InkButton {
         self
     }
     pub fn right_text(mut self, text: impl Into<WidgetText>) -> Self {
-        let text: WidgetText = text.into();
-        self.layout.push_right(Atom::grow());
-        self.layout.push_right(text);
+        self.right = Some(text.into());
+        self
+    }
+    /// A menu row that opens another menu beside it. See [`submenu`].
+    pub fn submenu(mut self) -> Self {
+        self.submenu = true;
         self
     }
     pub fn dropdown(mut self) -> Self {
@@ -166,6 +198,12 @@ impl Widget for InkButton {
             Vec2::ZERO
         };
         let menu = containers::menu::is_in_menu(ui);
+        // Every row of a menu uses one weight and one left edge.
+        let menu_row = menu && ui.layout().horizontal_justify();
+        if menu_row {
+            self.layout = self.layout.fallback_font(TextStyle::Body);
+            padding.x = padding.x.max(10.);
+        }
         if menu
             || (ui.layout().horizontal_justify() && ui.layout().horizontal_align() == Align::Min)
         {
@@ -182,6 +220,18 @@ impl Widget for InkButton {
             self.layout = self.layout.gap(GAP);
             self.layout
                 .push_right(Atom::custom(Id::NULL, vec2(CHEVRON, 4.)));
+        }
+        if let Some(mut right) = self.right {
+            if menu_row && let WidgetText::Text(text) = right {
+                right = RichText::new(text).size(12.5).color(super::DIM).into();
+            }
+            self.layout.push_right(Atom::grow());
+            self.layout.push_right(right);
+        }
+        if self.submenu {
+            self.layout.push_right(Atom::grow());
+            self.layout
+                .push_right(Atom::custom(Id::NULL, vec2(4., CHEVRON)));
         }
         let leading_width = if menu { 25 } else { 22 };
         let mut margin = Margin::from(padding);
@@ -205,11 +255,13 @@ impl Widget for InkButton {
             None => WidgetInfo::labeled(WidgetType::Button, hit.enabled(), label.text()),
         });
         if ui.is_rect_visible(hit.rect) {
-            let mut painter = ui.painter().clone();
-            if super::in_popup(ui) {
-                painter.multiply_opacity(0.96);
-            }
-            let p = &painter;
+            let p = ui.painter();
+            let open = self.submenu
+                && containers::menu::MenuState::from_ui(ui, |state, _| {
+                    let id = containers::menu::SubMenu::id_from_widget_id(hit.id);
+                    state.open_item == Some(id)
+                });
+            let lit = open || self.selected.unwrap_or(false);
             let v = ui
                 .style()
                 .interact_selectable(hit, self.selected.unwrap_or(false));
@@ -220,8 +272,18 @@ impl Widget for InkButton {
                     || hit.has_focus()
                     || hit.is_pointer_button_down_on())
             {
-                if menu && self.fill.is_none() {
-                    if let Some(fill) = glass_highlight(hit, self.selected.unwrap_or(false)) {
+                if self.chosen {
+                    face = super::chosen_face(p, hit.rect, hit);
+                    if hit.has_focus() {
+                        super::line(
+                            p,
+                            face.left_bottom() + vec2(8., -4.),
+                            face.right_bottom() + vec2(-8., -4.),
+                            super::FG,
+                        );
+                    }
+                } else if menu && self.fill.is_none() {
+                    if let Some(fill) = glass_highlight(hit, lit) {
                         face = super::glass_face(p, hit.rect, hit, fill);
                     }
                 } else if self.branded {
@@ -271,6 +333,7 @@ impl Widget for InkButton {
             }
             let mut content = face.shrink2(padding);
             let row = trailing.is_some()
+                || self.submenu
                 || (ui.layout().horizontal_justify()
                     && ui.layout().horizontal_align() == Align::Min);
             // Center the visible group on the moving face, excluding the sidewall.
@@ -289,21 +352,8 @@ impl Widget for InkButton {
                 }
                 content.min.x += leading_width as f32;
             }
-            let origin = if row && self.leading.is_some() {
-                // Center the body of the letters on the pixel-snapped icon.
-                // A descender in “image” shouldn't lift the whole menu label.
-                let mut at = content.left_center();
-                if let [line] = label.rows.as_slice()
-                    && let Some(glyph) = line.glyphs.first()
-                {
-                    let descent = label.mesh_bounds.bottom() - (line.pos.y + glyph.pos.y);
-                    at.y += descent.max(0.) * 0.33;
-                }
-                ink_origin(label, at, Align::Min)
-            } else if row {
+            let origin = if row {
                 ink_origin(label, content.left_center(), Align::Min)
-            } else if self.baseline {
-                row_origin(p, label, content.center())
             } else {
                 let offset = if self.dropdown {
                     (GAP + CHEVRON) * 0.5
@@ -323,6 +373,12 @@ impl Widget for InkButton {
                     right.clone(),
                     v.text_color(),
                 );
+            } else if self.submenu {
+                let c = content.right_center() - vec2(2., 0.);
+                p.add(Shape::line(
+                    vec![c - vec2(2., 4.), c + vec2(2., 0.), c + vec2(-2., 4.)],
+                    Stroke::new(1.4_f32, super::DIM),
+                ));
             } else if self.dropdown {
                 let x = if row {
                     content.right() - CHEVRON * 0.5
@@ -350,7 +406,15 @@ pub trait InkUi {
         choice: T,
         label: impl Into<WidgetText>,
     ) -> Response;
+    /// A button with an arrow that opens a menu. Inside a menu it is a row that
+    /// opens a submenu.
     fn ink_menu_button(&mut self, label: impl Into<WidgetText>, content: impl FnOnce(&mut Ui));
+}
+
+/// A menu row that opens another menu beside it.
+pub(crate) fn submenu(ui: &mut Ui, label: impl Into<WidgetText>, content: impl FnOnce(&mut Ui)) {
+    let hit = ui.add(InkButton::new(label).submenu());
+    containers::menu::SubMenu::new().show(ui, &hit, content);
 }
 
 impl InkUi for Ui {
@@ -377,16 +441,58 @@ impl InkUi for Ui {
         hit
     }
     fn ink_menu_button(&mut self, label: impl Into<WidgetText>, content: impl FnOnce(&mut Ui)) {
+        if containers::menu::is_in_menu(self) {
+            return submenu(self, label, content);
+        }
         let frame = glass_menu(self);
-        Popup::menu(&self.ink_button(label))
+        Popup::menu(&self.add(InkButton::new(label).dropdown()))
             .frame(frame)
             .show(content);
     }
 }
 
+/// The middle of the capitals on the first line, whichever letters a label has.
+#[cfg(test)]
+pub(crate) fn cap_center(t: &epaint::TextShape) -> f32 {
+    let row = &t.galley.rows[0];
+    let baseline = t.pos.y + row.pos.y + row.glyphs[0].pos.y;
+    baseline - cap_height(&t.galley.job.sections[0].format.font_id) * 0.5
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::skin::{FG, bold};
+
+    #[test]
+    fn every_word_in_a_row_shares_a_baseline() {
+        for scale in [1., 1.25, 1.5, 2.] {
+            let ctx = Context::default();
+            crate::skin::theme(&ctx);
+            ctx.set_pixels_per_point(scale);
+            let _ = ctx.run(RawInput::default(), |_| {});
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                let p = ctx.debug_painter();
+                for font in [bold(13.), FontId::proportional(12.), FontId::monospace(12.)] {
+                    let lay = |s: &str| p.layout_no_wrap(s.into(), font.clone(), FG);
+                    // The constant agrees with the letter that is drawn.
+                    let drawn = lay("H").mesh_bounds.height();
+                    assert!((drawn - cap_height(&font)).abs() * scale < 1.6, "{font:?}");
+                    let mut lines = Vec::new();
+                    for word in ["Loop", "Import", "Sand", "Drop", "12", "page"] {
+                        for align in [Align::Min, Align::Center, Align::Max] {
+                            let g = lay(word);
+                            let y = ink_origin(&g, pos2(80.3, 41.7), align).y;
+                            lines.push(y + g.rows[0].glyphs[0].pos.y);
+                        }
+                    }
+                    assert!(lines.iter().all(|y| (y - lines[0]).abs() < 0.01));
+                    let caps = lines[0] - cap_height(&font) * 0.5;
+                    assert!((caps - 41.7).abs() * scale < 0.51);
+                }
+            });
+        }
+    }
 
     #[test]
     fn label_travels_with_the_keycap() {
@@ -422,13 +528,13 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    Shape::Text(t) => Some(t.pos.y + t.galley.mesh_bounds.center().y),
+                    Shape::Text(t) => Some(cap_center(t)),
                     _ => None,
                 })
                 .unwrap();
             let expected = point.y + if pressed { 1.5 } else { 0. };
             assert!(
-                (y - expected).abs() < 0.01,
+                (y - expected).abs() < 0.51,
                 "pressed={pressed} y={y} expected={expected}"
             );
         }
@@ -475,10 +581,14 @@ mod tests {
                         .shapes
                         .iter()
                         .find_map(|s| match &s.shape {
-                            Shape::Text(t) => Some(t.galley.mesh_bounds.translate(t.pos.to_vec2())),
+                            Shape::Text(t) => {
+                                let ink = t.galley.mesh_bounds.translate(t.pos.to_vec2());
+                                Some((ink, cap_center(t)))
+                            }
                             _ => None,
                         })
                         .unwrap();
+                    let (text, caps) = text;
                     let icon = out
                         .shapes
                         .iter()
@@ -493,7 +603,7 @@ mod tests {
                         })
                         .unwrap();
                     let target = center.y + if down && enabled { 1.5 } else { 0. };
-                    assert!((text.center().y - target).abs() * scale < 0.1);
+                    assert!((caps - target).abs() * scale < 0.51);
                     assert!((icon.center().y - target).abs() * scale <= 0.51);
                     assert!((icon.union(text).center().x - center.x).abs() * scale <= 0.6);
                 }
@@ -532,17 +642,78 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|s| match &s.shape {
-                    Shape::Text(t) => Some(t.galley.mesh_bounds.translate(t.pos.to_vec2())),
+                    Shape::Text(t) => {
+                        let mut ink = t.galley.mesh_bounds.translate(t.pos.to_vec2());
+                        ink.min.y = cap_center(t);
+                        ink.max.y = ink.min.y;
+                        Some(ink)
+                    }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             assert_eq!(ink.len(), anchors.len());
             for (bounds, (align, anchor)) in ink.iter().zip(anchors) {
+                let off = align.pos_in_rect(bounds) - anchor;
                 assert!(
-                    align.pos_in_rect(bounds).distance(anchor) < 0.01,
+                    off.x.abs() < 0.01 && off.y.abs() * scale < 0.51,
                     "{bounds:?} at {anchor:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn menu_rows_share_a_weight_and_edge_and_menu_buttons_have_arrows() {
+        let ctx = Context::default();
+        crate::skin::theme(&ctx);
+        assert!(ctx.style().visuals.window_fill.is_opaque());
+        let arrows = |out: &FullOutput| {
+            out.shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, Shape::Path(p) if p.points.len() == 3))
+                .count()
+        };
+        let frame = |open| {
+            ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let id = Id::new("menu button");
+                    ui.ink_menu_button("Clip", |_| {});
+                    let hit = ui.interact(
+                        Rect::from_min_size(pos2(20., 60.), vec2(60., 20.)),
+                        id,
+                        Sense::click(),
+                    );
+                    if open {
+                        Popup::open_id(ctx, Popup::default_response_id(&hit));
+                    }
+                    Popup::menu(&hit).show(|ui| {
+                        ui.set_width(200.);
+                        ui.add(InkButton::new("Audio mix").right_text("Ctrl+E"));
+                        ui.ink_button("Import");
+                        ui.ink_menu_button("Stems", |_| {});
+                    });
+                });
+            })
+        };
+        assert_eq!(arrows(&frame(false)), 1);
+        frame(true);
+        let out = frame(false);
+        assert_eq!(arrows(&out), 2);
+        let rows: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) if ["Audio mix", "Import", "Stems"].contains(&t.galley.text()) => {
+                    let font = t.galley.job.sections[0].format.font_id.clone();
+                    Some((font, t.pos.x + t.galley.mesh_bounds.left()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rows.len(), 3);
+        for (font, left) in &rows {
+            assert_eq!(*font, FontId::proportional(14.));
+            assert!((left - rows[0].1).abs() < 0.01);
         }
     }
 }

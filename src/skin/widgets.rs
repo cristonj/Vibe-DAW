@@ -2,22 +2,38 @@
 
 use super::*;
 
-pub fn button(ui: &mut Ui, label: &str, accent: Color32) -> Response {
+/// The main action of a dialog or panel. Everything beside it is a plain key.
+/// The gradient belongs to Play and Record alone.
+pub fn primary(ui: &mut Ui, label: &str) -> Response {
     ui.add(
         InkButton::new(RichText::new(label).size(13.).strong().color(BASE))
-            .fill(accent)
+            .fill(ACCENT)
             .corner_radius(5.),
     )
 }
+
+/// The raised, outlined face of the choice in force.
+pub fn chosen_face(p: &Painter, r: Rect, hit: &Response) -> Rect {
+    let face = raised(
+        p,
+        r,
+        CornerRadius::same(5),
+        RAISED.lerp_to_gamma(FG, 0.12),
+        hit.is_pointer_button_down_on(),
+    );
+    p.rect_stroke(face, 5., Stroke::new(1_f32, ACCENT), StrokeKind::Inside);
+    face
+}
+
 /// A short row of mutually exclusive choices with a persistent selected face.
 pub fn choice_key(ui: &mut Ui, name: &str, active: bool) -> Response {
-    let label = RichText::new(name)
-        .font(bold(13.))
-        .color(if active { BASE } else { FG });
-    let key = InkButton::selectable(active, label)
-        .frame_when_inactive(true)
-        .min_size(vec2(46., 28.));
-    ui.add(if active { key.branded() } else { key })
+    let label = RichText::new(name).font(bold(13.)).color(FG);
+    ui.add(
+        InkButton::selectable(active, label)
+            .frame_when_inactive(true)
+            .chosen(active)
+            .min_size(vec2(46., 28.)),
+    )
 }
 
 pub fn tab(ui: &mut Ui, label: &str, active: bool) -> Response {
@@ -37,10 +53,7 @@ pub fn tab(ui: &mut Ui, label: &str, active: bool) -> Response {
     } else {
         quiet_face(p, r, &hit, false)
     };
-    // A common cap line keeps the other letters level when a tab has descenders.
-    let cap = p.layout_no_wrap("H".into(), bold(13.), ink);
-    let mut origin = ink_origin(&text, face.center(), Align::Center);
-    origin.y = face.center().y - cap.mesh_bounds.center().y;
+    let origin = ink_origin(&text, face.center(), Align::Center);
     p.galley(origin, text, ink);
     hit.widget_info(|| {
         WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), active, label)
@@ -159,21 +172,21 @@ pub fn aligned_field(
     let font = bold(14.);
     let id = ui.next_auto_id();
     let editing = ui.memory(|m| m.has_focus(id));
-    // Keep the editor, its caret and the resting ink on the same optical center.
-    // A descender (e.g. G major) changes the ink bounds without changing line height.
+    // Keep the editor and its caret on the same baseline as the resting text.
+    // The margins stay the same in both states, so the field never resizes.
     let mut margin = Margin::symmetric(7, 4);
-    if editing && !value.is_empty() {
+    let sample = ui.painter().layout_no_wrap("H".into(), font.clone(), FG);
+    let drop = ink_origin(&sample, Pos2::ZERO, Align::Min).y + sample.rect.center().y;
+    let shift = (drop * 2.).round().clamp(-6., 6.) as i8;
+    margin.top += shift - shift / 2;
+    margin.bottom -= shift / 2;
+    if editing && align == Align::Center && !value.is_empty() {
         let g = ui.painter().layout_no_wrap(value.clone(), font.clone(), FG);
-        if g.mesh_bounds.is_positive() {
-            let offset = g.rect.center() - g.mesh_bounds.center();
-            let dy = offset.y.round().clamp(-3., 3.) as i8;
-            margin.top += dy;
-            margin.bottom -= dy;
-            if align == Align::Center && g.size().x <= width {
-                let dx = offset.x.round().clamp(-3., 3.) as i8;
-                margin.left += dx;
-                margin.right -= dx;
-            }
+        if g.mesh_bounds.is_positive() && g.size().x <= width {
+            let offset = g.rect.center().x - g.mesh_bounds.center().x;
+            let dx = offset.round().clamp(-3., 3.) as i8;
+            margin.left += dx;
+            margin.right -= dx;
         }
     }
     let bg = ui.painter().add(Shape::Noop);

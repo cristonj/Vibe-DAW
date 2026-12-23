@@ -355,11 +355,13 @@ impl Studio {
                             }
                         }
                     });
-                    ui.checkbox(
-                        &mut m.quantize,
-                        format!("Snap to the grid · {} beats", self.snap),
-                    );
-                    ui.checkbox(&mut m.typing, "Play with the computer keys, A to P");
+                    let snap = format!("Snap to the grid · {} beats", self.snap);
+                    ui.add(switch(&mut m.quantize, &snap, MINT));
+                    ui.add(switch(
+                        &mut m.typing,
+                        "Play with the computer keys, A to P",
+                        MINT,
+                    ));
                 });
                 if m.recording {
                     label(
@@ -376,7 +378,7 @@ impl Studio {
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if m.recording {
-                        save = button(ui, "Stop & keep", MINT).clicked()
+                        save = primary(ui, "Stop & keep").clicked()
                             || ctx.input(|i| i.key_pressed(Key::Space))
                             || !self.playing;
                     } else if idle

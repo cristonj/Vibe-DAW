@@ -196,7 +196,7 @@ impl Studio {
                 }
                 let active = i == v.unit;
                 let face = if active {
-                    brand_key(ui.painter(), &hit, block, 4.)
+                    chosen_face(ui.painter(), block, &hit)
                 } else {
                     let fill = if hit.hovered() {
                         RAISED.lerp_to_gamma(FG, 0.09)
@@ -212,9 +212,8 @@ impl Studio {
                     )
                 };
                 let p = ui.painter().with_clip_rect(block.intersect(ui.clip_rect()));
-                let ink = if active { BASE } else { FG };
-                let word = p.layout_no_wrap(w.text.clone(), bold(13.), ink);
-                p.galley(row_origin(&p, &word, face.center()), word, ink);
+                let word = p.layout_no_wrap(w.text.clone(), bold(13.), FG);
+                p.galley(ink_origin(&word, face.center(), Align::Center), word, FG);
                 if hit.drag_started() {
                     let o = ui.input(|s| s.pointer.press_origin()).unwrap_or(pointer);
                     ui.data_mut(|d| d.insert_temp(id, (edge(o), o.x, w.start, w.duration, scale)));
@@ -257,7 +256,7 @@ impl Studio {
                     ui.painter(),
                     pos2(xx, r.top()),
                     pos2(xx, r.bottom()),
-                    VIOLET,
+                    PLAYHEAD,
                 );
             }
         });

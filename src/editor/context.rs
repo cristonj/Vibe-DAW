@@ -12,11 +12,7 @@ use crate::studio::typing::folder_field;
 pub(crate) mod colors;
 
 pub(crate) fn submenu(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
-    let hit = ui.add(
-        InkButton::new(name)
-            .min_size(vec2(202., 24.))
-            .right_text(">"),
-    );
+    let hit = ui.add(InkButton::new(name).min_size(vec2(202., 24.)).submenu());
     eframe::egui::containers::menu::SubMenu::new().show(ui, &hit, content);
 }
 type Edit = Box<dyn FnOnce(&mut Studio)>;

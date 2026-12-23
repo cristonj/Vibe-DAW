@@ -94,8 +94,8 @@ pub use wordmark::Wordmark;
 mod icons;
 pub use icons::{Icon, icon};
 
-/// Egui aligns the line box, which varies between font families. Center the visible
-/// glyphs for standalone labels. Keep the normal font baseline for flowing text.
+/// Egui aligns the line box, which varies between font families. Center the
+/// capitals of standalone labels. Keep the normal font baseline for flowing text.
 pub fn centered_text(p: &Painter, center: Pos2, label: &str, font: FontId, color: Color32) {
     anchored_text(p, center, Align::Center, label, font, color);
 }
@@ -339,10 +339,36 @@ pub fn control(
     fill: Color32,
     col: Color32,
 ) -> Response {
+    control_key(ui, i, name, hint, fill, col, false)
+}
+
+/// The same key with an arrow, for one that opens a menu.
+pub fn menu_control(
+    ui: &mut Ui,
+    i: Icon,
+    name: &str,
+    hint: &str,
+    fill: Color32,
+    col: Color32,
+) -> Response {
+    control_key(ui, i, name, hint, fill, col, true)
+}
+
+fn control_key(
+    ui: &mut Ui,
+    i: Icon,
+    name: &str,
+    hint: &str,
+    fill: Color32,
+    col: Color32,
+    menu: bool,
+) -> Response {
+    // The arrow and the gap before it.
+    let arrow = if menu { 14. } else { 0. };
     let color = if ui.is_enabled() { col } else { DIM };
     let label =
         (!name.is_empty()).then(|| ui.painter().layout_no_wrap(name.into(), bold(13.), color));
-    let width = label.as_ref().map_or(30., |g| g.size().x + 42.);
+    let width = label.as_ref().map_or(30., |g| g.size().x + 42. + arrow);
     let (r, hit) = ui.allocate_exact_size(vec2(width, 30.), Sense::click());
     let p = ui.painter();
     let face = if fill != Color32::TRANSPARENT {
@@ -352,9 +378,16 @@ pub fn control(
     };
     if let Some(g) = label {
         // Center the icon and visible label together, including the gap.
-        let left = face.center() - vec2((g.mesh_bounds.width() + 22.) * 0.5, 0.);
+        let left = face.center() - vec2((g.mesh_bounds.width() + 22. + arrow) * 0.5, 0.);
         icon(p, left + vec2(9., 0.), i, color);
         let origin = ink_origin(&g, left + vec2(22., 0.), Align::Min);
+        if menu {
+            let c = left + vec2(22. + g.mesh_bounds.width() + 10., 0.);
+            p.add(Shape::line(
+                vec![c - vec2(4., 2.), c + vec2(0., 2.), c + vec2(4., -2.)],
+                Stroke::new(1.4_f32, color),
+            ));
+        }
         p.galley(origin, g, color);
     } else {
         icon(p, face.center(), i, color);

@@ -378,7 +378,7 @@ impl Studio {
             ui.heading(heading);
             ui.label(cleared);
             ui.horizontal(|ui| {
-                if button(ui, "Reset", ACCENT).clicked() {
+                if primary(ui, "Reset").clicked() {
                     self.producer.reset_keys();
                     if reset == Reset::Everything {
                         self.restore_defaults(ctx);

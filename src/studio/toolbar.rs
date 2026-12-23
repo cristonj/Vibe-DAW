@@ -85,11 +85,8 @@ fn action_key(
             -8.
         }
     };
-    // Let descenders hang below the optical line shared with the icon or chevron.
-    let cap = p.layout_no_wrap("H".into(), bold(13.5), ink);
-    let hang = (text.mesh_bounds.bottom() - cap.mesh_bounds.bottom()).clamp(0., 2.5) * 0.4;
     p.galley(
-        ink_origin(&text, center + vec2(x, hang), Align::Center),
+        ink_origin(&text, center + vec2(x, 0.), Align::Center),
         text,
         ink,
     );
@@ -103,21 +100,14 @@ fn action_item(ui: &mut Ui, title: &str, shortcut: &str) -> bool {
     } else {
         29.
     };
-    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-    let face = quiet_face(ui.painter(), r, &hit, false);
-    let mut p = ui.painter().clone();
-    p.multiply_opacity(0.96);
-    for (label, size, color, align, x) in [
-        (title, 14., FG, Align::Min, face.left() + 10.),
-        (shortcut, 12.5, DIM, Align::Max, face.right() - 10.),
-    ] {
-        let g = p.layout_no_wrap(label.into(), FontId::proportional(size), color);
-        if g.mesh_bounds.is_positive() {
-            p.galley(ink_origin(&g, pos2(x, face.center().y), align), g, color);
-        }
+    let mut row = InkButton::new(title).min_size(vec2(ui.available_width(), height));
+    if height < 27. {
+        row = row.small();
     }
-    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), title));
-    hit.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    if !shortcut.is_empty() {
+        row = row.right_text(shortcut);
+    }
+    ui.add(row).clicked()
 }
 
 /// `axis` is the line the digits sit on. It can be off the middle of `r`, so
@@ -156,18 +146,10 @@ fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) {
         let g = p.layout_no_wrap(s.into(), bold(if stacked { 12.5 } else { 15.5 }), FG);
         let unit = p.layout_no_wrap("BPM".into(), bold(if stacked { 10. } else { 11.5 }), DIM);
         let left = r.center().x - (g.mesh_bounds.width() + unit.mesh_bounds.width() + 5.) * 0.5;
-        let number_x = left - g.mesh_bounds.left();
-        let label_x = left + g.mesh_bounds.width() + 5. - unit.mesh_bounds.left();
-        p.galley(
-            pos2(number_x, r.center().y - g.mesh_bounds.center().y),
-            g,
-            FG,
-        );
-        p.galley(
-            pos2(label_x, r.center().y - unit.mesh_bounds.center().y),
-            unit,
-            DIM,
-        );
+        let unit_x = left + g.mesh_bounds.width() + 5.;
+        for (g, x, ink) in [(g, left, FG), (unit, unit_x, DIM)] {
+            p.galley(ink_origin(&g, pos2(x, r.center().y), Align::Min), g, ink);
+        }
     }
     hit.on_hover_text("Tempo in BPM · Drag or click to type");
 }
@@ -357,10 +339,14 @@ impl Studio {
         });
     }
     fn stem_menu(&mut self, ui: &mut Ui) {
-        ui.ink_menu_button("Stems\u{2026}", |ui| {
+        use eframe::egui::containers::menu::{MenuConfig, SubMenu};
+        let hit = ui.add(InkButton::new("Stems\u{2026}").submenu());
+        // Ticking an option leaves the menu open.
+        let stay = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+        SubMenu::new().config(stay).show(ui, &hit, |ui| {
             let o = &mut self.stem_options;
-            ui.checkbox(&mut o.master, "Include master processing");
-            ui.checkbox(&mut o.normalize, "Normalize each stem");
+            tick(ui, &mut o.master, "Include master processing");
+            tick(ui, &mut o.normalize, "Normalize each stem");
             ui.add(egui::Slider::new(&mut o.tail, 0.0..=10.).text("Tail (s)"));
             if ui
                 .add_enabled(
@@ -402,7 +388,7 @@ impl Studio {
     }
     fn midi_menu_row(&self, ui: &mut Ui, title: &str, show_in_capture: bool) -> Response {
         use eframe::egui::containers::menu::{MenuState, SubMenu};
-        let hit = ui.add(InkButton::new(title).right_text("\u{23f5}"));
+        let hit = ui.add(InkButton::new(title).submenu());
         if show_in_capture
             && self.capture.is_some()
             && std::env::var("VIBE_MENU").as_deref() == Ok("midi-selection")
@@ -582,7 +568,7 @@ impl Studio {
                         edit = Some(None);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if button(ui, &format!("Apply {sig}"), ACCENT).clicked() {
+                        if primary(ui, &format!("Apply {sig}")).clicked() {
                             edit = Some(Some(sig));
                         }
                     });

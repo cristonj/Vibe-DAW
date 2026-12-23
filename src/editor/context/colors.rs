@@ -128,11 +128,7 @@ fn swatches(ui: &mut Ui, colors: &[Color32], current: &mut Color32) {
 
 /// Outer None leaves the selection alone. Inner None restores inheritance.
 pub(crate) fn picker(ui: &mut Ui, initial: Color32) -> Option<Option<[u8; 3]>> {
-    let hit = ui.add(
-        InkButton::new("Color")
-            .min_size(vec2(202., 24.))
-            .right_text(">"),
-    );
+    let hit = ui.add(InkButton::new("Color").min_size(vec2(202., 24.)).submenu());
     let id = hit.id.with("color draft");
     let recent = Id::new("recent arrangement colors");
     let mut result = None;

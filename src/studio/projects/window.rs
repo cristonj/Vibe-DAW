@@ -76,7 +76,7 @@ impl Studio {
             }
             if source == Source::Recent {
                 ui.horizontal(|ui| {
-                    if button(ui, "Open file…", MINT).clicked() {
+                    if primary(ui, "Open file…").clicked() {
                         action = Some(Action::Open);
                     }
                     if ui.ink_button("New project").clicked() {
@@ -114,17 +114,17 @@ impl Studio {
                     ui.horizontal(|ui| {
                         if !state.link_problem
                             && let Some(link) = &state.link
-                            && button(ui, "Resume", ACCENT).clicked()
+                            && primary(ui, "Resume").clicked()
                             && webbrowser::open(&link.url).is_err()
                         {
                             self.error = Some("Could not open your default browser.".into());
                         }
-                        if button(
-                            ui,
-                            "Sign in again",
-                            if state.link_problem { ACCENT } else { DIM },
-                        )
-                        .clicked()
+                        let again = if state.link_problem {
+                            primary(ui, "Sign in again")
+                        } else {
+                            ui.ink_button("Sign in again")
+                        };
+                        if again.clicked()
                             && let Err(e) = state.forget().and_then(|_| state.start())
                         {
                             self.error = Some(e.to_string());
@@ -171,14 +171,13 @@ impl Studio {
                         },
                     );
                     ui.add_space(5.);
-                    if button(
+                    if primary(
                         ui,
                         if cloud {
                             "Sign in with browser"
                         } else {
                             "Connect browser"
                         },
-                        ACCENT,
                     )
                     .clicked()
                         && let Err(e) = state.start()
@@ -241,7 +240,7 @@ impl Studio {
                     }
                     ui.horizontal(|ui| {
                         let linked = state.linked();
-                        if button(
+                        if primary(
                             ui,
                             if linked {
                                 "Sync changes"
@@ -250,7 +249,6 @@ impl Studio {
                             } else {
                                 "Save to cloud"
                             },
-                            ACCENT,
                         )
                         .clicked()
                         {

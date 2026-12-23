@@ -40,8 +40,8 @@ impl Studio {
             let show_follow = fits(button_width("Follow") + gap);
             let show_samples = fits(button_width("Browser") + gap);
             let show_heading = fits(text_width("Arrangement", 16.) + gap + 7.);
-            let show_range = fits(button_width(&bars) - 30.);
-            let show_add = fits(text_width("Add track", 13.) + 42. - 30.);
+            let show_range = fits(button_width(&bars) + 15. - 30.);
+            let show_add = fits(text_width("Add track", 13.) + 56. - 30.);
             let show_import = fits(text_width("Import", 13.) + 42. - 30.);
             let hidden = self.panes.tracks_hidden;
             let hint = if hidden {
@@ -61,7 +61,7 @@ impl Studio {
             let import_hint = Command::Import.tip("Import audio or MIDI", &self.producer);
             let add_hint = Command::AddTrack.tip("Add track", &self.producer);
             ui.add_enabled_ui(self.project.tracks.len() < MAX_TRACKS, |ui| {
-                let add = control(
+                let add = menu_control(
                     ui,
                     Icon::Plus,
                     if show_add { "Add track" } else { "" },
@@ -138,7 +138,7 @@ impl Studio {
                     self.follow = !self.follow;
                 }
                 let range = if show_range {
-                    ui.ink_button(bars)
+                    ui.add(InkButton::new(bars).dropdown())
                 } else {
                     tool(ui, Icon::Loop, &format!("{bars} · Loop and swing"))
                 };

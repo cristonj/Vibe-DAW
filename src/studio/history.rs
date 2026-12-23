@@ -635,7 +635,7 @@ fn switcher(ui: &mut Ui, h: &mut Timeline, p: &Project, open: bool) {
             }
         }
         if !h.status.deleted.is_empty() {
-            ui.menu_button("Recently deleted", |ui| {
+            ui.ink_menu_button("Recently deleted", |ui| {
                 for key in h.status.deleted.keys() {
                     let name = key.rsplit('/').next().unwrap_or_default();
                     if ui.ink_button(name).clicked() {
@@ -716,7 +716,7 @@ fn parts(ctx: &Context, h: &mut Timeline, p: &Project) {
             .show(ui, |ui| {
                 for c in &d.0 {
                     let mut checked = h.checked.contains(&c.key);
-                    if ui.checkbox(&mut checked, readable(&c.label)).changed() {
+                    if tick(ui, &mut checked, readable(&c.label)).changed() {
                         if checked {
                             h.checked.insert(c.key.clone());
                         } else {
