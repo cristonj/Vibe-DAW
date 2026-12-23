@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 pub mod analysis;
 pub mod drums;
+pub mod live;
 pub mod repair;
 pub mod separate;
 pub mod signal;

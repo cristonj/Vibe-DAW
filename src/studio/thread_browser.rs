@@ -1,4 +1,4 @@
-//! A single, searchable view of the Producer threads in all open songs.
+//! Every project's Producer threads, shown in the Producer panel.
 use super::*;
 mod sidebar;
 pub(super) use sidebar::Sidebar;
@@ -115,132 +115,17 @@ pub(super) fn clipped(
     used
 }
 
-fn project_header(ui: &mut Ui, index: usize, project: &Project, dirty: bool) -> bool {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::hover());
-    let name = ui.interact(
-        Rect::from_min_max(r.min, r.max - vec2(31., 0.)),
-        ui.id().with(("song title", index)),
-        Sense::hover(),
-    );
-    let p = ui.painter();
-    icon(
-        p,
-        r.left_center() + vec2(13., 0.),
-        Icon::Music,
-        color(index),
-    );
-    let at = r.left_center() + vec2(30., 0.);
-    let title = if project.name.trim().is_empty() {
-        "Untitled"
-    } else {
-        &project.name
-    };
-    let used = clipped(p, at, r.width() - 78., title, bold(14.), FG);
-    if dirty {
-        p.circle_filled(at + vec2(9. + used, 0.), 2.6, AMBER);
-    }
-    name.on_hover_text(if dirty {
-        format!("{title} · Unsaved changes")
-    } else {
-        title.into()
-    });
-    icon_button(
-        ui,
-        r.right_center() - vec2(15., 0.),
-        ui.id().with(("new thread", index)),
-        Icon::NewChat,
-        DIM,
-        "New thread in this project",
-    )
-}
-
-fn thread_row(ui: &mut Ui, index: usize, thread: &Producer, selected: bool) -> Option<Action> {
-    let id = ui.id().with(("thread", index, thread.id()));
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.), Sense::hover());
-    let mut open = r;
-    if thread.is_running() {
-        // Keep Stop a separate hit target, including for keyboard navigation.
-        open.max.x -= 31.;
-    }
-    let hit = ui.interact(open, id, Sense::click());
-    if hit.gained_focus() {
-        hit.scroll_to_me(None);
-    }
-    let caption = thread.caption().trim();
-    hit.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, caption));
-    let clicked = hit.clicked();
-    if ui.is_rect_visible(r) {
-        let p = ui.painter();
-        let face = quiet_face(p, r, &hit, selected);
-        let left = r.left() + 30.;
-        let right = open.right() - 9.;
-        let y = face.center().y;
-        if thread.favorite() {
-            icon(p, pos2(r.left() + 13., y), Icon::Bookmark, AMBER);
-        } else if selected {
-            p.circle_filled(pos2(r.left() + 13., y), 3., ACCENT);
-        }
-        let first_line = caption.lines().next().unwrap_or_default();
-        clipped(
-            p,
-            pos2(left, y - 8.5),
-            right - left,
-            first_line,
-            bold(13.5),
-            FG,
-        );
-        let mut detail_right = right;
-        if let Some((state, ink)) = thread.tag() {
-            let g = p.layout_no_wrap(state.into(), bold(11.5), ink);
-            let origin = ink_origin(&g, pos2(right, y + 9.), Align::Max);
-            detail_right -= g.mesh_bounds.width() + 10.;
-            p.galley(origin, g, ink);
-        }
-        let detail = thread.detail();
-        clipped(
-            p,
-            pos2(left, y + 9.),
-            detail_right - left,
-            &detail,
-            FontId::proportional(12.),
-            DIM,
-        );
-        hit.on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_ui(|ui| {
-                ui.set_max_width(310.);
-                ui.label(caption.chars().take(240).collect::<String>());
-                label(ui, &detail);
-            });
-    }
-    if thread.is_running()
-        && icon_button(
-            ui,
-            r.right_center() - vec2(15., 0.),
-            id.with("stop"),
-            Icon::Stop,
-            PINK,
-            "Stop this thread",
-        )
-    {
-        return Some(Action::StopThread(index, thread.id()));
-    }
-    clicked.then_some(Action::Thread(index, thread.id()))
-}
-
 impl Studio {
     pub(crate) fn thread_browser(&mut self, ui: &mut Ui) -> bool {
         if !self.workspace.browser {
             return false;
         }
-        let mut action = None;
-        let mut back = !Popup::is_any_open(ui.ctx())
-            && !self.projects.open
-            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let mut back = false;
         ui.horizontal(|ui| {
-            back |= heading(ui);
+            back = heading(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if tool(ui, Icon::Plus, shortcut!("New project · ", "N")).clicked() {
-                    action = Some(Action::New);
+                    self.queue(Action::New);
                 }
                 if ui
                     .add(
@@ -255,95 +140,13 @@ impl Studio {
                 }
             });
         });
-        let (submit, mut reset) = search(
-            ui,
-            &mut self.workspace.search,
-            std::mem::take(&mut self.workspace.focus_search),
-            "Find a song, thread or message",
-        );
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.;
-            for (i, name) in ["All", "Working", "Attention", "Archived"]
-                .into_iter()
-                .enumerate()
-            {
-                if tab(ui, name, self.workspace.filter == i).clicked() {
-                    self.workspace.filter = i;
-                    reset = true;
-                }
-            }
-        });
-        ui.separator();
-        let query = self.workspace.search.trim().to_lowercase();
-        let mut first = None;
-        let mut list = ScrollArea::vertical()
-            .id_salt("project threads")
-            .auto_shrink([false, false]);
-        if reset {
-            list = list.vertical_scroll_offset(0.);
-        }
-        list.show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.;
-            ui.set_width(ui.available_width() - 8.);
-            for index in 0..self.project_count() {
-                let (project, active, dirty) = self.project_at(index);
-                let by_project = query.is_empty() || project.name.to_lowercase().contains(&query);
-                let mut threads = [true, false]
-                    .into_iter()
-                    .flat_map(|star| active.all().filter(move |t| t.favorite() == star))
-                    .filter(|t| match self.workspace.filter {
-                        3 => t.archived(),
-                        _ if t.archived() => false,
-                        1 => t.is_running(),
-                        2 => t.needs_attention(),
-                        _ => true,
-                    })
-                    .filter(|t| by_project || t.matches_query(&query))
-                    .peekable();
-                if threads.peek().is_none() {
-                    continue;
-                }
-                if first.is_some() {
-                    ui.add_space(10.);
-                }
-                if project_header(ui, index, project, dirty) {
-                    action = Some(Action::NewThread(index));
-                }
-                for t in threads {
-                    first.get_or_insert(Action::Thread(index, t.id()));
-                    let selected = index == self.project_index() && t.id() == active.id();
-                    if let Some(next) = thread_row(ui, index, t, selected) {
-                        action = Some(next);
-                    }
-                }
-            }
-            if first.is_none() {
-                ui.add_space(12.);
-                label(
-                    ui,
-                    if !query.is_empty() {
-                        "No matching threads"
-                    } else if self.workspace.filter == 1 {
-                        "No threads are running."
-                    } else {
-                        "Everything is caught up."
-                    },
-                );
-                ui.add_space(6.);
-                if ui.ink_button("Show all threads").clicked() {
-                    self.workspace.filter = 0;
-                    self.workspace.search.clear();
-                    self.workspace.focus_search = true;
-                }
-            }
-        });
+        self.thread_list(ui);
+        // The list takes Escape first, to clear a search or leave a name as it was.
+        back |= !Popup::is_any_open(ui.ctx())
+            && !self.projects.open
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         if back {
             self.workspace.browser = false;
-        } else if let Some(next) = action.or(if submit { first } else { None }) {
-            if !matches!(next, Action::StopThread(..)) {
-                self.workspace.browser = false;
-            }
-            self.queue(next);
         }
         true
     }
@@ -384,10 +187,10 @@ fn search_opens_a_thread_in_another_project_and_escape_leaves_it_running() {
     assert!(!s.workspace.browser);
     assert!(s.action.is_none() && s.project_at(0).1.is_running());
     s.open_threads();
-    s.workspace.filter = 1;
+    s.workspace.sidebar.filter = 1;
     render(&mut s, vec![]);
     render(&mut s, vec![Event::Text("NIGHT".into())]);
-    assert_eq!(s.workspace.search, "NIGHT");
+    assert_eq!(s.workspace.sidebar.query, "NIGHT");
     render(&mut s, vec![press(Key::Enter)]);
     assert!(matches!(s.action, Some(Action::Thread(0, target)) if target == id));
     assert_eq!(

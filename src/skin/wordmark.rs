@@ -144,6 +144,10 @@ impl Wordmark {
             springs: [f64::NEG_INFINITY; 4],
         }
     }
+    /// As tall as a top bar key, so the letters and the keys share both edges.
+    pub fn header(&mut self, ui: &mut Ui, music: Option<(f32, f32)>) {
+        self.paint(ui, music, 1.15);
+    }
     pub fn draw(&mut self, ui: &mut Ui, music: Option<(f32, f32)>) {
         self.paint(ui, music, 1.);
     }

@@ -38,13 +38,13 @@ struct Seen {
 struct Pool {
     ready: Vec<Session>,
     opening: Vec<Kind>,
-    /// Counts how often everything was closed, so one still opening then is not kept.
-    closed: usize,
+    /// Counts how often each provider was closed, so one still opening then is not kept.
+    closed: [usize; 3],
 }
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     ready: vec![],
     opening: vec![],
-    closed: 0,
+    closed: [0; 3],
 });
 static OPENED: Condvar = Condvar::new();
 
@@ -59,13 +59,13 @@ pub fn warm(provider: Provider, web: bool, next: Option<Conversation>) {
         return;
     }
     pool.opening.push(kind);
-    let closed = pool.closed;
+    let closed = pool.closed[provider as usize];
     drop(pool);
     thread::spawn(move || {
         let opened = Session::open(kind, Default::default());
         let mut pool = lock(&POOL);
         pool.opening.retain(|k| *k != kind);
-        let current = pool.closed == closed;
+        let current = pool.closed[provider as usize] == closed;
         drop(pool);
         if current && let Ok(session) = opened {
             session.keep()
@@ -73,11 +73,18 @@ pub fn warm(provider: Provider, web: bool, next: Option<Conversation>) {
         OPENED.notify_all();
     });
 }
-/// Ends every idle client, for signing out and closing Vibe.
+/// Ends every idle client, for closing Vibe.
 pub fn close() {
+    Provider::ALL.into_iter().for_each(leave);
+}
+/// Ends one provider's idle clients, for signing out and updating. The others stay open.
+pub fn leave(provider: Provider) {
     let mut pool = lock(&POOL);
-    pool.closed += 1;
-    let ended = std::mem::take(&mut pool.ready);
+    pool.closed[provider as usize] += 1;
+    let ended: Vec<_> = pool
+        .ready
+        .extract_if(.., |s| s.kind.0 == provider)
+        .collect();
     drop(pool);
     drop(ended);
 }
@@ -281,6 +288,7 @@ impl Session {
         let shared = self.rpc.shared.clone();
         options.log = shared.log.clone();
         options.draft = shared.draft.clone();
+        options.board = shared.board.clone();
         let (desk, work) = mpsc::channel();
         self.server.attend(Some(desk.clone()));
         let proposal = thread::scope(|scope| {

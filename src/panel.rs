@@ -13,6 +13,7 @@ use eframe::egui::*;
 use std::time::Duration;
 
 mod activity;
+mod cards;
 mod chart;
 mod compose;
 mod controls;
@@ -27,15 +28,17 @@ mod thread_tests;
 mod threads;
 mod work;
 use conversations::{Conversation, Library, Turn};
-pub(crate) use picker::model_name;
+pub(crate) use picker::{PlanLeft, model_name};
 use serde::{Deserialize, Serialize};
 pub(crate) use settings::{Account, Standing, StudioPrefs, WISHES};
 use settings::{Preferences, Settings, slot};
 use std::time::Instant;
-pub(crate) use threads::{Archive, ThreadEdit};
+pub(crate) use threads::{Archive, Brief, ThreadEdit};
 
 const MAX_PROMPT_CHARS: usize = 4_000;
 const MAX_DRAFTS: usize = 8;
+/// How much of a thread a new conversation starts with. The newest exchanges come first.
+const MEMORY_BYTES: usize = 48_000;
 
 #[derive(Clone, Copy, Default, Serialize, Deserialize, Debug, PartialEq, Eq)]
 enum Mode {
@@ -53,11 +56,6 @@ impl Mode {
         }
     }
 }
-struct ApprovedHistory {
-    provider: Provider,
-    sent: Vec<(String, String)>,
-}
-
 #[derive(Default)]
 pub struct Producer {
     producer_notes: String,
@@ -87,15 +85,11 @@ pub struct Producer {
     mode: Mode,
     audio: bool,
     audio_beat: f32,
-    logout: bool,
     error: Option<String>,
     sent: String,
     started: Option<Instant>,
     prefs: Preferences,
     settings: Option<Settings>,
-    review: Option<Request>,
-    // Only the recent messages actually sent to this provider in this session.
-    approved_history: Option<ApprovedHistory>,
     history_start: usize,
     // Only the selected thread owns the flat list of its siblings.
     chats: Vec<Producer>,
@@ -106,7 +100,8 @@ pub struct Producer {
     /// The song moved on since the current request started.
     outdated: bool,
     repo: Option<crate::versions::Repo>,
-    reset_accounts: bool,
+    /// Providers whose account just went away, for the other open songs.
+    left: Vec<Provider>,
     followups: Vec<(String, crate::producer::MessageFocus)>,
     chain: Option<threads::Chain>,
     ready: bool,
@@ -116,14 +111,15 @@ pub struct Producer {
     current_origin: String,
     history_thread: Option<u64>,
     chat_id: u64,
-    shared: bool,
-    /// This thread's history came back from this computer's own archive.
-    restored: bool,
     failed_prompt: Option<String>,
     demo_reply: bool,
-    confirm_logout: bool,
     /// Someone asked for the Providers page.
     pub(crate) providers_wanted: bool,
+    /// The model menu is open and shows what is left of each plan.
+    plans_wanted: bool,
+    /// A reply finished or needs an answer while nobody was looking.
+    pub(crate) calls: bool,
+    asked_before: bool,
     queue: Vec<String>,
 }
 impl Producer {
@@ -243,6 +239,15 @@ impl Producer {
         });
         self.prompt = "Now write a hook that answers it".into();
     }
+    /// A reply that changed most of a song.
+    pub(crate) fn example_reply(&mut self, song: &Project) {
+        self.example_lyrics();
+        let work = &mut self.history[0].work;
+        work.applied(&Project::default(), song, 1);
+        work.summary =
+            Some("Tracks 13 · Clips 85 · Notes 4454 · Tempo 100 → 89 BPM · Cues 0 → 12".into());
+        self.prompt.clear();
+    }
     pub(crate) fn example_auto(&mut self) {
         self.example();
         self.history.clear();
@@ -270,23 +275,17 @@ impl Producer {
         self.job.is_some() || self.sending
     }
     fn pinned(&self) -> bool {
-        self.busy() || self.pending.is_some() || self.review.is_some()
-    }
-    pub fn clear(&mut self) {
-        self.reset_accounts = true;
-        self.revoke_session();
+        self.busy() || self.pending.is_some()
     }
     pub(crate) fn clear_project(&mut self) {
         self.job = None;
         self.sending = false;
         self.sent.clear();
-        self.logout = false;
         self.repo = None;
         self.chats.clear();
         self.reset_thread();
     }
     fn reset_thread(&mut self) {
-        self.approved_history = None;
         self.history_start = 0;
         self.inputs = Default::default();
         self.chat_id = threads::next_id();
@@ -301,7 +300,6 @@ impl Producer {
         self.chain = None;
         self.ready = false;
         self.demo_reply = false;
-        self.review = None;
         self.history.clear();
         self.producer_notes.clear();
         self.commands.clear();
@@ -313,25 +311,18 @@ impl Producer {
         self.error = None;
         self.audio = false;
         self.failed_prompt = None;
-        self.confirm_logout = false;
         self.library.reset();
     }
-    pub fn invalidate(&mut self) -> bool {
-        let mut changed = self.expire();
+    pub fn invalidate(&mut self) {
+        self.expire();
         for a in &mut self.chats {
-            changed |= a.expire();
+            a.expire();
         }
-        changed
     }
-    fn expire(&mut self) -> bool {
+    fn expire(&mut self) {
         self.ideas = None;
-        if self.review.take().is_some() {
-            self.error = Some("Project changed. Check the request again before sharing.".into());
-            return true;
-        }
         // What it does next still lands, combined with what changed.
         self.outdated |= self.sending || self.pending.is_some() || self.ready;
-        false
     }
     /// This thread as the provider's client knows it, with the replies so far.
     fn conversation(&mut self) -> Option<crate::providers::Conversation> {
@@ -372,7 +363,6 @@ impl Producer {
         ));
     }
     fn submit(&mut self, mut request: Request) {
-        self.review = None;
         self.error = None;
         self.failed_prompt = None;
         if self.connection.is_none() {
@@ -381,16 +371,9 @@ impl Producer {
         }
         self.outdated = false;
         self.ready = false;
-        if request.history.is_empty() {
-            // Continue from here after "Send without chat history".
-            self.history_start = self.history.len();
-            self.approved_history = None;
-        } else if self.needs_review() {
-            self.approve_history();
-        }
-        self.chain = self.chain_for(&request);
+        self.chain = Some(self.chain_for(&request));
         let started = Instant::now();
-        // "Send without chat history" starts a conversation of its own.
+        // Without earlier messages it starts a conversation of its own.
         request.conversation = self
             .conversation()
             .filter(|(_, turns)| *turns == 0 || !request.history.is_empty());
@@ -400,7 +383,6 @@ impl Producer {
         self.asked = Some(request.project.clone());
         self.draft = None;
         self.lead(request);
-        self.shared = false;
         self.sent = std::mem::take(&mut self.prompt);
         self.current_origin = self.route();
         self.audio = false;
@@ -423,40 +405,43 @@ impl Producer {
             );
         }
         self.error = None;
-        if self.needs_review() || !request.attachments.is_empty() {
-            self.review = Some(request)
-        } else {
-            self.submit(request)
-        }
-    }
-    fn approve_history(&mut self) {
-        let sent = self.recent_history().iter();
-        self.approved_history = Some(ApprovedHistory {
-            provider: self.provider,
-            sent: sent
-                .map(|t| (t.question.clone(), t.answer.clone()))
-                .collect(),
-        });
+        // Sending is the musician's word that this may be shared.
+        self.submit(request)
     }
     fn recent_history(&self) -> &[Turn] {
         let n = self.history.len();
-        &self.history[self.history_start.min(n).max(n.saturating_sub(3))..]
+        let from = self.history_start.min(n);
+        let mut room = MEMORY_BYTES;
+        let kept = self.history[from..]
+            .iter()
+            .rev()
+            .take_while(|t| {
+                let size = t.question.len() + t.answer.len();
+                let fits = size <= room;
+                room = room.saturating_sub(size);
+                fits
+            })
+            .count();
+        // The last exchange always goes along, however long it is.
+        &self.history[n - kept.max(1).min(n - from)..]
     }
-    fn needs_review(&self) -> bool {
-        self.unreviewed().next().is_some()
+    /// What Producer waits to hear.
+    fn question(&self) -> Option<crate::producer::board::Question> {
+        self.job.as_ref().and_then(|j| j.board().question())
     }
-    /// Recent turns this provider may not receive before the musician agrees.
-    fn unreviewed(&self) -> impl Iterator<Item = &Turn> {
-        self.recent_history().iter().filter(|t| {
-            (t.provider != self.provider || t.shared)
-                && !self.approved_history.as_ref().is_some_and(|review| {
-                    review.provider == self.provider
-                        && review
-                            .sent
-                            .iter()
-                            .any(|(q, a)| q == &t.question && a == &t.answer)
-                })
-        })
+    fn answer(&mut self, text: &str) -> bool {
+        self.job
+            .as_ref()
+            .is_some_and(|job| job.board().answer(text.trim()))
+    }
+    fn answer_thread(&mut self, id: u64, text: &str) -> bool {
+        if self.chat_id == id {
+            return self.answer(text);
+        }
+        let mut others = self.chats.iter_mut();
+        others
+            .find(|a| a.chat_id == id)
+            .is_some_and(|a| a.answer(text))
     }
     /// The parent of the first applied edit is the thread's untouched starting mix.
     pub(crate) fn thread_start(&self, history: &crate::versions::Timeline) -> Option<String> {
@@ -548,39 +533,17 @@ impl Producer {
     pub fn poll(&mut self, ctx: &Context) {
         let Some(job) = &self.job else { return };
         ctx.request_repaint_after(Duration::from_millis(70));
+        let asks = job.board().question().is_some();
+        self.calls |= asks && !self.asked_before;
+        self.asked_before = asks;
         if let Some(draft) = job.draft() {
             self.draft = Some(draft);
         }
         match job.result.try_recv() {
-            Ok(Ok(Output::Connected(mut c))) => {
-                if !self.prefs.select(self.provider, &mut c) {
-                    self.error = Some("A saved model or reasoning level is unavailable. Review the current selection before sending.".into());
-                }
-                self.prefs.disconnected[slot(self.provider)] = false;
-                self.connection = Some(c);
-                self.select_restored_model();
-                self.ready_client();
-            }
-            Ok(Ok(Output::SignedOut)) => {
-                self.connection = None;
-                if self.logout {
-                    self.disconnect();
-                }
-            }
+            // Accounts are checked by their own jobs, never by a thread's.
+            Ok(Ok(Output::Connected(_) | Output::SignedOut)) => {}
             Ok(Ok(Output::Reply(mut reply))) => {
-                if !self.inputs.sent.is_empty() {
-                    self.sent.push_str("\n\n📎 ");
-                    self.sent.push_str(
-                        &self
-                            .inputs
-                            .sent
-                            .iter()
-                            .map(|f| f.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    );
-                    self.inputs.sent.clear();
-                }
+                let attachments = self.inputs.sent.drain(..).map(|f| f.name).collect();
                 let mut boundaries = vec![];
                 for (text, status) in job.steering_updates() {
                     if status == "Steered" {
@@ -596,17 +559,15 @@ impl Producer {
                 }
                 for (text, selection) in job.unsent() {
                     // Too late for this reply, so it becomes the next message.
-                    if self.chain.is_some() {
-                        self.followups.push((text, selection))
-                    } else {
-                        self.queue.push(text)
-                    }
+                    self.followups.push((text, selection));
                 }
                 self.history.push(Turn {
                     work: conversations::Work {
                         boundaries,
+                        attachments,
                         rows: job.rows(true),
                         checks: reply.checks.clone(),
+                        plan: job.board().steps(),
                         steps: job
                             .milestones()
                             .into_iter()
@@ -620,7 +581,7 @@ impl Producer {
                     origin: std::mem::take(&mut self.current_origin),
                     mode: self.mode,
                     provider: self.provider,
-                    shared: self.shared,
+                    shared: false,
                 });
                 if let Some(notes) = reply.notes.clone() {
                     self.producer_notes = notes;
@@ -636,11 +597,7 @@ impl Producer {
                 self.ready = true;
                 self.advance_queue();
             }
-            Ok(Err(e)) => self.fail(if self.logout {
-                format!("Sign-out unconfirmed. Reconnect to check. {e:#}")
-            } else {
-                format!("{e:#}")
-            }),
+            Ok(Err(e)) => self.fail(format!("{e:#}")),
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.fail("Provider disconnected.".into())
             }
@@ -648,7 +605,6 @@ impl Producer {
         }
         self.job = None;
         self.draft = None;
-        self.logout = false;
         self.sending = false;
         self.remember();
     }
@@ -659,49 +615,23 @@ impl Producer {
     }
     fn switch_route(&mut self, p: Provider) {
         if p != self.provider {
-            self.approved_history = None;
             self.accounts[slot(self.provider)] = self.connection.take();
             self.connection = self.accounts[slot(p)].take();
             self.provider = p;
         }
     }
+    #[cfg(test)]
     fn change_provider(&mut self, p: Provider) {
         if p != self.provider && !self.pinned() {
             self.switch_route(p);
             self.error = None;
             self.audio = false;
-            self.confirm_logout = false;
             self.resume();
             self.remember();
         }
     }
     fn cancel(&mut self) {
-        let msg = if self.logout {
-            "Sign-out unconfirmed. Reconnect to check."
-        } else if self.sending {
-            "Cancelled. Sent data cannot be recalled."
-        } else {
-            "Sign-in cancelled."
-        };
-        self.fail(msg.into());
-        self.logout = false;
-    }
-    fn disconnect(&mut self) {
-        self.stop_check();
-        self.clear();
-        crate::providers::close();
-        self.connection = None;
-        self.prefs.disconnected[slot(self.provider)] = true;
-        self.remember();
-    }
-    fn connect(&mut self) {
-        self.stop_check();
-        self.error = None;
-        self.logout = false;
-        self.connection = None;
-        self.audio = false;
-        self.sending = false;
-        self.job = Some(Job::start(self.provider, None, None))
+        self.fail("Stopped. Sent data cannot be recalled.".into());
     }
 }
 fn guide_picker(ui: &mut Ui, title: &str, entries: &[Guide], chosen: &mut Option<usize>) {
@@ -796,38 +726,10 @@ fn skills_menu(ui: &mut Ui, a: &mut Producer, clip: Option<&str>, locked: bool, 
 }
 
 fn queued_prompts(ui: &mut Ui, a: &mut Producer, focus: &mut bool) {
-    if !a.followups.is_empty() && !a.can_chain() {
-        ui.label(title("Paused follow-ups", 13.));
-        let mut restore = None;
-        let mut delete = None;
-        for (i, (s, _)) in a.followups.iter().enumerate() {
-            ui.horizontal(|ui| {
-                if tool(ui, Icon::Trash, "Remove follow-up").clicked() {
-                    delete = Some(i);
-                }
-                if ui
-                    .add_enabled(
-                        !a.pinned() && a.prompt.is_empty(),
-                        InkButton::new(s).truncate(),
-                    )
-                    .on_hover_text("Move to the empty composer")
-                    .clicked()
-                {
-                    restore = Some(i);
-                }
-            });
-        }
-        if let Some(i) = restore {
-            a.prompt = a.followups.remove(i).0;
-            *focus = true;
-        } else if let Some(i) = delete {
-            a.followups.remove(i);
-        }
-    }
     if !a.queue.is_empty() {
         let mut use_draft = None;
         let mut delete = None;
-        ui.label(title("Queued drafts", 13.));
+        ui.label(title("Saved drafts", 13.));
         for (i, s) in a.queue.iter().enumerate() {
             ui.horizontal(|ui| {
                 if tool(ui, Icon::Trash, "Remove draft").clicked() {
@@ -873,33 +775,28 @@ fn request_error(ui: &mut Ui, a: &mut Producer) {
                 );
             }
         }
-        if a.connection.is_none() {
-            ui.hyperlink_to("Official CLI setup", a.provider.install());
+        if a.connection.is_none() && ui.ink_button("Open Providers…").clicked() {
+            a.providers_wanted = true;
         }
     }
 }
 
 fn composer_height(a: &Producer) -> f32 {
     const RUNNING: f32 = 147.;
-    const FOLLOWUPS: f32 = 37.;
     const IDLE: f32 = 179.;
     const ATTACHMENTS: f32 = 34.;
-    if a.review.is_some() {
-        9.
-    } else if a.busy() {
-        if a.can_chain() && !a.followups.is_empty() {
-            RUNNING + FOLLOWUPS
-        } else {
+    let waiting = match a.followups.len() {
+        0 => 0.,
+        n => 24. + 32. * n.min(3) as f32 + if n > 3 { 20. } else { 0. },
+    };
+    waiting
+        + if a.busy() {
             RUNNING
+        } else if a.audio || a.active_skills().clip_only {
+            IDLE + a.inputs.height() + ATTACHMENTS
+        } else {
+            IDLE + a.inputs.height()
         }
-    } else {
-        IDLE + a.inputs.height()
-            + if a.audio || a.active_skills().clip_only {
-                ATTACHMENTS
-            } else {
-                0.
-            }
-    }
 }
 
 impl Studio {
@@ -910,24 +807,18 @@ impl Studio {
         let capture_skills = self.capture_target("skills");
         let capture_model = self.capture_target("models");
         let capture_insert = self.capture_target("insert");
-        #[cfg(not(test))]
-        let capture_setup = self.capture_target("setup");
-        #[cfg(test)]
-        let capture_setup = std::mem::take(&mut self.account_open);
-
         let capture_threads = self.capture_target("chats");
         let mut revert = None;
         let mut browse = false;
         let mut toggle_column = false;
         let mut show_history = false;
         let mut new_thread = false;
-        let other_busy = (0..self.project_count())
-            .any(|i| self.project_at(i).1.all().any(|a| a.sending || a.logout));
+        let plans = self.plans();
         let a = &mut self.producer;
 
         let w = ui.available_width();
         ui.horizontal(|ui| {
-            controls::account_header(ui, a, &mut self.status, capture_setup, other_busy);
+            ui.label(title("Producer", 16.));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if tool(ui, Icon::Close, "Hide Producer").clicked() {
                     self.show_producer = false;
@@ -1015,11 +906,15 @@ impl Studio {
                         a.session_ideas(ui, &self.project, self.track, self.clip, self.note);
                 }
 
-                if a.transcript(ui, &self.history, &mut revert) {
+                if a.transcript(ui, &self.project, &self.history, &mut revert) {
                     self.focus_prompt = true;
                 }
                 if a.sending {
-                    conversations::user_message(ui, &a.sent);
+                    conversations::user_message(
+                        ui,
+                        &a.sent,
+                        a.inputs.sent.iter().map(|f| f.name.as_str()),
+                    );
                     if let Some(job) = &a.job {
                         for (text, state) in job.steering_updates() {
                             conversations::steer_message(ui, &text, state);
@@ -1031,7 +926,6 @@ impl Studio {
                 }
                 queued_prompts(ui, a, &mut self.focus_prompt);
                 request_error(ui, a);
-                controls::confirm(ui, a);
                 if ui
                     .data_mut(|d| d.remove_temp::<bool>(stick))
                     .unwrap_or(false)
@@ -1055,28 +949,30 @@ impl Studio {
                 ui.ctx().request_repaint();
             }
         }
-        if a.review.is_none() {
-            controls::composer(
-                ui,
-                a,
-                controls::ContextSelection {
-                    clips: &self.clips_selected,
-                    notes: &self.notes_selected,
-                    range: self.selected_range,
-                    project: &self.project,
-                    track: self.track,
-                    clip: self.clip,
-                    note: self.note,
-                    beat: self.beat,
-                    capture_skills,
-                    capture_model,
-                    capture_insert,
-                },
-                &mut self.focus_prompt,
-                &mut new_thread,
-            );
-        }
+        controls::composer(
+            ui,
+            a,
+            controls::ContextSelection {
+                clips: &self.clips_selected,
+                notes: &self.notes_selected,
+                range: self.selected_range,
+                project: &self.project,
+                track: self.track,
+                clip: self.clip,
+                note: self.note,
+                beat: self.beat,
+                capture_skills,
+                capture_model,
+                capture_insert,
+                plans: &plans,
+            },
+            &mut self.focus_prompt,
+            &mut new_thread,
+        );
         a.remember();
+        if std::mem::take(&mut a.plans_wanted) {
+            self.ask_plans(ui.ctx());
+        }
         if browse {
             self.open_threads();
         }
@@ -1101,7 +997,7 @@ mod tests {
     use crate::model::Project;
     use eframe::App;
     #[test]
-    fn mixed_history_requires_consent_and_an_edit_revokes_it() {
+    fn sending_is_enough_whoever_wrote_the_history() {
         let mut a = Producer::default();
         a.example();
         a.accounts[slot(Provider::OpenAI)] = Some(Connected {
@@ -1110,11 +1006,15 @@ mod tests {
         });
         a.audio = true;
         a.change_provider(Provider::OpenAI);
-        assert_eq!(a.history.len(), 1);
         assert_eq!(a.connection.as_ref().unwrap().model, "other");
-        assert!(!a.audio);
+        assert!(
+            !a.audio,
+            "an attached mix never follows to another provider"
+        );
         a.change_provider(Provider::Google);
         a.mode = Mode::Plan;
+        let (tx, rx) = std::sync::mpsc::channel();
+        a.fixture = Some(tx);
         a.request(Request {
             attachments: vec![],
             focus: Default::default(),
@@ -1130,62 +1030,12 @@ mod tests {
             prompt: a.prompt.clone(),
             skills: Skills::default(),
         });
-        let check = a.review.as_ref().unwrap();
-        assert_eq!(check.history.len(), 1);
-        assert!(check.prompt.contains("production plan"));
-        assert!(a.job.is_none() && !a.sending);
-        a.change_provider(Provider::OpenAI);
-        assert_eq!(a.provider, Provider::Google);
-        assert!(a.invalidate() && a.review.is_none());
-        assert!(!a.prompt.is_empty());
-    }
-    #[test]
-    fn sharing_review_covers_only_approved_history_for_this_session() {
-        let mut a = Producer::default();
-        a.example();
-        a.history[0].shared = true;
-        assert!(a.needs_review());
-        let (tx, rx) = std::sync::mpsc::channel();
-        a.fixture = Some(tx);
-        a.connection = Some(Connected {
-            model: "test".into(),
-            ..Default::default()
-        });
-        let send = |a: &mut Producer| {
-            a.request(Request {
-                attachments: vec![],
-                focus: Default::default(),
-                project: Project::default(),
-                track: 0,
-                clip: None,
-                note: None,
-                beat: 0.,
-                ask: true,
-                audio: false,
-                history: vec![],
-                conversation: None,
-                prompt: "Next".into(),
-                skills: Skills::default(),
-            })
-        };
-        send(&mut a);
-        let req = a.review.take().unwrap();
-        a.submit(req);
-        assert_eq!(rx.try_recv().unwrap().0.history.len(), 1);
-        assert!(!a.needs_review());
-        a.history[0].answer.push('!');
-        assert!(a.needs_review());
-        a.history[0].answer.pop();
-        a.revoke_session();
-        assert!(a.needs_review());
-        a.sending = false;
-        send(&mut a);
-        let mut req = a.review.take().unwrap();
-        req.history.clear();
-        a.submit(req);
-        let req = rx.try_recv().unwrap().0;
-        assert!(req.history.is_empty() && req.conversation.is_none());
-        assert!(a.recent_history().is_empty() && !a.needs_review());
+        // The chat came from OpenAI and goes along to Google at once.
+        assert_eq!(a.history[0].provider, Provider::OpenAI);
+        let sent = rx.try_recv().unwrap().0;
+        assert_eq!(sent.history.len(), 1);
+        assert!(sent.prompt.contains("production plan"));
+        assert!(a.sending && a.error.is_none());
     }
     #[test]
     fn locked_edits_do_not_restrict_ask_or_plan() {
@@ -1220,11 +1070,11 @@ mod tests {
         assert!(a.failed_prompt.is_none());
     }
     #[test]
-    fn cancellation_distinguishes_login_from_sending() {
-        let mut a = Producer::default();
-        a.cancel();
-        assert_eq!(a.error.as_deref(), Some("Sign-in cancelled."));
-        a.sending = true;
+    fn stopping_says_that_sent_data_stays_sent() {
+        let mut a = Producer {
+            sending: true,
+            ..Default::default()
+        };
         a.cancel();
         assert!(a.error.unwrap().contains("cannot be recalled"));
     }
@@ -1234,6 +1084,7 @@ mod tests {
         let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
         let mut f = eframe::Frame::_new_kittest();
         s.producer.example_busy();
+        s.producer.chain = Some(threads::Chain::default());
         let mut tick = |s: &mut Studio, events| {
             ctx.run(
                 RawInput {
@@ -1270,9 +1121,8 @@ mod tests {
         for text in [
             "Skills",
             "Team",
-            "Queue draft",
-            "Setup",
-            "Account",
+            "Up next",
+            "Tell it now",
             "Edit & retry",
             "Branch",
         ] {
@@ -1281,174 +1131,113 @@ mod tests {
                 "Unexpected busy action {text}"
             );
         }
-        let stops: Vec<_> = out
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                Shape::Circle(c) if c.radius == 14.5 && c.fill == FG => Some(c.center),
-                _ => None,
-            })
-            .collect();
+        let stop_at = |out: &FullOutput| -> Vec<_> {
+            out.shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    Shape::Circle(c) if c.radius == 14.5 && c.fill == FG => Some(c.center),
+                    _ => None,
+                })
+                .collect()
+        };
+        let stops = stop_at(&out);
         assert_eq!(stops.len(), 1);
         let stop = stops[0];
         assert!(stop.x > 900. && stop.x < 987. && stop.y > 520. && stop.y < 663.);
         s.producer.prompt = "Move that fill back".into();
         let draft = tick(&mut s, vec![]);
-        let queue = find_text(&draft, "Queue draft").expect("Queue appears when typing");
+        let queue = find_text(&draft, "Up next").expect("Queue appears when typing");
         assert!(queue.x + 38. < stop.x && (queue.y - stop.y).abs() < 6.);
         for pressed in [true, false] {
             let _ = tick(&mut s, hit(queue, pressed));
         }
-        assert_eq!(s.producer.queue, ["Move that fill back"]);
+        assert_eq!(s.producer.followups[0].0, "Move that fill back");
         assert!(s.producer.prompt.is_empty() && s.producer.sending);
+        // The waiting message has a row of its own, so Stop may have moved.
+        let out = tick(&mut s, vec![]);
+        let stop = stop_at(&out)[0];
         for pressed in [true, false] {
             let _ = tick(&mut s, hit(stop, pressed));
         }
         assert!(!s.producer.busy());
-        assert_eq!(s.producer.queue.len(), 1);
+        // Stopping keeps what waits, but does not send it.
+        assert_eq!(s.producer.followups.len(), 1);
         assert!(s.producer.prompt.contains("drums"));
     }
     #[test]
-    fn google_switch_and_skills_are_reachable_at_minimum_size() {
-        for (menu, expected) in [
-            ("Setup", "Switch Google accounts"),
-            ("Account", "Disconnect Google"),
-            ("Skills", "Edit selected clip only"),
-        ] {
-            let ctx = Context::default();
-            let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
-            let mut f = eframe::Frame::_new_kittest();
-            s.producer.provider = Provider::Google;
-            if menu != "Setup" {
-                s.producer.connection = Some(Connected {
-                    identity: "Google · Antigravity CLI".into(),
-                    model: "gemini-test".into(),
-                    audio: true,
-                    models: vec![],
+    fn skills_are_reachable_at_minimum_size() {
+        let ctx = Context::default();
+        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut f = eframe::Frame::_new_kittest();
+        s.producer.provider = Provider::Google;
+        s.producer.connection = Some(Connected {
+            identity: "Google · Antigravity CLI".into(),
+            model: "gemini-test".into(),
+            audio: true,
+            ..Default::default()
+        });
+        s.producer.prompt = "Write a lo-fi bassline".into();
+        let mut tick = |events| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
+                    events,
                     ..Default::default()
-                });
-                s.producer.audio = true;
-                s.producer.prompt = "Write a lo-fi bassline".into();
-                if menu == "Account" {
-                    s.producer.history.push(Turn {
-                        work: Default::default(),
-                        mode: Mode::Ask,
-                        provider: Provider::Google,
-                        origin: "old account".into(),
-                        worked_secs: None,
-                        question: "A".into(),
-                        answer: "B".into(),
-                        shared: false,
-                    });
-                }
-            }
-            let size = vec2(1000., 680.);
-            let mut tick = |events, account: bool| {
-                if account {
-                    s.account_open = true;
-                }
-                ctx.run(
-                    RawInput {
-                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
-                        events,
-                        ..Default::default()
-                    },
-                    |ctx| s.update(ctx, &mut f),
-                )
-            };
-            let find = |out: &FullOutput, caption: &str| {
-                out.shapes
-                    .iter()
-                    .find_map(|shape| match &shape.shape {
-                        Shape::Text(t) if t.galley.text() == caption => {
-                            Some(t.pos + t.galley.rect.center().to_vec2())
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| panic!("Missing {caption} in {menu}"))
-            };
-            for _ in 0..3 {
-                let _ = tick(vec![], false);
-            }
-            let before = tick(vec![], false);
-
-            if menu != "Setup" {
-                let send = find(&before, "Gemini Test");
-                assert!(send.y < 640., "Send is off screen");
-            }
-            if menu == "Skills" {
-                // The paperclip is the nearest icon before the model picker.
-                let model = find(&before, "Gemini Test");
-                let pos = before
-                    .shapes
-                    .iter()
-                    .filter_map(|shape| match &shape.shape {
-                        Shape::Mesh(mesh)
-                            if mesh.vertices.len() == 4
-                                && mesh.texture_id != TextureId::default() =>
-                        {
-                            Some(mesh.calc_bounds().center())
-                        }
-                        _ => None,
-                    })
-                    .filter(|p| p.x < model.x && (p.y - model.y).abs() < 4.)
-                    .max_by(|a, b| a.x.total_cmp(&b.x))
-                    .expect("paperclip");
-                for pressed in [true, false] {
-                    let _ = tick(
-                        vec![
-                            Event::PointerMoved(pos),
-                            Event::PointerButton {
-                                pos,
-                                button: PointerButton::Primary,
-                                pressed,
-                                modifiers: Modifiers::NONE,
-                            },
-                        ],
-                        false,
-                    );
-                }
-            } else {
-                let _ = tick(vec![], true);
-            }
-            for _ in 0..3 {
-                let _ = tick(vec![], false);
-            }
-            if menu == "Skills" {
-                let pin = find(&tick(vec![], false), "Pinned skills & clip lock");
-                for _ in 0..4 {
-                    let _ = tick(vec![Event::PointerMoved(pin)], false);
-                }
-            }
-            let popup = tick(vec![], false);
-            let item = find(&popup, expected);
-            assert!(item.x > 0. && item.x < 1000. && item.y > 0. && item.y < 680.);
-            if menu != "Skills" && crate::providers::google_logout_command().is_some() {
-                let copy = find(&popup, "Copy sign-out command");
-                assert!(copy.y < 680.);
-                if menu == "Account" {
-                    for pressed in [true, false] {
-                        let _ = tick(
-                            vec![
-                                Event::PointerMoved(copy),
-                                Event::PointerButton {
-                                    pos: copy,
-                                    button: PointerButton::Primary,
-                                    pressed,
-                                    modifiers: Modifiers::NONE,
-                                },
-                            ],
-                            false,
-                        );
+                },
+                |ctx| s.update(ctx, &mut f),
+            )
+        };
+        let find = |out: &FullOutput, caption: &str| {
+            out.shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    Shape::Text(t) if t.galley.text() == caption => {
+                        Some(t.pos + t.galley.rect.center().to_vec2())
                     }
-                    assert!(s.producer.connection.is_none());
-                    // The local thread survives sign-out. Sharing needs a new review.
-                    assert_eq!(s.producer.prompt, "Write a lo-fi bassline");
-                    assert!(s.producer.prefs.disconnected[slot(Provider::Google)]);
-                    assert!(!s.producer.audio);
-                    assert!(s.producer.history[0].shared && s.producer.needs_review());
-                }
-            }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {caption}"))
+        };
+        for _ in 0..3 {
+            let _ = tick(vec![]);
         }
+        let before = tick(vec![]);
+        // The paperclip is the nearest icon before the model picker.
+        let model = find(&before, "Gemini Test");
+        assert!(model.y < 640., "Send is off screen");
+        let pos = before
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Mesh(mesh)
+                    if mesh.vertices.len() == 4 && mesh.texture_id != TextureId::default() =>
+                {
+                    Some(mesh.calc_bounds().center())
+                }
+                _ => None,
+            })
+            .filter(|p| p.x < model.x && (p.y - model.y).abs() < 4.)
+            .max_by(|a, b| a.x.total_cmp(&b.x))
+            .expect("paperclip");
+        for pressed in [true, false] {
+            let _ = tick(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        for _ in 0..3 {
+            let _ = tick(vec![]);
+        }
+        let pin = find(&tick(vec![]), "Pinned skills & clip lock");
+        for _ in 0..4 {
+            let _ = tick(vec![Event::PointerMoved(pin)]);
+        }
+        let item = find(&tick(vec![]), "Edit selected clip only");
+        assert!(item.x > 0. && item.x < 1000. && item.y > 0. && item.y < 680.);
     }
 }

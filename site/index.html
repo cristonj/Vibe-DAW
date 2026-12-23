@@ -4,21 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Vibe — The open-source agentic DAW</title>
-  <meta name="description" content="Vibe is a free, open-source music studio for Windows, macOS and Linux with an AI producer that works inside your song. Record, arrange, mix and Tab-complete music. No account needed.">
+  <meta name="description" content="A free, open-source music studio for Windows, macOS and Linux. Native Rust audio, VST3, sheet music from recordings, version control for songs and an AI producer that edits your real tracks.">
   <meta name="theme-color" content="#080811">
   <link rel="canonical" href="https://vibedaw.org/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Vibe">
   <meta property="og:url" content="https://vibedaw.org/">
   <meta property="og:title" content="Vibe — The open-source agentic DAW">
-  <meta property="og:description" content="A free music studio for Windows, macOS and Linux with an AI producer that works inside your song.">
+  <meta property="og:description" content="A complete, free music studio with an AI producer that edits your real tracks. Native Rust audio, VST3, Tab-completed music, sheet music from recordings and version control for songs.">
   <meta property="og:image" content="https://vibedaw.org/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="The Vibe wordmark over the Vibe studio with arrangement, mixer and Producer.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Vibe — The open-source agentic DAW">
-  <meta name="twitter:description" content="A free music studio for Windows, macOS and Linux with an AI producer that works inside your song.">
+  <meta name="twitter:description" content="A complete, free music studio with an AI producer that edits your real tracks. Native Rust audio, VST3, Tab-completed music, sheet music from recordings and version control for songs.">
   <meta name="twitter:image" content="https://vibedaw.org/og.png">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -84,7 +84,7 @@
     </div>
     <section class="pitch" aria-labelledby="producer">
       <h2 id="producer">Edit your song<br><span class="ink">in plain language.</span></h2>
-      <p><strong>Not a music generator.</strong> Producer is an AI assistant that works directly in your project. Ask it to write a bass line, arrange a chorus or adjust the mix. Every change stays editable.</p>
+      <p><strong>Not a music generator.</strong> Producer is an AI assistant that works inside your project. It reads the arrangement, measures the mix and edits the real notes, clips, automation and effects while your song keeps playing. One undo takes back the whole reply.</p>
       <div class="prompt" aria-hidden="true">
         <span class="prompt-text">Write a bass line that follows the kick.</span><span class="caret"></span>
         <span class="send"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 19V5m-6 6 6-6 6 6"/></svg></span>
@@ -95,9 +95,20 @@
       <div class="vision">
         <h3>You choose what to <span class="ink">delegate.</span></h3>
         <p>You can record and mix an entire song without AI. When you want help, ask Producer for feedback, a change to one note or a new arrangement of the whole song.</p>
-        <p>Producer edits the same tracks, clips and effects you see. You can change any part by hand, compare versions by ear or undo one edit while keeping the rest.</p>
+        <p>Producer edits the same tracks, clips and effects you see. Keep playing and editing while it works, and Vibe combines both. You can change any part by hand, compare versions by ear or undo one edit while keeping the rest.</p>
       </div>
-      <p class="plan">Work offline without an account. For Producer, connect Codex, Antigravity or Claude Code. You choose whether to share audio with supported models. Listening is disabled for Claude.</p>
+      <p class="plan">Work offline without an account. For Producer, connect Codex, Antigravity, Claude Code or all three. You choose whether to share audio with supported models. Listening is disabled for Claude.</p>
+    </section>
+
+    <section class="proof" aria-labelledby="engine">
+      <h2 id="engine">An engine that <span class="ink">keeps up.</span></h2>
+      <p>Vibe is a native app with its own audio engine, written in Rust. In our stress test we fill all 48 channels and rewrite the song more than a hundred times a second while it plays.</p>
+      <dl class="stats">
+        <div><dt>notes on 48 channels</dt><dd>98,304</dd></div>
+        <div><dt>live edits in 8 seconds</dt><dd>947</dd></div>
+        <div class="zero"><dt>missing audio frames</dt><dd>0</dd></div>
+      </dl>
+      <p class="plan">Measured on a Windows PC with a simulated output. <a href="https://github.com/cristonj/Vibe-DAW/blob/main/docs/development.md#performance-checks">Run the tests yourself</a>.</p>
     </section>
 
     <section class="features" aria-labelledby="made">
@@ -105,22 +116,22 @@
       <div class="bento">
         <article class="card wide shot-right">
           <div class="copy">
-            <h3>Many songs. Many threads.</h3>
-            <p>Keep several songs open in tabs, each with its own Producer threads. Threads keep working in the background. <kbd>Ctrl</kbd><kbd>P</kbd> finds any song, thread or message.</p>
+            <h3>Many songs. Many threads. All your AIs.</h3>
+            <p>Give one thread Codex, another Gemini and a third Claude, in the same song or different ones. They keep working in the background. <kbd>Ctrl</kbd><kbd>P</kbd> finds any song, thread or message.</p>
           </div>
           <img src="threads.webp" width="1250" height="850" loading="lazy" alt="Producer threads across three projects.">
         </article>
         <article class="card tall">
           <div class="copy">
-            <h3>Steer the session.</h3>
-            <p>Ask Producer to fit a verse to your track. Steer Codex or Gemini while it works, or queue the next idea. Expand the steps to review its edits.</p>
+            <h3>Watch it work. Step in anytime.</h3>
+            <p>Edits land in the song one by one and light up as they arrive. Steer Codex or Gemini mid-reply, or queue the next idea. Open the steps to see every change.</p>
           </div>
-          <img src="activity.webp" width="500" height="505" loading="lazy" alt="Producer fits a verse to the guitar part and explains where it left room for a breath.">
+          <img src="activity.webp" width="444" height="505" loading="lazy" alt="Producer fits a verse to the guitar part and explains where it left room for a breath.">
         </article>
         <article class="card complete">
           <div class="copy">
             <h3>Tab to finish the phrase.</h3>
-            <p>Write two bars and preview how the next six could sound. Listen in the mix, keep one bar or press <kbd>Tab</kbd> to keep the whole phrase. It runs locally while you edit.</p>
+            <p>Write two bars and preview how the next six could sound. Listen in the mix, keep one bar or press <kbd>Tab</kbd> to keep the whole phrase. It runs on your computer, with no account and no waiting.</p>
           </div>
           <div class="chord">
             <img src="autocomplete.webp" width="1288" height="483" loading="lazy" alt="Two bars in the piano roll followed by a proposed six-bar continuation with play and accept controls.">
@@ -131,37 +142,73 @@
         <article class="card history">
           <div class="copy">
             <h3>Version control for songs.</h3>
-            <p>Try a louder chorus on a branch. Press <kbd>Ctrl</kbd><kbd>H</kbd> to hear it against the original. Bring back the old bass line and keep the new drums.</p>
+            <p>Branch a louder chorus, hear it against the original at the same beat, then merge. Bring back the old bass line and keep the new drums. We made <a class="inline" href="https://github.com/cristonj/mvc">MVC</a>, the open format behind it, for every music app.</p>
           </div>
           <img src="history.webp" width="812" height="756" loading="lazy" alt="The history graph shows a harmony added on the Brighter hook branch and merged into Main.">
+        </article>
+        <article class="card code">
+          <div class="copy">
+            <h3>It writes its own tools.</h3>
+            <p>For fiddly jobs, Producer writes a short script. It can accent every downbeat, match the level of ten vocals or build a glass bell from raw samples. Scripts can’t reach your files or the network, and one that fails changes nothing.</p>
+          </div>
+          <pre aria-label="A script that accents every downbeat of a track"><code><b>for</b> (<b>const</b> c <b>of</b> song.tracks[0].clips)
+  edit({
+    op: <i>"notes"</i>, track: 0, clip: c.clip,
+    notes: c.notes.map(n =&gt; ({ ...n,
+      velocity: n.start % 4
+        ? n.velocity * 0.9
+        : Math.min(1, n.velocity * 1.15)
+    }))
+  });</code></pre>
+        </article>
+        <article class="card">
+          <div class="copy">
+            <h3>See what your plans have left.</h3>
+            <p>Check the limits of each AI plan, update its client in one click and see every message and token Vibe used, by day and by model.</p>
+          </div>
+          <a class="shot" href="usage.webp" aria-label="View the full-size usage screenshot">
+            <img src="usage.webp" width="1038" height="725" loading="lazy" alt="Usage settings with messages, tokens and working time for Codex, Antigravity and Claude Code over 30 days.">
+          </a>
         </article>
         <article class="card half">
           <div class="copy">
             <h3>Sing it in context.</h3>
-            <p>Set your level and sing with the backing track. Loop a tricky line or punch in just the words you missed.</p>
+            <p>Set your level and sing with the backing track. Loop a tricky line, punch in just the words you missed and build the best take from every pass.</p>
           </div>
           <img src="recording.webp" width="562" height="472" loading="lazy" alt="Recording setup with channel selection, meter and backing-track switch.">
         </article>
         <article class="card half">
           <div class="copy">
             <h3>Pick up where you left off.</h3>
-            <p>Vibe saves as you go, even offline. With Vibe Connect, pair once to edit shared songs on another computer while your host stays online.</p>
+            <p>Vibe saves as you go, even offline. With Vibe Connect, pair once and every project on your main computer opens on your other one while it stays online.</p>
           </div>
-          <img src="projects.webp" width="588" height="498" loading="lazy" alt="Vibe Connect with options to host shared songs or enter a pairing code.">
+          <img src="projects.webp" width="588" height="498" loading="lazy" alt="Vibe Connect with options to host this computer’s songs or enter a pairing code.">
         </article>
       </div>
     </section>
 
     <section class="features words" aria-labelledby="words">
-      <h2 id="words">Lyrics and <span class="ink">sheet music.</span></h2>
+      <h2 id="words">From a hum to <span class="ink">the page.</span></h2>
       <div class="bento">
+        <article class="card sheet">
+          <div class="copy">
+            <h3>Recordings become sheet music.</h3>
+            <p>Play a part into the mic and Vibe writes down the notes, on your computer. Drum hits land on a percussion staff. Guitar and bass get real tab, with chord diagrams if you want them. Add fingerings, transpose for any instrument and export MusicXML.</p>
+          </div>
+          <a class="shot" href="score.webp" aria-label="View the full-size sheet music screenshot">
+            <picture>
+              <source media="(max-width:900px)" srcset="score-detail.webp" width="611" height="648">
+              <img src="score.webp" width="1800" height="1080" loading="lazy" alt="Sheet music for Last Light with guitar and piano parts on separate staves.">
+            </picture>
+          </a>
+        </article>
         <article class="card">
           <div class="copy">
-            <h3>Multiline autocomplete.</h3>
-            <p>Start a lyric and try the next few lines over your backing track. Press <kbd>Tab</kbd> to keep them all or <kbd>Ctrl+→</kbd> to take one word at a time.</p>
+            <h3>Write the next line. Or sing it.</h3>
+            <p>Start a lyric and try the next few lines over your track. Press <kbd>Tab</kbd> to keep them all or <kbd>Ctrl+→</kbd> to take one word. Already sang it in English? Vibe can turn a vocal into timed lyrics without uploading it.</p>
           </div>
           <a class="shot suggestion" href="lyric-suggestion.webp" aria-label="View the full-size lyric suggestion screenshot">
-            <img src="lyric-suggestion.webp" width="543" height="226" loading="lazy" alt="“Every window” with a suggested ending and three more lyric lines, each marked with its bar.">
+            <img src="lyric-suggestion.webp" width="554" height="224" loading="lazy" alt="“Every window” with a suggested ending and three more lyric lines, each marked with its bar.">
           </a>
         </article>
         <article class="card">
@@ -173,18 +220,6 @@
             <img src="prompter.webp" width="1080" height="540" loading="lazy" alt="Teleprompter partway through “Let the needle find the groove”, with “NEE-duhl” under the current word and the next line below.">
           </a>
         </article>
-        <article class="card sheet">
-          <div class="copy">
-            <h3>Your MIDI as sheet music.</h3>
-            <p>Choose the tracks and bars you want to play. Set each part’s instrument and clef, turn on fingering hints or export MusicXML for printing.</p>
-          </div>
-          <a class="shot" href="score.webp" aria-label="View the full-size sheet music screenshot">
-            <picture>
-              <source media="(max-width:900px)" srcset="score-detail.webp" width="611" height="648">
-              <img src="score.webp" width="1800" height="1080" loading="lazy" alt="Sheet music for Last Light with guitar and piano parts on separate staves.">
-            </picture>
-          </a>
-        </article>
       </div>
     </section>
 
@@ -193,37 +228,107 @@
       <nav class="views" aria-label="Studio views">
         <a href="drums.webp" aria-current="true">Drums</a>
         <a href="piano.webp">Piano roll</a>
+        <a href="rack.webp">Rack</a>
+        <a href="mixer.webp">Mixer</a>
         <a href="automation.webp">Automation</a>
         <a href="lyrics.webp">Lyrics</a>
       </nav>
       <figure>
         <a class="editor" href="drums.webp" aria-label="View the full-size editor screenshot">
-          <img src="drums.webp" width="872" height="312" fetchpriority="low" alt="Two bars of the Lo-fi kit with a three-clap fill at the end of bar eight.">
+          <img src="drums.webp" width="889" height="312" fetchpriority="low" alt="Two bars of the Lo-fi kit with a three-clap fill at the end of bar eight.">
         </a>
         <figcaption aria-live="polite">
           <span>Start with a kick. Sneak in three claps at the end of bar eight. Try the whole groove in 7/8.</span>
-          <span hidden>Move a chord up an octave or nudge a single note. Try the same part on your favorite VST3 synth.</span>
-          <span hidden>Draw a filter sweep into the chorus. Let the last word of the verse trail off in an echo.</span>
+          <span hidden>Strum a chord, slide into a note or snap a whole phrase to the key. Try it on your favorite VST3 synth.</span>
+          <span hidden>See the steps of every instrument for the same bars and program them in one place.</span>
+          <span hidden>Send the drums to a bus, duck the bass under the kick and move a fader with the knob on your desk.</span>
+          <span hidden>Draw a filter sweep into the chorus, or turn on Write and perform it while the song plays.</span>
           <span hidden>Tap along to time each word, then drag it into place. Split long words into syllables for precise entrances.</span>
         </figcaption>
         <button type="button" class="cycle" hidden>Pause slideshow</button>
       </figure>
-      <ul class="specs">
-        <li><strong>VST3 instruments and effects</strong>Play your favorite synths and stack effects on any channel.</li>
-        <li><strong>A real mixer</strong>Buses, sends, sidechain ducking and meters you can trust.</li>
-        <li><strong>Loop the hard part</strong>Play a selection once or let it repeat while you adjust the timing and tone.</li>
-        <li><strong>Find the right sound</strong>Scrub through sample waveforms, then add a recording to your track or ask Producer to chop it into a groove.</li>
-        <li><strong>Shape recorded audio</strong>Warp a loose take to the beat, tune a vocal or clean up background noise.</li>
-        <li><strong>Set up your workspace</strong>Remap shortcuts and pin Master effects where you want it. Save that layout for new projects.</li>
-        <li><strong>Bring your lyrics</strong>Paste a whole lyric sheet or import a timed LRC file. Export as LRC or plain text.</li>
-        <li><strong>Move between studios</strong>Import supported arrangements from Live, REAPER and LMMS. Exchange DAWproject files or export stems and MIDI.</li>
-        <li><strong>Finish the mix</strong>Render WAV directly or use an installed FFmpeg for FLAC, AIFF, MP3, AAC, Opus and Vorbis.</li>
-      </ul>
+    </section>
+
+    <section class="tools depth" aria-labelledby="depth">
+      <h2 id="depth">The deeper you go, <span class="ink">the more there is.</span></h2>
+      <div class="specs">
+        <div>
+          <h3>Compose</h3>
+          <ul>
+            <li>Quantize, humanize, strum, arpeggiate and chop</li>
+            <li>Bends, slides, pressure and MPE per note</li>
+            <li>Steal the groove from any clip</li>
+            <li>Linked patterns that update everywhere</li>
+            <li>Ghost notes from your other tracks</li>
+            <li>Tempo ramps, key changes and odd meters</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Record</h3>
+          <ul>
+            <li>24-bit takes in mono or stereo</li>
+            <li>Count-in, punch and loop recording</li>
+            <li>Rate takes and comp the best parts</li>
+            <li>MIDI keyboards connect by themselves</li>
+            <li>Overdub, replace and input quantize</li>
+            <li>Lyrics on screen while you sing</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Edit audio</h3>
+          <ul>
+            <li>Warp a loose take to the beat</li>
+            <li>Stretch time or shift pitch and formants</li>
+            <li>Tune a vocal and clean up noise</li>
+            <li>Split a song into four estimated stems</li>
+            <li>Detect tempo, beats and key</li>
+            <li>Slice a loop into a playable sampler</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Mix</h3>
+          <ul>
+            <li>VST3 instruments and effects</li>
+            <li>Buses, eight sends per track and sidechain ducking</li>
+            <li>EQ, compressor, gate, echo, reverb and limiter</li>
+            <li>LUFS loudness and true peak</li>
+            <li>Learn any hardware knob or fader</li>
+            <li>Freeze heavy tracks and unfreeze anytime</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Find sounds</h3>
+          <ul>
+            <li>More than 4,000 free CC0 recordings</li>
+            <li>Preview at the tempo of your song</li>
+            <li>Producer can find and chop samples</li>
+            <li>Map your own samples across the keyboard</li>
+            <li>Browse VST3 presets in one list</li>
+            <li>Credits collected for you at export</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Finish and share</h3>
+          <ul>
+            <li>WAV up to 96 kHz and 32-bit float</li>
+            <li>FLAC, MP3, AAC, Opus and more with FFmpeg</li>
+            <li>Aligned stems and expressive MIDI</li>
+            <li>Open Live, REAPER, LMMS and DAWproject songs</li>
+            <li>Back up and review songs with Git</li>
+            <li>MusicXML sheets and timed LRC lyrics</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="phone" aria-labelledby="phone">
+      <h2 id="phone">Vibe on <span class="ink">your phone.</span></h2>
+      <p>Pair your iPhone with Vibe on your computer. Play the latest mix, follow the lyrics, read the score, record a vocal take and chat with Producer from the couch. Your computer needs to be on with Vibe running. The app is in testing and will come to the App Store.</p>
     </section>
 
     <section class="community" aria-labelledby="open">
       <h2 id="open">Free and open, <span class="ink">for good.</span></h2>
-      <p>Vibe is MIT licensed. Follow development on GitHub or help build the next release. Screenshots preview the latest work on the main branch.</p>
+      <p>Vibe is MIT licensed, from the audio engine to the pixels. No paid tier, no tracking and no locked features. Read the code, take it apart or help build the next release. This page shows the latest work on the main branch.</p>
       <div class="links">
         <a class="star" href="https://github.com/cristonj/Vibe-DAW" aria-label="Star Vibe on GitHub">
           <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="1.3" d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z"/></svg>
@@ -235,7 +340,7 @@
       </div>
       <div class="donate" id="support">
         <h3>Support development</h3>
-        <p>Vibe has no ads, no tracking and no paid tier. Donations keep it that way.</p>
+        <p>Donations keep Vibe free for everyone.</p>
         <div class="wallets">
           <div class="wallet">
             <svg class="qr" viewBox="0 0 37 37" width="148" height="148" role="img" aria-label="QR code for the Bitcoin address"><path d="M2 2h7v1h-7zM10 2h1v1h-1zM12 2h3v1h-3zM17 2h3v1h-3zM22 2h1v1h-1zM24 2h2v1h-2zM28 2h7v1h-7zM2 3h1v1h-1zM8 3h1v1h-1zM12 3h1v1h-1zM18 3h2v1h-2zM21 3h1v1h-1zM23 3h2v1h-2zM28 3h1v1h-1zM34 3h1v1h-1zM2 4h1v1h-1zM4 4h3v1h-3zM8 4h1v1h-1zM12 4h1v1h-1zM15 4h1v1h-1zM18 4h1v1h-1zM21 4h1v1h-1zM23 4h2v1h-2zM26 4h1v1h-1zM28 4h1v1h-1zM30 4h3v1h-3zM34 4h1v1h-1zM2 5h1v1h-1zM4 5h3v1h-3zM8 5h1v1h-1zM10 5h2v1h-2zM14 5h1v1h-1zM16 5h2v1h-2zM19 5h2v1h-2zM22 5h1v1h-1zM25 5h2v1h-2zM28 5h1v1h-1zM30 5h3v1h-3zM34 5h1v1h-1zM2 6h1v1h-1zM4 6h3v1h-3zM8 6h1v1h-1zM10 6h1v1h-1zM13 6h1v1h-1zM15 6h2v1h-2zM20 6h3v1h-3zM24 6h2v1h-2zM28 6h1v1h-1zM30 6h3v1h-3zM34 6h1v1h-1zM2 7h1v1h-1zM8 7h1v1h-1zM10 7h1v1h-1zM12 7h2v1h-2zM18 7h4v1h-4zM23 7h1v1h-1zM28 7h1v1h-1zM34 7h1v1h-1zM2 8h7v1h-7zM10 8h1v1h-1zM12 8h1v1h-1zM14 8h1v1h-1zM16 8h1v1h-1zM18 8h1v1h-1zM20 8h1v1h-1zM22 8h1v1h-1zM24 8h1v1h-1zM26 8h1v1h-1zM28 8h7v1h-7zM10 9h1v1h-1zM13 9h1v1h-1zM17 9h3v1h-3zM23 9h1v1h-1zM2 10h1v1h-1zM6 10h1v1h-1zM8 10h3v1h-3zM13 10h1v1h-1zM18 10h2v1h-2zM21 10h1v1h-1zM23 10h9v1h-9zM34 10h1v1h-1zM3 11h2v1h-2zM9 11h1v1h-1zM11 11h1v1h-1zM13 11h6v1h-6zM20 11h1v1h-1zM23 11h1v1h-1zM25 11h1v1h-1zM2 12h2v1h-2zM5 12h2v1h-2zM8 12h1v1h-1zM10 12h1v1h-1zM12 12h3v1h-3zM17 12h3v1h-3zM22 12h6v1h-6zM29 12h1v1h-1zM33 12h1v1h-1zM4 13h1v1h-1zM9 13h2v1h-2zM12 13h3v1h-3zM16 13h1v1h-1zM18 13h3v1h-3zM23 13h3v1h-3zM33 13h1v1h-1zM2 14h1v1h-1zM7 14h2v1h-2zM10 14h1v1h-1zM12 14h1v1h-1zM15 14h3v1h-3zM20 14h4v1h-4zM26 14h1v1h-1zM28 14h4v1h-4zM34 14h1v1h-1zM2 15h4v1h-4zM9 15h1v1h-1zM11 15h2v1h-2zM15 15h1v1h-1zM18 15h2v1h-2zM21 15h1v1h-1zM24 15h2v1h-2zM27 15h1v1h-1zM29 15h1v1h-1zM31 15h3v1h-3zM2 16h2v1h-2zM5 16h1v1h-1zM8 16h1v1h-1zM10 16h1v1h-1zM13 16h2v1h-2zM18 16h4v1h-4zM24 16h2v1h-2zM28 16h3v1h-3zM33 16h1v1h-1zM2 17h4v1h-4zM9 17h1v1h-1zM11 17h1v1h-1zM15 17h1v1h-1zM19 17h1v1h-1zM21 17h3v1h-3zM25 17h2v1h-2zM28 17h3v1h-3zM34 17h1v1h-1zM2 18h1v1h-1zM4 18h5v1h-5zM10 18h3v1h-3zM14 18h1v1h-1zM17 18h1v1h-1zM19 18h2v1h-2zM23 18h1v1h-1zM28 18h1v1h-1zM30 18h1v1h-1zM33 18h2v1h-2zM3 19h1v1h-1zM6 19h2v1h-2zM9 19h1v1h-1zM12 19h1v1h-1zM14 19h2v1h-2zM17 19h3v1h-3zM24 19h2v1h-2zM27 19h1v1h-1zM29 19h1v1h-1zM31 19h3v1h-3zM2 20h5v1h-5zM8 20h1v1h-1zM13 20h1v1h-1zM15 20h1v1h-1zM17 20h1v1h-1zM20 20h1v1h-1zM24 20h5v1h-5zM30 20h2v1h-2zM33 20h1v1h-1zM2 21h1v1h-1zM4 21h2v1h-2zM11 21h1v1h-1zM13 21h1v1h-1zM17 21h1v1h-1zM21 21h1v1h-1zM23 21h3v1h-3zM29 21h1v1h-1zM34 21h1v1h-1zM3 22h1v1h-1zM5 22h1v1h-1zM7 22h7v1h-7zM18 22h1v1h-1zM21 22h4v1h-4zM26 22h1v1h-1zM28 22h3v1h-3zM33 22h1v1h-1zM2 23h5v1h-5zM9 23h5v1h-5zM16 23h1v1h-1zM20 23h3v1h-3zM24 23h2v1h-2zM27 23h1v1h-1zM33 23h1v1h-1zM5 24h5v1h-5zM12 24h6v1h-6zM20 24h1v1h-1zM24 24h3v1h-3zM30 24h2v1h-2zM33 24h1v1h-1zM6 25h2v1h-2zM10 25h1v1h-1zM16 25h4v1h-4zM21 25h4v1h-4zM26 25h1v1h-1zM28 25h2v1h-2zM34 25h1v1h-1zM2 26h2v1h-2zM8 26h2v1h-2zM11 26h2v1h-2zM15 26h1v1h-1zM18 26h2v1h-2zM21 26h1v1h-1zM23 26h2v1h-2zM26 26h6v1h-6zM33 26h2v1h-2zM10 27h1v1h-1zM12 27h1v1h-1zM17 27h2v1h-2zM25 27h2v1h-2zM30 27h1v1h-1zM32 27h1v1h-1zM2 28h7v1h-7zM10 28h3v1h-3zM15 28h3v1h-3zM19 28h1v1h-1zM23 28h2v1h-2zM26 28h1v1h-1zM28 28h1v1h-1zM30 28h1v1h-1zM32 28h2v1h-2zM2 29h1v1h-1zM8 29h1v1h-1zM11 29h1v1h-1zM15 29h2v1h-2zM18 29h3v1h-3zM22 29h5v1h-5zM30 29h1v1h-1zM2 30h1v1h-1zM4 30h3v1h-3zM8 30h1v1h-1zM10 30h1v1h-1zM12 30h1v1h-1zM14 30h1v1h-1zM20 30h2v1h-2zM23 30h2v1h-2zM26 30h5v1h-5zM34 30h1v1h-1zM2 31h1v1h-1zM4 31h3v1h-3zM8 31h1v1h-1zM12 31h3v1h-3zM18 31h1v1h-1zM22 31h4v1h-4zM28 31h1v1h-1zM30 31h1v1h-1zM2 32h1v1h-1zM4 32h3v1h-3zM8 32h1v1h-1zM12 32h4v1h-4zM18 32h1v1h-1zM22 32h1v1h-1zM24 32h2v1h-2zM28 32h1v1h-1zM30 32h3v1h-3zM2 33h1v1h-1zM8 33h1v1h-1zM13 33h2v1h-2zM19 33h8v1h-8zM28 33h1v1h-1zM31 33h1v1h-1zM2 34h7v1h-7zM10 34h2v1h-2zM14 34h2v1h-2zM17 34h3v1h-3zM21 34h1v1h-1zM23 34h9v1h-9zM34 34h1v1h-1z"/></svg>
@@ -255,11 +360,6 @@
           </div>
         </div>
       </div>
-    </section>
-
-    <section class="phone" aria-labelledby="phone">
-      <h2 id="phone">Vibe on <span class="ink">your phone.</span></h2>
-      <p>Pair your iPhone with Vibe on your computer. Play the latest mix, follow the lyrics, read the score and chat with Producer. Your computer needs to be on with Vibe running. The app is in testing and will come to the App Store.</p>
     </section>
 
     <section class="closing">

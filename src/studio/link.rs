@@ -35,13 +35,20 @@ type Commands = SyncSender<Result<Vec<u8>>>;
 /// A phone request the studio answers on the UI thread.
 pub(super) struct Remote {
     pub command: Value,
+    pub recording: Option<crate::producer::attachments::File>,
     pub reply: SyncSender<Result<Value>>,
     pub expires: Instant,
+    /// The project file, when the song is one of this computer's own.
+    pub path: Option<PathBuf>,
+    /// The song is decoded, so `load` returns at once.
+    pub ready: bool,
     pub load: Box<dyn Fn() -> Result<(Value, crate::model::Project)> + Send>,
     /// Checks the device is still paired just before the studio acts.
-    pub allowed: Box<dyn Fn() -> bool + Send>,
+    pub allowed: Box<dyn Fn() -> Result<()> + Send>,
 }
 /// The studio is restoring the song's threads. The host retries shortly.
+/// The song is closed here. The host decodes it off the interface, then retries.
+pub(super) const DECODE: &str = "Decode the song first.";
 pub(super) const OPENING: &str = "Opening the song on the computer. Try again in a moment.";
 pub(super) struct Link {
     pub(super) remote: Receiver<Remote>,

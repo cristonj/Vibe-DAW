@@ -66,7 +66,8 @@ impl PartialEq for ObjectId {
 impl Project {
     pub(crate) fn identify(&mut self, bytes: &[u8], legacy: bool) {
         use sha2::{Digest, Sha256};
-        let seed = Sha256::digest(bytes);
+        // Most files name every object, so rarely read all the bytes.
+        let seed = std::cell::LazyCell::new(|| Sha256::digest(bytes));
         let mut seen = std::collections::HashSet::new();
         let mut assign = |id: &mut ObjectId, path: String| {
             if !legacy && id.0 != 0 && seen.insert(id.0) {
@@ -74,7 +75,7 @@ impl Project {
             }
             for nonce in 0u64.. {
                 let hash = Sha256::new()
-                    .chain_update(seed)
+                    .chain_update(*seed)
                     .chain_update(format!("{path}/{nonce}"))
                     .finalize();
                 id.0 = u64::from_be_bytes(hash[..8].try_into().unwrap());

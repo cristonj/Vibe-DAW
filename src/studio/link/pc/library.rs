@@ -1,11 +1,94 @@
-//! Only songs explicitly put in the Connect folder are accessible. The wire
-//! accepts opaque IDs and revisions, never file paths or native commands.
+//! Every song on the hosting computer: its own projects, and the ones other
+//! devices saved here. The wire accepts opaque IDs and revisions, never file
+//! paths or native commands.
 use super::*;
-use crate::files;
+use crate::{files, studio::thread_store::Key};
 use sha2::{Digest, Sha256};
-use std::fs;
+use std::{collections::HashMap, fs, time::SystemTime};
 
-pub(super) struct Library(pub(super) PathBuf);
+/// More songs than this and the oldest stay off the list.
+const LISTED: usize = 1000;
+/// How long a decoded song waits in memory for the next request.
+const KEEP: Duration = Duration::from_secs(300);
+
+#[derive(Clone)]
+pub(super) struct Library {
+    /// Songs that other devices saved here.
+    dir: PathBuf,
+    /// This computer's own projects are found from here.
+    home: Option<PathBuf>,
+    shared: Arc<Shared>,
+}
+#[derive(Default)]
+struct Shared {
+    own: Mutex<HashMap<String, PathBuf>>,
+    heads: Mutex<Option<HashMap<PathBuf, (Stamp, Head)>>>,
+    open: Mutex<Option<Open>>,
+    summaries: Mutex<Vec<(PathBuf, Stamp, Vec<u8>)>>,
+    snippets: Mutex<Previews>,
+}
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Stamp(u64, SystemTime, Option<SystemTime>);
+fn stamp(path: &Path) -> Result<Stamp> {
+    let m = fs::symlink_metadata(path)?;
+    ensure!(m.is_file(), "Expected a project");
+    Ok(Stamp(m.len(), m.modified()?, m.created().ok()))
+}
+/// What the list shows, without decoding any audio.
+#[derive(Clone, Serialize, Deserialize)]
+struct Head {
+    revision: String,
+    name: String,
+    bpm: f32,
+    /// Tells a copy of a song from another song with the same name.
+    first: Value,
+}
+impl Head {
+    fn new(bytes: &[u8]) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct File {
+            project: Song,
+        }
+        #[derive(Deserialize)]
+        struct Song {
+            name: String,
+            bpm: f32,
+            #[serde(default)]
+            tracks: Vec<Track>,
+        }
+        #[derive(Deserialize)]
+        struct Track {
+            #[serde(default)]
+            id: Value,
+        }
+        let song = serde_json::from_slice::<File>(bytes)?.project;
+        Ok(Self {
+            revision: format!("{:x}", Sha256::digest(bytes)),
+            name: song.name,
+            bpm: song.bpm,
+            first: song.tracks.into_iter().next().map_or(Value::Null, |t| t.id),
+        })
+    }
+    fn wire(&self, id: &str, stamp: &Stamp) -> Value {
+        let updated = stamp.1.duration_since(SystemTime::UNIX_EPOCH);
+        let updated = updated.unwrap_or_default().as_millis() as u64;
+        json!({"id":id,"revision":self.revision,"name":self.name,"bpm":self.bpm,"legacy":false,"updatedAt":updated})
+    }
+}
+pub(super) struct Prepared {
+    pub(super) project: Project,
+    image: Mutex<Option<tempfile::TempPath>>,
+    path: PathBuf,
+    before: Stamp,
+    head: Head,
+}
+struct Open {
+    path: PathBuf,
+    stamp: Stamp,
+    head: Head,
+    project: Project,
+    used: Instant,
+}
 pub(super) fn score_tracks(cmd: &mut Value) -> Result<Option<Vec<usize>>> {
     let mut tracks: Option<Vec<usize>> = serde_json::from_value(cmd["tracks"].take())?;
     if let Some(t) = &mut tracks {
@@ -17,81 +100,159 @@ pub(super) fn score_tracks(cmd: &mut Value) -> Result<Option<Vec<usize>>> {
 }
 impl Library {
     pub(super) fn new() -> Result<Self> {
-        let dir = std::env::home_dir()
-            .context("Home folder unavailable")?
-            .join("Music/Vibe Connect");
+        let home = std::env::home_dir().context("Home folder unavailable")?;
+        let dir = home.join("Music/Vibe Connect");
         fs::create_dir_all(&dir)?;
-        Ok(Self(dir))
+        Ok(Self {
+            home: Some(home),
+            ..Self::at(dir)
+        })
+    }
+    /// Only the songs in one folder.
+    pub(super) fn at(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            home: None,
+            shared: Default::default(),
+        }
+    }
+    /// The projects saved on this computer: the automatic folder and any
+    /// recent file outside it.
+    fn find_own(&self) {
+        let Some(home) = &self.home else { return };
+        let mut paths = vec![];
+        for entry in fs::read_dir(home.join("Music/Vibe Projects"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            paths.push(entry.path());
+        }
+        let recent = files::read_limited(&home.join(".vibe/recent.json"), 1 << 20);
+        if let Ok(recent) = recent
+            && let Ok(recent) = serde_json::from_slice::<Vec<PathBuf>>(&recent)
+        {
+            paths.extend(recent);
+        }
+        let own = paths
+            .into_iter()
+            .filter(|p| {
+                p.is_absolute()
+                    && !p.starts_with(&self.dir)
+                    && !p.starts_with(home.join(".vibe"))
+                    && p.extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("vibe"))
+                    && stamp(p).is_ok()
+            })
+            .filter_map(|p| {
+                let key = serde_json::to_vec(&Key::local(&p)).ok()?;
+                Some((format!("{:x}", Sha256::digest(key))[..32].to_owned(), p))
+            })
+            .collect();
+        *self.shared.own.lock().unwrap() = own;
+    }
+    /// The file behind an ID when it is one of this computer's own projects.
+    pub(super) fn own(&self, id: &str) -> Option<PathBuf> {
+        let find = || self.shared.own.lock().unwrap().get(id).cloned();
+        find().or_else(|| {
+            if self.dir.join(format!("{id}.vibe")).exists() {
+                return None;
+            }
+            self.find_own();
+            find()
+        })
     }
     pub(super) fn path(&self, id: &str) -> Result<PathBuf> {
         ensure!(
             id.len() == 32 && id.bytes().all(|x| x.is_ascii_hexdigit()),
             "Invalid song identifier"
         );
-        Ok(self.0.join(format!("{id}.vibe")))
+        Ok(self
+            .own(id)
+            .unwrap_or_else(|| self.dir.join(format!("{id}.vibe"))))
     }
+    /// A song and its revision from the actual bytes on disk.
     pub(super) fn read(&self, id: &str) -> Result<(Value, Vec<u8>)> {
         let path = self.path(id)?;
-        let meta = fs::symlink_metadata(&path)?;
-        ensure!(meta.is_file(), "Expected a shared project");
+        let stamp = stamp(&path)?;
         let bytes = files::read_limited(&path, files::MAX_FILE)?;
-        #[derive(Deserialize)]
-        struct Head {
-            project: Name,
-        }
-        #[derive(Deserialize)]
-        struct Name {
-            name: String,
-            bpm: f32,
-        }
-        let Head {
-            project: Name { name, bpm },
-        } = serde_json::from_slice(&bytes)?;
-        let updated = meta
-            .modified()?
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis() as u64;
-        let rev = format!("{:x}", Sha256::digest(&bytes));
-        Ok((
-            json!({"id":id,"revision":rev,"name":name,"bpm":bpm,"legacy":false,"updatedAt":updated}),
-            bytes,
-        ))
+        Ok((Head::new(&bytes)?.wire(id, &stamp), bytes))
     }
-
-    // Only list responses may reuse metadata. Opening and writing a song
-    // always verify its revision against the actual bytes on disk.
-    fn listing(&self, id: &str) -> Result<Value> {
-        use std::{
-            collections::HashMap,
-            sync::{LazyLock, Mutex},
-            time::SystemTime,
-        };
-        type Entries = HashMap<PathBuf, ((u64, SystemTime, Option<SystemTime>), Value)>;
-        static HEADS: LazyLock<Mutex<Entries>> = LazyLock::new(Default::default);
-        let path = self.path(id)?;
-        let stamp = || -> Result<_> {
-            let m = fs::symlink_metadata(&path)?;
-            ensure!(m.is_file(), "Expected a shared project");
-            Ok((m.len(), m.modified()?, m.created().ok()))
-        };
-        let before = stamp()?;
-        if let Some((_, head)) = HEADS
-            .lock()
-            .unwrap()
-            .get(&path)
-            .filter(|(s, _)| *s == before)
+    fn remembered(&self) -> Option<PathBuf> {
+        Some(self.home.as_ref()?.join(".vibe/connect-songs.json"))
+    }
+    /// Reads only songs that changed since they were last listed. Opening and
+    /// writing a song verify it again.
+    fn head(&self, path: &Path) -> Result<(Stamp, Head)> {
+        let before = stamp(path)?;
+        let mut heads = self.shared.heads.lock().unwrap();
+        let heads = heads.get_or_insert_with(|| {
+            self.remembered()
+                .and_then(|p| files::read_limited(&p, 16 << 20).ok())
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default()
+        });
+        if let Some((seen, head)) = heads.get(path)
+            && *seen == before
         {
-            return Ok(head.clone());
+            return Ok((before, head.clone()));
         }
-        let (head, _) = self.read(id)?;
-        if stamp()? == before {
-            let mut cache = HEADS.lock().unwrap();
-            if cache.len() >= 2000 {
-                cache.clear();
+        let head = Head::new(&files::read_limited(path, files::MAX_FILE)?)?;
+        if stamp(path)? == before {
+            heads.insert(path.to_owned(), (before.clone(), head.clone()));
+        }
+        Ok((before, head))
+    }
+    /// Every song, newest first. A path is only for this computer.
+    pub(super) fn list(&self) -> Result<Vec<(Value, Option<PathBuf>)>> {
+        self.find_own();
+        let mut songs = vec![];
+        for entry in fs::read_dir(&self.dir)?.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "vibe")
+                && let Some(id) = path.file_stem().and_then(|s| s.to_str())
+                && self.path(id).is_ok_and(|p| p == path)
+            {
+                songs.push((id.to_owned(), path, false));
             }
-            cache.insert(path, (before, head.clone()));
         }
-        Ok(head)
+        let own = self.shared.own.lock().unwrap().clone();
+        songs.extend(own.into_iter().map(|(id, path)| (id, path, true)));
+        let age = |path: &Path| std::cmp::Reverse(stamp(path).ok().map(|s| s.1));
+        songs.sort_by_cached_key(|(_, path, _)| age(path));
+        songs.truncate(LISTED);
+        let known = |h: &Option<HashMap<_, _>>| h.as_ref().map_or(0, HashMap::len);
+        let mut fresh = false;
+        let mut found = vec![];
+        for (id, path, own) in songs {
+            let before = known(&self.shared.heads.lock().unwrap());
+            if let Ok((stamp, head)) = self.head(&path) {
+                fresh |= known(&self.shared.heads.lock().unwrap()) != before;
+                found.push((id, path, own, stamp, head));
+            }
+        }
+        if let Some(heads) = &mut *self.shared.heads.lock().unwrap() {
+            let count = heads.len();
+            heads.retain(|path, _| found.iter().any(|f| f.1 == *path));
+            if (fresh || heads.len() != count)
+                && let Some(file) = self.remembered()
+            {
+                let _ = files::atomic(&file, |f| Ok(serde_json::to_writer(f, heads)?));
+            }
+        }
+        // Sharing a song used to leave its original behind. Show the newer one.
+        let stale = |(_, _, own, at, head): &(String, PathBuf, bool, Stamp, Head)| {
+            *own && head.first.as_u64().is_none_or(|id| id != 0)
+                && !head.first.is_null()
+                && found.iter().any(|(_, _, own, other, h)| {
+                    !own && h.name == head.name && h.first == head.first && other.1 >= at.1
+                })
+        };
+        Ok(found
+            .iter()
+            .filter(|song| !stale(song))
+            .map(|(id, path, own, stamp, head)| (head.wire(id, stamp), own.then(|| path.clone())))
+            .collect())
     }
 
     pub(super) fn execute(&self, cmd: &mut Value) -> Result<Vec<u8>> {
@@ -100,19 +261,10 @@ impl Library {
         match cmd["type"].as_str() {
             Some("song.new") => self.create(cmd),
             Some("list") => {
-                let mut items = vec![];
-                for entry in fs::read_dir(&self.0)?.flatten() {
-                    let path = entry.path();
-                    if path.extension().is_some_and(|ext| ext == "vibe")
-                        && let Some(id) = path.file_stem().and_then(|s| s.to_str())
-                        && let Ok(item) = self.listing(id)
-                    {
-                        items.push(item);
-                        ensure!(items.len() <= 1000, "Too many shared projects");
-                    }
-                }
-                items.sort_by_key(|item| std::cmp::Reverse(item["updatedAt"].as_u64()));
-                encode(json!({"type":"result","items":items}))
+                let items: Vec<_> = self.list()?.into_iter().map(|(song, _)| song).collect();
+                encode(
+                    json!({"type":"result","items":items,"multiplex":true,"capabilities":tools::FEATURES}),
+                )
             }
             Some("open") if cmd["local"] != true => {
                 let (head, bytes) = self.read(&id)?;
@@ -120,8 +272,8 @@ impl Library {
                     head["revision"] == revision,
                     "The song changed. Refresh the project list."
                 );
-                let file: Value = serde_json::from_slice(&bytes)?;
-                encode(json!({"type":"result","file":file}))
+                // The file is already the JSON the other side wants.
+                Ok([br#"{"type":"result","file":"#, bytes.as_slice(), b"}"].concat())
             }
             Some("save") => {
                 let new = cmd["id"].is_null();
@@ -167,62 +319,207 @@ const PREVIEW_CACHE: usize = 384 * 1024 * 1024;
 
 #[derive(Default)]
 pub(super) struct Previews(Vec<(String, Value, Vec<u8>)>);
+impl Previews {
+    fn get(&self, key: &str, revision: &Value) -> Option<Vec<u8>> {
+        let found = self.0.iter().find(|(k, r, _)| k == key && r == revision);
+        found.map(|(_, _, data)| data.clone())
+    }
+}
+/// Finished audio in the best format the device says it can play.
+fn sound(cmd: &Value, revision: &Value, frames: &[[f32; 2]]) -> Result<Vec<u8>> {
+    let (format, bytes) = if flac(cmd) {
+        ("flac", files::flac::encode(frames, EXPORT_RATE)?)
+    } else {
+        ("wav", wav(frames)?)
+    };
+    let audio = base64::engine::general_purpose::STANDARD.encode(bytes);
+    encode(
+        json!({"type":"result","revision":revision,"format":format,"rate":EXPORT_RATE,"channels":2,"audio":audio}),
+    )
+}
+fn flac(cmd: &Value) -> bool {
+    cmd["accept"]
+        .as_array()
+        .is_some_and(|formats| formats.iter().any(|f| f == "flac"))
+}
 
 impl Library {
     pub(super) fn check(&self, id: &str) -> Result<()> {
-        ensure!(
-            fs::symlink_metadata(self.path(id)?)?.is_file(),
-            "Expected a shared project"
-        );
-        Ok(())
+        stamp(&self.path(id)?).map(drop)
     }
+    /// The decoded song. It stays ready for the requests that usually follow.
     pub(super) fn load(&self, id: &str) -> Result<(Value, Project)> {
-        let (head, bytes) = self.read(id)?;
-        Ok((head, files::from_cloud(serde_json::from_slice(&bytes)?)?.0))
+        let path = self.path(id)?;
+        let before = stamp(&path)?;
+        let mut open = self.shared.open.lock().unwrap();
+        if let Some(o) = open
+            .as_mut()
+            .filter(|o| o.path == path && o.stamp == before)
+        {
+            o.used = Instant::now();
+            return Ok((o.head.wire(id, &before), o.project.clone()));
+        }
+        // Make room before decoding another song.
+        *open = None;
+        let bytes = files::read_limited(&path, files::MAX_FILE)?;
+        let (head, project) = thread::scope(|s| {
+            let head = s.spawn(|| Head::new(&bytes));
+            let project = files::from_bytes(&bytes);
+            (head.join(), project)
+        });
+        let head = head.map_err(|_| anyhow::anyhow!("Could not read this song"))??;
+        let project = project?.0;
+        ensure!(
+            stamp(&path)? == before,
+            "The song changed. Refresh the project list."
+        );
+        let wire = head.wire(id, &before);
+        *open = Some(Open {
+            path,
+            stamp: before,
+            head,
+            project: project.clone(),
+            used: Instant::now(),
+        });
+        Ok((wire, project))
+    }
+    /// Serialize, hash and flush away from the interface and host lock.
+    pub(super) fn prepare(&self, id: &str, p: Project, revision: &Value) -> Result<Prepared> {
+        let path = self.path(id)?;
+        let (before, current) = self.head(&path)?;
+        ensure!(
+            &current.revision == revision,
+            "The song changed. Reopen it before editing."
+        );
+        let file =
+            tempfile::NamedTempFile::new_in(path.parent().context("Missing project folder")?)?
+                .into_temp_path();
+        let image = files::SaveCache::default().prepare(&p)?;
+        let revision = thread::scope(|s| {
+            let digest = s.spawn(|| image.digest());
+            image.write(&file, || Ok(()))?;
+            digest
+                .join()
+                .map_err(|_| anyhow::anyhow!("Could not check the saved song"))
+        })?;
+        let head = Head {
+            revision,
+            name: p.name.clone(),
+            bpm: p.bpm,
+            first: serde_json::to_value(p.tracks.first().map(|t| t.id))?,
+        };
+        Ok(Prepared {
+            project: p,
+            image: Mutex::new(Some(file)),
+            path,
+            before,
+            head,
+        })
+    }
+
+    /// Studio has checked for unsaved changes and holds the pairing lock.
+    pub(super) fn commit(
+        &self,
+        id: &str,
+        edit: &Prepared,
+        deadline: Instant,
+    ) -> Result<(Value, Project)> {
+        let path = &edit.path;
+        ensure!(Instant::now() < deadline, "Request expired");
+        ensure!(
+            stamp(path)? == edit.before,
+            "The song changed. Reopen it before editing."
+        );
+        let file = edit
+            .image
+            .lock()
+            .unwrap()
+            .take()
+            .context("Edit already saved")?;
+        file.persist(path)?;
+        let stamp = stamp(path)?;
+        let wire = edit.head.wire(id, &stamp);
+        if let Ok(mut heads) = self.shared.heads.try_lock()
+            && let Some(heads) = heads.as_mut()
+        {
+            heads.insert(path.clone(), (stamp.clone(), edit.head.clone()));
+        }
+        if let Ok(mut open) = self.shared.open.try_lock() {
+            *open = Some(Open {
+                path: path.clone(),
+                stamp,
+                head: edit.head.clone(),
+                project: edit.project.clone(),
+                used: Instant::now(),
+            });
+        }
+        Ok((wire, edit.project.clone()))
+    }
+    /// Lets go of a song nobody asked about lately.
+    pub(super) fn rest(&self) {
+        let mut open = self.shared.open.lock().unwrap();
+        if open.as_ref().is_some_and(|o| o.used.elapsed() >= KEEP) {
+            *open = None;
+        }
     }
     pub(super) fn song(&self, id: &str) -> Result<Vec<u8>> {
+        let path = self.path(id)?;
+        let now = stamp(&path)?;
+        let ready = |all: &[(PathBuf, Stamp, Vec<u8>)]| {
+            let found = all.iter().find(|(p, at, _)| *p == path && *at == now);
+            found.map(|(_, _, bytes)| bytes.clone())
+        };
+        if let Some(bytes) = ready(&self.shared.summaries.lock().unwrap()) {
+            return Ok(bytes);
+        }
         let (head, p) = self.load(id)?;
-        encode(json!({"type":"result","song":summary(&head,&p)}))
+        let bytes = encode(json!({"type":"result","song":summary(&head,&p)}))?;
+        let mut all = self.shared.summaries.lock().unwrap();
+        all.retain(|(p, _, _)| *p != path);
+        if all.len() >= 24 {
+            all.remove(0);
+        }
+        all.push((path, now, bytes.clone()));
+        Ok(bytes)
     }
     pub(super) fn preview(
         &self,
         id: &str,
-        revision: &Value,
+        cmd: &Value,
         cache: &Mutex<Previews>,
     ) -> Result<Vec<u8>> {
         // Serialize expensive renders separately from pairing and library writes.
         let mut cache = cache.lock().unwrap();
-        let (head, bytes) = self.read(id)?;
+        let (_, head) = self.head(&self.path(id)?)?;
+        let revision = json!(head.revision);
         ensure!(
-            head["revision"] == *revision,
+            revision == cmd["revision"],
             "The song changed. Refresh the project list."
         );
-        if let Some((_, _, data)) = cache
-            .0
-            .iter()
-            .find(|(key, r, _)| key == id && r == revision)
-        {
-            return Ok(data.clone());
+        let key = format!("{id}/{}", flac(cmd));
+        if let Some(data) = cache.get(&key, &revision) {
+            return Ok(data);
         }
-        let p = files::from_cloud(serde_json::from_slice(&bytes)?)?.0;
+        let (head, p) = self.load(id)?;
+        ensure!(
+            head["revision"] == revision,
+            "The song changed. Refresh the project list."
+        );
         let end = end(&p);
         ensure!(
             p.clock().seconds(end.into()) <= PREVIEW_SECONDS,
             "Phone previews stop at 15 minutes. Export this song on the computer."
         );
         let frames = render_range(&p, 0., end, None, true, &|| false)?;
-        let audio = base64::engine::general_purpose::STANDARD.encode(wav(&frames)?);
-        let data = encode(
-            json!({"type":"result","revision":revision,"format":"wav","rate":EXPORT_RATE,"channels":2,"audio":audio}),
-        )?;
-        cache.0.retain(|(key, _, _)| key != id);
+        let data = sound(cmd, &revision, &frames)?;
+        cache.0.retain(|(k, _, _)| *k != key);
         while !cache.0.is_empty()
             && cache.0.iter().map(|e| e.2.len()).sum::<usize>() + data.len() > PREVIEW_CACHE
         {
             cache.0.remove(0);
         }
         if data.len() <= PREVIEW_CACHE {
-            cache.0.push((id.into(), revision.clone(), data.clone()));
+            cache.0.push((key, revision, data.clone()));
         }
         Ok(data)
     }
@@ -318,7 +615,7 @@ pub(super) fn summary(head: &Value, p: &Project) -> Value {
         } else {
             json!(t.sound)
         };
-        tracks.push(json!({"name":t.name,"sound":sound,"kind":kind,"color":format!("#{r:02x}{g:02x}{b:02x}"),"volumeDb":t.volume_db,"solo":t.solo,"bus":t.bus,"pan":t.pan,"muted":t.mute,"clips":clips}));
+        tracks.push(json!({"name":t.name,"sound":sound,"kind":kind,"color":format!("#{r:02x}{g:02x}{b:02x}"),"volumeDb":t.volume_db,"solo":t.solo,"bus":t.bus,"pan":t.pan,"muted":t.mute,"clips":clips,"effects":tools::effects(t)}));
     }
     let tempo: Vec<_> = std::iter::once(json!({"beat":0,"second":0,"bpm":clock.bpm_at(0.)}))
         .chain(
@@ -385,7 +682,7 @@ fn stereo_pcm() -> Result<()> {
 #[ignore = "performance test, run separately in release mode"]
 fn listing_songs_with_recordings() -> Result<()> {
     let tmp = tempfile::tempdir()?;
-    let library = Library(tmp.path().into());
+    let library = Library::at(tmp.path().into());
     let mut p = crate::model::Project::default();
     let frames = (0..48_000 * 60)
         .map(|i: i32| [(i % 977) as f32 / 977., (i % 613) as f32 / 613.])
@@ -426,29 +723,27 @@ pub(super) fn beats(p: &Project, cmd: &Value, snippet: bool) -> Result<(f32, f32
 }
 
 impl Library {
-    pub(super) fn snippet(
-        &self,
-        id: &str,
-        cmd: &Value,
-        cache: &Mutex<Previews>,
-    ) -> Result<Vec<u8>> {
+    pub(super) fn snippet(&self, id: &str, cmd: &Value) -> Result<Vec<u8>> {
         ensure!(cmd["version"] == "current", "Invalid snippet version");
         let track: Option<usize> = serde_json::from_value(cmd["track"].clone())?;
-        let mut cache = cache.lock().unwrap();
-        let (head, bytes) = self.read(id)?;
+        // Apart from whole songs, so a short passage never waits for one.
+        let mut cache = self.shared.snippets.lock().unwrap();
+        let (head, p) = self.load(id)?;
         let revision = &head["revision"];
         ensure!(
             revision == &cmd["revision"],
             "The song changed. Refresh the project list."
         );
         let key = format!(
-            "snippet/{id}/{}/{}/{}",
-            cmd["track"], cmd["from"], cmd["to"]
+            "{id}/{}/{}/{}/{}",
+            cmd["track"],
+            cmd["from"],
+            cmd["to"],
+            flac(cmd)
         );
-        if let Some((_, _, data)) = cache.0.iter().find(|(k, r, _)| k == &key && r == revision) {
-            return Ok(data.clone());
+        if let Some(data) = cache.get(&key, revision) {
+            return Ok(data);
         }
-        let p = files::from_cloud(serde_json::from_slice(&bytes)?)?.0;
         let (a, b) = beats(&p, cmd, true)?;
         let frames = render_range(
             &p,
@@ -458,12 +753,8 @@ impl Library {
             true,
             &|| false,
         )?;
-        let audio = base64::engine::general_purpose::STANDARD.encode(wav(&frames)?);
-        let data = encode(
-            json!({"type":"result","revision":revision,"format":"wav","rate":EXPORT_RATE,"channels":2,"audio":audio}),
-        )?;
-        cache.0.retain(|(k, _, _)| !k.starts_with("snippet/"));
-        cache.0.push((key, revision.clone(), data.clone()));
+        let data = sound(cmd, revision, &frames)?;
+        cache.0 = vec![(key, revision.clone(), data.clone())];
         Ok(data)
     }
 }
@@ -508,4 +799,105 @@ fn phone_note_budget() {
         2000
     );
     assert_eq!(song["tracks"][1]["clips"][0]["notes"], json!([]));
+}
+#[test]
+#[ignore = "performance test. Point VIBE_TEST_SONG at a large song, in release mode"]
+fn a_large_song_reaches_the_phone_quickly() -> Result<()> {
+    let song = std::env::var_os("VIBE_TEST_SONG").context("Set VIBE_TEST_SONG")?;
+    let tmp = tempfile::tempdir()?;
+    let library = Library::at(tmp.path().into());
+    let id = format!("{:032x}", 7);
+    fs::copy(song, library.path(&id)?)?;
+    let previews = Mutex::new(Previews::default());
+    let time = |what: &str, work: &dyn Fn() -> Result<Vec<u8>>| -> Result<Vec<u8>> {
+        let now = std::time::Instant::now();
+        let bytes = work()?;
+        println!("{what}: {:.2?}, {} KB", now.elapsed(), bytes.len() / 1024);
+        Ok(bytes)
+    };
+    let list = time("list", &|| library.execute(&mut json!({"type":"list"})))?;
+    let revision = serde_json::from_slice::<Value>(&list)?["items"][0]["revision"].clone();
+    for _ in 0..2 {
+        time("song", &|| library.song(&id))?;
+        time("score", &|| {
+            library.execute(&mut json!({"type":"score","id":id,"from":0,"to":20}))
+        })?;
+        for accept in [json!(null), json!(["flac"])] {
+            let cmd = json!({"revision":revision,"accept":accept});
+            time("preview", &|| library.preview(&id, &cmd, &previews))?;
+        }
+    }
+    Ok(())
+}
+#[test]
+fn every_project_on_the_host_is_listed_once() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let home = tmp.path().to_owned();
+    let dir = home.join("Music/Vibe Connect");
+    let own = home.join("Music/Vibe Projects");
+    for d in [&dir, &own, &home.join(".vibe"), &home.join("Elsewhere")] {
+        fs::create_dir_all(d)?;
+    }
+    let song = |name: &str| {
+        let mut p = Project::demo();
+        p.name = name.into();
+        p.tracks[0].id = crate::model::ObjectId(name.len() as u64);
+        p
+    };
+    let library = Library {
+        home: Some(home.clone()),
+        ..Library::at(dir.clone())
+    };
+    let (mine, recent) = (own.join("Mine.vibe"), home.join("Elsewhere/Old.vibe"));
+    files::save(&song("Mine"), &mine)?;
+    files::save(&song("Recent one"), &recent)?;
+    fs::write(own.join("Broken.vibe"), "{")?;
+    fs::write(own.join("Notes.txt"), "private")?;
+    let missing = home.join("Gone.vibe");
+    fs::write(
+        home.join(".vibe/recent.json"),
+        serde_json::to_vec(&[&recent, &mine, &missing])?,
+    )?;
+    let names = |library: &Library| -> Result<Vec<String>> {
+        let reply = library.execute(&mut json!({"type":"list"}))?;
+        let text = String::from_utf8(reply)?;
+        assert!(!text.contains("Elsewhere"), "A path left this computer");
+        let reply: Value = serde_json::from_str(&text)?;
+        let mut names: Vec<String> = (reply["items"].as_array().unwrap().iter())
+            .map(|s| s["name"].as_str().unwrap().into())
+            .collect();
+        names.sort();
+        Ok(names)
+    };
+    assert_eq!(names(&library)?, ["Mine", "Recent one"]);
+
+    // Opening and changing one works on the project file itself.
+    let id = library.list()?;
+    let id = id.iter().find(|s| s.1.as_ref() == Some(&mine)).unwrap();
+    let (id, revision) = (id.0["id"].as_str().unwrap(), &id.0["revision"]);
+    assert_eq!(library.own(id), Some(mine.clone()));
+    let mut next = song("Mine");
+    next.bpm = 91.;
+    library.execute(
+        &mut json!({"type":"save","id":id,"revision":revision,"file":files::cloud_file(&next)?}),
+    )?;
+    assert_eq!(files::load(&mine)?.0.bpm, 91.);
+    assert_eq!(library.load(id)?.1.bpm, 91.);
+
+    // The copy an older Vibe shared replaces its original until that changes.
+    files::save(&next, &dir.join(format!("{:032x}.vibe", 5)))?;
+    assert_eq!(names(&library)?, ["Mine", "Recent one"]);
+    // Another song may have the same name.
+    let mut other = next.clone();
+    other.tracks[0].id = crate::model::ObjectId(99);
+    files::save(&other, &own.join("Other.vibe"))?;
+    assert_eq!(names(&library)?, ["Mine", "Mine", "Recent one"]);
+    fs::remove_file(&recent)?;
+    // What was learned survives a restart.
+    let library = Library {
+        home: Some(home.clone()),
+        ..Library::at(dir)
+    };
+    assert_eq!(names(&library)?, ["Mine", "Mine"]);
+    Ok(())
 }

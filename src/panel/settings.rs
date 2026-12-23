@@ -23,11 +23,15 @@ pub(super) struct Preferences {
     pub efforts: [Option<String>; 3],
     #[serde(deserialize_with = "routes")]
     pub disconnected: [bool; 3],
+    /// Starred models, shown first in the model menu.
+    pub favorites: Vec<(Provider, String)>,
     pub mode: Mode,
     pub focus: Option<usize>,
     pub style: Option<usize>,
     pub studio: StudioPrefs,
     pub devices: Devices,
+    /// Folders of sounds shown in the browser.
+    pub folders: Vec<PathBuf>,
     /// Sent with every request, in the musician's own words.
     pub wishes: String,
     /// Keys written by newer versions survive a round trip through this one.
@@ -53,11 +57,9 @@ pub(crate) enum Standing {
     Disconnected,
 }
 pub(crate) struct Account {
-    pub current: bool,
     pub standing: Standing,
     /// The signed-in account, when its client tells.
     pub identity: Option<String>,
-    pub model: Option<String>,
     pub problem: Option<String>,
 }
 /// Studio-wide defaults. Every field is optional on disk, so older files load
@@ -78,6 +80,8 @@ pub(crate) struct StudioPrefs {
     pub count_time: bool,
     pub tracks_hidden: bool,
     pub editor_collapsed: bool,
+    /// Timelines scroll along while the song plays.
+    pub follow: bool,
     pub producer_listen: bool,
     pub expand_work: bool,
     pub web_research: bool,
@@ -100,6 +104,7 @@ impl Default for StudioPrefs {
             count_time: false,
             tracks_hidden: false,
             editor_collapsed: false,
+            follow: true,
             producer_listen: true,
             expand_work: false,
             web_research: true,
@@ -230,9 +235,20 @@ impl Producer {
             .as_ref()
             .is_some_and(|s| s.checks[slot(self.provider)].is_some())
     }
-    pub(super) fn stop_check(&mut self) {
-        if let Some(settings) = self.settings.as_mut() {
-            settings.checks[slot(self.provider)] = None;
+    /// A new song starts with whichever provider is ready when the usual one was never set up.
+    fn adopt_ready_provider(&mut self) {
+        let i = slot(self.provider);
+        if self.connection.is_some()
+            || self.has_content()
+            || self.checking_account()
+            || !(self.prefs.models[i].is_empty() || self.prefs.disconnected[i])
+        {
+            return;
+        }
+        let ready = |p: &Provider| self.accounts[slot(*p)].is_some();
+        if let Some(p) = Provider::ALL.into_iter().find(ready) {
+            self.switch_route(p);
+            self.remember();
         }
     }
     fn check_account(&mut self, provider: Provider) {
@@ -292,9 +308,11 @@ impl Producer {
                     self.select_restored_model();
                     self.remember();
                 }
-            } else if available && self.accounts[i].is_none() {
+            } else if self.accounts[i].is_none() {
+                // A saved model that is gone leaves the client's own default.
                 self.accounts[i] = Some(account);
             }
+            self.adopt_ready_provider();
         }
     }
     /// Sample accounts for documentation captures and tests.
@@ -312,17 +330,10 @@ impl Producer {
     }
     pub(crate) fn account(&self, p: Provider) -> Account {
         let i = slot(p);
-        let current = p == self.provider;
-        let connection = if current {
-            self.connection.as_ref()
-        } else {
-            self.accounts[i].as_ref()
-        };
+        let connection = self.connected(p);
         let checks = self.settings.as_ref();
-        let checking = checks.is_some_and(|s| s.checks[i].is_some())
-            || (current && connection.is_none() && self.job.is_some());
+        let checking = checks.is_some_and(|s| s.checks[i].is_some());
         Account {
-            current,
             standing: match connection {
                 Some(_) => Standing::Connected,
                 None if checking => Standing::Checking,
@@ -332,16 +343,16 @@ impl Producer {
             identity: connection
                 .filter(|_| p == Provider::OpenAI)
                 .map(|c| c.identity.clone()),
-            model: connection.map(|c| picker::model_name(&c.model)),
             problem: checks.and_then(|s| s.problems[i].clone()),
         }
     }
-    /// True while a request could notice its account changing.
-    pub(crate) fn accounts_locked(&self) -> bool {
-        self.pinned() || self.chats.iter().any(Producer::is_running)
-    }
-    pub(crate) fn use_provider(&mut self, p: Provider) {
-        self.change_provider(p);
+    /// What a provider offers this thread, if someone is signed in.
+    pub(super) fn connected(&self, p: Provider) -> Option<&Connected> {
+        if p == self.provider {
+            self.connection.as_ref()
+        } else {
+            self.accounts[slot(p)].as_ref()
+        }
     }
     /// May open the provider's own sign-in page.
     pub(crate) fn sign_in(&mut self, p: Provider) {
@@ -372,14 +383,9 @@ impl Producer {
             s.checks[i] = None;
             s.problems[i] = None;
         }
-        self.accounts[i] = None;
-        if p == self.provider {
-            self.clear();
-            self.connection = None;
-            self.error = None;
-            self.audio = false;
-        }
-        crate::providers::close();
+        self.drop_account(p);
+        self.left.push(p);
+        crate::providers::leave(p);
     }
     pub(crate) fn devices(&self) -> &Devices {
         &self.prefs.devices
@@ -399,6 +405,13 @@ impl Producer {
     }
     pub(crate) fn sound_settings(&self) -> SoundSettings {
         self.prefs.sounds
+    }
+    pub(crate) fn folders(&self) -> &[PathBuf] {
+        &self.prefs.folders
+    }
+    pub(crate) fn set_folders(&mut self, folders: Vec<PathBuf>) {
+        self.prefs.folders = folders;
+        self.remember();
     }
     pub(crate) fn key_binding(&self, name: &str, default: Chord) -> Chord {
         self.prefs.keys.get(name).copied().unwrap_or(default)
@@ -447,10 +460,8 @@ impl Producer {
             ..Default::default()
         };
         for provider in Provider::ALL {
-            // Only contact an additional CLI if the musician used it before.
-            if provider == a.provider || !a.prefs.models[slot(provider)].is_empty() {
-                a.check_account(provider);
-            }
+            // Reads a sign-in that is already there. Never opens a browser.
+            a.check_account(provider);
         }
         a
     }
@@ -526,7 +537,7 @@ mod tests {
             Some("high")
         );
         assert!(!a.checking_account());
-        a.disconnect();
+        a.leave(Provider::Google);
         a.resume();
         assert!(!a.checking_account() && a.connection.is_none());
         a.change_provider(Provider::OpenAI);

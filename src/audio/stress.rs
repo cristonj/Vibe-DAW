@@ -216,6 +216,92 @@ fn silent_device_edits() -> Result<()> {
     Ok(())
 }
 
+/// Playback on the real device while every core compiles something. The
+/// output is silenced. Compare the queue's low mark before and after a change.
+#[test]
+#[ignore = "uses every core for ten seconds and needs an output device"]
+fn playback_survives_a_busy_computer() -> Result<()> {
+    let device = cpal::default_host()
+        .default_output_device()
+        .context("No output device")?;
+    let cfg = device.default_output_config()?;
+    ensure!(cfg.sample_format() == SampleFormat::F32);
+    let rate = cfg.sample_rate().0;
+    let meter = Arc::new(Meter::default());
+    let (send, recv) = rtrb::RingBuffer::new(queue_capacity(rate));
+    let mut write = timed_device_writer(cfg.channels() as usize, rate, recv, meter.clone());
+    let mut last: Option<Instant> = None;
+    let gap = Arc::new(AtomicU32::new(0));
+    let seen = gap.clone();
+    let stream = device.build_output_stream(
+        &steady(&cfg),
+        move |out: &mut [f32], info| {
+            let now = Instant::now();
+            if let Some(last) = last.replace(now) {
+                seen.fetch_max((now - last).as_micros() as u32, Relaxed);
+            }
+            write(out, Some(info));
+            out.fill(0.);
+        },
+        |_| {},
+        None,
+    )?;
+    let (control, worker) = live::launch(send, rate, meter.clone())?;
+    stream.play()?;
+    control
+        .send(Command {
+            exact_end: None,
+            project: crate::performance::dense(),
+            playing: true,
+            generation: 0,
+            epoch: 0,
+            jump: true,
+            beat: 0.,
+        })
+        .unwrap();
+    thread::sleep(Duration::from_secs(1));
+    meter.dry.store(0, Relaxed);
+    let calm = meter.lowest.swap(u32::MAX, Relaxed);
+    let start = Instant::now();
+    let cores = thread::available_parallelism()?.get();
+    thread::scope(|s| {
+        for n in 0..cores {
+            s.spawn(move || {
+                let mut x = n as u64;
+                while start.elapsed() < Duration::from_secs(10) {
+                    // Fresh pages on some cores, plain arithmetic on the rest.
+                    if n % 4 == 0 {
+                        let mut pages = vec![0u8; 64 << 20];
+                        for page in pages.iter_mut().step_by(4096) {
+                            *page = x as u8;
+                        }
+                        x ^= std::hint::black_box(&pages)[4096] as u64;
+                    }
+                    for _ in 0..1 << 20 {
+                        x = std::hint::black_box(x.wrapping_mul(6364136223846793005) ^ 1);
+                    }
+                }
+            });
+        }
+    });
+    let ms = |blocks: u32| blocks as f64 * BLOCK as f64 * 1000. / rate as f64;
+    let missing = meter.missing.load(Relaxed);
+    println!(
+        "{cores} busy cores: {missing} missing frames, device ran dry {} times, queue low mark {:.0} ms ({:.0} ms when calm), longest callback gap {:.1} ms, period {} frames",
+        meter.dry.load(Relaxed),
+        ms(meter.lowest.load(Relaxed)),
+        ms(calm),
+        gap.load(Relaxed) as f64 / 1000.,
+        meter.period.load(Relaxed),
+    );
+    drop(stream);
+    drop(control);
+    worker.join().unwrap();
+    assert_eq!(missing, 0, "output starved");
+    assert_eq!(meter.dry.load(Relaxed), 0, "the device ran out");
+    Ok(())
+}
+
 /// Include the compiler, renderer, safety queue and callback. Detect the
 /// octave in the delivered waveform, without relying on an edit counter.
 #[test]

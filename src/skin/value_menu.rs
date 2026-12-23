@@ -76,14 +76,32 @@ pub(crate) fn switch_menu(hit: &Response, on: bool) -> Option<bool> {
     });
     result
 }
+/// What a musician chose for a control beyond its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ask {
+    Automation,
+    Learn,
+    Unlink,
+}
 pub(crate) fn value_menu(
     hit: &Response,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
     default: f32,
+) {
+    control_menu(hit, value, range, default, None, None);
+}
+/// The menu of a mixer control. `automation` says whether a lane moves it, and
+/// `link` which controller does. None leaves those commands out.
+pub(crate) fn control_menu(
+    hit: &Response,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    default: f32,
     automation: Option<bool>,
-) -> bool {
-    let mut edit = false;
+    link: Option<Option<u8>>,
+) -> Option<Ask> {
+    let mut ask = None;
     hit.context_menu(|ui| {
         let key = Id::new("control clipboard");
         let copied = ui.data(|d| d.get_temp::<f32>(key));
@@ -106,9 +124,19 @@ pub(crate) fn value_menu(
         {
             *value = copied.unwrap().clamp(*range.start(), *range.end());
         }
-        if automation.is_some() {
-            edit = menu_item(ui, "Edit automation", None);
+        if automation.is_some() && menu_item(ui, "Edit automation", None) {
+            ask = Some(Ask::Automation);
+        }
+        if let Some(link) = link {
+            if menu_item(ui, "Learn controller", None) {
+                ask = Some(Ask::Learn);
+            }
+            if let Some(number) = link
+                && menu_item(ui, &format!("Unlink controller {number}"), None)
+            {
+                ask = Some(Ask::Unlink);
+            }
         }
     });
-    edit
+    ask
 }

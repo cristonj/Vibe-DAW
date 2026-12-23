@@ -405,22 +405,11 @@ fn google_switch_command_finds_t3_client_without_path() -> Result<()> {
     fs::write(base.join("active.json"), r#"{"releaseId":"build-123"}"#)?;
     let found = t3_client_dir(&home).unwrap().join("agy.exe");
     assert!(found.is_file());
-    assert_eq!(
-        logout_command(&found),
-        Some(format!(
-            "& '{}' logout",
-            exe.display()
-                .to_string()
-                .replace('/', "\\")
-                .replace('\'', "''")
-        ))
-    );
-    assert!(logout_command(Path::new("bad\npath")).is_none());
     Ok(())
 }
 #[cfg(unix)]
 #[test]
-fn desktop_cli_requires_execute_permission_and_quotes_unix_paths() -> Result<()> {
+fn desktop_cli_requires_execute_permission() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("Artist's studio $HOME");
@@ -430,12 +419,6 @@ fn desktop_cli_requires_execute_permission_and_quotes_unix_paths() -> Result<()>
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
     assert!(executable_file(&path));
     assert!(!executable_file(dir.path()));
-    assert!(
-        logout_command(&path)
-            .unwrap()
-            .ends_with("Artist'\\''s studio $HOME' logout")
-    );
-    assert!(logout_command(Path::new("bad\npath")).is_none());
     Ok(())
 }
 fn request(audio: bool) -> Request {

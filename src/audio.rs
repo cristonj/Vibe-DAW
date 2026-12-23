@@ -47,6 +47,7 @@ mod performance;
 mod rack;
 mod recording;
 mod renderer;
+mod scope;
 mod strip;
 #[cfg(target_os = "macos")]
 use mac_timing::wait as audio_wait;
@@ -63,6 +64,7 @@ mod stress;
 pub use feedback::Feedback;
 pub use hands::{Hands, Touch, instrument};
 use live::{Control, Mix};
+pub use scope::Listener;
 
 type Frame = [f32; 2];
 pub fn db(value: f32) -> f32 {
@@ -169,7 +171,9 @@ pub struct Recording {
 }
 struct Event {
     performance: Option<Box<performance::Performance>>,
-    midi: Option<vst3_host::MidiEvent>,
+    midi: Option<rack::Signal>,
+    /// How the pitch and color of a plug-in's note move while it sounds.
+    touch: Option<Box<rack::Touch>>,
     beat: f32,
     start: u64,
     end: u64,
@@ -323,6 +327,9 @@ pub struct Renderer {
     dry: bool,
     tracks: Vec<(usize, Channel)>,
     peaks: [f32; MAX_TRACKS],
+    /// The channel a display follows and its latest frame.
+    tap: usize,
+    tapped: Frame,
     rate: f64,
     clock: Clock,
     position: u64,
@@ -338,10 +345,10 @@ const BLOCK: usize = 256;
 fn queue_capacity(rate: u32) -> usize {
     // A delayed device can return several periods at once. Storage for that
     // backlog is separate from the lead used to budget live edit latency.
-    (rate as usize).div_ceil(4 * BLOCK).max(8)
+    (rate as usize).div_ceil(2 * BLOCK).max(8)
 }
 fn max_render_lead(rate: u32) -> usize {
-    (rate as usize).div_ceil(8 * BLOCK).max(8)
+    (rate as usize).div_ceil(5 * BLOCK).max(8)
 }
 fn queue_target(rate: u32, period: u32) -> usize {
     // A late callback may be followed immediately by all the periods it
@@ -410,6 +417,7 @@ fn presentation_follows_audible_block_across_loop_and_timer_wrap() {
 struct Meter {
     presentation: Presentation,
     feedback: feedback::Trigger,
+    scope: scope::Scope,
     clock: Instant,
     started_ns: AtomicU64,
     started_generation: AtomicU32,
@@ -424,6 +432,10 @@ struct Meter {
     #[cfg(test)]
     applied: AtomicU32,
     #[cfg(test)]
+    lowest: AtomicU32,
+    #[cfg(test)]
+    dry: AtomicU32,
+    #[cfg(test)]
     first_gap: AtomicU32,
     #[cfg(test)]
     played_frames: AtomicU32,
@@ -434,6 +446,7 @@ impl Default for Meter {
         Self {
             presentation: Default::default(),
             feedback: feedback::Trigger::new(48_000),
+            scope: scope::Scope::new(48_000),
             clock: Instant::now(),
             started_ns: 0.into(),
             started_generation: u32::MAX.into(),
@@ -447,6 +460,10 @@ impl Default for Meter {
             missing: 0.into(),
             #[cfg(test)]
             applied: 0.into(),
+            #[cfg(test)]
+            lowest: u32::MAX.into(),
+            #[cfg(test)]
+            dry: 0.into(),
             #[cfg(test)]
             first_gap: u32::MAX.into(),
             #[cfg(test)]
@@ -495,15 +512,18 @@ impl Player {
         let rate = cfg.sample_rate().0;
         let meter = Arc::new(Meter {
             feedback: feedback::Trigger::new(rate),
+            scope: scope::Scope::new(rate),
             ..Default::default()
         });
         let capacity = queue_capacity(rate);
         let (send, recv) = rtrb::RingBuffer::new(capacity);
-        let stream = match cfg.sample_format() {
-            SampleFormat::F32 => stream::<f32>(&device, &cfg.config(), recv, meter.clone()),
-            SampleFormat::I16 => stream::<i16>(&device, &cfg.config(), recv, meter.clone()),
-            SampleFormat::U16 => stream::<u16>(&device, &cfg.config(), recv, meter.clone()),
-            SampleFormat::I32 => stream::<i32>(&device, &cfg.config(), recv, meter.clone()),
+        let format = cfg.sample_format();
+        let cfg = steady(&cfg);
+        let stream = match format {
+            SampleFormat::F32 => stream::<f32>(&device, &cfg, recv, meter.clone()),
+            SampleFormat::I16 => stream::<i16>(&device, &cfg, recv, meter.clone()),
+            SampleFormat::U16 => stream::<u16>(&device, &cfg, recv, meter.clone()),
+            SampleFormat::I32 => stream::<i32>(&device, &cfg, recv, meter.clone()),
             _ => bail!("Unsupported audio device format"),
         }?;
         stream.play()?;
@@ -612,6 +632,16 @@ impl Player {
         )
     }
 }
+/// Windows wakes the device thread when the system is busy up to 50 ms late,
+/// and its own buffer holds 22 ms. Ask for one that outlasts the delay. Other
+/// systems run the callback with a real-time guarantee.
+fn steady(cfg: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
+    let mut out = cfg.config();
+    if cfg!(windows) {
+        out.buffer_size = cpal::BufferSize::Fixed(out.sample_rate.0 / 20);
+    }
+    out
+}
 fn stream<T: SizedSample + FromSample<f32> + 'static>(
     device: &cpal::Device,
     cfg: &cpal::StreamConfig,
@@ -647,7 +677,17 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
     let mut current = None::<Block>;
     let mut index = 0;
     let mut clicks = feedback::Monitor::new(&meter.feedback);
+    #[cfg(windows)]
+    let mut pinned = false;
+    // The last frame heard and how far back in the music is after a gap.
+    let mut last = [0f32; 2];
+    let mut entry = 1f32;
+    let glide = 1. / (rate as f32 * 0.003);
     move |buf: &mut [T], info| {
+        #[cfg(windows)]
+        if !std::mem::replace(&mut pinned, true) {
+            live::AudioTask::pin();
+        }
         clicks.begin(&meter.feedback);
         let generation = meter.generation.load(Relaxed);
         let requested = buf.len().div_ceil(channels) as u32;
@@ -660,7 +700,23 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
             .map(cpal::OutputCallbackInfo::timestamp)
             .and_then(|t| t.playback.duration_since(&t.callback))
             .unwrap_or_default();
+        // CPAL reports the free space on Windows. What is still to be heard
+        // before this callback's sound is the rest of the buffer.
+        let latency = if cfg!(windows) && info.is_some() {
+            let whole = meter.period.load(Relaxed).max(requested);
+            Duration::from_secs_f64((whole - requested) as f64 / rate as f64)
+        } else {
+            latency
+        };
         let start = meter.clock.elapsed() + latency.min(Duration::from_secs(1));
+        #[cfg(test)]
+        if playing == Some(generation) {
+            meter.lowest.fetch_min(rx.slots() as u32, Relaxed);
+            // Everything was free, so the device had already run out.
+            if info.is_some() && requested >= meter.period.load(Relaxed) {
+                meter.dry.fetch_add(1, Relaxed);
+            }
+        }
         let mut remaining = buf;
         while !remaining.is_empty() {
             while current
@@ -680,6 +736,20 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
                             .fetch_add(remaining.len().div_ceil(channels) as u32, Relaxed);
                     }
                     clicks.silence(remaining, channels);
+                    // Fade out of a gap and back in, so it never clicks.
+                    if last != [0.; 2] {
+                        for out in remaining.chunks_mut(channels) {
+                            for (i, s) in out.iter_mut().enumerate().take(2) {
+                                last[i] *= 1. - 4. * glide;
+                                if last[i].abs() < 1e-4 {
+                                    last[i] = 0.;
+                                }
+                                *s = T::from_sample(last[i]);
+                            }
+                        }
+                        last = [0.; 2];
+                        entry = 0.;
+                    }
                     return;
                 };
                 if b.generation == generation && b.epoch == meter.epoch.load(Relaxed) {
@@ -732,6 +802,17 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
             let count = (BLOCK - index).min(remaining.len().div_ceil(channels));
             let (out, tail) = remaining.split_at_mut((count * channels).min(remaining.len()));
             let frames = &mut b.frames[index..index + count];
+            if entry < 1. {
+                for f in frames.iter_mut() {
+                    *f = f.map(|v| v * entry);
+                    entry = (entry + glide).min(1.);
+                }
+            }
+            last = if playing == Some(generation) && !(b.finished && index + count == BLOCK) {
+                frames[count - 1]
+            } else {
+                [0.; 2]
+            };
             clicks.mix(frames);
             for (frame, pair) in out.chunks_mut(channels).zip(frames) {
                 if channels == 2 && frame.len() == 2 {

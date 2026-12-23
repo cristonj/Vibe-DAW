@@ -41,6 +41,7 @@ pub fn sync_links(before: &Project, after: &mut Project) {
             }
         }
     }
+    patterns::keep(before, after);
 }
 /// Share the first clip's content across the selection.
 pub fn link(p: &mut Project, ids: &[ClipId]) -> Result<String> {

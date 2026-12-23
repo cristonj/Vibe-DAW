@@ -12,6 +12,22 @@ with urlopen(f"https://api.github.com/repos/sgossner/VCSL/git/trees/{REV}?recurs
     tree = json.load(response)
 assert not tree["truncated"]
 existing = (ROOT / "sample_catalog.rs").read_text(encoding="utf8")
+# Only reviewed, digest-pinned recordings. Other filenames remain pitch hints.
+roots = dict(line.split("\t") for line in Path(__file__).with_name("vcsl_roots.tsv").read_text().splitlines())
+
+
+def corrected(row):
+    if row[0] in roots:
+        pitch = roots[row[0]]
+        before = row[3]
+        assert int(pitch) == int(before) + 12
+        row[3] = pitch
+        for i in [1, 2]:
+            row[i] = re.sub(r"(?<![a-zA-Z0-9])([A-Ga-g][#b]?)([0-8])(?=[ _-]|$)",
+                            lambda m: m[1] + str(int(m[2]) + 1), row[i])
+    return row
+
+
 rows = {}
 for entry in tree["tree"]:
     path = entry["path"]
@@ -31,7 +47,7 @@ for entry in tree["tree"]:
     tags = " ".join(parts).lower().replace("_", " ")
     row = [f"vcsl-{digest[:14]}", name, tags, pitch, f"https://raw.githubusercontent.com/sgossner/VCSL/{REV}/{url}", digest]
     assert not any("\t" in s or "\n" in s for s in row)
-    rows[digest] = "\t".join(row)
+    rows[digest] = "\t".join(corrected(row))
 data = "\n".join(rows.values()).encode()
 (ROOT / "sample_catalog/vcsl.tsv.gz").write_bytes(gzip.compress(data, mtime=0))
 print(len(rows), "additional recordings")

@@ -109,13 +109,12 @@ fn every_page_fits_small_and_large_windows_without_overlaps() {
 
 #[test]
 fn providers_show_plans_and_change_from_their_own_cards() {
-    let mut d = Desk::new(vec2(1100., 900.));
+    let mut d = Desk::new(vec2(1100., 1100.));
     let out = d.open(Page::Providers);
     for text in [
         "OpenAI · Codex",
         "Google · Antigravity",
         "Anthropic · Claude Code",
-        "In use",
         "Update to 0.181.0",
         "Check for update",
         "Up to date",
@@ -128,15 +127,11 @@ fn providers_show_plans_and_change_from_their_own_cards() {
         texts(&out).iter().all(|t| !t.0.contains("T3")),
         "Vibe updates every client itself"
     );
-    assert!(d.s.producer.account(Provider::OpenAI).current);
-    d.click("Use");
-    // The last card with a Use button is Claude.
-    let claude = d.s.producer.account(Provider::Claude);
-    assert!(claude.current && claude.standing == Standing::Connected);
-    assert_eq!(
-        d.s.producer.account(Provider::OpenAI).standing,
-        Standing::Connected
-    );
+    // Every account works at the same time. None of them is "the" provider.
+    assert!(find(&out, "In use").is_none() && find(&out, "Use").is_none());
+    for p in Provider::ALL {
+        assert_eq!(d.s.producer.account(p).standing, Standing::Connected);
+    }
     // Signing out everywhere asks first.
     d.click("Sign out…");
     let out = d.tick(vec![]);
@@ -148,7 +143,7 @@ fn providers_show_plans_and_change_from_their_own_cards() {
         Standing::Disconnected
     );
     let out = d.tick(vec![]);
-    assert!(find(&out, "Disconnected from Vibe").is_some());
+    assert!(find(&out, "Turned off in Vibe").is_some());
 }
 
 #[test]

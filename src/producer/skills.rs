@@ -2,7 +2,7 @@
 //! the project or network are loaded. The musician's own skills in `~/.vibe/skills`
 //! stay out of the instruction layer and join a message only when it names them.
 //!
-//! Producer sees the whole library and decides which skills fit the request.
+//! Producer sees an index and reads individual procedures on demand.
 //! Nothing is injected because a keyword appeared: mentioning a genre must not
 //! pull in that genre's recipe. Only the musician's pinned focus and style, and
 //! facts about the request (a selected note, an attached excerpt), are forced.
@@ -225,8 +225,34 @@ const DEVELOP: Guide = guide(
     "Keep the identity of the idea and change one dimension at a time: rhythm displacement, register, inversion, a new ending, a dropped layer, a different drum pattern on the last bar, or a counter-line that answers. Copy-paste with a change beats copy-paste. One unexpected but logical detail per section is enough.",
 );
 pub const TASKS: &[Guide] = &[
-    PHRASE, GROOVE, FORM, BALANCE, PATCH, WORDS, SELECTION, LISTEN, HARMONY, SAMPLES, TIME,
-    TRANSITION, DEVELOP,
+    PHRASE,
+    GROOVE,
+    FORM,
+    BALANCE,
+    PATCH,
+    WORDS,
+    SELECTION,
+    LISTEN,
+    HARMONY,
+    SAMPLES,
+    TIME,
+    TRANSITION,
+    DEVELOP,
+    guide(
+        "Sample audition",
+        "choosing sounds or checking a suspicious label",
+        "Compare two or three recordings for onset, tail, register and tone. Check the measured pitch against the stated root and verify by ear when listening is available. Reject a release sample for a sustained part. Compare the winner in the mix at matched loudness.",
+    ),
+    guide(
+        "Score review",
+        "checking playability, harmony or transcribing a recording",
+        "Inspect score for the phrase and adjacent bars. Check range, repeated shapes, awkward jumps, breathing room and the bass under each change. Verify uncertain transcriptions against clip audio and note timing.",
+    ),
+    guide(
+        "Remix",
+        "turning an attached clip into a new arrangement",
+        "Audition offsets before choosing the hook. Preserve the full source on a muted track when useful, align the downbeat and build the first variation around its rhythm. Check for doubling, clicks and clipped endings in context.",
+    ),
 ];
 pub const STYLES: &[Guide] = &[
     guide(
@@ -358,10 +384,7 @@ pub fn library() -> String {
     );
     for (kind, list) in [("Task", TASKS), ("Style", STYLES)] {
         for g in list {
-            out.push_str(&format!(
-                "- {kind} · {} — use when {}. {}\n",
-                g.title, g.when, g.advice
-            ));
+            out.push_str(&format!("- {kind} · {} — use when {}.\n", g.title, g.when));
         }
     }
     out

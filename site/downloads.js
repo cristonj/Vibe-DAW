@@ -57,7 +57,7 @@
 })();
 
 // The view links still open real screenshots with JavaScript disabled.
-// Warm all four views before the first switch. Keep the active image until decode finishes.
+// Warm every view before the first switch. Keep the active image until decode finishes.
 (() => {
   const links = [...document.querySelectorAll('.views a')];
   const descriptions = document.querySelectorAll('.tools figcaption span');

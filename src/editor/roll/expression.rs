@@ -30,6 +30,17 @@ pub(in crate::editor) fn fields(ui: &mut Ui, e: &mut Expression) {
                 .prefix(name),
         );
     }
+    if e.articulation == Slide {
+        ui.add(
+            DragValue::new(&mut e.glide)
+                .range(0.02..=1.)
+                .speed(0.01)
+                .custom_formatter(|v, _| format!("{:.0}%", v * 100.))
+                .custom_parser(|s| Some(s.trim_end_matches('%').trim().parse::<f64>().ok()? / 100.))
+                .prefix("Glide "),
+        )
+        .on_hover_text("How much of the note its pitch takes to arrive");
+    }
     let name = format!("{:?}", e.articulation);
     let choices = |ui: &mut Ui| {
         for (art, _) in ARTS {
@@ -66,7 +77,15 @@ pub(in crate::editor) fn apply(s: &mut Studio, old: Expression, new: Expression)
     for i in ids {
         let e = &mut c.notes[i].expression;
         macro_rules! patch {($($f:ident),*)=>{$(if old.$f!=new.$f{e.$f=new.$f;})*}}
-        patch!(bend_from, bend_to, pressure, timbre, pan, articulation);
+        patch!(
+            bend_from,
+            bend_to,
+            pressure,
+            timbre,
+            pan,
+            articulation,
+            glide
+        );
     }
 }
 /// Cache against a shared note snapshot. Holding the Arc keeps pointer identity
@@ -144,23 +163,34 @@ pub(super) fn paint(
             BASE,
         );
     }
-    let mut a = e.bend_from;
+    let mut interval = 0.;
     if e.articulation == Slide
         && let Some(i) = timeline.partition_point(|q| q.0 < n.start).checked_sub(1)
     {
-        a += timeline[i].1 as f32 - n.pitch as f32;
+        interval = timeline[i].1 as f32 - n.pitch as f32;
     }
+    let a = e.bend_from + interval;
     let scale = (r.height() + 2.) * 0.35;
     let left = r.left_center() + vec2(3., -a * scale);
     let right = r.right_center() - vec2(9., e.bend_to * scale);
     if r.width() > 10. && (a != 0. || e.bend_to != 0.) {
-        let dx = vec2(r.width() * 0.28, 0.);
-        p.add(epaint::CubicBezierShape::from_points_stroke(
-            [left, left + dx, right - dx, right],
-            false,
-            Color32::TRANSPARENT,
-            Stroke::new(1.6_f32, if selected { DIM } else { FG }),
-        ));
+        let ink = Stroke::new(1.6_f32, if selected { DIM } else { FG });
+        if interval != 0. && e.glide < 1. {
+            let points = (0..=24).map(|i| {
+                let t = i as f32 / 24.;
+                let bend = e.bend_from + (e.bend_to - e.bend_from) * t + e.slide(interval, t);
+                pos2(lerp(left.x..=right.x, t), r.center().y - bend * scale)
+            });
+            p.add(Shape::line(points.collect(), ink));
+        } else {
+            let dx = vec2(r.width() * 0.28, 0.);
+            p.add(epaint::CubicBezierShape::from_points_stroke(
+                [left, left + dx, right - dx, right],
+                false,
+                Color32::TRANSPARENT,
+                ink,
+            ));
+        }
     }
     if selected && r.width() > 27. {
         for (start, pos) in [(true, left), (false, right)] {

@@ -86,7 +86,11 @@ impl Studio {
                 player.refresh_song(song, self.beat, jump, Some(end));
             }
         } else if let Some(player) = &self.player {
-            player.refresh(&self.project, self.beat, false)
+            // A sound being previewed plays along until it is dismissed.
+            match self.library.with_guest(&self.project) {
+                Some(song) => player.refresh(&song, self.beat, false),
+                None => player.refresh(&self.project, self.beat, false),
+            }
         }
     }
     pub(super) fn sync(&self) {
@@ -99,6 +103,7 @@ impl Studio {
     }
     pub fn seek(&mut self, beat: f32) {
         self.ghost.listen_origin = None;
+        self.library.dismiss_guest();
         self.section = None;
         self.scrubbing = None;
         self.beat = beat.clamp(0., MAX_BEATS);

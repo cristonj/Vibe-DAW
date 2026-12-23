@@ -86,6 +86,40 @@ impl Index {
         p.value
     }
 
+    /// Semitones from a slide back to the note it comes from.
+    fn interval(&self, n: &Note) -> f32 {
+        if n.expression.articulation != Slide {
+            return 0.;
+        }
+        self.starts[..self.starts.partition_point(|q| q.0 < n.start)]
+            .last()
+            .map_or(0., |q| f32::from(q.1) - f32::from(n.pitch))
+    }
+    /// What a plug-in has to be told about a note besides its key.
+    pub(super) fn touch(&self, n: &Note) -> Option<Box<rack::Touch>> {
+        let touch = rack::Touch {
+            expression: n.expression,
+            interval: self.interval(n),
+        };
+        touch.matters().then(|| Box::new(touch))
+    }
+    /// Every point of a control, with the ones in between where it glides.
+    pub(super) fn steps(&self, c: &Clip, each: f32, mut put: impl FnMut(Control, f32, f32)) {
+        for (i, p) in c.controls.iter().enumerate() {
+            put(p.control, p.beat, p.value);
+            // Later points of the same control are further along the sorted list.
+            let next = c.controls[i + 1..].iter().find(|q| q.control == p.control);
+            if let Some(q) = next.filter(|q| p.glide && q.beat > p.beat && q.value != p.value) {
+                let n = ((q.beat - p.beat) / each).ceil().clamp(1., 2048.) as usize;
+                for k in 1..n {
+                    let t = k as f32 / n as f32;
+                    let value = p.value + (q.value - p.value) * t;
+                    put(p.control, p.beat + (q.beat - p.beat) * t, value);
+                }
+            }
+        }
+    }
+
     pub(super) fn duration(&self, c: &Clip, n: &Note) -> f32 {
         let d = match n.expression.articulation {
             Staccato => n.duration * 0.45,
@@ -123,13 +157,8 @@ impl Performance {
         if t.sampler.is_none() && n.expression.is_default() && c.controls.is_empty() {
             return;
         }
-        let mut exp = n.expression;
-        if exp.articulation == Slide
-            && let Some((_, pitch)) =
-                index.starts[..index.starts.partition_point(|q| q.0 < n.start)].last()
-        {
-            exp.bend_from += *pitch as f32 - n.pitch as f32
-        }
+        let exp = n.expression;
+        let interval = index.interval(n);
         let mut adsr = [0., 0., 1., 0.];
         let layers = t.sampler.as_ref().map(|s| {
             adsr = [s.attack, s.decay, s.sustain, s.release];
@@ -208,6 +237,7 @@ impl Performance {
             let progress = (age as f32 / length.max(1) as f32).min(1.);
             let mut bend = exp.bend_from
                 + (exp.bend_to - exp.bend_from) * progress
+                + exp.slide(interval, progress)
                 + read(Control::PitchBend, 0.);
             let wheel = read(Control::Cc(1), 0.);
             bend += read(Control::Modulation, wheel) * 0.5 * (TAU * 5. * time as f32).sin();

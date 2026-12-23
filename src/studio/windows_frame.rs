@@ -28,6 +28,8 @@ use windows_sys::Win32::{
 struct Header {
     scale: f32,
     drag: Vec<Rect>,
+    /// Panels that float over the bar. Clicks there are theirs.
+    over: Vec<Rect>,
     maximize: Rect,
     hovered: bool,
     pressed: bool,
@@ -40,7 +42,7 @@ thread_local! {
     static LAUNCH: std::cell::Cell<Option<Launch>> = const { std::cell::Cell::new(None) };
     static MAXIMIZE_ON_SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static HEADER: RefCell<Header> = const { RefCell::new(Header {
-        scale: 1., drag: Vec::new(), maximize: Rect::NOTHING, hovered: false, pressed: false, anchor: None,
+        scale: 1., drag: Vec::new(), over: Vec::new(), maximize: Rect::NOTHING, hovered: false, pressed: false, anchor: None,
     }) };
 }
 
@@ -88,6 +90,19 @@ fn centered(work: RECT, size: eframe::egui::Vec2, scale: f32) -> RECT {
     }
 }
 
+/// A layout saved while minimized holds the taskbar stub's size, and
+/// SetWindowPos on the hidden window does not enforce the minimum. The user's
+/// real size is gone in that case, so open at the default.
+fn launch_size(saved: eframe::egui::Vec2, zoom: f32) -> eframe::egui::Vec2 {
+    let [x, y] = crate::MIN_WINDOW_SIZE;
+    // The minimum ignores interface zoom. Allow for pixel rounding.
+    if saved.x * zoom < x - 1. || saved.y * zoom < y - 1. {
+        eframe::egui::vec2(1440., 900.) / zoom
+    } else {
+        saved
+    }
+}
+
 fn place_at_launch(hwnd: HWND, zoom: f32) {
     let Some(Launch {
         pointer: Some(point),
@@ -113,7 +128,7 @@ fn place_at_launch(hwnd: HWND, zoom: f32) {
         }
         let rect = centered(
             info.rcWork,
-            size,
+            launch_size(size, zoom),
             zoom * x as f32 / USER_DEFAULT_SCREEN_DPI as f32,
         );
         SetWindowPos(
@@ -155,8 +170,23 @@ pub(super) fn install(cc: &eframe::CreationContext<'_>) -> bool {
 
 pub(super) fn update(ctx: &Context, drag: &[Rect], maximize: Rect) -> (bool, bool) {
     let scale = ctx.pixels_per_point();
+    let screen = ctx.screen_rect();
+    let over: Vec<_> = ctx.memory(|m| {
+        (m.areas().visible_layer_ids().into_iter())
+            .filter(|layer| {
+                matches!(
+                    layer.order,
+                    eframe::egui::Order::Middle | eframe::egui::Order::Foreground
+                )
+            })
+            .filter_map(|layer| m.area_rect(layer.id))
+            // A backdrop covers everything, and the window can still be moved.
+            .filter(|r| !r.contains_rect(screen))
+            .collect()
+    });
     HEADER.with_borrow_mut(|header| {
         header.scale = scale;
+        header.over = over;
         header.drag.clear();
         header.drag.extend_from_slice(drag);
         header.maximize = maximize;
@@ -164,10 +194,18 @@ pub(super) fn update(ctx: &Context, drag: &[Rect], maximize: Rect) -> (bool, boo
     })
 }
 
+/// Whether Windows, rather than the app, would take a click here.
+#[cfg(test)]
+pub(super) fn owns(at: Pos2) -> bool {
+    HEADER.with_borrow(|h| h.hit(at * h.scale) != HTCLIENT)
+}
+
 impl Header {
     fn hit(&self, point: Pos2) -> u32 {
         let p = point / self.scale;
-        if self.maximize.contains(p) {
+        if self.over.iter().any(|area| area.contains(p)) {
+            HTCLIENT
+        } else if self.maximize.contains(p) {
             HTMAXBUTTON
         } else if self.drag.iter().any(|area| area.contains(p)) {
             HTCAPTION
@@ -465,6 +503,7 @@ unsafe extern "system" fn frame_proc(
             unsafe { RemoveWindowSubclass(hwnd, Some(frame_proc), id) };
             HEADER.with_borrow_mut(|header| {
                 header.drag.clear();
+                header.over.clear();
                 header.maximize = Rect::NOTHING;
                 header.hovered = false;
                 header.pressed = false;
@@ -575,6 +614,22 @@ mod tests {
     }
 
     #[test]
+    fn launch_replaces_a_minimized_stub_but_keeps_real_sizes() {
+        use eframe::egui::vec2;
+        assert_eq!(launch_size(vec2(159.2, 64.), 1.), vec2(1440., 900.));
+        assert_eq!(launch_size(vec2(159.2, 64.), 1.5), vec2(960., 600.));
+        assert_eq!(launch_size(vec2(1000., 64.), 1.), vec2(1440., 900.));
+        for (size, zoom) in [
+            (vec2(800., 620.), 1.),
+            (vec2(799.6, 619.6), 1.),
+            (vec2(533.3, 413.3), 1.5),
+            (vec2(1200., 720.), 1.),
+        ] {
+            assert_eq!(launch_size(size, zoom), size);
+        }
+    }
+
+    #[test]
     fn a_monitor_change_preserves_logical_size_in_both_directions() {
         let scaled = |right, bottom, from, to| {
             let client = RECT {
@@ -597,7 +652,8 @@ mod tests {
     #[test]
     fn native_zones_follow_toolbar_scale_and_leave_controls_in_the_client() {
         for scale in [1., 1.25, 1.5, 2.] {
-            let header = Header {
+            let mut header = Header {
+                over: vec![],
                 scale,
                 drag: vec![Rect::from_min_max(pos2(0., 0.), pos2(200., 60.))],
                 maximize: Rect::from_min_max(pos2(150., 0.), pos2(198., 60.)),
@@ -610,6 +666,11 @@ mod tests {
             assert_eq!(hit(160., 30.), HTMAXBUTTON);
             assert_eq!(hit(220., 25.), HTCLIENT);
             assert_eq!(hit(100., 61.), HTCLIENT);
+            header.over = vec![Rect::from_min_max(pos2(80., 0.), pos2(170., 400.))];
+            let hit = |x, y| header.hit(pos2(x, y) * scale);
+            assert_eq!(hit(88., 52.), HTCLIENT, "a floating panel lost its click");
+            assert_eq!(hit(160., 30.), HTCLIENT);
+            assert_eq!(hit(20., 30.), HTCAPTION);
         }
     }
 

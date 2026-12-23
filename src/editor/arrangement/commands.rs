@@ -101,12 +101,14 @@ pub(crate) fn reorder(s: &mut Studio, i: usize, to: usize) {
         .map(|&(k, j)| (remap(k), j))
         .collect();
     let primary = s.clip.map(|j| (remap(s.track), j));
+    let group = s.tracks_selected.clone();
     if s.arrange_edit(|p| edit::reorder_tracks(p, &order)) {
         if s.clips_selected.is_empty() {
             s.select(remap(i), None)
         } else {
             s.set_clips(clips, primary)
         }
+        s.tracks_selected = group;
     }
 }
 #[test]

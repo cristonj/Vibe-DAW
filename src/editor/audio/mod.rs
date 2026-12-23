@@ -136,6 +136,9 @@ fn tools_menu(ui: &mut Ui, s: &Studio, ids: &[edit::ClipId], v: &mut Controls) {
             }
         });
     });
+    if menu::clicked(ui, "Write lyrics from vocal") {
+        jobs::lyrics(ui.ctx(), s, ids.to_vec());
+    }
     run(ui, "Split into stems (estimate)", Tool::Stems);
     run(ui, "Detect key and tempo", Tool::Detect);
     context::submenu(ui, "Normalize", |ui| {
@@ -422,6 +425,6 @@ fn number(
     if !hit.has_focus() {
         nudge(ui, &hit, value, *range.start(), *range.end(), speed);
     }
-    value_menu(&hit, value, range, default, None);
+    value_menu(&hit, value, range, default);
     old != *value
 }

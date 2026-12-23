@@ -77,6 +77,8 @@ struct Memory {
     limit: f32,
     wait: usize,
     index: usize,
+    /// Frames written since the last jump. Anything older belongs to another place.
+    fresh: usize,
     echo: Vec<Frame>,
     low: Frame,
     high: Frame,
@@ -169,6 +171,19 @@ pub(super) fn install(current: &mut Unit, new: &mut Unit) {
     }
 }
 impl Strip {
+    /// Forgets what played before a jump. Delay lines keep their old contents, too
+    /// long to wipe here, and stay silent until they are written again.
+    pub(super) fn reset(&mut self) {
+        let m = &mut self.m;
+        for f in &mut m.filters {
+            f.z = Default::default();
+        }
+        (m.gate, m.hold, m.compression) = (0., 0, 0.);
+        (m.limit, m.wait, m.blend, m.fresh) = (1., 0, 0, 0);
+        (m.low, m.high, m.bass) = Default::default();
+        m.damped = Default::default();
+        m.look.fill([0.; 2]);
+    }
     fn configure(&mut self) {
         let sr = self.sr;
         let a = &mut self.coeff;
@@ -317,11 +332,17 @@ impl Strip {
         let m = &mut self.m;
         let i = m.index;
         m.index = i.wrapping_add(1);
+        let fresh = m.fresh;
+        m.fresh = fresh.saturating_add(1);
         let a = &self.coeff;
         if let Some(e) = c.echo {
             let n = m.echo.len();
             let d = ((self.sr * 60. * e.beats / bpm) as usize).clamp(1, n - 1);
-            let tap = m.echo[(i + n - d) % n];
+            let tap = if fresh >= d {
+                m.echo[(i + n - d) % n]
+            } else {
+                [0.; 2]
+            };
             for k in 0..2 {
                 let v = tap[if e.ping_pong { 1 - k } else { k }];
                 m.low[k] += a.echo_low * (v - m.low[k]);
@@ -333,14 +354,19 @@ impl Strip {
         if let Some(r) = c.reverb {
             let n = m.pre.len();
             m.pre[i % n] = x;
-            let mut input = m.pre[(i + n - (self.sr * r.predelay_ms / 1000.) as usize) % n];
+            let d = (self.sr * r.predelay_ms / 1000.) as usize;
+            let mut input = if fresh >= d {
+                m.pre[(i + n - d) % n]
+            } else {
+                [0.; 2]
+            };
             for (v, b) in input.iter_mut().zip(&mut m.bass) {
                 *b += a.room_low * (*v - *b);
                 *v -= *b
             }
             for (j, line) in m.room.iter().enumerate() {
                 let d = a.lengths[j];
-                let v = line[i % d];
+                let v = if fresh >= d { line[i % d] } else { 0. };
                 m.damped[j] += (v - m.damped[j]) * (1. - 0.95 * r.damping);
                 x[j % 2] += space * v * 0.25;
             }

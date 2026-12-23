@@ -2,6 +2,7 @@
 mod automation;
 mod channel_fx;
 mod clip;
+mod controller;
 mod history;
 mod ids;
 mod instrument;
@@ -16,12 +17,13 @@ mod treatment;
 pub use automation::*;
 pub use channel_fx::*;
 pub use clip::*;
+pub use controller::*;
 pub use history::*;
 pub use ids::{HexId, ObjectId};
 pub use instrument::*;
 pub use lyrics::*;
 pub use meter::*;
-pub use routing::Routing;
+pub use routing::{Routing, SENDS};
 pub use shared::SharedList;
 pub use tempo::*;
 pub use track::*;
@@ -56,6 +58,9 @@ pub struct Cue {
 pub(crate) fn zero(v: &f32) -> bool {
     *v == 0.
 }
+pub(crate) fn plain(v: &u8) -> bool {
+    *v == 0
+}
 pub(crate) fn off(v: &bool) -> bool {
     !*v
 }
@@ -88,6 +93,16 @@ pub struct Project {
     /// Lines the licenses of borrowed recordings ask to publish with the song.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub credits: Vec<String>,
+    /// Knobs and faders of a MIDI controller that move the mixer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub controllers: Vec<ControllerLink>,
+    /// Linked phrases that are not in the arrangement at the moment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub patterns: Vec<Clip>,
+    /// Opaque optional metadata, carried through history, cloud and Save As.
+    /// Only stable object IDs may be used for references in this namespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<Arc<serde_json::Map<String, serde_json::Value>>>,
     #[serde(skip)]
     pub samples: Vec<Arc<Sample>>,
 }
@@ -111,6 +126,9 @@ impl Default for Project {
             master_fx: ChannelFx::default(),
             grooves: vec![],
             credits: vec![],
+            controllers: vec![],
+            patterns: vec![],
+            extensions: None,
             samples: vec![],
         }
     }
@@ -160,8 +178,26 @@ impl Project {
             self.credits.len() <= 256 && self.credits.iter().all(|c| c.len() <= 1000),
             "Too many sample credits"
         );
+        ensure!(
+            self.controllers.len() <= MAX_LINKS
+                && self.controllers.iter().all(ControllerLink::valid),
+            "Invalid controller link"
+        );
+        ensure!(
+            self.patterns.len() <= crate::edit::MAX_PATTERNS
+                && self
+                    .patterns
+                    .iter()
+                    .all(|c| c.sample.is_none() && c.takes.is_empty() && c.link.is_some()),
+            "Invalid pattern"
+        );
         let mut notes = 0;
         let mut clips = 0;
+        for c in &self.patterns {
+            notes += c.notes.len();
+            c.check_shape()?;
+            c.check_performance()?;
+        }
         for track in &self.tracks {
             track.automation.validate()?;
             crate::plugins::validate(track)?;
@@ -201,13 +237,7 @@ impl Project {
                     clips <= 4096 && notes <= 100_000,
                     "Project exceeds clip or note limit"
                 );
-                ensure!(
-                    c.name.len() <= 256
-                        && c.start >= 0.
-                        && c.length >= 0.01
-                        && c.end() <= MAX_BEATS,
-                    "Invalid clip or beyond 4096 quarter notes"
-                );
+                c.check_shape()?;
                 ensure!(
                     (track.sound == Sound::Audio) == c.sample.is_some(),
                     "Wrong clip type for track"
@@ -236,31 +266,7 @@ impl Project {
                             && (0.0..=8192.).contains(&t.offset)),
                     "Invalid loop region or take"
                 );
-                ensure!(
-                    c.controls.len() <= MAX_CONTROL_POINTS
-                        && c.controls
-                            .iter()
-                            .all(|p| (0.0..=MAX_BEATS).contains(&p.beat)
-                                && p.control.range().contains(&p.value)
-                                && !matches!(p.control, Control::Cc(n) if n > 127)),
-                    "Invalid performance control"
-                );
-                for n in &c.notes {
-                    ensure!(
-                        n.expression.valid(),
-                        "Invalid note expression in {}",
-                        c.name
-                    );
-                    ensure!(
-                        n.pitch < 128
-                            && n.start >= 0.
-                            && n.start < c.length
-                            && (MIN_NOTE_BEATS..=MAX_BEATS).contains(&n.duration)
-                            && (0.0..=1.).contains(&n.velocity),
-                        "Invalid note in {}",
-                        c.name
-                    );
-                }
+                c.check_performance()?;
             }
         }
         Ok(())
@@ -285,12 +291,32 @@ impl Project {
         }
         refs
     }
+    /// Older readers reject extra sends and new note fields, but silently
+    /// discard parked patterns and hardware bindings. Protect both cases.
+    pub(crate) fn needs_v5(&self) -> bool {
+        self.extensions.is_some()
+            || !self.controllers.is_empty()
+            || !self.patterns.is_empty()
+            || self.tracks.iter().any(|t| {
+                t.routing.modern()
+                    || t.inserts.iter().any(|slot| {
+                        slot.preset.is_some() || slot.bends != crate::plugins::Bends::Auto
+                    })
+                    || t.clips.iter().any(|c| {
+                        c.notes
+                            .iter()
+                            .any(|n| n.color != 0 || n.expression.glide != 1.)
+                    })
+            })
+    }
     /// True when the song uses anything a format 3 reader would drop.
     pub(crate) fn modern(&self) -> bool {
         !self.tempo.is_empty()
             || !self.keys.is_empty()
             || !self.grooves.is_empty()
             || !self.credits.is_empty()
+            || !self.controllers.is_empty()
+            || !self.patterns.is_empty()
             || !self.master_fx.is_default()
             || self
                 .cues

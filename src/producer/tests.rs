@@ -465,3 +465,66 @@ fn parallel_requests_merge_disjoint_edits_and_require_conflict_decisions() -> Re
     assert!(d.call("mvc", &submit).failed);
     Ok(())
 }
+
+#[test]
+fn remix_video_attachment() -> Result<()> {
+    let mut req = request("Remix this");
+    req.project = Project::default();
+    req.clip = None;
+    // Synthetic black video and a 440 Hz tone at both ends. The second
+    // tone is well beyond the preview sent to the provider.
+    let file =
+        attachments::File::new("camera.MP4".into(), include_bytes!("tests-av.mp4").to_vec())?;
+    let info = file.describe(0, false);
+    assert_eq!(info["source"], "attachment-0");
+    assert_eq!(info["analysis"]["sample_rate"], 48000);
+    assert!(file.bytes.starts_with(b"RIFF"));
+    assert!(file.chunk(0).is_err());
+    req.attachments.push(file);
+    let prompt = req.prepare(None)?;
+    let mut draft = prompt.workspace(&req, Options::default(), false, &|| false, &|_| {});
+    let place = |id: &str| serde_json::json!({"edits":[{"op":"place","source":id,"name":"Original","start":0}]});
+    assert!(draft.call("edit", &place("attachment-1")).failed);
+    let result = draft.call("edit", &place("attachment-0"));
+    assert!(!result.failed, "{}", result.text);
+    let song = draft.finish("Placed the audio")?.project;
+    assert_eq!(song.tracks[0].clips[0].sample, Some(0));
+    assert!(song.samples[0].source.starts_with(b"RIFF"));
+    assert_eq!(info["analysis"]["analyzed_seconds"], 30.0);
+    assert!((song.samples[0].seconds() - 46.7).abs() < 0.06);
+    assert!(
+        song.samples[0].frames[46 * 48000..]
+            .iter()
+            .any(|f| f[0].abs() > 0.01)
+    );
+    Ok(())
+}
+
+#[test]
+fn inspect_recording_score_and_reference_without_edits() -> Result<()> {
+    let mut req = request("Check this recording");
+    req.ask = true;
+    let prompt = req.prepare(None)?;
+    let mut draft = prompt.workspace(&req, Options::default(), false, &|| false, &|_| {});
+    let result=draft.call("inspect",&serde_json::json!({"queries":[{"get":"score","tracks":[0],"first":1,"last":2},{"get":"audition","source":"guitar-e3"},{"get":"reference","topic":"place"}]}));
+    assert!(!result.failed, "{}", result.text);
+    assert!(result.wav.is_none());
+    let data: serde_json::Value = serde_json::from_str(&result.text)?;
+    let rows = &data["results"];
+    assert_eq!(rows[0]["ticks_per_beat"], 24, "{}", rows[0]);
+    assert_eq!(rows[1]["catalog_midi"], 52);
+    assert_eq!(rows[1]["audio_attached"], false);
+    assert!(rows[2].as_str().unwrap().contains("project-2"));
+    assert_eq!(draft.finish("Checked")?.project, req.project);
+    assert!(!INSTRUCTIONS.contains("guitar-g4"));
+    assert!(INSTRUCTIONS.len() < 26000);
+    println!("Base instruction bytes {}", INSTRUCTIONS.len());
+    Ok(())
+}
+#[test]
+fn sample_search_prefers_exact_sources_and_corrected_roots() {
+    assert_eq!(sampling::catalog("kick")[0][0], "kick");
+    let row = &sampling::catalog("vcsl-9c45488360f1b7")[0];
+    assert_eq!(row[2], 84);
+    assert!(row[1].as_str().unwrap().contains("C6"));
+}

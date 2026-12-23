@@ -342,7 +342,7 @@ impl Updates {
         let (this, ctx) = (self.clone(), ctx.clone());
         std::thread::spawn(move || {
             // An idle client would hold on to the program being replaced.
-            crate::providers::close();
+            crate::providers::leave(provider);
             let state = match client
                 .update(provider, latest.as_deref())
                 // What runs next may be a new copy somewhere else.

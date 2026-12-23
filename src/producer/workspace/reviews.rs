@@ -173,10 +173,12 @@ impl Workspace<'_> {
                 let base = base.clone();
                 let repo = self.options.repo.clone();
                 let online = self.options.online;
+                let attachments = self.sampler.attachments;
                 let rendered = self.sampler.rendered.clone();
                 workers.push(threads.spawn(move || -> Result<_> {
                     ensure!(!cancel(), "Cancelled");
                     let mut sampler = sampling::Sampler::new(cancel, &|_| {});
+                    sampler.attachments = attachments;
                     sampler.repo = repo;
                     sampler.online = online;
                     sampler.rendered = rendered;

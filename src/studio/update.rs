@@ -81,6 +81,7 @@ impl Studio {
         if !self.playing {
             self.levels.fill(0.);
             self.levels_master = 0.;
+            self.heard.clear();
             self.playhead = Playhead::default();
         }
         if let Some(job) = &self.stems {
@@ -129,6 +130,12 @@ impl Studio {
             let release = (-7.67 * ctx.input(|i| i.unstable_dt).clamp(0., 0.25)).exp();
             self.peak = peak.max(self.peak * release);
             self.levels_master = self.peak;
+            // Measuring costs a transform per frame. Skip it while nothing shows it.
+            let effects = &self.floating.effects;
+            let followed = effects.open.then(|| effects.track(song)).flatten();
+            if followed.is_some() || self.floating.master.open {
+                p.listen(&mut self.heard, followed);
+            }
             for (l, n) in self.levels.iter_mut().zip(p.levels()) {
                 *l = n.max(*l * release)
             }
@@ -181,7 +188,17 @@ impl Studio {
     }
 }
 impl eframe::App for Studio {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.window.save(storage);
+    }
+
+    fn raw_input_hook(&mut self, _: &Context, raw: &mut RawInput) {
+        self.autoscroll.input(raw);
+    }
+
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.autoscroll.paint(ctx);
+        self.window.minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         if self.capture.is_some() && std::env::var("VIBE_VIEW").as_deref() == Ok("loading") {
             CentralPanel::default()
                 .frame(frame(BASE, 16, 16))
@@ -231,6 +248,7 @@ impl eframe::App for Studio {
         ctx.data_mut(|d| d.insert_temp(Id::new("floating session"), self.workspace.id));
         let thread_stamp = (self.show_producer && ctx.input(|i| !i.events.is_empty()))
             .then(|| self.producer.stamp());
+        self.controllers_tick(ctx);
         self.ghost_keys(ctx);
         self.shortcuts(ctx);
         TopBottomPanel::top("header")
@@ -276,6 +294,7 @@ impl eframe::App for Studio {
                 });
         }
         self.after_threads(ctx, thread_stamp);
+        self.browser(ctx);
         CentralPanel::default()
             .frame(frame(BASE, 0, 0))
             .show(ctx, |ui| {
@@ -309,6 +328,9 @@ impl eframe::App for Studio {
         {
             self.history.versions.flush()
         }
+        let down = ctx.input(|i| i.pointer.primary_down());
+        let held = down || self.riding() || self.writing_pass();
+        self.write_tick(&before, down);
         let changed = before != self.project;
         if changed {
             crate::edit::sync_links(&before, &mut self.project);
@@ -316,8 +338,7 @@ impl eframe::App for Studio {
                 Ok(()) => {
                     files::compact(&mut self.project);
                     self.history.versions.edit(&before, &self.project, None);
-                    self.history
-                        .record(before, focus, ctx.input(|i| i.pointer.primary_down()));
+                    self.history.record(before, focus, held);
                     self.changed()
                 }
                 Err(e) => {
@@ -329,9 +350,11 @@ impl eframe::App for Studio {
         }
         self.ghost_update(ctx, changed);
         self.history.versions.proposal = None;
-        if !ctx.input(|i| i.pointer.primary_down()) {
+        if !down {
             self.drag = None;
-            self.history.finish()
+            if !self.riding() {
+                self.history.finish()
+            }
         }
         if self.pending.is_none() && self.error.is_none() && !self.recording.open {
             if let Some(path) =
@@ -404,6 +427,7 @@ impl eframe::App for Studio {
                 );
             });
         }
+        self.palette_window(ctx);
         self.project_window(ctx);
         self.sound_controls(ctx);
         self.settings_window(ctx);
@@ -411,7 +435,6 @@ impl eframe::App for Studio {
             self.history.versions.github_open = true;
         }
         self.history.versions.github_window(ctx, &self.project);
-        self.sample_window(ctx);
         self.score_window(ctx);
         self.mix_window(ctx);
         self.store_prefs();

@@ -740,7 +740,7 @@ fn render(
     let _priority = priority::AudioTask::register();
     #[cfg(target_os = "macos")]
     mac_timing::playback();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     let mut activity = None;
     let mut renderer = None;
     let mut blend = SeekBlend::new();
@@ -809,7 +809,7 @@ fn render(
             .as_mut()
             .filter(|_| !ended && generation == meter.generation.load(Relaxed))
         else {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(windows, target_os = "macos"))]
             drop(activity.take());
             // Paused time cannot create a backlog on the next transport start.
             pace = DevicePace::default();
@@ -819,6 +819,8 @@ fn render(
         };
         #[cfg(target_os = "macos")]
         activity.get_or_insert_with(mac_timing::PlaybackActivity::start);
+        #[cfg(windows)]
+        activity.get_or_insert_with(PlaybackActivity::start);
         if queued >= target {
             let start = std::time::Instant::now();
             audio_wait(Duration::from_millis(1));
@@ -835,15 +837,19 @@ fn render(
             levels: [0.; MAX_TRACKS],
             finished: false,
         };
-        for f in &mut b.frames {
+        engine.tap = meter.scope.channel.load(Relaxed) as usize;
+        let mut followed = [[0.; 2]; BLOCK];
+        for (f, tap) in b.frames.iter_mut().zip(&mut followed) {
             let Some(frame) = engine.next() else {
                 b.finished = true;
                 break;
             };
             b.peak = b.peak.max(frame[0].abs()).max(frame[1].abs());
             *f = frame;
+            *tap = engine.tapped;
         }
         blend.apply(&mut b.frames);
+        meter.scope.write(&b.frames, &followed);
         b.levels = engine.peaks;
         engine.peaks.fill(0.);
         ended = b.finished;
@@ -855,14 +861,11 @@ fn render(
 }
 
 #[cfg(windows)]
-pub(super) use priority::AudioTask;
+pub(super) use priority::{AudioTask, PlaybackActivity};
 #[cfg(windows)]
 mod priority {
     use windows_sys::{
-        Win32::{
-            Foundation::HANDLE,
-            System::Threading::{AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW},
-        },
+        Win32::{Foundation::HANDLE, System::Threading::*},
         core::w,
     };
 
@@ -873,6 +876,55 @@ mod priority {
             // SAFETY: The static task name is NUL-terminated. The OS writes
             // the task index synchronously and may decline registration.
             Self(unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut index) })
+        }
+        /// For the device's own thread. Windows undoes it when the thread ends.
+        pub(in crate::audio) fn pin() {
+            std::mem::forget(Self::register());
+        }
+    }
+    /// Playback keeps its speed when other programs want the whole computer,
+    /// and when the window is hidden. Lasts from play to stop.
+    pub(in crate::audio) struct PlaybackActivity(PROCESS_CREATION_FLAGS);
+    impl PlaybackActivity {
+        pub(in crate::audio) fn start() -> Self {
+            throttle(false);
+            // SAFETY: The pseudo handle always means this process.
+            unsafe {
+                let me = GetCurrentProcess();
+                let old = GetPriorityClass(me);
+                if old == NORMAL_PRIORITY_CLASS {
+                    SetPriorityClass(me, ABOVE_NORMAL_PRIORITY_CLASS);
+                }
+                Self(old)
+            }
+        }
+    }
+    impl Drop for PlaybackActivity {
+        fn drop(&mut self) {
+            if self.0 == NORMAL_PRIORITY_CLASS {
+                // SAFETY: As above.
+                unsafe { SetPriorityClass(GetCurrentProcess(), self.0) };
+            }
+            throttle(true);
+        }
+    }
+    /// Whether Windows may slow the process and its timers to save power.
+    fn throttle(allowed: bool) {
+        let both = PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: if allowed { 0 } else { both },
+            StateMask: 0,
+        };
+        // SAFETY: The struct and its size agree. Older systems decline.
+        unsafe {
+            SetProcessInformation(
+                GetCurrentProcess(),
+                ProcessPowerThrottling,
+                (&raw const state).cast(),
+                size_of_val(&state) as u32,
+            );
         }
     }
     impl Drop for AudioTask {

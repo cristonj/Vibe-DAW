@@ -764,7 +764,7 @@ pub fn slider_thumb(p: &Painter, r: Rect, t: f32, col: Color32, active: bool, bi
 pub fn velocity_slider(ui: &mut Ui, value: &mut f32, col: Color32) {
     let (r, hit) = ui.allocate_exact_size(vec2(106., 23.), Sense::click_and_drag());
     let lane = r.shrink2(vec2(7., 0.));
-    super::value_menu(&hit, value, 0.0..=1., 0.76, None);
+    super::value_menu(&hit, value, 0.0..=1., 0.76);
     *value = travel(&hit, *value, lane.left(), lane.width(), false, 0.76);
     slider_thumb(
         ui.painter(),

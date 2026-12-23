@@ -125,6 +125,7 @@ impl Ideas {
             let rest = ideas.rows.split_off(ideas.rows.len().min(1));
             ideas.arrangement(song);
             ideas.rows.extend(rest);
+            ideas.plain(song);
         }
         ideas
     }
@@ -141,6 +142,45 @@ impl Ideas {
             detail: detail.into(),
             draft,
         });
+    }
+
+    /// Starting points in everyday words, for people who don't read music.
+    fn plain(&mut self, song: &Project) {
+        let row = |tint, title: &str, detail: &str, draft: &str| Idea {
+            tint,
+            title: title.into(),
+            detail: detail.into(),
+            draft: draft.into(),
+        };
+        let silent = song.tracks.iter().all(|t| t.clips.is_empty());
+        if silent {
+            let rows = [
+                row(
+                    VIOLET,
+                    "Make a whole song with me",
+                    "You choose the mood, Producer does the rest",
+                    "Make a complete song with me. Ask me about the mood and what it is for, then build it section by section.",
+                ),
+                row(
+                    MINT,
+                    "I’ve never done this. Show me around",
+                    "A first beat in a few small steps",
+                    "I have never made music before. Make a simple beat with me, one small step at a time, and explain each step in plain words.",
+                ),
+            ];
+            self.rows.splice(0..0, rows);
+        } else {
+            let at = self.rows.len().min(VISIBLE - 1);
+            self.rows.insert(
+                at,
+                row(
+                    VIOLET,
+                    "Explain this song to me",
+                    "What is in it and what to try next, in plain words",
+                    "Explain this song in plain words: what each part does, what works, and the one change you would make next. Don’t change anything yet.",
+                ),
+            );
+        }
     }
 
     fn phrase(&mut self, sound: Sound, notes: &[Note], detail: &str, place: &str) {
@@ -761,7 +801,7 @@ mod tests {
         let (after, inserted) = click(&mut a, find(&out, "Refresh"));
         assert!(!inserted && a.prompt == "Keep the first verse.");
         let next = &a.ideas.as_ref().unwrap().rows[0];
-        assert_ne!(next.title, "Start with warm chords");
+        assert_ne!(next.title, "Make a whole song with me");
         let pos = find(&after, &next.title);
         assert!(click(&mut a, pos).1);
         assert!(a.prompt.starts_with("Keep the first verse.\n\n"));

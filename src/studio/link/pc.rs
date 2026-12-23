@@ -13,9 +13,11 @@ mod library;
 mod score;
 #[cfg(test)]
 mod tests;
+mod tools;
 
-const ALPN: &[u8] = b"vibe/connect/1";
-const PREFIX: &str = "vibe1-";
+#[path = "../../../shared/connect.rs"]
+mod wire;
+use wire::{ALPN, PREFIX, parse};
 const TRANSFER: Duration = Duration::from_secs(120);
 
 #[derive(Serialize, Deserialize)]
@@ -47,24 +49,10 @@ impl Device {
     }
 }
 
-// A code is a host public key and a short-lived, single-use invitation.
-// After redemption the guest needs its own private key, never the code.
-fn parse(code: &str) -> Result<(EndpointId, String)> {
-    let raw = code
-        .trim()
-        .strip_prefix(PREFIX)
-        .context("Expected a Vibe pairing code")?;
-    ensure!(raw.len() == 64, "Check the complete pairing code.");
-    let raw = B64.decode(raw)?;
-    Ok((
-        EndpointId::from_bytes(raw[..32].try_into()?)?,
-        B64.encode(&raw[32..]),
-    ))
-}
-
 struct Host {
     remote: SyncSender<Remote>,
     previews: Arc<Mutex<library::Previews>>,
+    jobs: tools::Jobs,
     device: Device,
     path: PathBuf,
     invite: Option<(String, Instant)>,
@@ -111,15 +99,57 @@ async fn serve(
     events: SyncSender<Value>,
 ) -> Result<()> {
     let peer = conn.remote_id();
-    let (mut tx, mut rx) = conn.accept_bi().await?;
+    // A paired device keeps its connection and may ask for several things at
+    // once. Anyone else gets one short request.
+    let streams = Arc::new(tokio::sync::Semaphore::new(8));
+    let mut first = true;
+    loop {
+        let permit = streams.clone().acquire_owned().await?;
+        let auth = host.clone();
+        let trusted = tokio::task::spawn_blocking(move || {
+            auth.lock().unwrap().device.trusted.contains(&peer)
+        })
+        .await?;
+        if !trusted && !first {
+            // Leave time to read the answer to a pairing request.
+            let _ = timeout(Duration::from_secs(8), conn.closed()).await;
+            return Ok(());
+        }
+        first = false;
+        let stream = if trusted {
+            conn.accept_bi().await
+        } else {
+            timeout(Duration::from_secs(8), conn.accept_bi()).await?
+        };
+        let Ok(stream) = stream else { return Ok(()) };
+        let answer = answer(stream, peer, trusted, host.clone(), events.clone());
+        let work = async move {
+            let _permit = permit;
+            let _ = timeout(TRANSFER, answer).await;
+        };
+        if trusted {
+            tokio::spawn(work);
+        } else {
+            work.await;
+        }
+    }
+}
+
+async fn answer(
+    (mut tx, mut rx): (iroh::endpoint::SendStream, iroh::endpoint::RecvStream),
+    peer: EndpointId,
+    trusted: bool,
+    host: Shared,
+    events: SyncSender<Value>,
+) -> Result<()> {
     // Unpaired devices only get the small handshake. Check permission again at commit.
-    let auth = host.clone();
-    let trusted =
-        tokio::task::spawn_blocking(move || auth.lock().unwrap().device.trusted.contains(&peer))
-            .await?;
     let request = rx.read_to_end(if trusted { MAX_BODY } else { 512 }).await?;
     let response = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
         let mut msg: Value = serde_json::from_slice(&request)?;
+        ensure!(
+            msg["type"] == "save" || request.len() <= 6_100_000,
+            "Request too large."
+        );
         drop(request);
         let mut h = host.lock().unwrap();
         if msg["type"] == "pair" {
@@ -131,50 +161,103 @@ async fn serve(
             trusted && h.device.trusted.contains(&peer),
             "Device unlinked. Pair again."
         );
-        let op = msg["type"].as_str().unwrap_or_default();
+        let op = msg["type"].as_str().unwrap_or_default().to_owned();
+        let op = op.as_str();
+        if matches!(
+            op,
+            "speech.start" | "speech.cancel" | "speech.status" | "usage" | "rack"
+        ) {
+            let library = h.library.clone();
+            let jobs = h.jobs.clone();
+            drop(h);
+            let response = match op {
+                "usage" => tools::usage(&crate::providers::ledger::Ledger::load())?,
+                "rack" => {
+                    let (head, p) = library.load(msg["id"].as_str().context("Missing song")?)?;
+                    ensure!(
+                        head["revision"] == msg["revision"],
+                        "The song changed. Reopen the song."
+                    );
+                    tools::rack(&p, serde_json::from_value(msg["bar"].clone())?)?
+                }
+                _ => jobs.request(&host, peer, library, &msg)?,
+            };
+            ensure!(
+                host.lock().unwrap().device.trusted.contains(&peer),
+                "Device unlinked. Pair again."
+            );
+            return encode(response);
+        }
         let studio = op.starts_with("producer.") || op == "song.edit";
         if studio || matches!(op, "preview" | "song" | "score" | "snippet") {
-            let library = library::Library(h.library.0.clone());
+            let library = h.library.clone();
             let previews = h.previews.clone();
             let remote = h.remote.clone();
+            let jobs = h.jobs.clone();
             drop(h);
             let id = msg["id"]
                 .as_str()
                 .context("Missing song identifier")?
                 .to_owned();
             match op {
-                "preview" => return library.preview(&id, &msg["revision"], &previews),
-                "snippet" => return library.snippet(&id, &msg, &previews),
+                "preview" => return library.preview(&id, &msg, &previews),
+                "snippet" => return library.snippet(&id, &msg),
                 "song" => return library.song(&id),
                 "score" => return library.execute(&mut msg),
                 _ => {}
             }
             library.check(&id)?;
+            let recording = if op == "producer.send" {
+                tools::attachment(&mut msg)?
+            } else {
+                None
+            };
+            let edit = if op == "song.edit" {
+                let lyrics = jobs.lyrics(peer, &msg)?;
+                let stage = library.prepare_edit(&id, &msg, lyrics.as_deref())?;
+                msg["edit"] = Value::Null;
+                Some(Arc::new(stage))
+            } else {
+                None
+            };
             // Opening a song restores its threads over a few frames.
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut deadline = Instant::now() + Duration::from_secs(10);
+            let mut ready = false;
             loop {
                 let (reply, rx) = mpsc::sync_channel(1);
-                let (dir, id, auth) = (library.0.clone(), id.clone(), host.clone());
+                let (songs, song, auth) = (library.clone(), id.clone(), host.clone());
                 let commit = host.clone();
-                let edit = (op == "song.edit").then(|| msg.clone());
+                let pending = edit.clone();
                 remote
                     .try_send(Remote {
                         command: msg.clone(),
+                        recording: recording.clone(),
                         reply,
                         expires: deadline,
+                        path: library.own(&id),
+                        ready,
                         load: Box::new(move || {
-                            if let Some(cmd) = &edit {
-                                let h = commit.lock().unwrap();
+                            if let Some(stage) = &pending {
+                                let h = commit.try_lock().map_err(|_| {
+                                    anyhow::anyhow!("Studio busy. Try again shortly.")
+                                })?;
                                 ensure!(
                                     h.device.trusted.contains(&peer),
                                     "Device unlinked. Pair again."
                                 );
-                                return h.library.edit(&id, cmd, deadline);
+                                return h.library.commit(&song, stage, deadline);
                             }
-                            library::Library(dir.clone()).load(&id)
+                            songs.load(&song)
                         }),
                         allowed: Box::new(move || {
-                            auth.lock().unwrap().device.trusted.contains(&peer)
+                            let h = auth
+                                .try_lock()
+                                .map_err(|_| anyhow::anyhow!("Studio busy. Try again shortly."))?;
+                            ensure!(
+                                h.device.trusted.contains(&peer),
+                                "Device unlinked. Pair again."
+                            );
+                            Ok(())
                         }),
                     })
                     .map_err(|_| anyhow::anyhow!("Studio busy. Try again shortly."))?;
@@ -183,17 +266,43 @@ async fn serve(
                     Err(e) if e.to_string() == super::OPENING && Instant::now() < deadline => {
                         std::thread::sleep(Duration::from_millis(300))
                     }
-                    result => return encode(result?),
+                    Err(e) if e.to_string() == super::DECODE && !ready => {
+                        library.load(&id)?;
+                        ready = true;
+                        deadline = Instant::now() + Duration::from_secs(10);
+                    }
+                    result => {
+                        let reply = result?;
+                        return match edit {
+                            Some(stage) => {
+                                encode(Link::phone_summary(&reply["song"], &stage.project))
+                            }
+                            None => encode(reply),
+                        };
+                    }
                 }
             }
         }
-        h.library.execute(&mut msg)
+        if matches!(op, "list" | "open") {
+            // Reading can take a while. Only writes need everyone to wait.
+            let library = h.library.clone();
+            drop(h);
+            return library.execute(&mut msg);
+        }
+        let reply = h.library.execute(&mut msg)?;
+        if op == "save"
+            && let Some(path) = msg["id"].as_str().and_then(|id| h.library.own(id))
+        {
+            let _ = events.try_send(json!({"type":"changed","path":path}));
+        }
+        Ok(reply)
     })
     .await?;
     let bytes = response.unwrap_or_else(error);
     tx.write_all(&bytes).await?;
     tx.finish()?;
-    let _ = conn.closed().await;
+    // The connection may close as soon as the last byte is on its way.
+    let _ = tx.stopped().await;
     Ok(())
 }
 
@@ -204,13 +313,10 @@ fn error(e: anyhow::Error) -> Vec<u8> {
 }
 
 async fn call(ep: &Endpoint, host: impl Into<iroh::EndpointAddr>, request: &[u8]) -> Result<Value> {
-    let conn = timeout(Duration::from_secs(16), ep.connect(host.into(), ALPN)).await??;
-    let (mut tx, mut rx) = conn.open_bi().await?;
-    tx.write_all(request).await?;
-    tx.finish()?;
-    let bytes = rx.read_to_end(MAX_BODY).await?;
+    let conn = timeout(wire::CONNECT_TIMEOUT, ep.connect(host.into(), ALPN)).await??;
+    let reply = wire::exchange(&conn, request, None).await;
     conn.close(0u32.into(), b"done");
-    Ok(serde_json::from_slice(&bytes)?)
+    reply
 }
 
 fn call_remote(
@@ -221,7 +327,7 @@ fn call_remote(
 ) -> Result<Value> {
     let response = rt
         .block_on(timeout_call(ep, host, request))
-        .map_err(|_| anyhow::anyhow!("Host unreachable. Open Vibe on that computer and retry."))?;
+        .map_err(|_| anyhow::anyhow!(wire::OFFLINE))?;
     if response["type"] == "error" {
         bail!(
             "{}",
@@ -342,11 +448,12 @@ fn run(
             invite: None,
             remote,
             previews: Default::default(),
+            jobs: Default::default(),
             library,
         }));
         let (h, e, tx) = (host.clone(), ep.clone(), events.clone());
         rt.spawn(async move {
-            let slots = Arc::new(tokio::sync::Semaphore::new(8));
+            let slots = Arc::new(tokio::sync::Semaphore::new(24));
             while let Some(incoming) = e.accept().await {
                 let Ok(permit) = slots.clone().try_acquire_owned() else {
                     incoming.refuse();
@@ -355,12 +462,24 @@ fn run(
                 let (h, tx) = (h.clone(), tx.clone());
                 tokio::spawn(async move {
                     let _permit = permit;
-                    let _ = timeout(TRANSFER, async move {
-                        let conn = timeout(Duration::from_secs(8), incoming).await??;
-                        serve(conn, h, tx).await
-                    })
-                    .await;
+                    if let Ok(Ok(conn)) = timeout(Duration::from_secs(8), incoming).await {
+                        let _ = serve(conn, h, tx).await;
+                    }
                 });
+            }
+        });
+        let jobs = host.lock().unwrap().jobs.clone();
+        let library = host.lock().unwrap().library.clone();
+        rt.spawn_blocking({
+            // The first list reads every song. Have it ready before a phone asks.
+            let library = library.clone();
+            move || library.list().map(drop)
+        });
+        rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                jobs.rest();
+                library.rest();
             }
         });
         Some(host)
@@ -387,6 +506,17 @@ fn run(
                 }
                 if request["type"] == "invite" {
                     return Ok(json!({"type":"result","code":h.invite()?}));
+                }
+                if request["type"] == "list" {
+                    let library = h.library.clone();
+                    drop(h);
+                    let songs = library.list()?;
+                    // Paths stay on this computer, which opens its own files.
+                    let items = songs.into_iter().map(|(mut song, path)| {
+                        song["path"] = json!(path);
+                        song
+                    });
+                    return Ok(json!({"type":"result","items":items.collect::<Vec<_>>()}));
                 }
                 return Ok(serde_json::from_slice(&h.library.execute(&mut request)?)?);
             }

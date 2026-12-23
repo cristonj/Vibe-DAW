@@ -55,6 +55,7 @@ macro_rules! commands {
 commands! {
     Play,"Play or pause",Space,false,false;
     Stop,"Stop and rewind",Home,false,false;
+    Follow,"Follow playhead",L,true,false;
     Listen,"Listen to selection",Space,false,true;
     Loop,"Loop selection",Space,true,true;
     Suggest,"Suggest what comes next",Space,true,false;
@@ -80,6 +81,34 @@ commands! {
     Import,"Import audio",I,true,false;
     Export,"Export audio",E,true,false;
     Settings,"Settings",Comma,true,false;
+    Palette,"Find any action",P,true,true;
+}
+impl Command {
+    pub(super) fn all() -> impl Iterator<Item = Self> {
+        ALL.iter().map(|row| row.0)
+    }
+    pub(super) fn name(self) -> &'static str {
+        ALL[self as usize].1
+    }
+    /// Everyday words for the same thing.
+    pub(super) fn words(self) -> &'static str {
+        match self {
+            Self::Play => "start listen hear pause",
+            Self::Stop => "halt beginning",
+            Self::Follow => "scroll along view auto",
+            Self::Suggest => "ghost autocomplete idea continue",
+            Self::Producer => "ai chat ask prompt agent",
+            Self::Threads => "chats conversations",
+            Self::NewThread => "chat conversation ask",
+            Self::Sidebar => "thread list column",
+            Self::History => "versions revert restore go back",
+            Self::Export => "render bounce wav mp3 share download",
+            Self::Import => "add file recording sample",
+            Self::Fork => "copy duplicate branch take",
+            Self::Settings => "preferences options",
+            _ => "",
+        }
+    }
 }
 #[derive(Default)]
 pub(super) struct KeyEditor {
@@ -194,7 +223,11 @@ impl Studio {
         {
             return;
         }
-        if self.library.open || self.mix.open {
+        if self.palette.open {
+            return;
+        }
+        // Beside the arrangement the browser is a panel, and the studio keeps its keys.
+        if self.browser_covers(ctx) || self.mix.open {
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.library.open = false;
                 self.mix.open = false;
@@ -243,6 +276,7 @@ impl Studio {
                     | Fork
                     | Next
                     | Previous
+                    | Palette
             );
             if focused
                 && !(global && key.unwrap().command
@@ -258,45 +292,7 @@ impl Studio {
                 i.events
                     .retain(|e| !matches!(e,Event::Key{key,pressed:true,..} if *key==chord.key))
             });
-            match cmd {
-                Settings => unreachable!(),
-                History => {
-                    self.history.versions.open ^= true;
-                    self.history.versions.flush();
-                }
-                Sidebar => self.toggle_sidebar(),
-                Producer => {
-                    self.workspace.browser = false;
-                    self.show_producer = true;
-                    self.focus_prompt = true;
-                }
-                Threads => self.open_threads(),
-                NewThread => self.queue(Action::NewThread(self.project_index())),
-                Close => self.queue(Action::CloseProject),
-                Fork => self.queue(Action::Fork),
-                Next | Previous => {
-                    let n = self.project_count();
-                    self.queue(Action::SwitchProject(
-                        (self.project_index() + if cmd == Previous { n - 1 } else { 1 }) % n,
-                    ))
-                }
-                Projects => self.projects.open = true,
-                New => self.queue(Action::New),
-                Open => self.queue(Action::Open),
-                Save => self.queue(Action::Save),
-                SaveAs => self.queue(Action::SaveAs),
-                Undo => self.queue(Action::Undo),
-                Redo | AltRedo => self.queue(Action::Redo),
-                Import => self.queue(Action::Import),
-                Export => self.queue(Action::Wav),
-                Duplicate => self.duplicate(),
-                Play => self.play(),
-                Stop => self.stop(),
-                Listen => self.listen_selection(false),
-                Loop => self.listen_selection(true),
-                Suggest => self.suggest_now(ctx),
-                Delete => self.delete_selection(),
-            }
+            self.run_command(ctx, cmd);
             return;
         }
         if !focused
@@ -305,6 +301,50 @@ impl Studio {
             && ctx.input(|i| i.key_pressed(Key::Backspace))
         {
             self.delete_selection()
+        }
+    }
+    pub(super) fn run_command(&mut self, ctx: &Context, cmd: Command) {
+        use Command::*;
+        match cmd {
+            Settings => self.settings_open = true,
+            Palette => self.palette.open = true,
+            History => {
+                self.history.versions.open ^= true;
+                self.history.versions.flush();
+            }
+            Sidebar => self.toggle_sidebar(),
+            Producer => {
+                self.workspace.browser = false;
+                self.show_producer = true;
+                self.focus_prompt = true;
+            }
+            Threads => self.open_threads(),
+            NewThread => self.queue(Action::NewThread(self.project_index())),
+            Close => self.queue(Action::CloseProject),
+            Fork => self.queue(Action::Fork),
+            Next | Previous => {
+                let n = self.project_count();
+                self.queue(Action::SwitchProject(
+                    (self.project_index() + if cmd == Previous { n - 1 } else { 1 }) % n,
+                ))
+            }
+            Projects => self.projects.open = true,
+            New => self.queue(Action::New),
+            Open => self.queue(Action::Open),
+            Save => self.queue(Action::Save),
+            SaveAs => self.queue(Action::SaveAs),
+            Undo => self.queue(Action::Undo),
+            Redo | AltRedo => self.queue(Action::Redo),
+            Import => self.queue(Action::Import),
+            Export => self.queue(Action::Wav),
+            Duplicate => self.duplicate(),
+            Play => self.play(),
+            Stop => self.stop(),
+            Follow => self.follow = !self.follow,
+            Listen => self.listen_selection(false),
+            Loop => self.listen_selection(true),
+            Suggest => self.suggest_now(ctx),
+            Delete => self.delete_selection(),
         }
     }
 }

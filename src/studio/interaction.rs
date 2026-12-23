@@ -358,6 +358,7 @@ fn vst3_browser_and_rack_keep_the_title_clear_and_edits_undoable() {
             initial: 0.7,
             steps: 0,
         }],
+        programs: None,
     });
     plugins::authorize(gain.clone()).unwrap();
     for scale in [1., 1.25, 1.5, 2.] {
@@ -1534,4 +1535,268 @@ fn an_edit_out_of_view_offers_the_way_there_and_never_scrolls_by_itself() {
     h.click(label);
     let out = h.tick(vec![]);
     assert!(!shows(&out, label) && h.studio.lane.offset > 0.);
+}
+
+// Rack
+
+#[test]
+fn a_stroke_across_the_rack_writes_steps_as_one_undo() {
+    for (width, scale) in [(1000., 1.25), (1440., 1.)] {
+        let mut h = Harness::new(width, scale);
+        h.size.y = 800.;
+        h.studio.dock = Dock::Rack;
+        h.studio.beat = 0.;
+        h.tick(vec![]);
+        let out = h.tick(vec![]);
+        let kick = Harness::ink(&out, "Kick");
+        let i = h
+            .studio
+            .project
+            .tracks
+            .iter()
+            .position(|t| t.sound == Sound::Drums)
+            .unwrap();
+        let hits = |h: &Harness| -> Vec<bool> {
+            (0..16)
+                .map(|k| {
+                    let t = &h.studio.project.tracks[i];
+                    crate::edit::rack_step(t, 36, k as f32 * 0.25, 0.25).is_some()
+                })
+                .collect()
+        };
+        let before = hits(&h);
+        // Steps start to the right of the names and the mute key.
+        let y = kick.center().y;
+        let start = pos2(kick.left() + 122., y);
+        h.drag(start, start + vec2(1., 0.));
+        h.tick(vec![]);
+        let after = hits(&h);
+        let changed = before.iter().zip(&after).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 1, "{kick:?} at {width}: {before:?} {after:?}");
+        assert_eq!(h.studio.track, i);
+        h.studio.project.validate().unwrap();
+        h.studio.queue(Action::Undo);
+        h.tick(vec![]);
+        h.tick(vec![]);
+        assert_eq!(hits(&h), before);
+    }
+}
+
+#[test]
+fn clips_move_and_resize_with_the_pointer() {
+    let mut h = Harness::new(1440., 1.);
+    h.studio.project = Project::demo();
+    h.studio.snap = 1.;
+    let first = &mut h.studio.project.tracks[1].clips[0];
+    first.name = "Dragged clip".into();
+    first.start = 0.;
+    first.length = 8.;
+    h.studio.project.tracks[1].clips.truncate(1);
+    let clip = |h: &Harness| {
+        let c = &h.studio.project.tracks[1].clips[0];
+        (c.start, c.length)
+    };
+    let title = |h: &mut Harness| Harness::ink(&h.tick(vec![]), "Dragged clip");
+    h.tick(vec![]);
+    let from = title(&mut h);
+    h.studio.project.tracks[1].clips[0].start = 8.;
+    let to = title(&mut h);
+    let beat = (to.left() - from.left()) / 8.;
+    let left = to.left() - 8.;
+    // Move by its title, then pull each edge.
+    h.drag(to.center(), to.center() + vec2(beat * 4., 0.));
+    assert_eq!(clip(&h), (12., 8.));
+    let y = to.center().y;
+    let right = pos2(left + beat * 12. + 1., y);
+    h.drag(right, right + vec2(beat * 4., 0.));
+    assert_eq!(clip(&h), (12., 12.));
+    let start = pos2(left + beat * 4. + 6., y);
+    h.drag(start, start + vec2(beat * 2., 0.));
+    assert_eq!(clip(&h), (14., 10.));
+}
+
+impl Harness {
+    /// The centre of each visible place that shows this text.
+    fn spots(out: &FullOutput, caption: &str) -> Vec<Pos2> {
+        out.shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                Shape::Text(t) if t.galley.text() == caption => {
+                    Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+    fn pick(&mut self, pos: Pos2, modifiers: Modifiers) {
+        self.tick(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            self.tick(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers,
+            }]);
+        }
+        self.tick(vec![]);
+    }
+}
+
+#[test]
+fn ctrl_and_shift_pick_several_tracks_everywhere() {
+    for dock in [Dock::Editor, Dock::Mixer, Dock::Rack] {
+        let mut h = Harness::new(1440., 1.);
+        h.studio.project = Project::demo();
+        h.studio.select(0, Some(0));
+        h.studio.dock = dock;
+        for (i, t) in h.studio.project.tracks.iter_mut().take(3).enumerate() {
+            t.name = format!("Pick {i}");
+            t.volume_db = -10. - i as f32;
+        }
+        h.tick(vec![]);
+        let out = h.tick(vec![]);
+        // The dock lies under the arrangement and repeats the names.
+        let spot = |n: usize| {
+            let all = Harness::spots(&out, &format!("Pick {n}"));
+            let y = |p: &Pos2| p.y;
+            if dock == Dock::Editor {
+                all.into_iter().min_by(|a, b| y(a).total_cmp(&y(b)))
+            } else {
+                all.into_iter().max_by(|a, b| y(a).total_cmp(&y(b)))
+            }
+            .unwrap()
+        };
+        h.pick(spot(2), Modifiers::CTRL);
+        assert_eq!(h.studio.tracks_with(0), [0, 2]);
+        h.pick(spot(2), Modifiers::CTRL);
+        assert_eq!(h.studio.tracks_with(0), [0]);
+        h.pick(spot(2), Modifiers::SHIFT);
+        assert_eq!(h.studio.tracks_with(1), [0, 1, 2]);
+        let before = crate::editor::selection::Mix::of(&h.studio.project.tracks[0]);
+        h.studio.project.tracks[0].volume_db += 3.;
+        h.studio.project.tracks[0].mute = true;
+        h.studio.share_mix(0, before);
+        for (i, t) in h.studio.project.tracks.iter().take(3).enumerate() {
+            assert!(t.mute && t.volume_db == -7. - i as f32);
+        }
+        let count = h.studio.project.tracks.len();
+        h.key(Key::Delete);
+        assert_eq!(h.studio.project.tracks.len(), count - 3);
+        h.pick(spot(0), Modifiers::NONE);
+        assert!(h.studio.tracks_selected.is_empty());
+    }
+}
+
+#[test]
+fn a_slipping_ctrl_click_still_adds_a_clip() {
+    let mut h = Harness::new(1440., 1.);
+    h.studio.project = Project::demo();
+    h.studio.select(0, Some(0));
+    h.studio.dock = Dock::Editor;
+    h.studio.project.tracks[1].clips[0].name = "Second group clip".into();
+    h.tick(vec![]);
+    let pos = Harness::ink(&h.tick(vec![]), "Second group clip").center();
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::CTRL,
+    };
+    let hold = |e| {
+        vec![
+            e,
+            Event::Key {
+                key: Key::F20,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::CTRL,
+            },
+        ]
+    };
+    let old = h.studio.project.tracks[1].clips.clone();
+    h.tick(vec![Event::PointerMoved(pos)]);
+    h.tick(vec![button(pos, true)]);
+    h.tick(hold(Event::PointerMoved(pos + vec2(7., 0.))));
+    h.tick(vec![button(pos + vec2(7., 0.), false)]);
+    assert_eq!(h.studio.clips_selected.len(), 2);
+    assert!(h.studio.project.tracks[1].clips == old);
+}
+
+#[test]
+fn several_lyrics_and_points_go_together() {
+    let mut h = Harness::lyrics();
+    for (i, text) in ["One", "Two", "Three", "Four"].into_iter().enumerate() {
+        h.studio
+            .project
+            .cues
+            .push(Cue::new(i as f32 * 4., text, false));
+    }
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let row = |text| {
+        (Harness::spots(&out, text).into_iter())
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+            .unwrap()
+    };
+    h.pick(row("Two"), Modifiers::NONE);
+    assert_eq!(h.studio.selected_cue, 1);
+    h.pick(row("Four"), Modifiers::CTRL);
+    assert_eq!(h.studio.selected_cue, 3);
+    assert_eq!(h.studio.cues_with(1), [3, 1]);
+    h.key(Key::Delete);
+    let left: Vec<_> = h.studio.project.cues.iter().map(|c| &*c.text).collect();
+    assert_eq!(left, ["One", "Three"]);
+}
+
+#[test]
+fn timelines_follow_the_song_until_scrolled_away() {
+    let mut h = Harness::new(1440., 1.);
+    h.studio.project = Project::demo();
+    h.studio.zoom = 6.;
+    h.tick(vec![]);
+    h.studio.playing = true;
+    let go = |h: &mut Harness, beat: f32| {
+        // Without a sound device the transport may stop by itself.
+        h.studio.playing = true;
+        h.studio.beat = beat;
+        h.tick(vec![]);
+        h.studio.lane.offset
+    };
+    assert_eq!(go(&mut h, 0.), 0.);
+    let turned = go(&mut h, 20.);
+    assert!(turned > 0., "the view stayed behind");
+    assert_eq!(go(&mut h, 20.1), turned, "the view must not creep");
+    assert!(go(&mut h, 0.) < turned, "a loop goes back");
+    h.studio.lane.offset = 900.;
+    go(&mut h, 0.1);
+    assert_eq!(go(&mut h, 0.2), 900., "scrolling away lets go");
+    h.studio.follow = false;
+    h.studio.lane.offset = 0.;
+    go(&mut h, 0.);
+    assert_eq!(go(&mut h, 20.), 0.);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_panel_over_the_top_bar_keeps_its_clicks() {
+    let mut h = Harness::new(1440., 1.);
+    let ctx = h.ctx.clone();
+    h.studio.open_score(&ctx);
+    h.tick(vec![]);
+    let title = Harness::ink(&h.tick(vec![]), "Sheet music").center();
+    h.drag(title, pos2(title.x - 90., 22.));
+    for _ in 0..2 {
+        h.tick(vec![]);
+    }
+    let out = h.tick(vec![]);
+    let title = Harness::ink(&out, "Sheet music").center();
+    assert!(title.y < 60., "the panel is not over the bar: {title:?}");
+    let floating = ctx.layer_id_at(title).unwrap();
+    assert_eq!(floating.order, Order::Middle);
+    for x in 0..1440 {
+        let p = pos2(x as f32, 30.);
+        let native = windows_frame::owns(p);
+        assert!(!native || ctx.layer_id_at(p) != Some(floating), "{p:?}");
+    }
 }

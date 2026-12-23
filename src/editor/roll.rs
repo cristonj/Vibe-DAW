@@ -179,6 +179,19 @@ impl Studio {
                 ppb / before,
             ));
         }
+        let origin = self.selected().unwrap().start;
+        let head = self.cursor_beat() - origin;
+        if let Some(to) = self.follow(
+            ui.ctx(),
+            zoom_id.with("follow"),
+            offset,
+            width - key,
+            w - key,
+            (0.0..length).contains(&head).then_some(head * ppb),
+        ) && scale == old
+        {
+            scroll = scroll.horizontal_scroll_offset(to);
+        }
         if self.roll_focus {
             scroll = scroll.vertical_scroll_offset(if drums {
                 0.
@@ -188,7 +201,6 @@ impl Studio {
             self.roll_focus = false;
         }
         let mut audition = None;
-        let origin = self.selected().unwrap().start;
         let meter = self.transport_meter().clone();
         if reserve > 0. {
             scroll = scroll.max_height(h.max(40.)).auto_shrink([false, false]);
@@ -512,7 +524,10 @@ impl Studio {
                 let col = if ids.contains(&i) || hit.hovered() {
                     FG
                 } else {
-                    shade(accent, 0.5 + n.velocity * 0.5)
+                    shade(
+                        note_menu::note_color(n.color, accent),
+                        0.5 + n.velocity * 0.5,
+                    )
                 };
                 if drums {
                     surface(
@@ -574,7 +589,8 @@ impl Studio {
                                 .press_origin()
                                 .is_some_and(|a| on_edge(rect, a, RESIZE_WIDTH))
                         });
-                    drag = Some((
+                    // Ctrl only picks, even when the hand slips.
+                    drag = (!ui.input(|i| i.modifiers.ctrl || i.modifiers.command)).then_some((
                         n.start,
                         n.duration,
                         if edge { RESIZE_PITCH } else { n.pitch },

@@ -256,6 +256,8 @@ pub(in crate::producer) enum Op {
         #[serde(default, deserialize_with = "some")]
         send_b: Option<Option<usize>>,
         send_b_level: Option<f32>,
+        /// Every send as [bus, level] pairs, replacing the current ones.
+        sends: Option<Vec<(Option<usize>, f32)>>,
         #[serde(default, deserialize_with = "some")]
         duck: Option<Option<usize>>,
         duck_amount: Option<f32>,

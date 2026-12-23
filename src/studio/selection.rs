@@ -31,6 +31,7 @@ impl Studio {
         });
         self.notes_selected.clear();
         self.clips_selected.clear();
+        self.tracks_selected.clear();
         self.note = None;
         self.drag = None;
         if let Some(c) = self.selected() {
@@ -109,6 +110,20 @@ impl Studio {
             .is_some_and(|n| self.selected().is_none_or(|c| n >= c.notes.len()))
         {
             self.note = None
+        }
+        let tracks = &self.project.tracks;
+        self.tracks_selected
+            .retain(|id| tracks.iter().any(|t| t.id.0 == *id));
+        if !tracks
+            .get(self.track)
+            .is_some_and(|t| self.tracks_selected.contains(&t.id.0))
+        {
+            self.tracks_selected.clear();
+        }
+        let cues = self.project.cues.len();
+        self.cues_selected.retain(|&i| i < cues);
+        if !self.cues_selected.contains(&self.selected_cue) {
+            self.cues_selected.clear();
         }
         self.selected_cue = self
             .selected_cue

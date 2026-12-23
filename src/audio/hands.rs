@@ -320,12 +320,12 @@ impl Board {
             glide: false,
         });
         let mut events = vec![];
-        rack::controls(&mut events, &c, &|_| 0);
+        rack::controls(&mut events, &c, &performance::Index::new(&c), &|_| 0);
         events.into_iter().for_each(|e| self.add(e));
     }
     fn plugin_note(&mut self, pitch: u8, velocity: u8) {
         let channel = MidiChannel::Ch1;
-        let midi = Some(if velocity > 0 {
+        let midi = Some(rack::Signal::Midi(if velocity > 0 {
             MidiEvent::NoteOn {
                 channel,
                 note: pitch,
@@ -337,9 +337,10 @@ impl Board {
                 note: pitch,
                 velocity: 0,
             }
-        });
+        }));
         self.add(Event {
             performance: None,
+            touch: None,
             midi,
             beat: 0.,
             start: 0,

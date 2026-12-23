@@ -69,16 +69,27 @@ function dataSize(data) {
   return size
 }
 
+// Keep the storage envelope stable. Newer song writers may explicitly
+// target reader 5 when their additions live in project.extensions.
+function compatible(version, minReader) {
+  if (!Number.isInteger(version) || version < 2 || version > 0xffffffff) return false
+  return version < 5
+    ? minReader === undefined || (Number.isInteger(minReader) && minReader >= 2 && minReader <= version)
+    : minReader === 5
+}
+
 async function pack(file) {
   const { project, samples } = file
-  if (file.format !== 'vibe-project' || ![2, 3, 4].includes(file.version) ||
+  if (file.format !== 'vibe-project' || !compatible(file.version, file.min_reader) ||
       typeof project?.name !== 'string' || !Number.isFinite(project.bpm) ||
       !Array.isArray(project.tracks) || !Array.isArray(samples) || samples.length > MAX_SAMPLES) {
     throw new Error('Expected a native Vibe project.')
   }
   if (project.name.length > 200) throw new Error('Shorten the cloud project name to 200 characters.')
   const nonce = crypto.randomUUID()
-  const serialize = entries => PREFIX + JSON.stringify({ nonce, version: file.version, project, samples: entries })
+  // Keep top-level fields (notably insert_ids) when replacing audio with references.
+  const { format, samples: audio, ...header } = file
+  const serialize = entries => PREFIX + JSON.stringify({ ...header, nonce, samples: entries })
   let data = serialize([])
   let size = dataSize(data)
   for (const sample of samples) {
@@ -116,10 +127,10 @@ async function pack(file) {
 }
 
 async function unpack(data, download) {
-  const { version = 2, project, samples } = JSON.parse(data.slice(PREFIX.length))
-  if (![2, 3, 4].includes(version)) throw new Error('Unsupported project version.')
+  const { nonce, version = 2, samples, ...header } = JSON.parse(data.slice(PREFIX.length))
+  if (!compatible(version, header.min_reader)) throw new Error('Unsupported project version.')
   if (!Array.isArray(samples) || samples.length > MAX_SAMPLES) throw new Error('Invalid audio index.')
-  const file = { format: 'vibe-project', version, project, samples: [] }
+  const file = { ...header, format: 'vibe-project', version, samples: [] }
   let size = encoder.encode(JSON.stringify(file)).length
   const cache = new Map()
   for (const entry of samples) {

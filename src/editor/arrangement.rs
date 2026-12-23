@@ -80,7 +80,9 @@ impl Studio {
         }
         let mut drop_track = None;
         let mut drop_clip = None;
+        let mut cut = None;
         let mut move_cue = None;
+        let mut picked = None;
         let width = ui.available_width() - 10.;
         let (left, ppb, w) = self.arrangement_scale(width);
         // Let row backgrounds meet the panel divider without moving beat zero
@@ -139,6 +141,16 @@ impl Studio {
             if a * ppb < from || b * ppb > from + room {
                 self.lane.offset = (a * ppb - room * 0.25).clamp(0., (w - width).max(0.));
             }
+        }
+        if let Some(to) = self.follow(
+            ui.ctx(),
+            ui.id().with("follow"),
+            self.lane.offset,
+            width - left,
+            w - left,
+            Some(self.cursor_beat() * ppb),
+        ) {
+            self.lane.offset = to;
         }
         let mut area = ScrollArea::both()
             .scroll_source(scroll_area::ScrollSource {
@@ -239,7 +251,10 @@ impl Studio {
                             3.,
                             PANEL.lerp_to_gamma(
                                 col,
-                                if self.dock == Dock::Cues && index == self.selected_cue {
+                                if self.dock == Dock::Cues
+                                    && (index == self.selected_cue
+                                        || self.cues_selected.contains(&index))
+                                {
                                     0.20
                                 } else {
                                     0.07
@@ -300,10 +315,9 @@ impl Studio {
                         if cue_hit.double_clicked() {
                             move_cue = Some((index, (*c).clone()));
                         }
-                        if cue_hit.on_hover_text(&c.text).clicked() {
-                            self.selected_cue = index;
-                            self.panes.collapsed = false;
-                            self.dock = Dock::Cues
+                        let cue_hit = cue_hit.on_hover_text(&c.text);
+                        if cue_hit.clicked() {
+                            picked = Some((index, cue_hit));
                         }
                     }
                 }
@@ -385,9 +399,10 @@ impl Studio {
                     let col = tint(self.project.tracks[i].tint, color(i));
                     let hp = &header;
                     let selected = i == self.track;
+                    let lit = self.track_lit(i);
                     let id = ui.id().with(("track", i));
                     if !self.panes.tracks_hidden {
-                        hp.rect_filled(head, 0., if selected { shade(col, 0.21) } else { PANEL });
+                        hp.rect_filled(head, 0., if lit { shade(col, 0.21) } else { PANEL });
                         hp.rect_filled(
                             Rect::from_min_size(head.min + vec2(1., 4.), vec2(3., row - 8.)),
                             2.,
@@ -447,9 +462,11 @@ impl Studio {
                             drop_track = Some((i, to));
                         }
                         menu.track(&name_hit, self, i);
-                        if name_hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            self.select(i, (!t.clips.is_empty()).then_some(0))
+                        let name_hit = name_hit.on_hover_cursor(CursorIcon::PointingHand);
+                        if name_hit.clicked() {
+                            self.pick_track(i, &name_hit)
                         }
+                        let old = selection::Mix::of(&self.project.tracks[i]);
                         let t = &mut self.project.tracks[i];
                         for (dx, key, on, accent) in [
                             (43., "M", &mut t.mute, AMBER),
@@ -463,6 +480,7 @@ impl Studio {
                                 *on = !*on
                             }
                         }
+                        self.share_mix(i, old);
                     } else {
                         line(
                             hp,
@@ -524,7 +542,25 @@ impl Studio {
                         let response = ui
                             .interact(rect.intersect(view), id.with(j), Sense::click_and_drag())
                             .on_hover_cursor(CursorIcon::Grab);
-                        menu.clip(&response, self, i, j);
+                        menu.clip(&response, self, (i, j), x0, ppb);
+                        // Alt shows where a click cuts, and still copies when dragged.
+                        if ui.input(|i| i.modifiers.alt)
+                            && self.drag.is_none()
+                            && let Some(pos) = response.hover_pos()
+                        {
+                            let at = snap_at(&meter, 0., (pos.x - x0) / ppb, self.snap);
+                            let c = &self.project.tracks[i].clips[j];
+                            if at > c.start && at < c.end() {
+                                let x = x0 + at * ppb;
+                                p.vline(x, rect.y_range(), Stroke::new(1.5_f32, FG));
+                                ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+                                if response.clicked() {
+                                    cut = Some(((i, j), at));
+                                }
+                            }
+                        }
+                        let t = &self.project.tracks[i];
+                        let c = &t.clips[j];
                         let resize = ui.input(|i| {
                             i.pointer
                                 .press_origin()
@@ -563,10 +599,12 @@ impl Studio {
                         {
                             ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                         }
-                        if selection::starts_selection(&response) {
+                        if cut.is_none() && selection::starts_selection(&response) {
                             self.pick_clip(i, j, &response);
                             self.dock = Dock::Editor;
-                            if response.drag_started_by(PointerButton::Primary) {
+                            // Ctrl only picks, even when the hand slips.
+                            let picks = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+                            if response.drag_started_by(PointerButton::Primary) && !picks {
                                 self.drag = Some(original)
                             }
                         }
@@ -576,10 +614,12 @@ impl Studio {
                             && let Some(pos) = response.interact_pointer_pos()
                         {
                             let press = ui.input(|i| i.pointer.press_origin()).unwrap_or(pos);
+                            // Ask before data_mut: it holds the lock this question needs.
+                            let started = response.drag_started_by(PointerButton::Primary);
                             let origin = ui.ctx().data_mut(|d| {
                                 let v =
                                     d.get_temp_mut_or_default::<Pos2>(response.id.with("press"));
-                                if response.drag_started_by(PointerButton::Primary) {
+                                if started {
                                     *v = press;
                                 }
                                 *v
@@ -665,6 +705,7 @@ impl Studio {
             scroll.inner_rect.min + vec2(left, 31. + cue_h),
             scroll.inner_rect.max,
         );
+        self.receive(ui, lanes, &rows, row, ppb, state.scroll_y);
         self.point_to_edit(ui, lanes, &rows.positions, row, ppb, &mut state.scroll_y);
         if !self.panes.tracks_hidden {
             let area = scroll.inner_rect;
@@ -713,10 +754,16 @@ impl Studio {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
         menu.apply(self);
+        if let Some((id, at)) = cut {
+            self.arrange_edit(|p| crate::edit::split_clips(p, &[id], true, &[at]));
+        }
         if let Some((i, to)) = drop_track {
             commands::reorder(self, i, to)
         }
-        if let Some((id, to, at, edge, delta, copy)) = drop_clip {
+        // Dropping a clip where it was is a click that slipped, not an edit.
+        if let Some((id, to, at, edge, delta, copy)) = drop_clip
+            && (delta != 0. || edge == 0 && (to != id.0 || copy))
+        {
             if edge == 0 {
                 commands::move_selection(self, id, to, at, copy);
                 self.suggest_after_clips();
@@ -725,15 +772,82 @@ impl Studio {
                 self.arrange_edit(|p| crate::edit::resize_clips(p, &ids, true, edge == 2, delta));
             }
         }
+        if let Some((i, hit)) = picked {
+            let mut ids = self.cues_selected.clone();
+            ids.insert(self.selected_cue);
+            let cues = &self.project.cues;
+            let first = selection::pick(&mut ids, i, Some(self.selected_cue), &hit, |ids, from| {
+                let (a, b) = (cues[from].start, cues[i].start);
+                let between = a.min(b)..=a.max(b);
+                ids.extend((0..cues.len()).filter(|&k| between.contains(&cues[k].start)));
+            });
+            if ids.is_empty() {
+                ids.insert(i);
+            }
+            self.selected_cue = first.unwrap_or(i);
+            self.cues_selected = ids;
+            self.panes.collapsed = false;
+            self.dock = Dock::Cues;
+        }
         if let Some((i, c)) = move_cue {
             let at = c.start;
             if at == self.project.cues[i].start {
                 self.seek(at)
             } else {
-                self.arrange_edit(|p| crate::edit::edit_cue(p, Some(i), Some(c)));
+                let by = at - self.project.cues[i].start;
+                let ids = self.cues_with(i);
+                self.arrange_edit(|p| {
+                    for &k in ids.iter().filter(|&&k| k != i) {
+                        let mut c = p.cues[k].clone();
+                        c.start = (c.start + by).clamp(0., MAX_BEATS);
+                        crate::edit::edit_cue(p, Some(k), Some(c))?;
+                    }
+                    crate::edit::edit_cue(p, Some(i), Some(c))
+                });
             }
         }
         ui.ctx().data_mut(|d| d.insert_temp(state_id, state));
+    }
+    /// Takes a sound dragged out of the browser.
+    fn receive(
+        &mut self,
+        ui: &Ui,
+        lanes: Rect,
+        rows: &folders::Rows,
+        row: f32,
+        ppb: f32,
+        scroll_y: f32,
+    ) {
+        use crate::studio::library::{Item, Place};
+        let Some(item) = DragAndDrop::payload::<Item>(ui.ctx()) else {
+            return;
+        };
+        let Some(pos) = ui
+            .ctx()
+            .pointer_interact_pos()
+            .filter(|p| lanes.contains(*p))
+        else {
+            return;
+        };
+        let at = (pos.x - lanes.left() + self.lane.offset) / ppb;
+        let beat = snap_at(&self.project.meter, 0., at, self.snap).max(0.);
+        let track = rows
+            .target(pos.y - lanes.top() + scroll_y, row)
+            .filter(|&i| item.suits(&self.project.tracks[i]));
+        let x = lanes.left() + beat * ppb - self.lane.offset;
+        let y = match track {
+            Some(i) => {
+                let top = lanes.top() + rows.positions[i].unwrap_or(0.) - scroll_y;
+                top..=top + row
+            }
+            None => lanes.y_range().into(),
+        };
+        let p = ui.painter_at(lanes);
+        p.vline(x, y, Stroke::new(2_f32, ACCENT));
+        if ui.input(|i| i.pointer.any_released()) {
+            DragAndDrop::clear_payload(ui.ctx());
+            self.library.drop_on((*item).clone(), Place { beat, track });
+        }
     }
     /// Offers the way to edits that landed out of view. The view never moves by itself.
     fn point_to_edit(

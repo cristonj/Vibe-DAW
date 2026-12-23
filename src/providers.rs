@@ -32,7 +32,7 @@ mod progress;
 mod session;
 mod steering;
 use session::Session;
-pub use session::{Conversation, close, warm};
+pub use session::{Conversation, close, leave, warm};
 pub mod tools;
 pub mod work;
 pub use progress::Activity;
@@ -198,31 +198,6 @@ fn t3_client_dir(home: &Path) -> Option<PathBuf> {
     Some(base.join("versions").join(id))
 }
 
-#[cfg(windows)]
-fn logout_command(path: &Path) -> Option<String> {
-    let native = path.components().collect::<PathBuf>();
-    let path = native.to_str()?;
-    if path.chars().any(char::is_control) {
-        return None;
-    }
-    // A PowerShell single-quoted literal also prevents variable or subexpression expansion.
-    if path.contains(['\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}']) {
-        return None;
-    }
-    let escaped = path.replace('\'', "''");
-    Some(format!("& '{}' logout", escaped))
-}
-#[cfg(unix)]
-fn logout_command(path: &Path) -> Option<String> {
-    let path = path.to_str()?;
-    if path.chars().any(char::is_control) {
-        return None;
-    }
-    Some(format!("'{}' logout", path.replace('\'', "'\\''")))
-}
-pub fn google_logout_command() -> Option<String> {
-    logout_command(&Provider::Google.executable()?)
-}
 #[derive(Clone, Default)]
 pub struct Connected {
     pub models: Vec<(String, bool)>,
@@ -290,6 +265,7 @@ struct Shared {
     progress: Mutex<progress::Status>,
     log: work::Log,
     draft: Arc<Mutex<Option<Project>>>,
+    board: crate::producer::board::Board,
     steering: Mutex<steering::Steering>,
     finished: OnceLock<Instant>,
     process: Mutex<Option<Child>>,
@@ -374,6 +350,10 @@ impl Job {
     pub fn draft(&self) -> Option<Project> {
         lock(&self.shared.draft).take()
     }
+    /// The checklist and the question that waits, if there are any.
+    pub fn board(&self) -> &crate::producer::board::Board {
+        &self.shared.board
+    }
     /// Adds to the message in progress. False when its client cannot take more now.
     pub fn steer(&self, text: &str, selection: crate::producer::MessageFocus) -> bool {
         lock(&self.shared.steering).add(text, selection)
@@ -410,10 +390,14 @@ impl Job {
     }
     /// Signs out with the provider's own client.
     pub fn sign_out(provider: Provider) -> Self {
+        leave(provider);
         if provider == Provider::OpenAI {
-            return Self::logout();
+            return Self::spawn(|shared| {
+                let mut rpc = Rpc::configured(Provider::OpenAI, shared, false)?;
+                initialize_codex(&mut rpc)?;
+                logout(&mut rpc)
+            });
         }
-        close();
         Self::spawn(move |_| {
             let exe = provider
                 .executable()
@@ -429,14 +413,6 @@ impl Job {
                 "Sign-out unconfirmed. Try it in the provider's own app."
             );
             Ok(Output::SignedOut)
-        })
-    }
-    pub fn logout() -> Self {
-        close();
-        Self::spawn(|shared| {
-            let mut rpc = Rpc::configured(Provider::OpenAI, shared, false)?;
-            initialize_codex(&mut rpc)?;
-            logout(&mut rpc)
         })
     }
     fn spawn(f: impl FnOnce(Arc<Shared>) -> Result<Output> + Send + 'static) -> Self {

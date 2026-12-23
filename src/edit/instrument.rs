@@ -81,7 +81,9 @@ pub enum Slices<'a> {
     Seconds(&'a [f32]),
     Transients,
 }
-/// Make a chromatic one-shot instrument and replay pattern from MIDI 36.
+const MAX_SLICES: usize = 128;
+/// Make a chromatic one-shot instrument and replay pattern. Up to 92
+/// slices start at MIDI 36. More need the keys below it.
 pub fn slice_sampler(p: &mut Project, id: ClipId, cuts: Slices<'_>) -> Result<String> {
     let c = clip(p, id)?.clone();
     let mut index = sample(p, &c)?;
@@ -99,8 +101,8 @@ pub fn slice_sampler(p: &mut Project, id: ClipId, cuts: Slices<'_>) -> Result<St
         Slices::Seconds(s) => v.extend_from_slice(s),
         Slices::Grid(g) => {
             ensure!(
-                g >= 0.001 && c.length / g <= 92.,
-                "Use a grid producing 1 to 92 slices"
+                g >= 0.001 && c.length / g <= MAX_SLICES as f32,
+                "Use a grid producing 1 to 128 slices"
             );
             for n in 1..(c.length / g).ceil() as usize {
                 v.push(clips::source(&k, &c, c.start + n as f32 * g))
@@ -111,7 +113,10 @@ pub fn slice_sampler(p: &mut Project, id: ClipId, cuts: Slices<'_>) -> Result<St
     v.retain(|&x| x >= start && x <= end);
     v.sort_by(f32::total_cmp);
     v.dedup_by(|x, y| (*x - *y).abs() < 0.00001);
-    ensure!((2..=93).contains(&v.len()), "Use 1 to 92 distinct slices");
+    ensure!(
+        (2..=MAX_SLICES + 1).contains(&v.len()),
+        "Use 1 to 128 distinct slices"
+    );
     if c.reverse {
         let s = &p.samples[index];
         let mut f = s.frames.clone();
@@ -128,8 +133,9 @@ pub fn slice_sampler(p: &mut Project, id: ClipId, cuts: Slices<'_>) -> Result<St
         ..Default::default()
     };
     let mut pattern = Clip::new(&c.name, c.start, c.length);
+    let first = 36.min(MAX_SLICES - (v.len() - 1));
     for (i, w) in v.windows(2).enumerate() {
-        let pitch = 36 + i as u8;
+        let pitch = (first + i) as u8;
         let mut z = zone(index, pitch);
         z.start = w[0];
         z.end = w[1];

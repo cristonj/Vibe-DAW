@@ -23,7 +23,8 @@ async fn pair_once_restart_transfer_and_reject_unpaired_and_stale_writes() -> Re
         invite: None,
         remote: mpsc::sync_channel(1).0,
         previews: Default::default(),
-        library: library::Library(dir.path().into()),
+        jobs: Default::default(),
+        library: library::Library::at(dir.path().into()),
     }));
     let (id, ticket) = parse(&host.lock().unwrap().invite()?)?;
     assert_eq!(id, ep.id());
@@ -113,6 +114,23 @@ async fn pair_once_restart_transfer_and_reject_unpaired_and_stale_writes() -> Re
         ask(reconnected.clone(), json!({"type":"open","id":"../other"})).await?["type"],
         "error"
     );
+    // One connection answers several requests, and a slow one holds up nobody.
+    let conn = reconnected.connect(address.clone(), ALPN).await?;
+    let mut waiting = vec![];
+    for _ in 0..6 {
+        let (mut tx, rx) = conn.open_bi().await?;
+        tx.write_all(b"{\"type\":").await?;
+        waiting.push((tx, rx));
+    }
+    for (mut tx, mut rx) in waiting.into_iter().rev() {
+        tx.write_all(b"\"list\"}").await?;
+        tx.finish()?;
+        let reply = timeout(Duration::from_secs(5), rx.read_to_end(MAX_BODY)).await??;
+        let reply: Value = serde_json::from_slice(&reply)?;
+        assert_eq!(reply["multiplex"], true);
+        assert_eq!(reply["capabilities"], json!(tools::FEATURES));
+        assert_eq!(reply["items"][0]["name"], newer.name);
+    }
     ep.close().await;
     reconnected.close().await;
     Ok(())
@@ -150,7 +168,7 @@ async fn public_discovery_by_device_id() -> Result<()> {
 #[test]
 fn phone_edits_round_trip() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let lib = library::Library(dir.path().into());
+    let lib = library::Library::at(dir.path().into());
     let created: Value = serde_json::from_slice(&lib.execute(&mut json!({
         "type":"song.new","name":"Demo","bpm":120
     }))?)?;
@@ -161,7 +179,10 @@ fn phone_edits_round_trip() -> Result<()> {
         "kind":"midi","track":null,"clip":null,"sound":"strings","name":"Part",
         "startBeat":4,"beats":4,"notes":[{"pitch":60,"start":1,"duration":2,"velocity":0.5}]
     }});
+    let stale = lib.prepare_edit(id, &cmd, None)?;
+    assert!(lib.commit(id, &stale, Instant::now()).is_err());
     let (_, mut p) = lib.edit(id, &cmd, deadline)?;
+    assert!(lib.commit(id, &stale, deadline).is_err());
     assert!(lib.edit(id, &cmd, deadline).is_err());
     p.tracks[0].clips[0].notes[0].expression.pressure = 0.75;
     p.cues.push(crate::model::Cue::new(0., "Intro", false));
@@ -172,6 +193,7 @@ fn phone_edits_round_trip() -> Result<()> {
     cmd["edit"]["notes"][0]["index"] = json!(0);
     cmd["edit"]["notes"][0]["pitch"] = json!(62);
     let (head, p) = lib.edit(id, &cmd, deadline)?;
+    assert_eq!(head, lib.read(id)?.0);
     assert_eq!(p.tracks[0].clips[0].notes[0].expression.pressure, 0.75);
     cmd = json!({"revision":head["revision"],"edit":{"kind":"mix","track":0,
         "volumeDb":-3,"pan":0.5,"muted":true,"solo":false}});

@@ -28,25 +28,32 @@ impl library::Library {
         encode(Link::phone_summary(&self.read(&id)?.0, &p))
     }
 
+    pub(super) fn prepare_edit(
+        &self,
+        id: &str,
+        cmd: &Value,
+        lyrics: Option<&tools::Lyrics>,
+    ) -> Result<library::Prepared> {
+        let (head, mut p) = self.load(id)?;
+        ensure!(
+            head["revision"] == cmd["revision"],
+            "The song changed. Reopen it before editing."
+        );
+        if let Some(lyrics) = lyrics {
+            lyrics.write(id, &head["revision"], &mut p)?;
+        } else {
+            apply(&mut p, serde_json::from_value(cmd["edit"].clone())?)?;
+        }
+        self.prepare(id, p, &head["revision"])
+    }
+    #[cfg(test)]
     pub(super) fn edit(
         &self,
         id: &str,
         cmd: &Value,
         deadline: Instant,
     ) -> Result<(Value, Project)> {
-        let (head, mut p) = self.load(id)?;
-        let current = |head: &Value| -> Result<()> {
-            ensure!(
-                head["revision"] == cmd["revision"],
-                "The song changed. Reopen it before editing."
-            );
-            ensure!(Instant::now() < deadline, "Request expired");
-            Ok(())
-        };
-        current(&head)?;
-        apply(&mut p, serde_json::from_value(cmd["edit"].clone())?)?;
-        files::save_checked(&p, &self.path(id)?, || current(&self.read(id)?.0))?;
-        Ok((self.read(id)?.0, p))
+        self.commit(id, &self.prepare_edit(id, cmd, None)?, deadline)
     }
 }
 
@@ -57,6 +64,17 @@ impl library::Library {
     rename_all_fields = "camelCase"
 )]
 enum Edit {
+    Insert {
+        track: usize,
+        slot: usize,
+        amount: f32,
+    },
+    Rack {
+        bar: u32,
+        track: usize,
+        pitch: u8,
+        steps: Vec<usize>,
+    },
     Mix {
         track: usize,
         volume_db: f32,
@@ -121,6 +139,21 @@ struct Unit {
 
 fn apply(p: &mut Project, edit: Edit) -> Result<()> {
     match edit {
+        Edit::Insert {
+            track,
+            slot,
+            amount,
+        } => tools::insert(
+            p.tracks.get_mut(track).context("Missing track")?,
+            slot,
+            amount,
+        )?,
+        Edit::Rack {
+            bar,
+            track,
+            pitch,
+            steps,
+        } => tools::toggle(p, bar, track, pitch, steps)?,
         Edit::Mix {
             track,
             volume_db,
@@ -172,7 +205,8 @@ fn apply(p: &mut Project, edit: Edit) -> Result<()> {
             for n in notes {
                 let mut note = Note::new(n.pitch, n.start, n.duration, n.velocity);
                 if let Some(i) = n.index {
-                    note.expression = c.notes.get(i).context("Missing note")?.expression;
+                    let old = c.notes.get(i).context("Missing note")?;
+                    (note.expression, note.color) = (old.expression, old.color);
                 }
                 next.push(note);
             }

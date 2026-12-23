@@ -75,7 +75,8 @@ pub(super) fn show(
     if hit.clicked() {
         state.toggle(ui);
     }
-    let ink = if hit.hovered() { FG } else { DIM };
+    let lit = hit.hovered() || hit.has_focus();
+    let ink = if lit { FG } else { DIM };
     let center = r.left_center() + vec2(10., 0.);
     let stage = live.unwrap_or_default().to_lowercase();
     let glyph = if live.is_none() {
@@ -90,12 +91,9 @@ pub(super) fn show(
         Icon::Sliders
     };
     let p = ui.painter();
-    if hit.hovered() {
-        p.rect_filled(r, 5., RAISED);
-    }
     icon(p, center, glyph, ink);
     let mut job = egui::text::LayoutJob::simple_singleline(label, FontId::proportional(13.), ink);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 54.).max(1.));
+    job.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 66.).max(1.));
     let g = p.layout_job(job);
     let x = r.left() + 26.;
     let end = x + g.size().x;
@@ -117,6 +115,19 @@ pub(super) fn show(
                 ink.gamma_multiply(0.55 + 0.45 * phase),
             );
         }
+    }
+    if lit {
+        // Points the way it will open, clear of the dots.
+        let c = pos2(end + if live.is_some() { 33. } else { 12. }, center.y);
+        let points = if state.is_open() {
+            [vec2(-4., -2.), vec2(0., 2.), vec2(4., -2.)]
+        } else {
+            [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
+        };
+        p.line(points.map(|v| c + v).to_vec(), Stroke::new(1.5_f32, DIM));
+    }
+    if live.is_some() && !state.is_open() {
+        recent(ui, rows);
     }
     state.show_body_unindented(ui, |ui| {
         if live.is_some() && count > 0 {
@@ -148,6 +159,37 @@ pub(super) fn show(
         }
         extra(ui);
     });
+}
+
+/// The newest finished steps, so watching needs no clicking.
+fn recent(ui: &mut Ui, rows: &[Row]) {
+    let done: Vec<_> = rows
+        .iter()
+        .filter(|r| !r.text && r.started.is_none())
+        .collect();
+    ui.spacing_mut().item_spacing.y = 1.;
+    for row in &done[done.len().saturating_sub(3)..] {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.), Sense::hover());
+        let p = ui.painter();
+        let (glyph, ink) = if row.failed {
+            (Icon::Close, AMBER)
+        } else {
+            (Icon::Check, DIM)
+        };
+        icon(p, r.left_center() + vec2(10., 0.), glyph, ink);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            row.label.clone(),
+            FontId::proportional(12.5),
+            DIM,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 30.).max(1.));
+        let g = p.layout_job(job);
+        p.galley(
+            ink_origin(&g, r.left_center() + vec2(26., 0.), Align::Min),
+            g,
+            DIM,
+        );
+    }
 }
 
 // Keep the original order so a check or a message always separates edit batches.

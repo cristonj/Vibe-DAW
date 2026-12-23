@@ -112,20 +112,26 @@ pub(super) fn draw_clip(
                 c.start as f64 + i as f64 * c.length as f64 / pixels as f64,
             )
         };
+        // One centre on the pixel grid and whole-pixel heights. Rounding each end
+        // on its own made quiet recordings shimmer while the lanes scrolled.
+        let dot = 1. / p.ctx().pixels_per_point();
+        let middle = (area.center().y / dot).round() * dot;
+        let boost = s.boost();
+        let step = area.width() / pixels as f32;
+        let mut wave = Mesh::default();
         let mut from = time(first);
         for i in first..last {
             let to = time(i + 1);
-            let peak = recording.peak(from, to, duration).min(1.);
+            let peak = (recording.peak(from, to, duration) * boost).min(1.);
             from = to;
-            let x = area.left() + i as f32 * area.width() / pixels as f32;
-            let amp = area.height() * 0.5 * peak;
-            line(
-                p,
-                pos2(x, area.center().y - amp),
-                pos2(x, area.center().y + amp),
+            let x = area.left() + i as f32 * step;
+            let amp = (area.height() * 0.5 * peak / dot).round().max(0.5) * dot;
+            wave.add_colored_rect(
+                Rect::from_x_y_ranges(x..=x + step, middle - amp..=middle + amp),
                 col,
-            )
+            );
         }
+        p.add(wave);
     } else if !c.notes.is_empty() {
         let step = area.width() / c.length;
         let start = (p.clip_rect().left() - area.left() - 2.) / step;

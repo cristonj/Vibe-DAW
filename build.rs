@@ -1,5 +1,6 @@
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
+    println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/skin/vibe.ico");
     winresource::WindowsResource::new()
         .set_icon("src/skin/vibe.ico")
@@ -10,4 +11,6 @@ fn main() -> std::io::Result<()> {
         .compile()
 }
 #[cfg(not(windows))]
-fn main() {}
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+}

@@ -31,7 +31,7 @@ pub(super) fn next_id() -> u64 {
     ID.fetch_add(1, Ordering::Relaxed)
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(super) struct Chain {
     focus: crate::producer::EditorFocus,
     track: usize,
@@ -84,7 +84,6 @@ impl Producer {
         std::mem::swap(&mut self.prefs, &mut next.prefs);
         std::mem::swap(self, next);
         self.unread = false;
-        self.confirm_logout = false;
         if !self.busy() && self.connection.is_none() && self.error.is_none() {
             self.resume();
         }
@@ -149,8 +148,7 @@ impl Producer {
         self.chat_id
     }
     pub(crate) fn has_work(&self) -> bool {
-        self.all()
-            .any(|a| a.sending || a.pending.is_some() || a.review.is_some() || a.logout)
+        self.all().any(|a| a.sending || a.pending.is_some())
     }
     pub(crate) fn has_drafts(&self) -> bool {
         self.all().any(|a| {
@@ -170,42 +168,58 @@ impl Producer {
             || self.has_work()
             || !self.library_idle()
     }
-    pub(crate) fn wants_reset(&mut self) -> bool {
-        std::mem::take(&mut self.reset_accounts)
+    /// Accounts that went away since the last call.
+    pub(crate) fn take_left(&mut self) -> Vec<Provider> {
+        std::mem::take(&mut self.left)
     }
-    pub(super) fn revoke_session(&mut self) {
-        self.approved_history = None;
-        self.restored = false;
-        self.job = None;
-        self.review = None;
+    /// Lets go of one provider's account in every thread of this song. Threads that use
+    /// another provider keep working.
+    pub(crate) fn drop_account(&mut self, p: Provider) {
+        self.drop_own_account(p);
+        for a in &mut self.chats {
+            a.drop_own_account(p);
+        }
+    }
+    fn drop_own_account(&mut self, p: Provider) {
+        self.accounts[slot(p)] = None;
+        if self.provider != p {
+            return;
+        }
+        if self.sending {
+            self.fail(format!("Stopped. {} was disconnected.", p.title()));
+        } else {
+            self.error = None;
+        }
+        // Back on the same model once someone signs in again.
+        let had = self.connection.take().map(|c| (c.model, c.effort));
+        self.restored_model = had.or(self.restored_model.take());
         self.audio = false;
         self.chain = None;
-        self.restored_model = None;
-        for turn in &mut self.history {
-            turn.shared = true;
-        }
+    }
+    /// Whether a thread finished or asked something while nobody was looking at it.
+    pub(crate) fn take_call(&mut self) -> bool {
+        let own = std::mem::take(&mut self.calls);
+        let mut others = false;
         for a in &mut self.chats {
-            a.forget_accounts();
+            others |= std::mem::take(&mut a.calls);
         }
+        own | others
     }
-    pub(crate) fn forget_accounts(&mut self) {
-        self.revoke_session();
-        self.connection = None;
-        self.accounts = Default::default();
-    }
-    pub(crate) fn is_working(&self) -> bool {
-        self.sending
+    /// How many threads of this song a provider is answering right now.
+    pub(crate) fn working_on(&self, p: Provider) -> usize {
+        let on = |a: &&Self| a.sending && a.provider == p;
+        self.all().filter(on).count()
     }
     pub(crate) fn tag(&self) -> Option<(&'static str, Color32)> {
-        if self.sending {
+        if self.question().is_some() {
+            Some(("Has a question", AMBER))
+        } else if self.sending {
             Some((
                 self.job.as_ref().map_or("Working", |j| j.activity().stage),
                 MINT,
             ))
-        } else if self.review.is_some() {
-            Some(("Review", AMBER))
         } else if self.error.is_some() {
-            Some(("Check", PINK))
+            Some(("Stopped", PINK))
         } else if self.unread {
             Some(("Done", ACCENT))
         } else {
@@ -232,7 +246,7 @@ impl Producer {
         self.sending
     }
     pub(crate) fn needs_attention(&self) -> bool {
-        self.review.is_some() || self.error.is_some() || self.unread
+        self.error.is_some() || self.unread || self.question().is_some()
     }
     pub(crate) fn stop_thread(&mut self, id: u64) {
         let a = if self.chat_id == id {
@@ -274,19 +288,25 @@ impl Producer {
         self.archived
     }
     pub(crate) fn relative_time(&self) -> String {
-        if self.updated == 0 {
-            return String::from("—");
-        }
-        let age = now().saturating_sub(self.updated);
-        match age {
-            0..60 => "now".into(),
-            60..3600 => format!("{}m", age / 60),
-            3600..86400 => format!("{}h", age / 3600),
-            _ => format!("{}d", age / 86400),
-        }
+        age(self.updated)
+    }
+    pub(crate) fn updated(&self) -> u64 {
+        self.updated
+    }
+    /// Stands still until somebody answers.
+    pub(crate) fn waits(&self) -> bool {
+        self.question().is_some()
+    }
+    /// The open thread a saved summary was made from.
+    pub(crate) fn find_brief(&self, brief: &Brief) -> Option<u64> {
+        let same = |t: &&Self| t.updated == brief.updated;
+        self.all()
+            .find(|t| same(t) && t.caption().trim() == brief.title)
+            .or_else(|| self.all().find(same))
+            .map(|t| t.chat_id)
     }
     pub(crate) fn can_delete(&self) -> bool {
-        !self.pinned() && !self.logout && self.library_idle()
+        !self.pinned() && self.library_idle()
     }
     pub(crate) fn list_threads(&self, archived: bool) -> impl Iterator<Item = &Self> {
         [true, false].into_iter().flat_map(move |pin| {
@@ -331,20 +351,15 @@ impl Producer {
             .map(|c| picker::model_name(&c.model))
             .unwrap_or_else(|| self.provider.title().into())
     }
-    pub(super) fn chain_for(&self, r: &Request) -> Option<Chain> {
-        (r.attachments.is_empty()
-            && !r.audio
-            && !r.skills.clip_only
-            && !self.needs_review()
-            && self.followups.is_empty())
-        .then(|| Chain {
+    pub(super) fn chain_for(&self, r: &Request) -> Chain {
+        Chain {
             focus: r.focus.clone(),
             track: r.track,
             clip: r.clip,
             note: r.note,
             beat: r.beat,
             skills: r.skills,
-        })
+        }
     }
     pub(super) fn can_chain(&self) -> bool {
         self.sending && self.chain.is_some()
@@ -370,7 +385,7 @@ impl Producer {
         let Some(mut scope) = self.chain.take() else {
             return;
         };
-        if self.needs_review() || self.connection.is_none() || self.followups.is_empty() {
+        if self.connection.is_none() || self.followups.is_empty() {
             return;
         }
         let (mut next, selection) = self.followups.remove(0);
@@ -551,6 +566,7 @@ impl Producer {
         if finished && was_sending && !visible {
             self.unread = true;
         }
+        self.calls |= finished && was_sending && self.followups.is_empty();
         finished
     }
     /// The UI thread is the sole writer of a project. Commit at most one new
@@ -633,6 +649,76 @@ impl Producer {
     }
 }
 
+fn age(updated: u64) -> String {
+    if updated == 0 {
+        return String::from("—");
+    }
+    let age = now().saturating_sub(updated);
+    match age {
+        0..60 => "now".into(),
+        60..3600 => format!("{}m", age / 60),
+        3600..86400 => format!("{}h", age / 3600),
+        _ => format!("{}d", age / 86400),
+    }
+}
+/// What the thread list shows of a thread whose project is closed.
+#[derive(Clone)]
+pub(crate) struct Brief {
+    pub(crate) title: String,
+    pub(crate) detail: String,
+    pub(crate) updated: u64,
+    pub(crate) starred: bool,
+    pub(crate) archived: bool,
+    pub(crate) unread: bool,
+    pub(crate) stopped: bool,
+    /// Lowercase text to search in.
+    words: String,
+}
+/// Enough to find a thread by what was said, without keeping whole histories.
+const BRIEF_BYTES: usize = 64 * 1024;
+impl Brief {
+    pub(crate) fn age(&self) -> String {
+        age(self.updated)
+    }
+    pub(crate) fn matches(&self, needle: &str) -> bool {
+        self.words.contains(needle)
+    }
+}
+impl Archive {
+    pub(crate) fn briefs(&self) -> Vec<Brief> {
+        self.threads
+            .iter()
+            .map(|t| {
+                let title = conversations::caption(&t.chat.title, &t.chat.history, &t.chat.draft)
+                    .trim()
+                    .to_owned();
+                let mut words = title.to_lowercase();
+                for turn in t.chat.history.iter().rev() {
+                    for text in [&turn.question, &turn.answer] {
+                        words.push('\n');
+                        words.push_str(&text.to_lowercase());
+                    }
+                    if words.len() > BRIEF_BYTES {
+                        break;
+                    }
+                }
+                Brief {
+                    title,
+                    detail: t.route.as_ref().map_or_else(
+                        || t.provider.title().into(),
+                        |(model, _)| picker::model_name(model),
+                    ),
+                    updated: t.updated,
+                    starred: t.starred,
+                    archived: t.archived,
+                    unread: t.unread,
+                    stopped: t.stopped.is_some(),
+                    words,
+                }
+            })
+            .collect()
+    }
+}
 // Session restoration never persists provider handles, audio, executable changes,
 // or permission to send requests. An interrupted run becomes a draft.
 #[derive(Serialize, Deserialize)]
@@ -742,7 +828,7 @@ impl Producer {
             "Unknown Producer history version"
         );
         let mut loaded = Vec::with_capacity(data.threads.len());
-        for mut record in data.threads {
+        for record in data.threads {
             conversations::validate_chat(&record.chat)?;
             anyhow::ensure!(
                 record.followups.len() <= MAX_DRAFTS
@@ -790,11 +876,7 @@ impl Producer {
             if a.failed_prompt.is_some() {
                 a.error = Some("Previous request stopped. Restore the draft to try again.".into());
             }
-            for turn in &mut record.chat.history {
-                turn.shared = true;
-            }
             a.history = record.chat.history;
-            a.restored = true;
             loaded.push(a);
         }
         // The user may already have typed while the disk read was in flight.

@@ -91,7 +91,7 @@ impl Song {
         a.outdated = false;
         a.asked = Some(self.project.clone());
         let (job, tx) = Job::fixture();
-        a.chain = a.chain_for(&Request {
+        a.chain = Some(a.chain_for(&Request {
             attachments: vec![],
             focus: Default::default(),
             project: self.project.clone(),
@@ -105,7 +105,7 @@ impl Song {
             prompt: prompt.into(),
             history: vec![],
             conversation: None,
-        });
+        }));
         a.sent = prompt.into();
         a.sending = true;
         a.job = Some(job);
@@ -267,7 +267,7 @@ fn a_result_lands_on_top_of_manual_edits_made_meanwhile() {
     let tx = s.start("Push the tempo");
     let result = reply(&s.project, 142);
     s.project.tracks[0].volume_db = -9.;
-    assert!(!s.producer.invalidate());
+    s.producer.invalidate();
     assert!(tx.send(result).is_ok());
     assert!(s.tick(false, true));
     assert_eq!((s.project.bpm, s.project.tracks[0].volume_db), (142., -9.));
@@ -426,7 +426,6 @@ fn reopening_saved_threads_restores_drafts_without_restarting() {
     let done = s.start("Is the intro long enough?");
     assert!(done.send(reply(&s.project, 99)).is_ok());
     s.tick(true, true);
-    s.producer.history[0].shared = true;
     s.producer.starred = true;
     s.producer.new_chat();
     s.producer.mode = Mode::Edit;
@@ -452,7 +451,7 @@ fn reopening_saved_threads_restores_drafts_without_restarting() {
     assert_eq!(a.queue, ["Check the groove", "Try a counterline"]);
     assert_eq!(a.chats.len(), 1);
     let prior = &a.chats[0];
-    assert!(prior.starred && prior.needs_review());
+    assert!(prior.starred);
     assert_eq!(prior.history[0].question, "Is the intro long enough?");
 }
 
@@ -547,4 +546,72 @@ fn notes_survive_restart_and_actions_do_not() {
     assert_eq!(restored.producer_notes, "Check the bridge");
     assert!(restored.take_commands().is_empty());
     assert!(restored.fresh().producer_notes.is_empty());
+}
+
+#[test]
+fn sent_attachments_stay_out_of_the_prompt_and_survive_in_history() {
+    let mut song = Song::new("File");
+    let tx = song.start("Remix this");
+    song.producer.inputs.sent.push(
+        crate::producer::attachments::File::new("riff.txt".into(), b"private".to_vec()).unwrap(),
+    );
+    assert!(tx.send(reply(&song.project, 108)).is_ok());
+    song.tick(false, false);
+    let turn = &song.producer.history[0];
+    assert_eq!(turn.question, "Remix this");
+    assert_eq!(turn.work.attachments, ["riff.txt"]);
+    assert!(!serde_json::to_string(turn).unwrap().contains("private"));
+    assert!(song.producer.inputs.sent.is_empty());
+}
+
+#[test]
+fn track_links_only_appear_when_details_are_open() {
+    let ctx = Context::default();
+    let _studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let song = Project::demo();
+    let mut work = conversations::Work::default();
+    work.applied(&Project::default(), &song, 17);
+    let history = History::default();
+    let frame = |events| {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(340., 640.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    cards::changes(ui, &song, &work, true, &mut vec![], &mut None, &history);
+                });
+            },
+        )
+    };
+    let find = |out: &FullOutput, name: &str| {
+        out.shapes.iter().find_map(|shape| match &shape.shape {
+            Shape::Text(t) if t.galley.text() == name => {
+                Some(t.pos + t.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+    };
+    let _ = frame(vec![]);
+    for expanded in [false, true, false] {
+        let out = frame(vec![]);
+        assert!(find(&out, "Listen").is_some());
+        for t in &song.tracks {
+            assert_eq!(find(&out, &t.name).is_some(), expanded);
+        }
+        let pos = find(&out, "Details").unwrap();
+        for pressed in [true, false] {
+            let _ = frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+    }
 }

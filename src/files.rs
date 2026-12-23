@@ -3,10 +3,12 @@
 //! Version 3 protects meter changes, inserts and automation from older readers
 //! that would silently drop them. Write version 2 whenever those features are absent.
 //! Version 4 likewise protects stretching, channel effects, instruments, tempo
-//! maps, takes and timed lyrics.
+//! maps, takes and timed lyrics. Version 5 introduces an explicit minimum
+//! reader and extension metadata. See docs/vibe-format.md.
 //! Missing and duplicate IDs are repaired from the original file bytes on disk
 //! or the serialized JSON value in the cloud. Keep these inputs distinct.
 pub(crate) mod exchange;
+pub(crate) mod flac;
 use crate::model::*;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -16,7 +18,10 @@ use std::{
     fs::{self, File},
     io::{Cursor, Write},
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
 };
 use symphonia::core::{
     audio::SampleBuffer, codecs::DecoderOptions, errors::Error, formats::FormatOptions,
@@ -33,6 +38,7 @@ pub struct Sample {
     pub(crate) source: Arc<[u8]>,
     source_hash: std::sync::OnceLock<String>,
     peaks: Vec<f32>,
+    top: std::sync::OnceLock<f32>,
 }
 impl PartialEq for Sample {
     fn eq(&self, other: &Self) -> bool {
@@ -65,6 +71,12 @@ impl Sample {
             .max(max_abs(&self.frames[b * 64..end]))
             .max(self.peaks[a..b].iter().copied().fold(0., f32::max))
     }
+    /// How much taller to draw this recording so quiet ones stay readable.
+    /// At most 24 dB, so noise does not look like music.
+    pub fn boost(&self) -> f32 {
+        let top = *self.top.get_or_init(|| self.peak(0, self.frames.len()));
+        (0.94 / top.max(1e-6)).clamp(1., 16.)
+    }
     pub fn seconds(&self) -> f32 {
         self.frames.len() as f32 / self.rate as f32
     }
@@ -93,6 +105,7 @@ impl Sample {
     #[allow(dead_code)]
     pub(crate) fn transient(frames: Vec<[f32; 2]>, rate: u32) -> Arc<Self> {
         Arc::new(Self {
+            top: Default::default(),
             peaks: frames.chunks(64).map(max_abs).collect(),
             source: Arc::new([]),
             source_hash: Default::default(),
@@ -103,6 +116,7 @@ impl Sample {
     /// Playback-only excerpt. No waveform peaks or encoded source are needed.
     pub(crate) fn sparse(frames: Vec<[f32; 2]>, rate: u32) -> Arc<Self> {
         Arc::new(Self {
+            top: Default::default(),
             peaks: vec![],
             source: Arc::new([]),
             source_hash: Default::default(),
@@ -126,10 +140,19 @@ impl Sample {
                 &MetadataOptions::default(),
             )?
             .format;
-        let track = format.default_track().context("Missing audio track")?;
-        let id = track.id;
-        let mut decoder = symphonia::default::get_codecs()
-            .make(&track.codec_params, &DecoderOptions::default())?;
+        // Container order isn't a media type. A camera normally writes video first.
+        let multitrack = format.tracks().len() > 1;
+        let (id, mut decoder) = format
+            .default_track()
+            .into_iter()
+            .chain(format.tracks())
+            .find_map(|track| {
+                symphonia::default::get_codecs()
+                    .make(&track.codec_params, &DecoderOptions::default())
+                    .ok()
+                    .map(|decoder| (track.id, decoder))
+            })
+            .context("No supported audio track. For video use MP4 with AAC audio.")?;
         let mut frames = Vec::new();
         let mut rate = 0;
         loop {
@@ -148,10 +171,14 @@ impl Sample {
                 "Sample rate changed mid-file"
             );
             rate = spec.rate;
+            // Ogg Vorbis opens with a packet that only primes the decoder.
+            if audio.frames() == 0 {
+                continue;
+            }
             let channels = spec.channels.count();
             ensure!(
                 (1..=2).contains(&channels) && (8000..=192000).contains(&rate),
-                "Use mono or stereo audio at 8–192 kHz"
+                "Use mono or stereo audio at 8â€“192 kHz"
             );
             ensure!(
                 frames.len() + audio.frames() <= limit,
@@ -165,7 +192,12 @@ impl Sample {
             }
         }
         ensure!(!frames.is_empty(), "No audio frames");
+        // Never embed unrelated video or alternate tracks in a shared song.
+        if multitrack {
+            return Self::from_frames(frames, rate);
+        }
         Ok(Arc::new(Self {
+            top: Default::default(),
             peaks: frames.chunks(64).map(max_abs).collect(),
             source,
             source_hash: Default::default(),
@@ -225,15 +257,18 @@ pub(crate) fn add_sample(
     Ok(())
 }
 const FORMAT: &str = "vibe-project";
-const WEB: u8 = 1;
-const DESKTOP: u8 = 2;
-const EXTENDED: u8 = 3;
-const MODERN: u8 = 4;
+const WEB: u32 = 1;
+const DESKTOP: u32 = 2;
+const EXTENDED: u32 = 3;
+const MODERN: u32 = 4;
+const COMPATIBLE: u32 = 5;
 
 #[derive(Serialize, Deserialize)]
 struct Document {
     format: String,
-    version: u8,
+    version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min_reader: Option<u32>,
     project: Project,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     insert_ids: Vec<Vec<crate::model::ObjectId>>,
@@ -241,19 +276,23 @@ struct Document {
 }
 fn header(p: &Project) -> Result<Document> {
     p.validate()?;
+    let version = if p.needs_v5() {
+        COMPATIBLE
+    } else if p.modern() {
+        MODERN
+    } else if p.meter != MeterMap::default()
+        || p.tracks
+            .iter()
+            .any(|t| !t.inserts.is_empty() || !t.automation.is_empty())
+    {
+        EXTENDED
+    } else {
+        DESKTOP
+    };
     Ok(Document {
         format: FORMAT.into(),
-        version: if p.modern() {
-            MODERN
-        } else if p.meter != MeterMap::default()
-            || p.tracks
-                .iter()
-                .any(|t| !t.inserts.is_empty() || !t.automation.is_empty())
-        {
-            EXTENDED
-        } else {
-            DESKTOP
-        },
+        version,
+        min_reader: (version >= COMPATIBLE).then_some(COMPATIBLE),
         insert_ids: if p.tracks.iter().any(|t| !t.inserts.is_empty()) {
             p.tracks
                 .iter()
@@ -296,21 +335,28 @@ pub(crate) struct SaveCache {
 }
 pub(crate) struct SaveImage {
     prefix: Vec<u8>,
+    tail: &'static [u8],
     samples: Vec<Arc<String>>,
 }
 impl SaveCache {
     pub(crate) fn prepare(&mut self, p: &Project) -> Result<SaveImage> {
-        let mut prefix = serde_json::to_vec(&header(p)?)?;
+        let doc = header(p)?;
+        // Keep legacy byte streams exact, including their history digests.
+        // Format the editable metadata separately from the large audio payload.
+        let pretty = doc.version >= COMPATIBLE;
+        let mut prefix = if pretty {
+            serde_json::to_vec_pretty(&doc)?
+        } else {
+            serde_json::to_vec(&doc)?
+        };
         // "samples" is the last field. Standard base64 never needs JSON escaping.
-        ensure!(
-            prefix.ends_with(br#""samples":[]}"#),
-            "Invalid project header"
-        );
-        prefix.truncate(prefix.len() - 2);
+        let tail: &[u8] = if pretty { b"]\n}" } else { b"]}" };
+        ensure!(prefix.ends_with(tail), "Invalid project header");
+        prefix.truncate(prefix.len() - tail.len());
         self.entries.retain(|_, (key, _)| key.strong_count() != 0);
         let mut bytes = self.entries.values().map(|(_, s)| s.len()).sum::<usize>();
         let mut samples = Vec::with_capacity(p.samples.len());
-        let mut size = prefix.len() + 2;
+        let mut size = prefix.len() + tail.len();
         for sample in &p.samples {
             // The weak reference prevents address reuse until removal.
             let key = sample.source.as_ptr() as usize;
@@ -330,10 +376,25 @@ impl SaveCache {
             samples.push(encoded);
         }
         ensure!(size as u64 <= MAX_FILE, "Project exceeds 256 MiB");
-        Ok(SaveImage { prefix, samples })
+        Ok(SaveImage {
+            prefix,
+            tail,
+            samples,
+        })
     }
 }
 impl SaveImage {
+    /// The digest of the file this writes.
+    pub(crate) fn digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new_with_prefix(&self.prefix);
+        for (i, s) in self.samples.iter().enumerate() {
+            hash.update(if i > 0 { ",\"" } else { "\"" });
+            hash.update(s.as_bytes());
+            hash.update("\"");
+        }
+        format!("{:x}", hash.chain_update(self.tail).finalize())
+    }
     pub(crate) fn write(&self, path: &Path, check: impl FnOnce() -> Result<()>) -> Result<()> {
         atomic(path, |f| {
             let mut writer = std::io::BufWriter::with_capacity(128 * 1024, f);
@@ -346,45 +407,70 @@ impl SaveImage {
                 writer.write_all(s.as_bytes())?;
                 writer.write_all(b"\"")?;
             }
-            writer.write_all(b"]}")?;
+            writer.write_all(self.tail)?;
             writer.flush()?;
             check()
         })
     }
 }
 pub fn load(path: &Path) -> Result<(Project, bool)> {
-    let data = read_limited(path, MAX_FILE)?;
-    #[derive(Deserialize)]
-    struct Header {
-        format: String,
-        version: u8,
-    }
-    let h: Header = serde_json::from_slice(&data)?;
-    ensure!(h.format == FORMAT, "Not a Vibe project");
+    from_bytes(&read_limited(path, MAX_FILE)?)
+}
+#[derive(Deserialize)]
+struct Header {
+    format: String,
+    version: u32,
+    #[serde(default)]
+    min_reader: Option<u32>,
+}
+pub(crate) fn from_bytes(data: &[u8]) -> Result<(Project, bool)> {
     restore(
-        Some(h.version),
-        &data,
-        &mut serde_json::Deserializer::from_slice(&data),
+        serde_json::from_slice(data)?,
+        data,
+        &mut serde_json::Deserializer::from_slice(data),
     )
 }
 
 pub fn from_cloud(value: Value) -> Result<(Project, bool)> {
-    ensure!(value["format"] == FORMAT, "Not a Vibe project");
+    let header = Header::deserialize(&value)?;
     let data = serde_json::to_vec(&value)?;
-    let version = value["version"].as_u64().and_then(|v| u8::try_from(v).ok());
-    restore(version, &data, value)
+    restore(header, &data, value)
 }
 
 fn restore<'de>(
-    version: Option<u8>,
+    header: Header,
     bytes: &[u8],
     input: impl serde::Deserializer<'de, Error = serde_json::Error>,
 ) -> Result<(Project, bool)> {
-    let imported = version == Some(WEB);
+    ensure!(header.format == FORMAT, "Not a Vibe project");
+    let version = header.version;
+    let imported = version == WEB;
+    let floor = header.min_reader.unwrap_or(version);
+    ensure!(
+        floor <= COMPATIBLE,
+        "This song requires Vibe file reader {floor}. Update Vibe to open it safely."
+    );
+    ensure!(floor <= version, "Invalid Vibe reader version");
     let mut project = match version {
-        Some(WEB) => legacy(Value::deserialize(input)?)?,
-        Some(DESKTOP | EXTENDED | MODERN) => restore_document(Document::deserialize(input)?)?,
-        _ => bail!("Unsupported Vibe file version"),
+        WEB => legacy(Value::deserialize(input)?)?,
+        DESKTOP | EXTENDED | MODERN => restore_document(Document::deserialize(input)?)?,
+        COMPATIBLE.. => {
+            ensure!(
+                header.min_reader == Some(COMPATIBLE),
+                "Missing or invalid Vibe compatibility information"
+            );
+            // Future writers can opt into this reader only when the core is
+            // lossless. Opaque data belongs in project.extensions.
+            let mut unknown = None;
+            let doc: Document = serde_ignored::deserialize(input, |path| {
+                unknown.get_or_insert_with(|| path.to_string());
+            })?;
+            if let Some(field) = unknown {
+                bail!("Update Vibe to keep the unsupported field {field} when saving.");
+            }
+            restore_document(doc)?
+        }
+        _ => bail!("Unsupported Vibe file version {version}"),
     };
     project.validate()?;
     compact(&mut project);
@@ -394,17 +480,29 @@ fn restore<'de>(
 
 fn restore_document(d: Document) -> Result<Project> {
     let mut p = d.project;
+    if d.version >= COMPATIBLE && !d.insert_ids.is_empty() {
+        ensure!(
+            d.insert_ids.len() == p.tracks.len()
+                && p.tracks
+                    .iter()
+                    .zip(&d.insert_ids)
+                    .all(|(t, ids)| t.inserts.len() == ids.len()),
+            "Plug-in IDs do not match the track inserts"
+        );
+    }
     for (t, ids) in p.tracks.iter_mut().zip(d.insert_ids) {
         for (s, id) in t.inserts.iter_mut().zip(ids) {
             s.id = id
         }
     }
-    let mut left = MAX_FRAMES;
-    for encoded in d.samples {
-        let s = Sample::decode(STANDARD.decode(encoded)?, left)?;
-        left -= s.frames.len();
-        p.samples.push(s);
-    }
+    let left = AtomicUsize::new(MAX_FRAMES);
+    let decoded = crate::parallel::map(d.samples, |encoded| {
+        let s = Sample::decode(STANDARD.decode(encoded)?, left.load(Relaxed))?;
+        left.try_update(Relaxed, Relaxed, |n| n.checked_sub(s.frames.len()))
+            .map_err(|_| anyhow::anyhow!("Project audio limit reached"))?;
+        Ok(s)
+    });
+    p.samples = decoded.into_iter().collect::<Result<_>>()?;
     Ok(p)
 }
 
@@ -510,7 +608,7 @@ fn legacy(root: Value) -> Result<Project> {
                 let Some(&idx) = ids.get(string(oc, "sampleId")) else {
                     p.cues.push(Cue::new(
                         c.start,
-                        format!("Missing web audio · {} / {}", t.name, c.name),
+                        format!("Missing web audio Â· {} / {}", t.name, c.name),
                         false,
                     ));
                     continue;
@@ -564,6 +662,104 @@ fn legacy(root: Value) -> Result<Project> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compatible_future_song_keeps_extensions_and_audio() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("future.vibe");
+        let mut song = Project::demo();
+        add_sample(
+            &mut song,
+            "take",
+            Sample::from_frames(vec![[0.1; 2]; 4800], 48000)?,
+            0.,
+        )?;
+        let mut future = cloud_file(&song)?;
+        future["version"] = 300.into();
+        future["min_reader"] = 5.into();
+        let metadata =
+            serde_json::json!({"org.example.score":{"paper":"ivory","layers":[1,true,null]}});
+        future["project"]["extensions"] = metadata.clone();
+        let (mut p, old) = from_bytes(&serde_json::to_vec(&future)?)?;
+        assert!(!old);
+        p.name = "Edited".into();
+        let image = SaveCache::default().prepare(&p)?;
+        image.write(&path, || Ok(()))?;
+        let data = fs::read(&path)?;
+        use sha2::{Digest, Sha256};
+        assert_eq!(image.digest(), format!("{:x}", Sha256::digest(&data)));
+        let saved: Value = serde_json::from_slice(&data)?;
+        assert_eq!(saved["project"]["extensions"], metadata);
+        assert_eq!(saved["samples"], future["samples"]);
+        assert_eq!(saved["project"]["name"], "Edited");
+        assert_eq!(saved["version"], 5);
+        assert_eq!(saved["min_reader"], 5);
+        // Samples compare by address during editing. Compare the full wire data
+        // after independent decodes, including the bytes and object IDs.
+        let expected = cloud_file(&p)?;
+        assert_eq!(cloud_file(&from_cloud(saved)?.0)?, expected);
+        assert_eq!(cloud_file(&load(&path)?.0)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn incompatible_files_fail_before_editing() -> Result<()> {
+        let mut f = cloud_file(&Project::demo())?;
+        f["version"] = 6.into();
+        for floor in [Value::Null, 4.into(), 6.into()] {
+            f["min_reader"] = floor;
+            assert!(from_cloud(f.clone()).is_err());
+            assert!(from_bytes(&serde_json::to_vec(&f)?).is_err());
+        }
+        f["min_reader"] = 5.into();
+        f["project"]["tracks"][0]["future_fx"] = true.into();
+        assert!(
+            from_cloud(f.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("future_fx")
+        );
+        assert!(
+            from_bytes(&serde_json::to_vec(&f)?)
+                .unwrap_err()
+                .to_string()
+                .contains("future_fx")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn newer_features_only_raise_the_floor_when_used() -> Result<()> {
+        let mut song = Project::demo();
+        let baseline = header(&song)?.version;
+        assert!(baseline < COMPATIBLE);
+        song.tracks[0].clips[0].notes[0].color = 2;
+        let file = cloud_file(&song)?;
+        assert_eq!(file["min_reader"], 5);
+        let mut restored = from_cloud(file)?.0;
+        restored.tracks[0].clips[0].notes[0].color = 0;
+        assert_eq!(header(&restored)?.version, baseline);
+        restored.tracks[0].routing.sends[7].1 = 0.4;
+        assert_eq!(header(&restored)?.version, COMPATIBLE);
+        Ok(())
+    }
+
+    #[test]
+    fn plugin_slide_settings_require_a_reader_that_keeps_them() -> Result<()> {
+        let mut song = Project::demo();
+        let slot = serde_json::from_value(serde_json::json!({
+            "uid":"a".repeat(32), "instrument":true, "bypass":false,
+            "settings":[], "name":"Keys"
+        }))?;
+        song.tracks[0].inserts.push(slot);
+        assert!(header(&song)?.version < COMPATIBLE);
+        song.tracks[0].inserts[0].bends = crate::plugins::Bends::Mpe;
+        let file = cloud_file(&song)?;
+        assert_eq!(file["min_reader"], COMPATIBLE);
+        let (p, _) = from_cloud(file)?;
+        assert_eq!(p.tracks[0].inserts[0].bends, crate::plugins::Bends::Mpe);
+        Ok(())
+    }
 
     #[test]
     fn desktop_document_bytes_are_stable() -> Result<()> {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 pub(crate) mod colors;
 
-pub(super) fn submenu(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
+pub(crate) fn submenu(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
     let hit = ui.add(
         InkButton::new(name)
             .min_size(vec2(202., 24.))
@@ -171,7 +171,14 @@ impl Menus {
         }
     }
 
-    pub(super) fn clip(&mut self, hit: &Response, s: &Studio, i: usize, j: usize) {
+    pub(super) fn clip(
+        &mut self,
+        hit: &Response,
+        s: &Studio,
+        (i, j): (usize, usize),
+        x: f32,
+        scale: f32,
+    ) {
         hit.context_menu(|ui| {
             let t = &s.project.tracks[i];
             let c = &t.clips[j];
@@ -222,12 +229,18 @@ impl Menus {
             }
             ui.separator();
             let ids: Vec<_> = s.clip_ids(i, j).into_iter().collect();
-            let at = s.beat;
-            if item(ui, "Split at playhead", "S", None) {
-                let ids = ids.clone();
-                self.edit(move |s| {
-                    s.arrange_edit(|p| edit::split_clips(p, &ids, true, &[at]));
-                })
+            let here = position(hit, x, scale, &s.project.meter, s.snap);
+            for (name, key, at) in [
+                ("Split here", "Alt-click", here),
+                ("Split at playhead", "S", s.beat),
+            ] {
+                let inside = at > c.start && at < c.end();
+                if item(ui, name, key, (!inside).then_some("Not inside this clip")) {
+                    let ids = ids.clone();
+                    self.edit(move |s| {
+                        s.arrange_edit(|p| edit::split_clips(p, &ids, true, &[at]));
+                    })
+                }
             }
             submenu(ui, "Arrange", |ui| {
                 for (name, op) in [
@@ -478,7 +491,13 @@ impl Menus {
                     })
                 }
             }
-            if clicked(ui, "Delete track") {
+            let several = format!("Delete {} tracks", selected.len());
+            let delete = if selected.len() > 1 {
+                &several
+            } else {
+                "Delete track"
+            };
+            if clicked(ui, delete) {
                 self.edit(move |s| {
                     let ids = track_ids(s, i);
                     s.arrange_edit(|p| edit::delete_tracks(p, &ids));
@@ -541,8 +560,7 @@ impl Menus {
                 }
                 if clicked(ui, "Delete cue") {
                     self.edit(move |s| {
-                        s.project.cues.remove(k);
-                        s.selected_cue = k.min(s.project.cues.len().saturating_sub(1))
+                        s.remove_cues(k);
                     })
                 }
             }
@@ -564,6 +582,9 @@ fn insert(s: &mut Studio, i: usize, c: Clip) {
 }
 
 pub(super) fn track_ids(s: &Studio, i: usize) -> Vec<usize> {
+    if s.tracks_selected.len() > 1 {
+        return s.tracks_with(i);
+    }
     let mut ids: Vec<_> = s.clips_selected.iter().map(|id| id.0).collect();
     ids.dedup();
     if ids.contains(&i) { ids } else { vec![i] }

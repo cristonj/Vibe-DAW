@@ -1,274 +1,43 @@
-//! Account controls, sharing confirmation, and the Producer composer.
+//! Account controls and the Producer composer.
 
 use super::*;
-pub(super) fn account_header(
-    ui: &mut Ui,
-    a: &mut Producer,
-    status: &mut String,
-    capture_setup: bool,
-    other_busy: bool,
-) {
-    let (r, setup) = ui.allocate_exact_size(vec2(92., 30.), Sense::hover());
-    anchored_text(
-        ui.painter(),
-        r.left_center(),
-        Align::Min,
-        "Producer",
-        bold(16.),
-        FG,
-    );
-    // Settings is the sole entry point. The heading is only a placement anchor.
-    Popup::from_response(&setup)
-        .open_memory(None)
-        .layout(Layout::top_down_justified(Align::Min))
-        .gap(5.)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            account_menu(ui, a, status, other_busy);
-        });
-    if capture_setup {
-        Popup::open_id(ui.ctx(), Popup::default_response_id(&setup));
-    }
-    if !Popup::is_any_open(ui.ctx()) {
-        a.confirm_logout = false;
-    }
-}
-fn account_menu(ui: &mut Ui, a: &mut Producer, status: &mut String, other_busy: bool) {
-    ui.set_width(270.);
-    ui.label(title(a.provider.title(), 15.));
-    if a.pinned() || other_busy {
-        label(
-            ui,
-            "Finish running threads and this review before changing sign-in.",
-        );
-        return;
-    }
-    if ui.ink_button("Plans, usage and updates…").clicked() {
-        a.providers_wanted = true;
-        ui.close();
-    }
-    ui.separator();
-    if let Some(c) = &a.connection {
-        if a.provider == Provider::OpenAI {
-            ui.label(title(&c.identity, 14.));
-        }
-        ui.label(&c.model);
-        if a.provider == Provider::Google {
-            label(
-                ui,
-                "Signed in through Antigravity. The CLI keeps your email private.",
-            );
-            google_terms(ui);
-        } else if a.provider == Provider::Claude {
-            label(
-                ui,
-                "Claude Code handles sign-in and billing. Listening is disabled. Audio attachments share measurements only.",
-            );
-        } else {
-            label(
-                ui,
-                "Using your ChatGPT plan through the official Codex CLI and its shared sign-in.",
-            );
-            if let Some(url) = a.provider.usage() {
-                ui.hyperlink_to("Manage usage", url);
-            }
-        }
-        if ui
-            .ink_button("Reconnect")
-            .on_hover_text("Refresh sign-in and models. Resets Auto edit and sharing approvals.")
-            .clicked()
-        {
-            a.clear();
-            a.connect();
-            ui.close()
-        }
-        if a.provider == Provider::OpenAI {
-            if ui
-                .ink_button("Disconnect ChatGPT")
-                .on_hover_text(
-                    "Stop reconnecting and reset sharing approvals. Keeps Codex signed in.",
-                )
-                .clicked()
-            {
-                a.disconnect();
-                ui.close();
-                return;
-            }
-            if !a.confirm_logout && ui.ink_button("Sign out of Codex…").clicked() {
-                a.confirm_logout = true;
-            }
-            if a.confirm_logout {
-                ui.colored_label(
-                    AMBER,
-                    "This also signs out the shared Codex CLI and resets sharing approvals.",
-                );
-                if ui.ink_button("Cancel").clicked() {
-                    a.confirm_logout = false;
-                }
-            }
-            if a.confirm_logout && ui.ink_button("Confirm shared sign-out").clicked() {
-                a.clear();
-                a.prefs.disconnected[slot(a.provider)] = true;
-                a.connection = None;
-                a.error = None;
-                a.audio = false;
-                a.job = Some(Job::logout());
-                a.logout = true;
-                ui.close()
-            }
-        } else if ui
-            .ink_button(if a.provider == Provider::Claude {
-                "Disconnect Claude"
-            } else {
-                "Disconnect Google"
-            })
-            .on_hover_text(
-                "Stop reconnecting and reset sharing approvals. Keeps the CLI signed in.",
-            )
-            .clicked()
-        {
-            a.disconnect();
-            ui.close()
-        }
-    } else if a.checking_account() {
-        label(ui, "Checking your saved CLI session…");
-        if ui.ink_button("Disconnect").clicked() {
-            a.disconnect();
-            ui.close();
-        }
-    } else {
-        label(
-            ui,
-            if a.provider == Provider::Claude {
-                "Sign in through Claude Code with claude auth login, then check the connection here. Listening is disabled."
-            } else {
-                "Your provider handles sign-in and usage limits through its official CLI."
-            },
-        );
-        if a.provider == Provider::Google {
-            google_terms(ui);
-        }
-        if ui
-            .ink_button(if a.provider == Provider::Claude {
-                "Check Claude Code sign-in"
-            } else {
-                "Sign in with this provider"
-            })
-            .clicked()
-        {
-            a.connect();
-            ui.close();
-        }
-        ui.hyperlink_to("Get the official CLI", a.provider.install());
-    }
-    if a.provider == Provider::Google {
-        ui.separator();
-        ui.label(title("Switch Google accounts", 14.));
-        label(
-            ui,
-            "Copying disconnects Vibe. Running the command signs out all local Antigravity clients.",
-        );
-        ui.hyperlink_to(
-            "Sessions and retention",
-            "https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#privacy-and-provider-terms",
-        );
-        if let Some(command) = crate::providers::google_logout_command() {
-            ui.add(
-                Label::new(
-                    RichText::new(if cfg!(windows) {
-                        "PowerShell · agy logout"
-                    } else {
-                        "Terminal · agy logout"
-                    })
-                    .monospace()
-                    .size(12.),
-                )
-                .truncate(),
-            )
-            .on_hover_text(&command);
-            if ui.ink_button("Copy sign-out command").clicked() {
-                ui.ctx().copy_text(command);
-                a.disconnect();
-                *status = "Google sign-out command copied to clipboard".into();
-                ui.close()
-            }
-        } else {
-            ui.label("In the Antigravity CLI, type /logout to clear the shared login.");
-        }
-    }
-}
-
-/// What Antigravity's own terms ask people to know before they share work with it.
-fn google_terms(ui: &mut Ui) {
-    label(
-        ui,
-        "For adults 18 and over. On personal plans Google may review and use what you send, unless you turn that off in Antigravity’s settings.",
-    );
-    ui.hyperlink_to("Antigravity terms", "https://antigravity.google/terms");
-}
-
-pub(super) fn confirm(ui: &mut Ui, a: &mut Producer) {
-    let Some(r) = &a.review else { return };
-    let mut send = false;
-    let mut fresh = false;
-    let mut back = false;
-    frame(BASE, 11, 10)
-        .corner_radius(6.)
-        .stroke(Stroke::new(1.0_f32, ACCENT))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(title("Review what you’re sharing", 15.));
-            ui.label(&a.prompt);
-            ui.separator();
-
-            ui.label(title("Producer", 13.).color(MINT));
-            if a.provider == Provider::Claude {
-                ui.label("Listening disabled for Claude · Audio measurements only");
-            }
-            if a.prefs.studio.producer_listen && a.connection.as_ref().is_some_and(|c| c.audio) {
-                ui.label("Producer may request audio excerpts of the song and draft.");
-            }
-            let attachment = if r.audio { " · Mix attached" } else { "" };
-            if !r.attachments.is_empty() {
-                let hears = a.connection.as_ref().is_some_and(|c| c.audio);
-                ui.label(title("Files shared for this request", 13.).color(MINT));
-                for f in &r.attachments {
-                    let line = format!("{} · {}", f.description(hears), f.name);
-                    ui.add(Label::new(&line).truncate()).on_hover_text(line);
-                }
-            }
-            ui.label(format!(
-                "{} · {}{attachment}",
-                a.provider.title(),
-                a.route()
-            ));
-            ui.label(format!(
-                "Shares song details, notes, lyrics, mix settings and {} recent turn(s).",
-                r.history.len()
-            ));
-            send = ui.ink_button("Send request").clicked();
-            if !r.history.is_empty() {
-                fresh = ui.ink_button("Send without chat history").clicked();
-            }
-            back = ui.ink_button("Back to draft").clicked();
-        });
-    if (send || fresh)
-        && let Some(mut req) = a.review.take()
-    {
-        if fresh {
-            req.history.clear();
-            a.producer_notes.clear();
-        }
-        a.submit(req);
-    } else if back {
-        a.review = None;
-    }
-}
 fn quick_insert(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
-    let add = tool(ui, Icon::Attach, "Add files, mention something or dictate");
+    let add = tool(ui, Icon::Attach, "Add files, a mention or your voice");
     Popup::menu(&add).gap(6.).show(|ui| insert_menu(ui, a, s));
     if s.capture_insert || s.capture_skills {
         Popup::open_id(ui.ctx(), Popup::default_response_id(&add));
+    }
+}
+/// What the microphone is for: words or sound.
+fn voice(ui: &mut Ui, a: &mut Producer) {
+    let row = |glyph, name: &str| {
+        InkButton::new(name.to_owned())
+            .leading(glyph, DIM)
+            .min_size(vec2(0., 31.))
+    };
+    if ui
+        .add(row(Icon::Mic, "Transcribe speech"))
+        .on_hover_text(if crate::speech::ready() {
+            "Your words go into the draft. The audio stays on this computer.".to_owned()
+        } else {
+            format!(
+                "Your words go into the draft. The audio stays on this computer. The first use downloads a {} speech model.",
+                crate::speech::DOWNLOAD
+            )
+        })
+        .clicked()
+    {
+        a.inputs.dictate(ui.ctx());
+    }
+    if ui
+        .add(row(Icon::AudioFile, "Record audio"))
+        .on_hover_text(format!(
+            "Hum, sing or play up to {} seconds. It is attached as a file.",
+            crate::studio::RECORD_SECONDS
+        ))
+        .clicked()
+    {
+        a.inputs.record(ui.ctx());
     }
 }
 fn insert_menu(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
@@ -282,7 +51,7 @@ fn insert_menu(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
     let ready = !a.inputs.pending();
     if ui
         .add_enabled(ready, row(Icon::File, "Attach files…"))
-        .on_hover_text("Images, audio, text or other files · Drop them here too")
+        .on_hover_text("Images, audio, MP4 soundtracks, text or other files · Drop them here too")
         .clicked()
     {
         a.inputs.add(ui.ctx(), compose::Source::Pick);
@@ -293,13 +62,7 @@ fn insert_menu(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
     {
         a.inputs.add(ui.ctx(), compose::Source::Clipboard);
     }
-    if ui
-        .add_enabled(ready, row(Icon::Mic, "Dictate locally"))
-        .on_hover_text("Use the default microphone. Only text is added to your draft.")
-        .clicked()
-    {
-        a.inputs.dictate(ui.ctx());
-    }
+    ui.add_enabled_ui(ready, |ui| voice(ui, a));
     ui.separator();
     if ui
         .add(row(Icon::Mention, "Mention in song…"))
@@ -413,6 +176,7 @@ pub(super) struct ContextSelection<'s> {
     pub capture_skills: bool,
     pub capture_model: bool,
     pub capture_insert: bool,
+    pub plans: &'s picker::Plans,
 }
 
 impl ContextSelection<'_> {
@@ -509,41 +273,27 @@ fn context_row(ui: &mut Ui, selection: &ContextSelection<'_>) {
 }
 
 fn sharing_status(ui: &mut Ui, a: &Producer) {
-    let freshness;
     let live = activity::status(a);
-    let (info, hint) = if a.sending && a.can_chain() && !a.prompt.trim().is_empty() {
-        (
-            "Send next is automatic",
-            "Send next shares the latest song and recent chat after this reply. Queue draft waits for you.",
-        )
-    } else if let Some(now) = live {
-        freshness = activity::freshness(now);
+    let freshness = live.map(activity::freshness);
+    let (info, hint) = if let Some(freshness) = &freshness {
         (
             freshness.as_str(),
-            "Time since the last update. Stop cancels the request without sending it again.",
+            "Time since the last update. Stop ends the request without sending it again.",
         )
     } else if a.connection.is_none() {
         return;
-    } else if !a.inputs.files.is_empty() {
-        (
-            "Review files first",
-            "Confirm the files and provider before sending.",
-        )
-    } else if a.needs_review() {
-        (
-            "Review recipients first",
-            "Check which models receive your song and recent chat before sending.",
-        )
     } else if a.audio {
         (
             "Shares mix, song and chat",
-            "Shares the attached mix, song details and up to three recent turns with this provider.",
+            "Sends the attached mix, song details and this thread’s recent messages to the provider you picked.",
+        )
+    } else if a.history.is_empty() {
+        (
+            "Shares song and message",
+            "Sends track names, notes, lyrics, mix settings and your message to the provider you picked.",
         )
     } else {
-        (
-            "Shares song and chat",
-            "Shares track names, notes, lyrics, mix settings and up to three recent turns with this provider.",
-        )
+        return;
     };
     let (r, hint_hit) = ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::hover());
     anchored_text(
@@ -620,91 +370,88 @@ fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Respons
     })
 }
 
+/// A message typed while Producer works either steers this reply or waits for the next one.
 fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool, selection: &ContextSelection<'_>) {
     let elapsed = a.started.map_or(0, |t| t.elapsed().as_secs());
-    let drafting = a.sending && !a.prompt.trim().is_empty();
-    let chain = drafting && a.can_chain();
+    let question = a.question().is_some();
     let live = activity::status(a);
-    let stage = if a.logout {
-        "Signing out"
-    } else {
-        live.map_or("Working", |v| v.stage)
-    };
     let time = format!("{}:{:02}", elapsed / 60, elapsed % 60);
-    let text = if a.sending { time } else { stage.to_owned() };
-    // The timeline and this pinned status both follow real events. Avoid an
-    // always-animating spinner while the provider is silent for several minutes.
-    let p = ui.painter().clone();
-    let font = FontId::proportional(12.);
-    let label = p.layout_no_wrap(text, font.clone(), DIM);
-    let available = (ui.available_width() - 54.).max(44.);
-    let label = if label.size().x > available {
-        let mut job = text::LayoutJob::simple_singleline(label.text().into(), font, DIM);
-        job.wrap = text::TextWrapping::truncate_at_width(available);
-        p.layout_job(job)
-    } else {
-        label
-    };
-    let (r, _) = ui.allocate_exact_size(vec2(label.size().x + 16., 30.), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(54., 30.), Sense::hover());
     let dot = r.left_center() + vec2(5., 0.);
     if let Some(live) = live {
         activity::signal(ui, dot, 3., live);
     } else {
-        p.circle_filled(dot, 3., DIM);
+        ui.painter().circle_filled(dot, 3., DIM);
     }
-    p.galley(
-        ink_origin(&label, r.left_center() + vec2(16., 0.), Align::Min),
-        label,
+    let font = FontId::proportional(12.);
+    anchored_text(
+        ui.painter(),
+        dot + vec2(11., 0.),
+        Align::Min,
+        &time,
+        font,
         DIM,
     );
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-        if round_action(ui, true, true, if a.sending { "Stop response" } else { "Cancel connection" }).clicked() {
+        if round_action(ui, true, true, "Stop").clicked() {
             a.cancel();
             return;
         }
-        if drafting {
-            ui.spacing_mut().button_padding.x = 6.;
-            let steer = a.can_steer();
-            if steer
-                && (ui
-                    .add(InkButton::new(title("Steer", 12.).color(MINT)))
-                    .on_hover_text(if a.provider == Provider::Google {
-                        "Interrupt Gemini and continue on the same draft. This uses another prompt."
-                    } else {
-                        "Producer reads this while it works and adjusts the same reply."
-                    })
-                    .clicked()
-                    || (submit && !ui.input(|i|i.modifiers.command)))
-            {
+        if !a.sending || a.prompt.trim().is_empty() {
+            return;
+        }
+        ui.spacing_mut().button_padding.x = 7.;
+        let later = submit && ui.input(|i| i.modifiers.command);
+        let now = submit && !later;
+        if question {
+            let answer = InkButton::new(title("Answer", 12.).color(MINT));
+            if ui.add(answer).clicked() || submit {
+                let text = std::mem::take(&mut a.prompt);
+                a.answer(&text);
+            }
+            return;
+        }
+        let steer = a.can_steer();
+        if steer {
+            let hint = if a.provider == Provider::Google {
+                "Enter · Interrupts Gemini and continues on the same draft. This uses another prompt."
+            } else {
+                "Enter · Producer reads this while it works and adjusts the same reply."
+            };
+            let hit = ui
+                .add(InkButton::new(title("Tell it now", 12.).color(MINT)))
+                .on_hover_text(hint);
+            if hit.clicked() || now {
                 a.steer(selection.snapshot());
                 return;
             }
-            if chain {
-                let room = a.followups.len() < MAX_DRAFTS;
-                let next = ui
-                    .add_enabled(room, InkButton::new(title("Send next", 12.).color(if steer { DIM } else { MINT })))
-                    .on_hover_text("Ctrl/Cmd+Enter · Send after this reply using the latest song and recent chat. Uses your provider plan.")
-                    .on_disabled_hover_text("Eight automatic follow-ups queued");
-                if room && (next.clicked() || submit && ui.input(|i|i.modifiers.command)) {
-                    a.enqueue_followup(selection.snapshot());
-                }
-                if steer {
-                    return;
-                }
-            }
-            let room = a.queue.len() < MAX_DRAFTS;
-            let queue = ui
-                .add_enabled(room, InkButton::new(title("Queue draft", 12.)))
-                .on_hover_text("Save for review. Nothing sends automatically.")
-                .on_disabled_hover_text("Eight drafts queued");
-            if room && (queue.clicked() || (submit && (!chain || !ui.input(|i|i.modifiers.command)))) {
-                a.queue.push(std::mem::take(&mut a.prompt));
-            }
+        }
+        let room = a.followups.len() < MAX_DRAFTS;
+        let ink = if steer { DIM } else { MINT };
+        let hint = if steer {
+            shortcut!("", "Enter", " · Sends by itself after this reply.")
+        } else {
+            "Enter · Sends by itself after this reply."
+        };
+        let next = ui
+            .add_enabled(room, InkButton::new(title("Up next", 12.).color(ink)))
+            .on_hover_text(hint)
+            .on_disabled_hover_text("Eight messages are waiting already.");
+        if room && (next.clicked() || later || (now && !steer)) {
+            a.enqueue_followup(selection.snapshot());
         }
     });
 }
 
-const COMMANDS: [&str; 5] = ["/new", "/clear", "/model", "/variations", "/compare"];
+const COMMANDS: [(&str, &str); 7] = [
+    ("/new", "Start a new thread"),
+    ("/model", "Choose the model for this thread"),
+    ("/plan", "Agree on a plan before anything changes"),
+    ("/explain", "Explain this song in plain words"),
+    ("/variations", "Two alternatives, with the original kept"),
+    ("/compare", "Compare this mix with the other versions"),
+    ("/clear", "Empty the message box"),
+];
 
 fn query(prompt: &str, cursor: usize) -> Option<std::ops::Range<usize>> {
     let end = prompt
@@ -739,7 +486,7 @@ fn choices(project: &Project, filter: &str) -> Vec<String> {
             .map(|g| g.token().replacen('$', "/", 1));
         return COMMANDS
             .iter()
-            .map(|s| s.to_string())
+            .map(|(s, _)| s.to_string())
             .chain(own)
             .filter(|s| s.starts_with(filter))
             .collect();
@@ -1002,7 +749,8 @@ impl Suggestions {
                         {
                             hit.on_hover_text(skill.when)
                         } else {
-                            hit.on_hover_text(item)
+                            let about = COMMANDS.iter().find(|(c, _)| c == item);
+                            hit.on_hover_text(about.map_or(item.as_str(), |(_, about)| about))
                         };
                         if i == self.state.index && self.navigate {
                             hit.scroll_to_me(None);
@@ -1024,6 +772,8 @@ impl Suggestions {
                 "/new" => *new_thread = true,
                 "/clear" => a.prompt.clear(),
                 "/model" => *open_model = true,
+                "/plan" => a.prompt.insert_str(0, "Plan this with me first and change nothing until I agree: "),
+                "/explain" => a.prompt.insert_str(0, "Explain this song in plain words: what each track does, how it is put together and what to listen for. "),
                 "/variations" => {
                     a.mode = Mode::Edit;
                     a.prompt.insert_str(0,"Keep the original safe and make two named alternatives for ");
@@ -1072,33 +822,6 @@ fn mention_replaces_only_the_query_and_preserves_unicode() {
     assert!(query("mail@example", 12).is_none());
 }
 
-fn followup_chips(ui: &mut Ui, a: &mut Producer) {
-    const PREVIEW_CHARS: usize = 22;
-    if a.can_chain() && !a.followups.is_empty() {
-        ScrollArea::horizontal()
-            .id_salt(("queued", a.chat_id))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let mut remove = None;
-                    for (i, (s, _)) in a.followups.iter().enumerate() {
-                        let preview = s.split_whitespace().collect::<Vec<_>>().join(" ");
-                        let short: String = preview.chars().take(PREVIEW_CHARS).collect();
-                        if ui
-                            .add(InkButton::new(title(format!("{}  {short}  ×", i + 1), 12.)))
-                            .on_hover_text(format!("Remove follow-up: {s}"))
-                            .clicked()
-                        {
-                            remove = Some(i);
-                        }
-                    }
-                    if let Some(i) = remove {
-                        a.followups.remove(i);
-                    }
-                });
-            });
-    }
-}
-
 fn composer_actions(
     ui: &mut Ui,
     a: &mut Producer,
@@ -1110,8 +833,9 @@ fn composer_actions(
     let mut send = false;
     quick_insert(ui, a, selection);
     let right = if a.connection.is_some() { 66. } else { 100. };
+    let can_send = a.connection.is_some();
     let width = (ui.available_width() - right - 4.).clamp(40., 288.);
-    picker::model_button(ui, a, width, open_model);
+    picker::model_button(ui, a, selection.plans, width, open_model);
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if a.busy() {
             return;
@@ -1120,7 +844,7 @@ fn composer_actions(
         if a.checking_account() {
             ui.add(Spinner::new().size(14.))
                 .on_hover_text("Checking your saved CLI session");
-        } else if a.connection.is_none() {
+        } else if !can_send {
             if ui
                 .add_sized(
                     [63., 29.],
@@ -1128,18 +852,19 @@ fn composer_actions(
                         .fill(ACCENT.lerp_to_gamma(FG, 0.3))
                         .corner_radius(7.),
                 )
-                .on_hover_text("Use your subscription through the official CLI")
+                .on_hover_text(format!(
+                    "Use your {} plan through its own app",
+                    a.provider.title()
+                ))
                 .clicked()
             {
-                a.connect();
+                a.sign_in(a.provider);
             }
         } else {
             let allowed = !pending
                 && !a.prompt.trim().is_empty()
                 && (!a.active_skills().clip_only || has_target);
-            let hint = if a.needs_review() || !a.inputs.files.is_empty() {
-                "Review & send"
-            } else if a.audio {
+            let hint = if a.audio {
                 "Send with audio"
             } else {
                 shortcut!("Send · ", "Enter")
@@ -1147,15 +872,13 @@ fn composer_actions(
             let action = round_action(ui, false, allowed, hint);
             send = allowed && (action.clicked() || submit);
         }
-        if !pending
-            && tool(
-                ui,
-                Icon::Mic,
-                "Dictate locally · Audio stays on this computer",
-            )
-            .clicked()
-        {
-            a.inputs.dictate(ui.ctx());
+        if !pending {
+            let mic = tool(ui, Icon::Mic, "Transcribe speech or record audio");
+            Popup::menu(&mic).gap(6.).show(|ui| {
+                ui.set_width(190.);
+                ui.spacing_mut().item_spacing.y = 2.;
+                voice(ui, a);
+            });
         }
     });
     send
@@ -1283,8 +1006,9 @@ pub(super) fn composer(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.;
-            followup_chips(ui, a);
-            a.inputs.strip(ui);
+            cards::waiting(ui, a);
+            a.inputs
+                .strip(ui, a.connection.as_ref().is_some_and(|c| c.audio));
             ScrollArea::vertical()
                 .id_salt(("draft", a.chat_id))
                 .max_height(57.)
@@ -1298,14 +1022,16 @@ pub(super) fn composer(
                                 || (!i.modifiers.shift
                                     && i.consume_key(Modifiers::NONE, Key::Enter))
                         });
-                    let hint = if a.sending {
-                        if a.can_steer() {
-                            "Steer now or queue a follow-up…"
-                        } else {
-                            "Draft a follow-up…"
-                        }
+                    let hint = if a.question().is_some() {
+                        "Type your answer…"
+                    } else if a.can_steer() {
+                        "Tell Producer something while it works…"
+                    } else if a.sending {
+                        "Add what should happen next…"
+                    } else if a.history.is_empty() {
+                        "Describe the music you want, or ask anything"
                     } else {
-                        "Message Producer · @ mention, $ skill, / command"
+                        "Ask for a change · @ for a track, / for commands"
                     };
                     let input = ui.add(
                         TextEdit::multiline(&mut a.prompt)

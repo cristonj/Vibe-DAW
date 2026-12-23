@@ -42,6 +42,7 @@ impl Channel {
             r.raw = true;
             return vec![Event {
                 performance: None,
+                touch: None,
                 midi: None,
                 beat: 0.,
                 start: 0,
@@ -82,6 +83,7 @@ impl Channel {
                 recording.equal = overlaps.get(clip_index).copied().unwrap_or(false);
                 events.push(Event {
                     performance: None,
+                    touch: None,
                     midi: None,
                     beat: c.start,
                     start: frame(c.start),
@@ -93,13 +95,13 @@ impl Channel {
                     through: 0,
                 });
             }
+            let index = performance::Index::new(c);
             if instrument {
-                rack::controls(&mut events, c, &frame);
+                rack::controls(&mut events, c, &index, &frame);
             }
             if c.notes.is_empty() {
                 continue;
             }
-            let index = performance::Index::new(c);
             for n in &c.notes {
                 let swing = if swung(n.start) {
                     t.swing.unwrap_or(p.swing) * 0.12
@@ -121,6 +123,7 @@ impl Channel {
                 }
                 let mut event = Event {
                     performance: None,
+                    touch: None,
                     midi: None,
                     beat: c.start + n.start + swing,
                     start,
@@ -145,11 +148,13 @@ impl Channel {
                             velocity: 1.,
                             hz: 0.,
                             performance: None,
+                            touch: None,
                             midi: None,
                             recording: None,
                             through: 0,
                         });
                     }
+                    event.touch = index.touch(n);
                 } else {
                     performance::Performance::compile(&mut event, t, p, c, &index, n, sr, &clock)
                 }
@@ -278,6 +283,12 @@ impl Channel {
         }
         self.active.reverse();
         if clear {
+            if let Some(strip) = &mut self.strip {
+                strip.reset();
+            }
+            if let Some(rack) = &mut self.rack {
+                rack.flush();
+            }
             self.filter = [0.; 2];
             self.valid = 0;
             self.index = 0;

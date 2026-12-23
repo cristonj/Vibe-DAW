@@ -1,11 +1,37 @@
 use super::*;
 
+pub const SENDS: usize = 8;
+
+/// Songs write only the sends in use, and at least the two that every version of
+/// Vibe reads.
+mod sends {
+    use super::SENDS;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+    type Sends = [(Option<usize>, f32); SENDS];
+    pub(super) const EMPTY: (Option<usize>, f32) = (None, 0.25);
+    pub(super) fn used(sends: &Sends) -> usize {
+        sends.iter().rposition(|s| *s != EMPTY).map_or(0, |i| i + 1)
+    }
+    pub(super) fn serialize<S: Serializer>(v: &Sends, s: S) -> Result<S::Ok, S::Error> {
+        v[..used(v).max(2)].serialize(s)
+    }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Sends, D::Error> {
+        let list = Vec::<(Option<usize>, f32)>::deserialize(d)?;
+        let mut all = [EMPTY; SENDS];
+        all.get_mut(..list.len())
+            .ok_or_else(|| D::Error::custom("Too many sends"))?
+            .copy_from_slice(&list);
+        Ok(all)
+    }
+}
+
 /// Output, sends and sidechain refer to track indices. Remap them when reordering tracks.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Routing {
     pub output: Option<usize>,
-    pub sends: [(Option<usize>, f32); 2],
+    #[serde(with = "sends")]
+    pub sends: [(Option<usize>, f32); SENDS],
     pub duck: Option<usize>,
     pub amount: f32,
     pub release: f32,
@@ -15,7 +41,7 @@ impl Default for Routing {
     fn default() -> Self {
         Self {
             output: None,
-            sends: [(None, 0.25); 2],
+            sends: [sends::EMPTY; SENDS],
             duck: None,
             amount: 0.7,
             release: 0.2,
@@ -23,13 +49,23 @@ impl Default for Routing {
     }
 }
 
+impl Routing {
+    /// True when an earlier version could not read these sends.
+    pub(super) fn modern(&self) -> bool {
+        sends::used(&self.sends) > 2
+    }
+    /// Every place this channel's signal or its ducking refers to.
+    pub fn destinations(&mut self) -> impl Iterator<Item = &mut Option<usize>> {
+        [&mut self.output, &mut self.duck]
+            .into_iter()
+            .chain(self.sends.iter_mut().map(|s| &mut s.0))
+    }
+}
+
 impl Project {
     pub fn remap(&mut self, f: impl Fn(usize) -> Option<usize>) {
         for t in &mut self.tracks {
-            let r = &mut t.routing;
-            r.output = r.output.and_then(&f);
-            r.duck = r.duck.and_then(&f);
-            for (dest, _) in &mut r.sends {
+            for dest in t.routing.destinations() {
                 *dest = dest.and_then(&f);
             }
         }
@@ -96,4 +132,20 @@ impl Project {
         }
         Some(order)
     }
+}
+
+#[test]
+fn sends_read_older_songs_and_write_only_what_is_used() {
+    let old = r#"{"output":null,"sends":[[1,0.5],[null,0.25]],"duck":null}"#;
+    let mut r: Routing = serde_json::from_str(old).unwrap();
+    assert_eq!(r.sends[0], (Some(1), 0.5));
+    assert!(!r.modern());
+    let two = serde_json::to_value(r).unwrap();
+    assert_eq!(two["sends"].as_array().unwrap().len(), 2);
+    r.sends[SENDS - 1] = (Some(2), 0.75);
+    assert!(r.modern());
+    let text = serde_json::to_string(&r).unwrap();
+    assert_eq!(serde_json::from_str::<Routing>(&text).unwrap(), r);
+    let many = serde_json::json!({ "sends": vec![(None::<usize>, 0.25); SENDS + 1] });
+    assert!(serde_json::from_value::<Routing>(many).is_err());
 }

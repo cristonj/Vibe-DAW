@@ -6,17 +6,17 @@ This compares the desktop editing paths in Vibe with the [FL piano roll menu](ht
 
 | Workflow | Vibe | Remaining differences |
 | --- | --- | --- |
-| Channel rack and patterns | Drum tracks have a step grid. The arrangement holds track-local clips with duplicate and repeat controls. | Linked copies share edits. There is no single rack sequencing multiple channels. |
-| Piano roll | Selection, clip and multi-clip transforms with slider previews, groove extraction, velocity and duration tools, scale-degree transposition, key changes, controller lanes, bends, pressure, timbre, pan and articulation. | No note color groups or dedicated portamento events. |
-| Playlist | Split, glue, group, link, crossfade, bounce and move clips between tracks. Select bars for ripple edits. Edit cues, tempo ramps, key changes and track folders. | Split uses the playhead. Consolidate works on one track at a time. |
+| Channel rack and patterns | **Rack** shows the steps of every instrument for the same bars. Drum tracks also have a step grid. **Patterns** in the Browser lists every phrase in the song. Drag one in for another linked copy, and edit one to change them all. | A pattern holds the notes of one instrument, not of the whole rack. |
+| Piano roll | Selection, clip and multi-clip transforms with slider previews, groove extraction, velocity and duration tools, scale-degree transposition, key changes, controller lanes, bends, pressure, timbre, pan, articulation, note colors and slides between notes. | Slides and bends reach VST 3 instruments note by note, over MPE or with the pitch wheel. The plug-in decides which it can play. |
+| Playlist | Split at the playhead or the pointer, glue, group, link, crossfade, bounce and move clips between tracks. Consolidate several tracks at once. Select bars for ripple edits. Edit cues, tempo ramps, key changes and track folders. | |
 | Audio editor | Warp and trim recordings, match tempo, tune, repair, normalize, align, quantize attacks or separate four estimated stems. | Separation is approximate. Vocal tuning works best on one voice. |
-| Mixer | Bus outputs, two post-fader sends, sidechain ducking, channel and master effects, spectrum, integrated LUFS and true peak, freezing and bounce. | Two sends per strip. The spectrum and loudness readings use offline renders. |
-| Automation | Searchable parameter lanes including VST 3 and EQ bands, five segment shapes, bypass, copy and paste, range moves and thinning. | No controller learn or live gesture recording. |
-| Instruments | Pitch-mapped sample and velocity zones, slice and loop editing, ADSR, key audition, grid and transient slicing, VST 3 keyswitches. | Root detection works best on single notes. Slicing supports up to 92 slices. |
-| Recording | MIDI input and computer piano with monitoring, count-in, overdub, replace and input quantize. Audio input selection, level check and single-pass recording from the playhead with optional backing. Each kept audio take becomes a track. | Takes stay on their clip with ratings and comping. Loop recording works one pass at a time. |
-| Browser | Project picker, sample import and VST 3 scan and selection. | No unified docked sample and preset tree with synchronized preview. |
-| Delivery | WAV mix, aligned stems with tail and level options, and MIDI export for the song, track or clip with tempo, lyrics, CC and MPE. | No compressed audio export. |
-| Controllers and history | Per-tab undo and redo, and song versions you can branch, compare and merge. | No MIDI controller learn. |
+| Mixer | Bus outputs, eight post-fader sends, sidechain ducking, channel and master effects, live spectrum and loudness, integrated LUFS and true peak, freezing and bounce. | Integrated loudness and true peak of the whole song use an offline render. |
+| Automation | Searchable parameter lanes including VST 3 and EQ bands, five segment shapes, bypass, copy and paste, range moves and thinning. **Write** records fader, knob and controller moves while the song plays. | |
+| Instruments | Pitch-mapped sample and velocity zones, slice and loop editing, ADSR, key audition, grid and transient slicing up to 128 slices, VST 3 keyswitches. | Root detection works best on single notes. |
+| Recording | MIDI input and computer piano with monitoring, count-in, overdub, replace and input quantize. Audio input selection, level check, punch and loop passes, takes with ratings and comping. | |
+| Browser | Docked tree of sounds, folders, patterns, effect presets, VST 3 presets and recent projects with search, drag and drop, and preview at the song's tempo. VST 3 plug-ins open in their own window. | Presets in a plug-in's private format are chosen in its window. |
+| Delivery | WAV and compressed mixes, aligned stems with tail and level options, DAWproject, and MIDI for the song, track or clip with tempo, lyrics, CC and MPE. | |
+| Controllers and history | MIDI controller learn for mixer, effect and plug-in controls. Per-tab undo and redo, and song versions you can branch, compare and merge. | |
 
 ## Using Tools
 

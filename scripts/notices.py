@@ -32,6 +32,11 @@ NSynth by Engel, Resnick, Roberts, Dieleman, Eck, Simonyan and Norouzi, https://
 Expanded Groove MIDI Dataset by Callender, Hawthorne and Engel, https://magenta.tensorflow.org/datasets/e-gmd
 Groove MIDI Dataset by Gillick, Roberts, Engel, Eck and Bamman, https://magenta.tensorflow.org/datasets/groove
 DRSKit and MuldjordKit by the DrumGizmo project, https://drumgizmo.org/wiki/doku.php?id=kits
+
+Speech in recordings is read by two downloads that Vibe fetches the first time they are used.
+Neither is included here:
+transcribe.cpp 0.6.0 with ggml, MIT, https://github.com/handy-computer/transcribe.cpp
+Parakeet Unified EN 0.6B by NVIDIA, NVIDIA Open Model License, https://huggingface.co/nvidia/parakeet-unified-en-0.6b
 """
 
 

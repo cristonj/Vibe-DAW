@@ -14,6 +14,7 @@ impl Studio {
                 ui.data_mut(|d| d.insert_temp(Id::new(key), true));
             }
         }
+        let mut learn = false;
         let glow = |t: &Track, target| self.glow.level(Mark::Lane(t.id.0, target)) > 0.;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 30.),
@@ -21,7 +22,8 @@ impl Studio {
             |ui| {
                 ui.spacing_mut().item_spacing.x = 4.;
                 ui.spacing_mut().button_padding.x = 8.;
-                self.lane
+                learn = self
+                    .lane
                     .commands(ui, &mut self.project, self.track, &mut self.status);
                 let t = &mut self.project.tracks[self.track];
                 if self.lane.selected(t).is_none() {
@@ -154,5 +156,8 @@ impl Studio {
                 });
             },
         );
+        if learn {
+            self.asked(Some(self.track), self.lane.target, Ask::Learn);
+        }
     }
 }

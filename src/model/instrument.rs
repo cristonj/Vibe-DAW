@@ -158,6 +158,12 @@ pub struct Expression {
     pub timbre: f32,
     pub pan: f32,
     pub articulation: Articulation,
+    /// How much of a slide's length its pitch takes to arrive, from 0 to 1.
+    #[serde(skip_serializing_if = "whole")]
+    pub glide: f32,
+}
+fn whole(v: &f32) -> bool {
+    *v == 1.
 }
 impl Default for Expression {
     fn default() -> Self {
@@ -168,10 +174,15 @@ impl Default for Expression {
             timbre: 0.5,
             pan: 0.,
             articulation: Articulation::Normal,
+            glide: 1.,
         }
     }
 }
 impl Expression {
+    /// Semitones left of a slide that started `interval` away, partway through a note.
+    pub fn slide(&self, interval: f32, progress: f32) -> f32 {
+        interval * (1. - progress / self.glide.max(0.001)).max(0.)
+    }
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -181,6 +192,7 @@ impl Expression {
             .all(|b| (-48.0..=48.).contains(b))
             && (0.0..=1.).contains(&self.pressure)
             && (0.0..=1.).contains(&self.timbre)
+            && (0.0..=1.).contains(&self.glide)
             && (-1.0..=1.).contains(&self.pan)
     }
 }

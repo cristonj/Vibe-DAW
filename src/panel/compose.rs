@@ -1,9 +1,15 @@
 //! Ephemeral inputs belong to one draft. Never serialize paths, bytes or microphone data.
 use super::*;
 use crate::producer::attachments::{COUNT, File, Kind, LIMIT};
+use crate::speech::Stage;
 use std::{
+    borrow::Cow,
     path::PathBuf,
-    sync::mpsc::{self, Receiver, Sender, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+        mpsc::{self, Receiver, Sender, TryRecvError},
+    },
 };
 
 #[derive(Default)]
@@ -12,7 +18,10 @@ pub(super) struct Inputs {
     pub sent: Vec<File>,
     work: Option<Receiver<Event>>,
     stop: Option<Sender<()>>,
-    state: &'static str,
+    state: Cow<'static, str>,
+    cancel: Arc<AtomicBool>,
+    /// The sound itself is wanted, not its words.
+    keep: bool,
     since: Option<Instant>,
     pub focus_end: bool,
 }
@@ -20,6 +29,8 @@ pub(super) struct Inputs {
 enum Event {
     Listening,
     Processing,
+    /// The first use fetches the speech model.
+    Fetching(f32),
     Transcript(String),
     Files(Vec<File>),
     Error(String),
@@ -67,7 +78,7 @@ fn load(source: Source, count: usize, mut room: usize) -> anyhow::Result<Vec<Fil
     for path in paths {
         let f = File::read(&path, room)?;
         room = room
-            .checked_sub(f.bytes.len())
+            .checked_sub(f.size())
             .ok_or_else(|| anyhow::anyhow!("Up to 24 MiB per message"))?;
         files.push(f)
     }
@@ -75,6 +86,14 @@ fn load(source: Source, count: usize, mut room: usize) -> anyhow::Result<Vec<Fil
 }
 
 impl Inputs {
+    /// What happens once the microphone stops.
+    fn after(&self) -> &'static str {
+        if self.keep {
+            "Preparing recording…"
+        } else {
+            "Transcribing locally…"
+        }
+    }
     pub fn recording(&self) -> bool {
         self.stop.is_some()
     }
@@ -97,7 +116,7 @@ impl Inputs {
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         self.work = Some(rx);
-        self.state = stage;
+        self.state = stage.into();
         std::thread::spawn(move || {
             let result = task(&tx).unwrap_or_else(|e| Event::Error(format!("{e:#}")));
             let _ = tx.send(result);
@@ -109,19 +128,29 @@ impl Inputs {
             return;
         }
         let count = COUNT - self.files.len();
-        let room = LIMIT - self.files.iter().map(|f| f.bytes.len()).sum::<usize>();
+        let room = LIMIT - self.files.iter().map(|f| f.size()).sum::<usize>();
         self.run(ctx, "Preparing files…", move |_| {
             load(source, count, room).map(Event::Files)
         });
     }
-    pub fn dictate(&mut self, ctx: &Context) {
+    /// Records a sound to send as a file.
+    pub fn record(&mut self, ctx: &Context) {
         if self.pending() {
             return;
         }
+        let taken = |n: &String| self.files.iter().any(|f| f.name == *n);
+        let name = std::iter::once("Recording.wav".to_owned())
+            .chain((2..).map(|i| format!("Recording {i}.wav")))
+            .find(|n| !taken(n))
+            .expect("names never run out");
+        let count = self.files.len();
+        let used = self.files.iter().map(|f| f.size()).sum::<usize>();
         let (tx, rx) = mpsc::channel();
         self.stop = Some(tx);
+        self.keep = true;
         self.run(ctx, "Starting microphone…", move |tx| {
-            crate::studio::dictate(
+            anyhow::ensure!(count < COUNT, "Up to 8 files per message");
+            let file = crate::studio::record(
                 rx,
                 || {
                     let _ = tx.send(Event::Listening);
@@ -129,11 +158,41 @@ impl Inputs {
                 || {
                     let _ = tx.send(Event::Processing);
                 },
+                name,
+            )?;
+            anyhow::ensure!(used + file.size() <= LIMIT, "Up to 24 MiB per message");
+            Ok(Event::Files(vec![file]))
+        });
+    }
+    /// Writes what is said into the draft.
+    pub fn dictate(&mut self, ctx: &Context) {
+        if self.pending() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.stop = Some(tx);
+        self.keep = false;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        self.run(ctx, "Starting microphone…", move |tx| {
+            crate::studio::dictate(
+                rx,
+                || {
+                    let _ = tx.send(Event::Listening);
+                },
+                |stage| {
+                    let _ = tx.send(match stage {
+                        Stage::Downloading(x) => Event::Fetching(x),
+                        Stage::Listening(_) => Event::Processing,
+                    });
+                },
+                &|| cancel.load(Relaxed),
             )
             .map(Event::Transcript)
         });
     }
     pub fn cancel(&mut self) {
+        self.cancel.store(true, Relaxed);
         self.work = None;
         self.stop = None;
         self.since = None;
@@ -163,12 +222,23 @@ impl Inputs {
                 }
             }
             Ok(Event::Listening) => {
-                self.state = "Listening";
+                self.state = "Listening".into();
                 self.since = Some(Instant::now());
                 return;
             }
+            Ok(Event::Fetching(done)) => {
+                self.state = format!(
+                    "Getting the speech model, once · {:.0}% of {}",
+                    done * 100.,
+                    crate::speech::DOWNLOAD
+                )
+                .into();
+                self.stop = None;
+                self.since = None;
+                return;
+            }
             Ok(Event::Processing) => {
-                self.state = "Transcribing locally…";
+                self.state = self.after().into();
                 self.stop = None;
                 self.since = None;
                 return;
@@ -176,28 +246,34 @@ impl Inputs {
         }
         self.cancel();
     }
-    pub fn strip(&mut self, ui: &mut Ui) {
+    pub fn strip(&mut self, ui: &mut Ui, hears: bool) {
         if self.pending() {
             ui.horizontal(|ui| {
                 if let Some(t) = self.since {
                     ui.colored_label(
                         MINT,
                         format!(
-                            "Listening  {}:{:02}",
+                            "{}  {}:{:02}{}",
+                            if self.keep { "Recording" } else { "Listening" },
                             t.elapsed().as_secs() / 60,
-                            t.elapsed().as_secs() % 60
+                            t.elapsed().as_secs() % 60,
+                            if self.keep {
+                                format!(" / 0:{}", crate::studio::RECORD_SECONDS)
+                            } else {
+                                String::new()
+                            }
                         ),
                     );
                     if ui.ink_button("Done").clicked()
                         && let Some(tx) = &self.stop
                     {
                         let _ = tx.send(());
-                        self.state = "Transcribing locally…";
+                        self.state = self.after().into();
                         self.since = None;
                     }
                 } else {
                     ui.add(Spinner::new().size(14.));
-                    ui.label(self.state);
+                    ui.label(&*self.state);
                 }
                 if tool(ui, Icon::Close, "Cancel").clicked()
                     || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
@@ -224,7 +300,11 @@ impl Inputs {
                                 InkButton::new(title(format!("{name}  ×"), 12.))
                                     .leading(glyph, DIM),
                             )
-                            .on_hover_text(format!("Remove {}", f.name))
+                            .on_hover_text(format!(
+                                "{} · {}\nClick to remove",
+                                f.name,
+                                f.description(hears)
+                            ))
                             .clicked()
                         {
                             remove = Some(i)

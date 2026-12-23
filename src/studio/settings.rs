@@ -46,6 +46,9 @@ impl Page {
             Self::About => "Updates & about",
         }
     }
+    pub(super) fn all() -> impl Iterator<Item = Self> {
+        Self::LIST.iter().flat_map(|(_, pages)| *pages).copied()
+    }
     pub(crate) fn named(name: &str) -> Option<Self> {
         Self::LIST
             .iter()
@@ -152,13 +155,7 @@ fn zoom_slider(ui: &mut Ui, zoom: &mut f32) {
     let (r, hit) = ui.allocate_exact_size(vec2(106., 23.), Sense::click_and_drag());
     let lane = r.shrink2(vec2(7., 0.));
     let mut percent = *zoom * 100.;
-    value_menu(
-        &hit,
-        &mut percent,
-        ZOOM_MIN * 100.0..=ZOOM_MAX * 100.,
-        100.,
-        None,
-    );
+    value_menu(&hit, &mut percent, ZOOM_MIN * 100.0..=ZOOM_MAX * 100., 100.);
     let span = (ZOOM_MAX / ZOOM_MIN).ln();
     let z = (percent / (100. * ZOOM_MIN)).ln() / span;
     let next = travel(
@@ -198,9 +195,7 @@ impl Studio {
         ctx.data_mut(|data| {
             use containers::panel::PanelState;
             data.remove::<PanelState>(Id::new("producer"));
-            for dock in [Dock::Editor, Dock::Mixer, Dock::Automation, Dock::Cues] {
-                data.remove::<PanelState>(Id::new(("dock", self.workspace.id, dock, false)));
-            }
+            data.remove::<PanelState>(Id::new(("dock", self.workspace.id, false)));
         });
         ctx.request_repaint();
     }
@@ -217,6 +212,7 @@ impl Studio {
         self.count_time = p.count_time;
         self.panes.tracks_hidden = p.tracks_hidden;
         self.panes.collapsed = p.editor_collapsed;
+        self.follow = p.follow;
     }
 
     /// Persist whatever the musician changed anywhere in the studio. Writes only on change.
@@ -235,6 +231,7 @@ impl Studio {
             count_time: self.count_time,
             tracks_hidden: self.panes.tracks_hidden,
             editor_collapsed: self.panes.collapsed,
+            follow: self.follow,
             ..old
         }
         .sanitized();
@@ -252,7 +249,7 @@ impl Studio {
         let mut open = true;
         let room = ctx.screen_rect().size();
         let width = (room.x - 90.).clamp(560., 800.);
-        let height = (room.y - 130.).clamp(160., 620.);
+        let height = (room.y - 170.).clamp(160., 760.);
         studio_window(ctx, "Settings", &mut open, width, |ui| {
             ui.spacing_mut().item_spacing = vec2(10., 6.);
             ui.spacing_mut().scroll = style::ScrollStyle {
@@ -333,6 +330,12 @@ impl Studio {
         flag(ui, "Track headers", "", &mut tracks);
         flag(ui, "Editor", "", &mut editor);
         flag(ui, "Producer", "", &mut self.show_producer);
+        flag(
+            ui,
+            "Follow playhead",
+            "Timelines scroll along while the song plays.",
+            &mut self.follow,
+        );
         self.panes.tracks_hidden = !tracks;
         self.panes.collapsed = !editor;
         row(ui, "Producer side", "", |ui| {

@@ -8,10 +8,21 @@ pub(super) enum Command {
     Transpose(i16),
     Velocity(f32),
     SetExpression(Expression, Expression),
+    Color(u8),
+    SelectColor(u8),
     Advanced(tools_ui::Operation),
     Clear,
     Tempo(f32),
     Tool(tools::Edit),
+}
+
+/// The ink of a note group. Fifteen hues around the circle, starting at red.
+pub(super) fn note_color(k: u8, track: Color32) -> Color32 {
+    if k == 0 {
+        return track;
+    }
+    let hue = f32::from(k - 1) / f32::from(NOTE_COLORS);
+    ecolor::Hsva::new(hue, 0.68, 0.98, 1.).into()
 }
 
 fn clipboard() -> Id {
@@ -69,6 +80,41 @@ pub(super) fn show(
                     *out = Some(Command::SetExpression(n.expression, e));
                 }
             });
+            tools_ui::submenu(ui, "Color", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.set_max_width(168.);
+                    ui.spacing_mut().item_spacing = vec2(6., 6.);
+                    let track = &studio.project.tracks[studio.track];
+                    let own = tint(track.tint, color(studio.track));
+                    for k in 0..=NOTE_COLORS {
+                        let (r, hit) = ui.allocate_exact_size(vec2(15., 15.), Sense::click());
+                        ui.painter().rect_filled(r, 4., note_color(k, own));
+                        if k == n.color || hit.hovered() {
+                            ui.painter().rect_stroke(
+                                r.expand(2.),
+                                5.,
+                                Stroke::new(1.5_f32, FG),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        let name = if k == 0 {
+                            "Track color".to_owned()
+                        } else {
+                            format!("Color {k}")
+                        };
+                        hit.widget_info(|| {
+                            WidgetInfo::selected(WidgetType::RadioButton, true, k == n.color, &name)
+                        });
+                        if hit.on_hover_text(name).clicked() {
+                            *out = Some(Command::Color(k));
+                            ui.close();
+                        }
+                    }
+                });
+                if menu_item(ui, "Select notes in this color", None) {
+                    *out = Some(SelectColor(n.color));
+                }
+            });
             ui.separator();
             for (name, delta) in [
                 ("Transpose +1 semitone", 1),
@@ -108,6 +154,7 @@ fn transform(
         match cmd {
             Transpose(d) => n.pitch = (n.pitch as i16 + d).clamp(0, 127) as u8,
             Velocity(v) => n.velocity = v,
+            Color(k) => n.color = k,
             Action("Quantize") => {
                 n.start = quantize(n.start).clamp(0., (length - n.duration).max(0.))
             }
@@ -148,6 +195,13 @@ impl Studio {
             }
             Advanced(op) => {
                 self.advanced(op);
+                return;
+            }
+            SelectColor(k) => {
+                let notes = &self.selected().unwrap().notes;
+                let same = notes.iter().enumerate().filter(|(_, n)| n.color == k);
+                self.notes_selected = same.map(|(i, _)| i).collect();
+                self.note = self.notes_selected.first().copied();
                 return;
             }
             Clear => {

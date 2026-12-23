@@ -2,7 +2,10 @@
 
 mod actions;
 mod app;
+mod autoscroll;
 mod caption;
+mod closed_threads;
+pub(crate) mod controllers;
 mod dialogs;
 mod feedback;
 pub(crate) mod floating;
@@ -16,6 +19,7 @@ mod interaction;
 pub(crate) mod library;
 mod link;
 mod mix;
+mod palette;
 mod panes;
 mod playback;
 mod plugged;
@@ -23,8 +27,9 @@ mod projects;
 pub(crate) mod prompter;
 mod recent;
 mod recording;
-pub(crate) use recording::dictate;
+pub(crate) use recording::{RECORD_SECONDS, dictate, record};
 mod score;
+pub(crate) use score::inspect_score;
 mod selection;
 mod settings;
 pub(crate) const ZOOM_MIN: f32 = 0.01;
@@ -40,6 +45,7 @@ mod thread_store;
 mod toolbar;
 mod update;
 mod updater;
+mod window_memory;
 #[cfg(windows)]
 pub(crate) mod windows_frame;
 mod workspace;

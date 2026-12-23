@@ -118,8 +118,8 @@ impl Window {
             panes: s.panes,
             producer: s.show_producer,
             browser: w.browser,
-            filter: w.filter,
-            search: w.search.clone(),
+            filter: w.sidebar.filter,
+            search: w.sidebar.query.clone(),
             warning: None,
         }
     }
@@ -184,8 +184,8 @@ impl Window {
         s.workspace.parked = tabs;
         s.workspace.layouts = self.layouts;
         s.workspace.browser = self.browser;
-        s.workspace.filter = self.filter.min(2);
-        s.workspace.search = self.search;
+        s.workspace.sidebar.filter = self.filter.min(3);
+        s.workspace.sidebar.query = self.search;
         s.show_producer = self.producer;
         s.panes = self.panes;
         if self.warning.is_some() {
@@ -583,6 +583,11 @@ impl Studio {
     }
     pub(in crate::studio) fn note_disk_stamp(&mut self, stamp: Option<Stamp>) {
         self.workspace.memory.stamp = stamp;
+    }
+    /// An automatic save is being written right now.
+    pub(in crate::studio) fn autosave_busy(&self) -> bool {
+        let writer = self.workspace.recovery.writer.as_ref();
+        writer.is_some_and(|w| w.busy)
     }
     pub(in crate::studio) fn autosaving(&self) -> bool {
         self.workspace.recovery.writer.is_some()

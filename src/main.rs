@@ -33,6 +33,7 @@ mod producer;
 mod provider_smoke;
 mod providers;
 mod skin;
+mod speech;
 mod studio;
 pub mod suggest;
 #[cfg(test)]
@@ -59,6 +60,10 @@ fn main() -> eframe::Result {
             eprintln!("{e:#}");
             std::process::exit(1)
         }
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some(speech::FLAG) {
+        speech::listen();
         return Ok(());
     }
     // Test captures never read or update the musician's window and panel layout.

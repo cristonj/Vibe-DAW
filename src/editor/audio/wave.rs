@@ -22,6 +22,22 @@ pub(super) fn show(
     );
     let width = ui.available_width() * v.zoom;
     let height = (ui.available_height() - 65.).clamp(80., 330.);
+    let head = f64::from(s.cursor_beat() - c.start);
+    let head = (0.0..f64::from(c.length))
+        .contains(&head)
+        .then(|| 7. + (width - 14.) * head as f32 / c.length);
+    let id_follow = ui.id().with(("follow", c.id.0));
+    if let Some(to) = s.follow(
+        ui.ctx(),
+        id_follow,
+        v.offset,
+        ui.available_width(),
+        width,
+        head,
+    ) {
+        v.offset = to;
+    }
+    let boost = sample.boost();
     let view = ScrollArea::horizontal()
         .horizontal_scroll_offset(v.offset)
         .id_salt(("wave-scroll", c.id.0))
@@ -46,11 +62,8 @@ pub(super) fn show(
             for pixel in visible.left().ceil() as i32..visible.right().ceil() as i32 {
                 let xx = pixel as f32;
                 let b = (xx - area.left()) / scale;
-                let amp = recording
-                    .peak(time(b), time(b + 1. / scale), duration.into())
-                    .min(1.)
-                    * area.height()
-                    * 0.47;
+                let peak = recording.peak(time(b), time(b + 1. / scale), duration.into());
+                let amp = (peak * boost).min(1.) * area.height() * 0.47;
                 p.vline(
                     xx,
                     area.center().y - amp..=area.center().y + amp,

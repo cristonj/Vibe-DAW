@@ -281,6 +281,7 @@ impl Op {
                 send_a_level,
                 send_b,
                 send_b_level,
+                sends,
                 duck,
                 duck_amount,
                 duck_release,
@@ -290,6 +291,13 @@ impl Op {
                 let mut r = p.tracks[i].routing;
                 if let Some(dest) = output {
                     r.output = at(dest)?
+                }
+                if let Some(list) = sends {
+                    ensure!(list.len() <= SENDS, "A channel has up to {SENDS} sends");
+                    r.sends = crate::model::Routing::default().sends;
+                    for (slot, (dest, level)) in r.sends.iter_mut().zip(list) {
+                        *slot = (at(dest)?, level);
+                    }
                 }
                 for (n, dest, level) in [(0, send_a, send_a_level), (1, send_b, send_b_level)] {
                     if let Some(dest) = dest {

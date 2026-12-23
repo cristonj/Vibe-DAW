@@ -146,6 +146,12 @@ impl Count {
         if self.fits(a, d, rest) {
             out.push((a, d));
         } else if let Some((_, cut)) = self.inside(a, b) {
+            // With no middle to show, fewer and longer notes read best.
+            let long = [96, 72, 48].map(|d| a + d).into_iter();
+            let cut = long
+                .filter(|_| !rest && self.steps[4] > self.len && a % DIV == 0)
+                .find(|t| *t < b && self.fits(a, *t - a, rest))
+                .unwrap_or(cut);
             self.write(a, cut, rest, thirds, out);
             self.write(cut, b, rest, thirds, out);
         } else {
@@ -460,6 +466,14 @@ mod tests {
             "72",
             "a dotted half fills three beats"
         );
+        for (sig, expected) in [
+            ((5, 4), "96~ 24"),
+            ((7, 8), "72~ 12"),
+            ((13, 8), "96~ 48~ 12"),
+        ] {
+            let sig = Signature::new(sig.0, sig.1);
+            assert_eq!(written(sig, &[(0., sig.length())]), expected);
+        }
         assert_eq!(
             written(Signature::new(6, 8), &[(0., 1.), (1., 0.5), (1.5, 1.5)]),
             "24 12 36"

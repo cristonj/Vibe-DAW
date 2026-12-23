@@ -13,7 +13,7 @@ pub(super) struct Panel {
 
 impl Projects {
     pub(in crate::studio) fn direct(&self) -> bool {
-        self.link.as_ref().is_some_and(|l| l.desktop)
+        self.pc.host || self.link.as_ref().is_some_and(|l| l.desktop)
     }
 
     fn start_pc(&mut self, join: bool) -> Result<()> {
@@ -104,7 +104,7 @@ impl Projects {
                         ui.vertical(|ui| {
                             ui.set_width(ui.available_width());
                             ui.label(title(format!("Pair a device · {}:{:02}", left/60, left%60),15.));
-                            label(ui, "Scan with the Vibe app on your phone, or paste the code in Projects → Connect on another computer. Anyone with it can read and edit shared songs.");
+                            label(ui, "Scan with the Vibe app on your phone, or paste the code in Projects → Connect on another computer. Anyone with it can read and edit every project on this computer.");
                             if button(ui, "Copy code", ACCENT).clicked() {
                                 ui.ctx().copy_text(code.clone());
                                 self.notice = "Code copied".into();
@@ -144,7 +144,7 @@ impl Projects {
         ui.label(title("Vibe Connect", 19.));
         label(
             ui,
-            "Keep shared songs on one computer. Pair once to open and edit them over the internet while Vibe is running. No account or browser required.",
+            "Host on the computer that has your songs. Every project on it is then ready on the devices you pair, over the internet, while Vibe is running. No account or browser required.",
         );
         if !self.notice.is_empty() {
             label(ui, &self.notice);
@@ -177,7 +177,7 @@ impl Projects {
         });
         label(
             ui,
-            "Only projects you share go to the host. Connections are encrypted and may use a relay.",
+            "You see every project on that computer. Projects here stay here unless you share them. Connections are encrypted and may use a relay.",
         );
         ui.separator();
         if self.link.is_some() || self.link_problem {

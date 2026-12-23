@@ -14,9 +14,14 @@ pub(super) struct Work {
     pub rows: Vec<crate::providers::work::Row>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub boundaries: Vec<usize>,
+    /// Filenames only. The file contents expire with the request.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
     pub steps: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<crate::producer::board::Step>,
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regions: Vec<remote::Region>,
@@ -73,7 +78,25 @@ impl Work {
                 }
             }
         }
-        let mut summary = format!("Tracks {tracks} · Clips {clips} · Notes {notes}");
+        let count = |n: usize, one: &str| match n {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            n => Some(format!("{n} {one}s")),
+        };
+        let mut summary = [
+            count(tracks, "track"),
+            count(clips, "clip"),
+            count(notes, "note"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        summary = if summary.is_empty() {
+            "Changed the song".into()
+        } else {
+            format!("Changed {summary}")
+        };
         if old.bpm != new.bpm {
             summary.push_str(&format!(" · Tempo {} → {} BPM", old.bpm, new.bpm));
         }
@@ -86,10 +109,10 @@ impl Work {
         }
         self.summary = Some(summary);
     }
-    fn show(&self, ui: &mut Ui, history: &crate::model::History, revert: &mut Option<u64>) {
+    fn show(&self, ui: &mut Ui) {
         if (self.steps.is_empty() || !self.rows.is_empty())
-            && self.summary.is_none()
             && self.checks.is_empty()
+            && self.plan.is_empty()
         {
             return;
         }
@@ -97,30 +120,15 @@ impl Work {
             if self.rows.is_empty() {
                 "Work log"
             } else {
-                "Changes"
+                "Checks"
             },
             |ui| {
+                cards::plan(ui, &self.plan);
                 for step in self.steps.iter().filter(|_| self.rows.is_empty()) {
                     ui.label(step);
                 }
                 for check in &self.checks {
                     ui.add(Label::new(RichText::new(check).size(12.).color(DIM)).wrap());
-                }
-                if let Some(summary) = &self.summary {
-                    ui.label(summary);
-                    let available = self
-                        .checkpoint
-                        .and_then(|id| history.versions.turn(id))
-                        .is_some();
-                    if ui
-                        .add_enabled(available, InkButton::new("Revert to here"))
-                        .clicked()
-                    {
-                        *revert = self.checkpoint
-                    }
-                    if !available {
-                        ui.label("Checkpoint unavailable in this song.");
-                    }
                 }
             },
         );
@@ -140,6 +148,8 @@ pub(super) struct Turn {
     pub mode: Mode,
     #[serde(alias = "google")]
     pub provider: Provider,
+    /// Always false. Versions up to 0.9 asked again before sharing a turn, and need it.
+    #[serde(default)]
     pub shared: bool,
 }
 #[derive(Default, Clone, Deserialize, Serialize)]
@@ -170,12 +180,8 @@ fn parse(mut input: impl Read) -> anyhow::Result<Conversation> {
         bytes.len() as u64 <= MAX_BYTES,
         "Chat files must be smaller than 2 MB."
     );
-    let mut chat: Conversation = serde_json::from_slice(&bytes)?;
+    let chat: Conversation = serde_json::from_slice(&bytes)?;
     validate_chat(&chat)?;
-    for t in &mut chat.history {
-        // A file may have been edited or written by somebody else. Reconfirm before sharing it.
-        t.shared = true;
-    }
     Ok(chat)
 }
 pub(super) fn validate_chat(chat: &Conversation) -> anyhow::Result<()> {
@@ -195,6 +201,8 @@ pub(super) fn validate_chat(chat: &Conversation) -> anyhow::Result<()> {
                 && serde_json::to_vec(&t.work.rows)?.len() <= 256 * 1024
                 && t.answer.len() <= 20000
                 && t.origin.len() <= 256
+                && t.work.attachments.len() <= crate::producer::attachments::COUNT
+                && t.work.attachments.iter().all(|s| s.len() <= 1024)
                 && t.work.boundaries.len() <= 64
                 && {
                     let mut from = 0;
@@ -319,15 +327,27 @@ pub(super) fn steer_message(ui: &mut Ui, text: &str, status: &str) {
     ui.with_layout(Layout::top_down(Align::Max), |ui| {
         ui.label(RichText::new(status).size(11.).color(DIM));
     });
-    user_message(ui, text);
+    user_message(ui, text, std::iter::empty());
 }
-pub(super) fn user_message(ui: &mut Ui, message: &str) {
+pub(super) fn user_message<'a>(ui: &mut Ui, message: &str, files: impl Iterator<Item = &'a str>) {
     ui.add_space(6.);
     ui.with_layout(Layout::top_down(Align::Max), |ui| {
         ui.set_max_width(ui.available_width() * 0.9);
         frame(Color32::from_rgb(65, 54, 96), 12, 8)
             .corner_radius(12.)
             .show(ui, |ui| {
+                for file in files {
+                    let chip = InkButton::new(title(file, 12.))
+                        .leading(Icon::Attach, DIM)
+                        .truncate();
+                    if ui
+                        .add(chip)
+                        .on_hover_text(format!("{file}\nCopy filename"))
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(file.to_owned());
+                    }
+                }
                 ui.add(message_text(message)).context_menu(|ui| {
                     if ui.ink_button("Copy message").clicked() {
                         ui.ctx().copy_text(message.to_owned());
@@ -494,6 +514,7 @@ impl Producer {
     pub(super) fn transcript(
         &mut self,
         ui: &mut Ui,
+        project: &Project,
         history: &crate::model::History,
         revert: &mut Option<u64>,
     ) -> bool {
@@ -517,7 +538,7 @@ impl Producer {
             for end in t.work.boundaries.iter().copied().chain([t.question.len()]) {
                 if let Some(part) = t.question.get(from..end) {
                     if from == 0 {
-                        user_message(ui, part)
+                        user_message(ui, part, t.work.attachments.iter().map(String::as_str))
                     } else {
                         steer_message(ui, part.trim_start(), "Steered")
                     }
@@ -531,10 +552,15 @@ impl Producer {
                     &mut self.commands,
                     None,
                     self.prefs.studio.expand_work,
-                    |ui| t.work.show(ui, history, revert),
+                    |ui| t.work.show(ui),
                 );
             });
             assistant_message(ui, t.mode, &t.origin, &t.answer, t.worked_secs);
+            ui.push_id(("changes", self.chat_id, i), |ui| {
+                let newest = i + 1 == self.history.len() && !blocked;
+                let commands = &mut self.commands;
+                cards::changes(ui, project, &t.work, newest, commands, revert, history);
+            });
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
                 if tool(ui, Icon::Copy, "Copy reply").clicked() {
@@ -603,7 +629,7 @@ mod tests {
         assert_eq!(copy.history[0].answer, "a");
     }
     #[test]
-    fn chat_switch_preserves_draft_and_resets_sharing() {
+    fn chat_switch_preserves_the_draft_and_drops_the_mix() {
         let mut a = Producer {
             prompt: "chords".into(),
             audio: true,
@@ -635,22 +661,7 @@ mod tests {
         }
     }
     #[test]
-    fn imported_text_requires_renewed_consent() {
-        let c = Conversation {
-            history: vec![Turn {
-                work: Default::default(),
-                question: "q".into(),
-                answer: "a".into(),
-                origin: "model".into(),
-                worked_secs: None,
-                mode: Mode::Edit,
-                provider: Provider::OpenAI,
-                shared: false,
-            }],
-            ..Default::default()
-        };
-        let b = serde_json::to_vec(&c).unwrap();
-        assert!(parse(&b[..]).unwrap().history[0].shared);
+    fn a_chat_file_has_a_size_limit() {
         assert!(parse(std::io::repeat(b' ')).is_err());
     }
 }

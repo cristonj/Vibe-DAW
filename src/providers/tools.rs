@@ -204,7 +204,9 @@ fn answer(message: &Value, desk: &Desk) -> Option<Value> {
 /// True when an Antigravity permission request is for one of Vibe's own tools. Everything else,
 /// including a command that merely mentions Vibe, is declined.
 pub(super) fn ours(params: &Value) -> bool {
-    const TOOLS: [&str; 6] = ["edit", "script", "inspect", "act", "note", "mvc"];
+    const TOOLS: [&str; 9] = [
+        "edit", "script", "inspect", "act", "plan", "ask", "note", "mvc", "skill",
+    ];
     let call = &params["toolCall"];
     let input = &call["rawInput"];
     if input["CommandLine"].is_string() {

@@ -47,6 +47,9 @@ pub struct LaneEditor {
     target: Target,
     #[serde(skip)]
     selection: Option<(u64, Target, Point)>,
+    /// Every picked point, or empty when there is just one.
+    #[serde(skip)]
+    group: Vec<Point>,
     #[serde(skip)]
     grab: Vec2,
     pub(crate) offset: f32,
@@ -58,6 +61,97 @@ pub struct LaneEditor {
 impl LaneEditor {
     fn select(&mut self, t: &Track, point: Point) {
         self.selection = Some((t.channel_id(), self.target, point));
+        self.group.clear();
+    }
+
+    /// The picked points of this lane, in order.
+    fn members(&self, t: &Track) -> Vec<usize> {
+        let Some(i) = self.selected(t) else {
+            return vec![];
+        };
+        let points = &t.automation.lane(self.target).unwrap().points;
+        let mut all: Vec<_> = (self.group.iter())
+            .filter_map(|p| {
+                let k = points.partition_point(|q| q.beat < p.beat);
+                (points.get(k) == Some(p)).then_some(k)
+            })
+            .collect();
+        if !all.contains(&i) {
+            return vec![i];
+        }
+        all.sort_unstable();
+        all
+    }
+
+    fn set_members(&mut self, t: &Track, all: &[usize], first: usize) {
+        let Some(lane) = t.automation.lane(self.target) else {
+            return;
+        };
+        self.select(t, lane.points[first]);
+        if all.len() > 1 {
+            self.group = all.iter().map(|&k| lane.points[k]).collect();
+        }
+    }
+
+    pub(crate) fn select_all(&mut self, t: &Track) {
+        let count = t.automation.lane(self.target).map_or(0, |l| l.points.len());
+        if count > 0 {
+            let first = self.selected(t).unwrap_or(0);
+            self.set_members(t, &(0..count).collect::<Vec<_>>(), first);
+        }
+    }
+
+    /// Ctrl-click adds a point to the picked ones or takes it out.
+    fn toggle(&mut self, t: &Track, point: Point) {
+        let points = &t.automation.lane(self.target).unwrap().points;
+        let at = points.partition_point(|k| k.beat < point.beat);
+        let mut all = self.members(t);
+        match all.iter().position(|&k| k == at) {
+            Some(n) => {
+                all.remove(n);
+            }
+            None => all.push(at),
+        }
+        match all.last().copied() {
+            Some(first) => self.set_members(t, &all, first),
+            None => {
+                self.selection = None;
+                self.group.clear();
+            }
+        }
+    }
+
+    /// Moves every picked point as far as the given one went.
+    fn move_group(&mut self, t: &mut Track, to: Point) {
+        let all = self.members(t);
+        let Some(i) = self.selected(t).filter(|_| all.len() > 1) else {
+            self.move_point(t, to);
+            return;
+        };
+        let target = self.target;
+        let points = &mut t.automation.lane_mut(target).points;
+        let mut dt = to.beat - points[i].beat;
+        let dv = target.normalize(to.value) - target.normalize(points[i].value);
+        // Points never pass the ones that stay behind.
+        let clear = |k: usize| {
+            let beat = points[k].beat + dt;
+            let before = k.checked_sub(1).filter(|n| !all.contains(n));
+            let after = Some(k + 1).filter(|n| *n < points.len() && !all.contains(n));
+            (0.0..=MAX_BEATS).contains(&beat)
+                && before.is_none_or(|n| points[n].beat < beat)
+                && after.is_none_or(|n| points[n].beat > beat)
+        };
+        if !all.iter().all(|&k| clear(k)) {
+            dt = 0.;
+        }
+        for &k in &all {
+            let p = &mut points[k];
+            p.beat += dt;
+            if dv != 0. {
+                p.value = target.value((target.normalize(p.value) + dv).clamp(0., 1.));
+            }
+        }
+        self.set_members(t, &all, i);
     }
 
     fn selected(&self, t: &Track) -> Option<usize> {
@@ -108,14 +202,18 @@ impl LaneEditor {
     }
 
     fn remove(&mut self, t: &mut Track) {
-        if let Some(i) = self.selected(t) {
+        let all = self.members(t);
+        if !all.is_empty() {
             let points = &mut t.automation.lane_mut(self.target).points;
-            points.remove(i);
+            for i in all.into_iter().rev() {
+                points.remove(i);
+            }
             if points.is_empty() {
                 t.automation.clear(self.target);
             }
         }
         self.selection = None;
+        self.group.clear();
     }
 }
 
@@ -213,14 +311,7 @@ impl Plot {
         }
     }
 
-    fn paint(
-        self,
-        ui: &Ui,
-        t: &Track,
-        selected: Option<usize>,
-        hover: Option<Pos2>,
-        accent: Color32,
-    ) {
+    fn paint(self, ui: &Ui, t: &Track, selected: &[usize], hover: Option<Pos2>, accent: Color32) {
         let p = ui.painter();
         let area = self.area;
         let Some(lane) = t.automation.lane(self.target) else {
@@ -284,7 +375,7 @@ impl Plot {
         p.add(Shape::line(path, Stroke::new(2_f32, color)));
         for i in first..last {
             let pos = self.pos(lane.points[i]);
-            let lit = selected == Some(i) || hover.is_some_and(|h| h.distance_sq(pos) <= 81.);
+            let lit = selected.contains(&i) || hover.is_some_and(|h| h.distance_sq(pos) <= 81.);
             p.circle_filled(pos, if lit { 6. } else { 5. }, BASE);
             p.circle_filled(
                 pos,
@@ -437,13 +528,54 @@ impl Studio {
         };
         self.lane.menu(hit, plot, t, snap, meter);
         let nearest = |pos| plot.nearest(t, pos);
+        let add = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        let band = hit.id.with("point band");
+        if add
+            && hit.drag_started_by(PointerButton::Primary)
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && nearest(origin).is_none()
+        {
+            ui.data_mut(|d| d.insert_temp(band, true));
+        }
+        if ui.data(|d| d.get_temp(band)).unwrap_or(false) {
+            if let Some(rect) = crate::editor::selection::marquee(hit, ui.painter())
+                && let Some(lane) = t.automation.lane(plot.target)
+            {
+                let all: Vec<_> = (0..lane.points.len())
+                    .filter(|&k| rect.contains(plot.pos(lane.points[k])))
+                    .collect();
+                if let Some(&first) = all.first() {
+                    self.lane.set_members(t, &all, first);
+                }
+            } else {
+                ui.data_mut(|d| d.insert_temp(band, false));
+            }
+            return;
+        }
+        if add && hit.clicked() {
+            if let Some(point) = hit.interact_pointer_pos().and_then(nearest) {
+                self.lane.toggle(t, point);
+            }
+            return;
+        }
         if (hit.clicked() || hit.drag_started_by(PointerButton::Primary))
             && let Some(origin) = ui
                 .input(|i| i.pointer.press_origin())
                 .or(hit.interact_pointer_pos())
         {
             if let Some(point) = nearest(origin) {
-                self.lane.select(t, point);
+                let held = !hit.clicked() && {
+                    let points = &t.automation.lane(plot.target).unwrap().points;
+                    let all = self.lane.members(t);
+                    let at = all.iter().copied().find(|&k| points[k] == point);
+                    if let Some(at) = at {
+                        self.lane.set_members(t, &all, at);
+                    }
+                    at.is_some()
+                };
+                if !held {
+                    self.lane.select(t, point);
+                }
                 self.lane.grab = plot.pos(point) - origin;
             } else {
                 self.lane.grab = Vec2::ZERO;
@@ -460,7 +592,7 @@ impl Studio {
             if let Some(i) = self.lane.selected(t) {
                 next.curve = t.automation.lane(self.lane.target).unwrap().points[i].curve;
             }
-            self.lane.move_point(t, next);
+            self.lane.move_group(t, next);
         }
         if hit.has_focus()
             && let Some(i) = self.lane.selected(t)
@@ -479,7 +611,7 @@ impl Studio {
                 k.value = plot
                     .target
                     .value(plot.target.normalize(k.value) + dy as f32 * scale);
-                self.lane.move_point(t, k);
+                self.lane.move_group(t, k);
             }
         }
     }
@@ -556,7 +688,7 @@ impl Studio {
                         CursorIcon::Crosshair
                     });
                     plot.grid(ui.painter(), &axis, gutter, self.transport_meter());
-                    plot.paint(ui, t, selected, hover, accent);
+                    plot.paint(ui, t, &self.lane.members(t), hover, accent);
                     light(
                         ui.painter(),
                         area,
@@ -615,4 +747,36 @@ impl Studio {
             DIM,
         );
     }
+}
+
+#[test]
+fn picked_points_move_and_go_together() {
+    let mut t = Track::new("Keys", Sound::Keys);
+    let mut lane = LaneEditor::default();
+    let point = |beat, value| Point {
+        beat,
+        value,
+        ..Default::default()
+    };
+    for beat in 0..4 {
+        lane.insert(&mut t, point(beat as f32, -20.));
+    }
+    lane.select(&t, point(1., -20.));
+    lane.toggle(&t, point(2., -20.));
+    assert_eq!(lane.members(&t), [1, 2]);
+    lane.move_group(&mut t, point(2.5, -20.));
+    let beats = |t: &Track, l: &LaneEditor| -> Vec<f32> {
+        let points = &t.automation.lane(l.target).unwrap().points;
+        points.iter().map(|p| p.beat).collect()
+    };
+    assert_eq!(beats(&t, &lane), [0., 1.5, 2.5, 3.]);
+    // The last point stays, so the group cannot pass it.
+    lane.move_group(&mut t, point(4., -20.));
+    assert_eq!(beats(&t, &lane), [0., 1.5, 2.5, 3.]);
+    lane.toggle(&t, point(1.5, -20.));
+    assert_eq!(lane.members(&t), [2]);
+    lane.select_all(&t);
+    lane.toggle(&t, point(0., -20.));
+    lane.remove(&mut t);
+    assert_eq!(beats(&t, &lane), [0.]);
 }

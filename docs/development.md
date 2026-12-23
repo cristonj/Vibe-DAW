@@ -4,13 +4,15 @@ Vibe is one Rust crate built with eframe/egui. The [user guide](guide.md) covers
 
 ## Build and verify
 
+For local UI work, run `cargo run --locked`. When checking optimized audio or a large song during development, use `cargo run --locked --profile quick`. This profile uses incremental compilation and skips link-time optimization. Reuse the same profile across edits to keep its build cache warm. The first dev build optimizes dependencies, so allow extra time after a clean checkout. Use the release profile for distribution. It keeps ThinLTO and splits compilation across 16 codegen units.
+
 Use stable Rust. Windows needs MSVC build tools. macOS needs the Xcode command line tools. Linux needs a C toolchain, pkg-config and ALSA development headers. The desktop workflow lists the packages for the Ubuntu runners. Windows packaging uses Python 3.11 or newer.
 
 ```powershell
-cargo run --release --locked
+cargo run --locked
 cargo fmt --check
-cargo clippy --release --locked --all-targets -- -D warnings
-cargo test --release --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
 python -B scripts/test_package.py
 ```
 
@@ -42,7 +44,7 @@ CPAL handles audio output, Symphonia decodes imports, hound writes WAV and midly
 
 ## Project tabs and Producer threads
 
-The foreground session supplies the editor and the only output device. Switching tabs moves project state, history, selection, local or cloud destination and the Producer into place. Inactive projects keep their request channels and undo stacks. They skip editor layout and audio rendering.
+The foreground session supplies the editor and the only output device. Switching tabs moves project state, history, selection, local or cloud destination and the Producer into place. `src/studio/thread_browser/sidebar.rs` draws the one thread list that the panel and the column share. `src/studio/closed_threads.rs` summarizes the archives of recent projects that are not open. Every connected provider is available to every thread: accounts are checked once per window in `src/panel/settings.rs` and handed to each thread. Inactive projects keep their request channels and undo stacks. They skip editor layout and audio rendering.
 
 Each thread owns its request and draft queues. The provider worker publishes its draft after each batch of edits, and the UI thread lands at most one batch per song per update. `src/panel/threads.rs` lands a batch as its difference from the thread’s previous draft. When the musician or another thread changed the song in between, a three-way merge combines both. All batches of one turn share an undo step and a checkpoint. `src/studio/glow.rs` lights what changed. A queued follow-up reads the updated song and checks its sharing scope again. Closing the app never authorizes a future send.
 
@@ -59,6 +61,10 @@ Cloud projects keep their owner, song ID and revision through restarts. The brow
 The history writer serializes saves, loads and removals outside the UI thread in `~/.vibe/threads/`. A normalized local path or the pair of cloud user and song IDs identifies each archive. A record contains the identity so that a mismatched file is rejected. The archive limit is 16 MiB per project. The app flushes pending writes on shutdown.
 
 Run `cargo test --locked thread` for out-of-order replies, independent cancellation, branching, live edits, queueing, restore and stale edits. The scripted channels exercise the real application logic without calling a provider. Use `cargo test --locked studio::interaction` for keyboard input and control alignment at desktop scales.
+
+`src/producer/board.rs` holds the checklist and the question a reply can show while it works. Both are ordinary MCP tools, `plan` and `ask`. A question waits up to nine minutes, because clients give a tool ten.
+
+Never call a `Response`, `Ui` or `Context` method inside a `ctx.input`, `data` or `memory` closure. egui holds its lock there, and asking again freezes the window. Debug builds panic after 30 seconds. Release builds wait forever.
 
 ## Package locally
 
@@ -95,7 +101,7 @@ The individual logo and glow share an alpha mask on the portal. A translated col
 
 The native control icons come from the `vibe-line` set in [Shared Icons](https://github.com/cristonj/shared-icons/tree/9b17ddae0930755e153e39b9e1205c6bcd86b15c), plus `mtw/Guitar`. Check that repository out next to this one or set `SHARED_ICONS_DIR` to its absolute path, then run `node scripts/native-icons.mjs`. It needs only Node. Look at the result at 18, 22, 26 and 35 pixels, the sizes used at 100%, 125%, 150% and 200% scaling. The generator produces both the desktop alpha sheets and the phone's vector paths in `mobile/app/src/glyphs.ts`. Run `node scripts/native-icons.mjs --check` to verify both against the drawings. Ordinary Cargo builds have no Node dependency.
 
-After installing, use `python scripts/screenshots.py` with Pillow. It draws at 125% scaling on any display and runs the installed executable in capture mode using only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows the studio, piano roll, drums, lyrics, automation, thread browser, sample activity, recording controls and project library. The guide also shows the multi-song thread browser, sample activity, Settings, project library and recording controls. For manual checks set `VIBE_SCREENSHOT` to a temporary PNG path and `VIBE_CAPTURE_SCALE` to 1, 1.25, 1.5 or 2 before starting Vibe. To check the minimum window, also set `VIBE_NARROW=1`. At 125% this captures an 800 × 620 point window at 1000 × 775 pixels. Use `VIBE_MENU=file` to inspect the full menu at that size. These overrides only affect captures. Capture mode uses a fictitious input and never opens the microphone. The crops keep native pixels, are saved as WebP at quality 90, and the script checks the dimensions before writing. The social preview `site/og.png` stays PNG because some link scrapers still reject WebP. Inspect them after layout changes.
+After installing, use `python scripts/screenshots.py` with Pillow. It draws at 125% scaling on any display and runs the installed executable in capture mode with a fresh profile, so your own window layout never moves a crop. It uses only the demo song, a sample conversation and a fictitious project library, with provider connections disabled. The portal shows the studio, piano roll, drums, lyrics, automation, thread browser, sample activity, recording controls and project library. The guide also shows the multi-song thread browser, sample activity, Settings, project library and recording controls. For manual checks set `VIBE_SCREENSHOT` to a temporary PNG path and `VIBE_CAPTURE_SCALE` to 1, 1.25, 1.5 or 2 before starting Vibe. To check the minimum window, also set `VIBE_NARROW=1`. At 125% this captures an 800 × 620 point window at 1000 × 775 pixels. Use `VIBE_MENU=file` to inspect the full menu at that size. These overrides only affect captures. Capture mode uses a fictitious input and never opens the microphone. The crops keep native pixels, are saved as WebP at quality 90, and the script checks the dimensions before writing. The social preview `site/og.png` stays PNG because some link scrapers still reject WebP. Inspect them after layout changes.
 
 For a mixed-DPI check on Windows, start on a 125% display, drag the toolbar across a shared edge to a 100% display and return. Test both a wide window and the smallest one. Check that the interactive minimum changes from 1000 × 775 pixels to 800 × 620 and back. Moving a window with `SetWindowPos` alone can miss a stale minimum. Also check resizing by hand, or inspect `WM_GETMINMAXINFO` on each display.
 
@@ -111,10 +117,12 @@ For a mixed-DPI check on Windows, start on a 125% display, drag the toolbar acro
 - **Voices.** The compiler prepares treated recordings, sampler layers and integrated pitch tables. Waveform drawing requests cached audio asynchronously. Frozen tracks read a stereo recording from beat zero and retain mixer gain, pan and routing.
 - **Automation.** Mixer curves ramp between knots at intervals of up to 32 samples. Channel effects use the same curves and plug-in parameters update once per processing quantum. Bypassed lanes use manual controls.
 - **Signal path.** Inserts feed phase, high-pass, EQ, gate and stereo compression before cutoff, drive, delay and ambience. Width and limiting precede the track fader. Floating-point track renders tap that signal before gain and pan. Range renders include routing and optionally the master stage. Both use 48 kHz.
-- **Plug-ins.** A filesystem scan lists paths without loading code. Choosing a bundle loads its VST 3 classes in-process for inspection. Vibe stores approved module paths locally in `~/.vibe/vst3.json`. Only class IDs, names, routing, bypass flags and normalized parameter edits are saved with a song. The compiler prepares racks, then the renderer processes 128-frame quanta before built-in channel effects. Missing or failed inserts silence that track in playback and stop an affected export. Select or bypass the insert to recover.
+- **Plug-ins.** A filesystem scan lists paths without loading code. Choosing a bundle loads its VST 3 classes in-process for inspection. Vibe stores approved module paths locally in `~/.vibe/vst3.json`. Only class IDs, names, routing, bypass flags, normalized parameter edits and the hash of a preset are saved with a song. Preset state stays in `~/.vibe/plug-in-sounds`. A plug-in's window belongs to a silent second instance on its own thread (the main thread on macOS), so painting never blocks audio. The compiler prepares racks, then the renderer processes 128-frame quanta before built-in channel effects. Missing or failed inserts silence that track in playback and stop an affected export. Select or bypass the insert to recover.
 - **Compatibility.** A plain desktop project stays at format 2. Mixed meters, non-default signatures, plug-ins or automation require format 3. Both the local file reader and cloud bridge accept formats 2 and 3. Legacy web imports still use format 1.
 
 ### Plug-in integration tests
+
+Set `VIBE_TEST_SYNTH` to a VST 3 synth and run `cargo test --locked real_synth_slides -- --ignored --nocapture` to print the pitch it plays through a slide and load its programs. `a_real_window` opens its window for a few seconds, drags its controls and checks that the moves reach the song.
 
 Build the `gain` cdylib example from the Rust `vst3` crate and give it the standard VST 3 extension or bundle structure for the test platform. Set `VIBE_TEST_GAIN` to its absolute path, then run `cargo test --release --locked real_vst3_gain -- --ignored --nocapture`. This checks a real controller, live parameter changes, saved settings and WAV output. The optional `gate_fixture` test accepts a zero-latency instrument at `VIBE_TEST_GATE` that sends 0.5 on both channels while a note is held and silence otherwise. It verifies note timing and the release and chase of held notes on seek. Only use trusted local test modules.
 

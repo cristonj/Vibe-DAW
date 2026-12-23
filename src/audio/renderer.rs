@@ -41,6 +41,8 @@ impl Renderer {
             env: [0.; MAX_TRACKS],
             dry: false,
             peaks: [0.; MAX_TRACKS],
+            tap: usize::MAX,
+            tapped: [0.; 2],
             rate: sr as f64,
             clock: clock.clone(),
             position: 0,
@@ -64,6 +66,9 @@ impl Renderer {
     pub fn seek(&mut self, beat: f32) {
         self.env.fill(0.);
         self.position = (self.clock.seconds(beat as f64) * self.rate).round() as u64;
+        if let Some(strip) = &mut self.strip {
+            strip.reset();
+        }
         for (_, t) in &mut self.tracks {
             t.seek(self.position, true)
         }
@@ -127,6 +132,7 @@ impl Renderer {
     // send targets, detector levels or bus accumulators to clear per frame.
     fn mix<const ROUTED: bool>(&mut self) -> Frame {
         let mut out = [0.; 2];
+        self.tapped = [0.; 2];
         let mut inputs = [[0.; 2]; MAX_TRACKS];
         let mut levels = [0.; MAX_TRACKS];
         for &(idx, r, release) in &self.graph {
@@ -147,6 +153,9 @@ impl Renderer {
                 continue;
             };
             if !ROUTED {
+                if idx == self.tap {
+                    self.tapped = x;
+                }
                 self.peaks[*i] = self.peaks[*i].max(x[0].abs()).max(x[1].abs());
                 out[0] += x[0];
                 out[1] += x[1];
@@ -156,13 +165,16 @@ impl Renderer {
                 let g = duck(&mut self.env[idx], levels[j], release, r.amount);
                 x = x.map(|v| v * g);
             }
+            if idx == self.tap {
+                self.tapped = x;
+            }
             levels[idx] = x[0].abs().max(x[1].abs());
             self.peaks[*i] = self.peaks[*i].max(x[0].abs()).max(x[1].abs());
             for (k, (dest, mut g)) in r.sends.into_iter().enumerate() {
                 if dest.is_some()
                     && let Some(m) = &t.motion
                     && let Some(value) = m.lanes.read(
-                        [AutomationTarget::SendA, AutomationTarget::SendB][k],
+                        AutomationTarget::send(k),
                         self.clock.beat(self.position as f64 / self.rate) as f32,
                     )
                 {

@@ -136,6 +136,7 @@ impl Studio {
             Ok("editor") => Dock::Editor,
             Ok("automation") => Dock::Automation,
             Ok("cues") => Dock::Cues,
+            Ok("rack") => Dock::Rack,
             _ => Dock::Mixer,
         };
         self.show_producer = std::env::var_os("VIBE_SOLO").is_none();

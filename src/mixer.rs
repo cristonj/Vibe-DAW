@@ -1,15 +1,28 @@
 //! Draw channel strips and edit track routing, levels, and effects.
 
+use crate::editor::selection::Mix;
 use crate::{model::AutomationTarget as Target, skin::*, studio::*};
+use controllers::Live;
 use eframe::egui::*;
 
 mod effects;
+/// A track, or the master, its control and what to do with it.
+type Asked = (Option<usize>, Target, Ask);
 mod graph;
 mod panel;
 mod strip_menu;
+pub(crate) use effects::{PRESETS, preset};
 pub(crate) use panel::Panel;
-fn toggle(ui: &mut Ui, id: Id, at: Pos2, caption: &str, active: &mut bool, accent: Color32) {
-    let r = Rect::from_center_size(at, vec2(27., 21.));
+fn toggle(
+    ui: &mut Ui,
+    id: Id,
+    at: Pos2,
+    width: f32,
+    caption: &str,
+    active: &mut bool,
+    accent: Color32,
+) {
+    let r = Rect::from_center_size(at, vec2(width, 21.));
     if latch(ui, id, r, caption, *active, accent).clicked() {
         *active = !*active;
     }
@@ -26,7 +39,17 @@ fn mixer_hit(ui: &Ui, r: Rect, id: Id, automated: bool, cursor: CursorIcon) -> R
             .on_hover_cursor(cursor)
     }
 }
-fn pan(ui: &mut Ui, id: Id, r: Rect, value: &mut f32, col: Color32, auto: Option<f32>) -> bool {
+/// The controller linked to a control. The outer None means it takes none.
+type Link = Option<Option<u8>>;
+fn pan(
+    ui: &mut Ui,
+    id: Id,
+    r: Rect,
+    value: &mut f32,
+    col: Color32,
+    auto: Option<f32>,
+    link: Link,
+) -> Option<Ask> {
     let hit = mixer_hit(
         ui,
         r.expand2(vec2(6., 0.)),
@@ -36,7 +59,7 @@ fn pan(ui: &mut Ui, id: Id, r: Rect, value: &mut f32, col: Color32, auto: Option
     );
     let automated = auto.is_some();
     let mut displayed = auto.unwrap_or(*value);
-    let edit = value_menu(&hit, &mut displayed, -1.0..=1., 0., Some(automated));
+    let ask = control_menu(&hit, &mut displayed, -1.0..=1., 0., Some(automated), link);
     if !automated {
         *value = displayed;
     }
@@ -63,24 +86,29 @@ fn pan(ui: &mut Ui, id: Id, r: Rect, value: &mut f32, col: Color32, auto: Option
     }
     if automated {
         p.circle_filled(r.right_center() + vec2(6., -6.), 2., MINT);
-        return edit || hit.clicked();
+        return ask.or(hit.clicked().then_some(Ask::Automation));
     }
     hit.on_hover_text(format!(
         "Pan {:+.0} · double-click to center · Shift for precision",
         *value * 100.
     ));
-    edit
+    ask
 }
+#[allow(clippy::too_many_arguments)]
 fn fader(
     ui: &mut Ui,
     id: Id,
     r: Rect,
-    db: &mut f32,
+    base: &mut f32,
     peak: f32,
     col: Color32,
-    automation: Option<bool>,
-) -> bool {
-    let automated = automation.unwrap_or(false);
+    auto: Option<f32>,
+    link: Link,
+    master: bool,
+) -> Option<Ask> {
+    let automated = auto.is_some();
+    let mut lane = auto.unwrap_or(*base);
+    let db = if automated { &mut lane } else { base };
     let p = ui.painter();
     let x = r.center().x - 6.;
     let target = Rect::from_min_max(
@@ -105,7 +133,15 @@ fn fader(
     let pos = |db: f32| r.top() + r.height() * pos(db);
     let y = pos(*db);
     let active = resp.hovered() || resp.dragged();
-    let edit = value_menu(&resp, db, -60.0..=12., 0., automation) || automated && resp.clicked();
+    let ask = control_menu(
+        &resp,
+        db,
+        -60.0..=12.,
+        0.,
+        (!master).then_some(automated),
+        link,
+    )
+    .or((automated && resp.clicked()).then_some(Ask::Automation));
     if !automated {
         resp.on_hover_text(format!(
             "{:.1} dB · Shift for precision · double-click for unity",
@@ -152,8 +188,9 @@ fn fader(
         true,
     );
     fader_cap(p, pos2(x, y), active, col);
-    edit
+    ask
 }
+#[allow(clippy::too_many_arguments)]
 fn knob(
     ui: &mut Ui,
     r: Rect,
@@ -162,7 +199,8 @@ fn knob(
     value: &mut f32,
     col: Color32,
     mut auto: Option<f32>,
-) -> bool {
+    link: Link,
+) -> Option<Ask> {
     let automated = auto.is_some();
     let value = auto.as_mut().unwrap_or(value);
     let filter = label == "Low pass";
@@ -229,22 +267,18 @@ fn knob(
         format!("{:.0}%", *value * 100.)
     };
     centered_text(p, c + vec2(0., radius + 10.), &v, bold(12.), col);
-    value_menu(
+    control_menu(
         &hit,
         value,
         if filter { 40.0..=20000. } else { 0.0..=1. },
         if filter { 18000. } else { 0. },
         Some(automated),
-    ) || automated && hit.clicked()
+        link,
+    )
+    .or((automated && hit.clicked()).then_some(Ask::Automation))
 }
 impl Studio {
-    fn mixer_effects(
-        &mut self,
-        ui: &mut Ui,
-        fx_width: f32,
-        h: f32,
-        beat: f32,
-    ) -> Option<(usize, Target)> {
+    fn mixer_effects(&mut self, ui: &mut Ui, fx_width: f32, h: f32, live: &Live) -> Option<Asked> {
         let mut edit = None;
         let (fx, _) = ui.allocate_exact_size(vec2(fx_width, h), Sense::hover());
         let col = track_ink(tint(
@@ -329,16 +363,12 @@ impl Studio {
                 size,
             );
 
-            if knob(
-                ui,
-                r,
-                ui.id().with(("fx", n)),
-                name,
-                val,
-                accent,
-                t.automation.read(target, beat),
-            ) {
-                edit = Some((self.track, target));
+            let lane = t.automation.read(target, live.beat);
+            let ask = live.run((Some(t.id.0), target), val, lane, |v, auto, link| {
+                knob(ui, r, ui.id().with(("fx", n)), name, v, accent, auto, link)
+            });
+            if let Some(ask) = ask {
+                edit = Some((Some(self.track), target, ask));
             }
         }
         edit
@@ -354,10 +384,10 @@ impl Studio {
         let count = self.project.tracks.len() + 1;
         let width = ((available.x - fx_width - 12.) / count as f32).clamp(78., 158.);
         let h = available.y - 3.;
-        let beat = self.cursor_beat();
+        let live = self.live();
         let mut edit = None;
         ui.horizontal_top(|ui| {
-            edit = self.mixer_effects(ui, fx_width, h, beat);
+            edit = self.mixer_effects(ui, fx_width, h, &live);
             ScrollArea::horizontal().id_salt("channels").show(ui, |ui| {
                 let (area, _) = ui.allocate_exact_size(
                     vec2(
@@ -371,6 +401,10 @@ impl Studio {
                     ),
                     Sense::hover(),
                 );
+                // A short strip gives the row of the effects key to the fader.
+                const KEYS: f32 = 23.;
+                let low = area.height() < 250.;
+                let key = if low { 21. } else { 27. };
                 for i in 0..count {
                     let id = ui.id().with(("channel", i));
                     let master = i == count - 1;
@@ -394,7 +428,8 @@ impl Studio {
                     let top = r.top();
                     let bot = r.bottom();
                     let p = ui.painter();
-                    let selected = i == self.track;
+                    let selected = !master && self.track_lit(i);
+                    let before = (!master).then(|| Mix::of(&self.project.tracks[i]));
                     let metal = PANEL.lerp_to_gamma(RAISED, 0.47);
                     let face = raised(
                         p,
@@ -439,11 +474,7 @@ impl Studio {
                         .interact(header, id, Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text(name);
-                    let ink = if i == self.track || hit.hovered() {
-                        c
-                    } else {
-                        FG
-                    };
+                    let ink = if selected || hit.hovered() { c } else { FG };
                     let mut title = text::LayoutJob::simple_singleline(
                         name.to_owned(),
                         bold(if width < 95. { 11.5 } else { 13. }),
@@ -457,18 +488,24 @@ impl Studio {
                         ink,
                     );
                     if hit.clicked() && !master {
-                        self.select(i, Some(0))
+                        self.pick_track(i, &hit)
                     }
                     self.strip_menu(&hit, i, master);
                     let idx = (!master).then_some(i);
-                    if latch(
-                        ui,
-                        id.with("effects"),
+                    let effects = if low {
+                        let x = if master { center } else { center + KEYS };
+                        Rect::from_center_size(pos2(x, bot - 16.), vec2(21., 21.))
+                    } else {
                         Rect::from_center_size(
                             pos2(center, top + 65.),
                             vec2((r.width() - 10.).min(84.), 22.),
-                        ),
-                        "Effects",
+                        )
+                    };
+                    if latch(
+                        ui,
+                        id.with("effects"),
+                        effects,
+                        if low { "FX" } else { "Effects" },
                         idx.map_or(!self.project.master_fx.is_default(), |j| {
                             !self.project.tracks[j].fx.is_default()
                         }),
@@ -481,7 +518,8 @@ impl Studio {
 
                     let mark = idx.map_or(Mark::Master, |j| Mark::Mix(self.project.tracks[j].id.0));
                     light(ui.painter(), face, 7., self.glow.level(mark));
-                    let mut automation = None;
+                    let mut lane = None;
+                    let mut handle = (None, Target::Volume);
                     let (value, peak) = if master {
                         centered_text(
                             ui.painter(),
@@ -493,24 +531,25 @@ impl Studio {
                         (&mut self.project.master_db, self.levels_master)
                     } else {
                         let t = &mut self.project.tracks[i];
-                        automation = t.automation.read(Target::Volume, beat);
-                        if pan(
-                            ui,
-                            id.with("pan"),
-                            Rect::from_center_size(
-                                pos2(center, top + 42.),
-                                vec2(r.width() * 0.64, 18.),
-                            ),
-                            &mut t.pan,
-                            c,
-                            t.automation.read(Target::Pan, beat),
-                        ) {
-                            edit = Some((i, Target::Pan));
+                        lane = t.automation.read(Target::Volume, live.beat);
+                        handle.0 = Some(t.id.0);
+                        let at = Rect::from_center_size(
+                            pos2(center, top + 42.),
+                            vec2(r.width() * 0.64, 18.),
+                        );
+                        let written = t.automation.read(Target::Pan, live.beat);
+                        let on = (handle.0, Target::Pan);
+                        let ask = live.run(on, &mut t.pan, written, |v, auto, link| {
+                            pan(ui, id.with("pan"), at, v, c, auto, link)
+                        });
+                        if let Some(ask) = ask {
+                            edit = Some((Some(i), Target::Pan, ask));
                         }
                         toggle(
                             ui,
                             id.with("m"),
-                            pos2(center - 15., bot - 16.),
+                            pos2(center - if low { KEYS } else { 15. }, bot - 16.),
+                            key,
                             "M",
                             &mut t.mute,
                             AMBER,
@@ -518,7 +557,8 @@ impl Studio {
                         toggle(
                             ui,
                             id.with("s"),
-                            pos2(center + 15., bot - 16.),
+                            pos2(center + if low { 0. } else { 15. }, bot - 16.),
+                            key,
                             "S",
                             &mut t.solo,
                             MINT,
@@ -544,40 +584,43 @@ impl Studio {
                     }
                     // The same gain must land on the same row, including Master.
                     let end = bot - 60.;
-                    let automated = automation.is_some();
-                    let value = automation.as_mut().unwrap_or(value);
-                    if fader(
-                        ui,
-                        id.with("fader"),
-                        Rect::from_min_max(pos2(r.left(), top + 90.), pos2(r.right(), end)),
-                        value,
-                        peak,
-                        c,
-                        (!master).then_some(automated),
-                    ) {
-                        edit = Some((i, Target::Volume));
+                    let at = Rect::from_min_max(
+                        pos2(r.left(), top + if low { 65. } else { 90. }),
+                        pos2(r.right(), end),
+                    );
+                    let ask = live.run(handle, value, lane, |v, auto, link| {
+                        fader(ui, id.with("fader"), at, v, peak, c, auto, link, master)
+                    });
+                    if let Some(ask) = ask {
+                        edit = Some((idx, Target::Volume, ask));
                     }
-                    if automated {
+                    let value = live.shown(handle, *value, lane);
+                    if lane.is_some() {
                         ui.painter()
                             .circle_filled(pos2(center - 28., end + 19.), 2., MINT);
                     }
-                    let db = if *value <= -60. {
+                    let db = if value <= -60. {
                         "Off".into()
                     } else {
-                        format!("{:.1} dB", *value)
+                        format!("{value:.1} dB")
                     };
                     centered_text(
                         ui.painter(),
                         pos2(center, end + 19.),
                         &db,
                         bold(12.),
-                        if master || i == self.track { c } else { FG },
+                        if master || selected { c } else { FG },
                     );
+                    if let Some(before) = before
+                        && i < self.project.tracks.len()
+                    {
+                        self.share_mix(i, before);
+                    }
                 }
             });
         });
-        if let Some((track, target)) = edit {
-            self.open_automation(track, target);
+        if let Some((track, target, ask)) = edit {
+            self.asked(track, target, ask);
         }
     }
 }

@@ -44,6 +44,9 @@ pub fn pitch_name(n: u8) -> String {
     )
 }
 
+/// Colors a note can carry besides its track's own.
+pub const NOTE_COLORS: u8 = 15;
+
 /// A MIDI pitch with clip-relative start and duration in quarter notes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +57,9 @@ pub struct Note {
     pub velocity: f32,
     #[serde(default, skip_serializing_if = "Expression::is_default")]
     pub expression: Expression,
+    /// Marks a group of notes. Zero follows the track.
+    #[serde(default, skip_serializing_if = "plain")]
+    pub color: u8,
 }
 
 impl Note {
@@ -64,6 +70,7 @@ impl Note {
             duration,
             velocity,
             expression: Expression::default(),
+            color: 0,
         }
     }
 }
@@ -141,6 +148,46 @@ impl Clip {
             link: None,
             group: None,
         }
+    }
+    pub(super) fn check_shape(&self) -> Result<()> {
+        ensure!(
+            self.name.len() <= 256
+                && self.start >= 0.
+                && self.length >= 0.01
+                && self.end() <= MAX_BEATS,
+            "Invalid clip or beyond 4096 quarter notes"
+        );
+        Ok(())
+    }
+    pub(super) fn check_performance(&self) -> Result<()> {
+        ensure!(
+            self.controls.len() <= MAX_CONTROL_POINTS
+                && self
+                    .controls
+                    .iter()
+                    .all(|p| (0.0..=MAX_BEATS).contains(&p.beat)
+                        && p.control.range().contains(&p.value)
+                        && !matches!(p.control, Control::Cc(n) if n > 127)),
+            "Invalid performance control"
+        );
+        for n in &self.notes {
+            ensure!(
+                n.expression.valid(),
+                "Invalid note expression in {}",
+                self.name
+            );
+            ensure!(
+                n.pitch < 128
+                    && n.start >= 0.
+                    && n.start < self.length
+                    && (MIN_NOTE_BEATS..=MAX_BEATS).contains(&n.duration)
+                    && (0.0..=1.).contains(&n.velocity)
+                    && n.color <= NOTE_COLORS,
+                "Invalid note in {}",
+                self.name
+            );
+        }
+        Ok(())
     }
     pub fn end(&self) -> f32 {
         self.start + self.length

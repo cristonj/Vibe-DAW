@@ -41,11 +41,12 @@ impl Studio {
                 }
                 let tabs = [
                     (Dock::Editor, editor),
+                    (Dock::Rack, "Rack"),
                     (Dock::Mixer, "Mixer"),
                     (Dock::Automation, "Automation"),
                     (Dock::Cues, "Notes & lyrics"),
                 ];
-                let single = width < 550.;
+                let single = width < 610.;
                 if single {
                     let current = tabs.iter().find(|(d, _)| *d == self.dock).unwrap().1;
                     let hit = ui.add(InkButton::new(current).dropdown());
@@ -79,6 +80,21 @@ impl Studio {
                         self.panes.collapsed = !folded;
                         toggle_sound(ui.ctx(), folded);
                         ui.ctx().request_repaint();
+                    }
+                    if !folded && matches!(self.dock, Dock::Mixer | Dock::Automation) {
+                        let on = self.controls.write;
+                        let write = InkButton::selectable(on, "Write")
+                            .frame_when_inactive(true)
+                            .leading(Icon::Pen, if on { AMBER } else { DIM });
+                        if ui
+                            .add(write)
+                            .on_hover_text(
+                                "Write fader, knob and controller moves into automation while the song plays",
+                            )
+                            .clicked()
+                        {
+                            self.controls.write = !on;
+                        }
                     }
                     if self.dock == Dock::Automation
                         && !folded
@@ -252,6 +268,7 @@ impl Studio {
         match self.dock {
             Dock::Cues => self.cues(ui),
             Dock::Mixer => self.mixer(ui),
+            Dock::Rack => self.rack_ui(ui),
             Dock::Automation => self.automation_ui(ui),
             Dock::Editor => match self.selected() {
                 None => {

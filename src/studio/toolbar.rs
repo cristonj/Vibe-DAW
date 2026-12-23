@@ -30,16 +30,22 @@ fn meter_label(ui: &mut Ui, label: &str, heading: bool) {
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Label, ui.is_enabled(), label));
 }
 
+/// The raised key every control in the top bar shares. A control that is on
+/// stays pressed in and lighter.
+pub(super) fn cap(p: &Painter, r: Rect, hit: &Response, on: bool) -> Rect {
+    let fill = if on {
+        RAISED.lerp_to_gamma(FG, 0.2)
+    } else {
+        RAISED
+    };
+    key_face(p, r, hit, fill, on)
+}
+
 fn icon_key(ui: &mut Ui, glyph: Icon, label: &str, selected: bool) -> Response {
     let (r, hit) = ui.allocate_exact_size(Vec2::splat(ACTION_HEIGHT), Sense::click());
     let p = ui.painter();
-    let face = quiet_face(p, r, &hit, selected);
-    let ink = if selected {
-        ACCENT.lerp_to_gamma(FG, 0.22)
-    } else {
-        FG
-    };
-    icon(p, face.center(), glyph, ink);
+    let face = cap(p, r, &hit, selected);
+    icon(p, face.center(), glyph, FG);
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
     hit.on_hover_cursor(CursorIcon::PointingHand)
 }
@@ -60,7 +66,7 @@ fn action_key(
     let p = ui.painter();
     let open = matches!(adornment, Adornment::Menu)
         && Popup::is_id_open(ui.ctx(), Popup::default_response_id(&hit));
-    let face = quiet_face(p, r, &hit, open);
+    let face = cap(p, r, &hit, open);
     let text = p.layout_no_wrap(label.into(), bold(13.5), ink);
     let center = face.center();
     let text_width = text.mesh_bounds.width();
@@ -114,7 +120,9 @@ fn action_item(ui: &mut Ui, title: &str, shortcut: &str) -> bool {
     hit.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
-fn tempo(ui: &mut Ui, r: Rect, bpm: &mut f32) {
+/// `axis` is the line the digits sit on. It can be off the middle of `r`, so
+/// stacked readouts read as a pair while each keeps a tall target.
+fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) {
     let mut cell = ui.new_child(
         UiBuilder::new()
             .id_salt("tempo")
@@ -139,10 +147,12 @@ fn tempo(ui: &mut Ui, r: Rect, bpm: &mut f32) {
     );
     if !editing {
         let p = ui.painter();
-        let r = quiet_face(p, r, &hit, false);
+        let stacked = r.height() < 25.;
+        let reach = (axis - r.top()).min(r.bottom() - axis);
+        let face = Rect::from_x_y_ranges(r.x_range(), axis - reach..=axis + reach);
+        let r = quiet_face(p, face, &hit, false);
         let s = format!("{bpm:.2}");
         let s = s.strip_suffix('0').unwrap_or(&s);
-        let stacked = r.height() < 25.;
         let g = p.layout_no_wrap(s.into(), bold(if stacked { 12.5 } else { 15.5 }), FG);
         let unit = p.layout_no_wrap("BPM".into(), bold(if stacked { 10. } else { 11.5 }), DIM);
         let left = r.center().x - (g.mesh_bounds.width() + unit.mesh_bounds.width() + 5.) * 0.5;
@@ -183,8 +193,8 @@ impl Studio {
                 .min_scrolled_height(height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    if action_item(ui, "Threads…", &self.key_hint(Hotkey::Threads)) {
-                        self.open_threads();
+                    if action_item(ui, "Find any action…", &self.key_hint(Hotkey::Palette)) {
+                        self.palette.open = true;
                         ui.close();
                     }
                     if action_item(ui, "Projects…", &self.key_hint(Hotkey::Projects)) {
@@ -594,8 +604,8 @@ impl Studio {
         let stop = format!("Stop · {}", self.key_hint(Hotkey::Stop));
         let play = format!("Play or pause · {}", self.key_hint(Hotkey::Play));
         let keys = [
-            (Icon::Start, "Return to the beginning", RAISED, FG),
-            (Icon::Stop, stop.as_str(), RAISED, FG),
+            (Icon::Start, "Return to the beginning"),
+            (Icon::Stop, stop.as_str()),
             (
                 if self.playing {
                     Icon::Pause
@@ -603,23 +613,19 @@ impl Studio {
                     Icon::Play
                 },
                 play.as_str(),
-                MINT,
-                BASE,
             ),
-            (
-                Icon::Loop,
-                "Loop selected bars",
-                if repeat { ACCENT } else { RAISED },
-                if repeat { BASE } else { DIM },
-            ),
+            (Icon::Loop, "Loop selected bars"),
         ];
         let compact = r.width() < STRIP - 1.;
         let key_size = if compact { 28. } else { 34. };
+        // Play is the key everyone reaches for, so it is the widest and the only bright one.
+        let extra = if compact { 6. } else { 12. };
         let slot = |i: usize| {
-            let at = c + vec2(6. + key_size / 2. + (key_size + 4.) * i as f32, 0.);
-            Rect::from_center_size(at, vec2(key_size, 34.))
+            let left = 5. + (key_size + 4.) * i as f32 + if i > 2 { extra } else { 0. };
+            let width = key_size + if i == 2 { extra } else { 0. };
+            Rect::from_min_size(c + vec2(left, -17.), vec2(width, 34.))
         };
-        for (i, (glyph, hint, fill, ink)) in keys.into_iter().enumerate() {
+        for (i, (glyph, hint)) in keys.into_iter().enumerate() {
             if i == 3 {
                 self.record_button(ui, slot(3));
             }
@@ -627,8 +633,27 @@ impl Studio {
             let hit = ui
                 .interact(key, ui.id().with(("transport", i)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
-            let face = key_face(&p, key, &hit, fill, false);
-            icon(&p, face.center(), glyph, ink);
+            if i == 2 {
+                // The brand's own colors invite a press. Pause steps back to white.
+                let face = if self.playing {
+                    key_face(&p, key, &hit, ACCENT, true)
+                } else {
+                    if hit.clicked() {
+                        press_sound(ui.ctx());
+                    }
+                    let face = brand_key(&p, &hit, key.shrink2(vec2(0.7, 0.5)), 5.);
+                    if hit.has_focus() {
+                        let ring = Stroke::new(1_f32, FG);
+                        p.rect_stroke(key.expand(1.), 8., ring, StrokeKind::Inside);
+                    }
+                    face
+                };
+                icon(&p, face.center(), glyph, BASE);
+            } else {
+                let on = matches!(glyph, Icon::Loop) && repeat;
+                let face = cap(&p, key, &hit, on);
+                icon(&p, face.center(), glyph, FG);
+            }
             hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), hint));
             if hit.on_hover_text(hint).clicked() {
                 if matches!(glyph, Icon::Loop) {
@@ -651,6 +676,8 @@ impl Studio {
         }
         let stacked = r.width() < SHORT_STRIP - 1.;
         let meter_left = r.right() - if compact { 56. } else { 58. };
+        // Distance from the strip's center to each stacked line.
+        let line_offset = if stacked { 7.5 } else { 0. };
         let (clock, bpm) = if stacked {
             // Keep the entire lower row draggable for tempo and time signature
             // accessible at the right.
@@ -663,9 +690,10 @@ impl Studio {
             )
         } else {
             let clock_right = r.right() - if compact { 148. } else { 158. };
+            divider(&p, pos2(slot(4).right() + 5., c.y));
             divider(&p, pos2(clock_right, c.y));
             (
-                r.with_min_x(slot(4).right())
+                r.with_min_x(slot(4).right() + 5.)
                     .with_max_x(clock_right)
                     .shrink2(vec2(0., 4.)),
                 Rect::from_center_size(
@@ -690,17 +718,22 @@ impl Studio {
             .interact(clock, ui.id().with("position"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
         hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &time));
-        centered_text(
-            &p,
-            clock.center(),
-            &time,
-            bold(if compact || time.len() > 9 { 14. } else { 17.5 }),
-            AMBER,
-        );
+        // The digits that count stand out. Leading zeros only hold their place.
+        let quiet = time
+            .find(|c: char| matches!(c, '1'..='9'))
+            .unwrap_or(time.len().saturating_sub(1));
+        let font = bold(if compact || time.len() > 9 { 14. } else { 17.5 });
+        let mut job = text::LayoutJob::default();
+        for (part, ink) in [(&time[..quiet], DIM), (&time[quiet..], FG)] {
+            job.append(part, 0., TextFormat::simple(font.clone(), ink));
+        }
+        let g = p.layout_job(job);
+        let at = pos2(clock.center().x, c.y - line_offset);
+        p.galley(ink_origin(&g, at, Align::Center), g, FG);
         if hit.on_hover_text(hint).clicked() {
             self.count_time ^= true;
         }
-        tempo(ui, bpm, &mut self.project.bpm);
+        tempo(ui, bpm, c.y + line_offset, &mut self.project.bpm);
         light(&p, bpm, 5., self.glow.level(Mark::Tempo));
         divider(&p, pos2(meter_left, c.y));
         let meter = Rect::from_center_size(r.right_center() - vec2(30., 0.), vec2(50., 30.));
@@ -747,7 +780,7 @@ impl Studio {
             .max_rect()
             .center()
             .x
-            .max(outer.left() + 144. + history_width + width / 2.)
+            .max(outer.left() + 152. + history_width + width / 2.)
             .min(outer.right() - actions - 2. * GAP - width / 2.);
         let strip = Rect::from_center_size(pos2(axis, outer.center().y), vec2(width, 42.));
         let left = outer.with_max_x(strip.left() - 2. * GAP);
@@ -760,10 +793,8 @@ impl Studio {
             |ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 let music = self.wordmark_music();
-                self.wordmark.draw(ui, music);
-                if left.width() >= 292. {
-                    ui.add_space(GAP);
-                }
+                self.wordmark.header(ui, music);
+                ui.add_space(1.5 * GAP);
                 self.file_menu(ui, history_menu, export_menu);
                 title_end = ui.cursor().min.x;
                 if history_menu {
@@ -883,7 +914,7 @@ impl Studio {
                 let save = if icon_save {
                     let (rect, hit) =
                         ui.allocate_exact_size(Vec2::splat(ACTION_HEIGHT), Sense::click());
-                    let face = quiet_face(ui.painter(), rect, &hit, false);
+                    let face = cap(ui.painter(), rect, &hit, false);
                     icon(ui.painter(), face.center(), Icon::Save, ink);
                     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Save"));
                     hit.on_hover_cursor(CursorIcon::PointingHand)

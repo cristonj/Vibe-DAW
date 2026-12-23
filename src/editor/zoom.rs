@@ -11,7 +11,55 @@ pub(super) fn anchored(offset: f32, width: f32, playhead: f32, ratio: f32) -> f3
     (offset + anchor * (ratio - 1.)).max(0.)
 }
 
+/// How a timeline stood last frame.
+#[derive(Clone, Copy, Default)]
+struct Page {
+    offset: f32,
+    /// The playhead was in view, so it may take the view along.
+    held: bool,
+    playing: bool,
+}
+
 impl Studio {
+    /// Turns the page when the song runs out of view. Scrolling away lets go
+    /// until the playhead is back in view or playback starts again.
+    /// `head` is None while the playhead is not on this timeline at all.
+    pub(super) fn follow(
+        &self,
+        ctx: &Context,
+        id: Id,
+        offset: f32,
+        room: f32,
+        content: f32,
+        head: Option<f32>,
+    ) -> Option<f32> {
+        let last: Page = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+        if ctx.input(|i| i.pointer.any_down()) {
+            return None;
+        }
+        let held = head.is_none_or(|x| (offset..offset + room).contains(&x));
+        let still = (offset - last.offset).abs() < 1.;
+        let mut page = Page {
+            offset,
+            held,
+            playing: self.playing,
+        };
+        let turn = self.follow
+            && self.playing
+            && !held
+            && (!last.playing || last.held && still)
+            && content > room;
+        let to = head
+            .filter(|_| turn)
+            .map(|x| (x - room * 0.08).clamp(0., content - room));
+        if let Some(to) = to {
+            page.offset = to;
+            page.held = true;
+        }
+        ctx.data_mut(|d| d.insert_temp(id, page));
+        to
+    }
+
     pub(crate) fn timeline_zoom(&mut self, ui: &mut Ui, width: f32) {
         let (left, ppb, _) = self.arrangement_scale(width);
         let old = self.zoom;

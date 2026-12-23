@@ -13,8 +13,9 @@ pub(crate) mod cues;
 mod dock;
 pub(crate) mod menu;
 mod note_menu;
+pub(crate) mod rack;
 mod roll;
-mod selection;
+pub(crate) mod selection;
 mod takes;
 #[cfg(test)]
 mod tests;

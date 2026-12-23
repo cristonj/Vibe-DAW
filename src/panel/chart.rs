@@ -239,18 +239,34 @@ fn charts(source: &str) -> impl Iterator<Item = (std::ops::Range<usize>, Chart)>
 pub(super) fn phone_charts(source: &str) -> impl Iterator<Item = serde_json::Value> + '_ {
     charts(source).map(|(_,c)|serde_json::json!({"kind":"chart","style":match c.kind {Kind::Bars=>"bars",Kind::Line=>"line"},"title":c.title,"unit":c.unit,"labels":c.labels,"values":c.values,"before":c.before}))
 }
+/// What a reply shows as more than running text.
+enum Block {
+    Chart(Chart),
+    Table(markdown::Table),
+}
 pub(super) fn reply(ui: &mut Ui, source: &str) -> Response {
-    if !source.contains("vibe-chart") {
+    let mut blocks: Vec<_> = Vec::new();
+    if source.contains("vibe-chart") {
+        blocks.extend(charts(source).map(|(r, c)| (r, Block::Chart(c))));
+    }
+    if source.contains('|') {
+        blocks.extend(markdown::tables(source).map(|(r, t)| (r, Block::Table(t))));
+    }
+    if blocks.is_empty() {
         return ui.add(markdown::reply(source));
     }
+    blocks.sort_by_key(|(range, _)| range.start);
     ui.vertical(|ui| {
         let mut start = 0;
-        for (range, chart) in charts(source) {
+        for (range, block) in blocks {
             let text = source[start..range.start].trim();
             if !text.is_empty() {
                 ui.add(markdown::reply(text));
             }
-            chart.show(ui);
+            match block {
+                Block::Chart(c) => c.show(ui),
+                Block::Table(t) => t.show(ui),
+            }
             start = range.end;
         }
         let tail = source[start..].trim();

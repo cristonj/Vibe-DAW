@@ -406,14 +406,15 @@ impl Studio {
                             .add_enabled_ui(enabled, |ui| {
                                 let (r, hit) =
                                     ui.allocate_exact_size(vec2(42., 36.), Sense::click());
-                                let fill = if i == 1 {
-                                    MINT
-                                } else if i == 3 && looping {
-                                    FG
+                                let face = if i == 1 {
+                                    if self.playing {
+                                        key_face(ui.painter(), r, &hit, ACCENT, true)
+                                    } else {
+                                        brand_key(ui.painter(), &hit, r.shrink2(vec2(0.7, 0.5)), 5.)
+                                    }
                                 } else {
-                                    RAISED
+                                    super::toolbar::cap(ui.painter(), r, &hit, i == 3 && looping)
                                 };
-                                let face = key_face(ui.painter(), r, &hit, fill, i == 3 && looping);
                                 (hit.on_hover_cursor(CursorIcon::PointingHand), face.center())
                             })
                             .inner;
@@ -425,7 +426,7 @@ impl Studio {
                                 glyph,
                                 if !enabled {
                                     BORDER
-                                } else if i == 1 || i == 3 && looping {
+                                } else if i == 1 {
                                     BASE
                                 } else {
                                     FG

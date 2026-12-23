@@ -487,6 +487,7 @@ mod tests {
             name: "Effect".into(),
             instrument: false,
             controls: vec![],
+            programs: None,
         }
         .slot();
         slot.set(5, 0.123456789012345);

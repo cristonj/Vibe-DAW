@@ -6,6 +6,99 @@ pub(super) fn reply(source: &str) -> Label {
     Label::new(layout(source)).wrap().selectable(true)
 }
 
+/// A table with a header row. Every cell keeps its own formatting.
+pub(super) struct Table(Vec<Vec<text::LayoutJob>>);
+
+pub(super) fn tables(source: &str) -> impl Iterator<Item = (std::ops::Range<usize>, Table)> + '_ {
+    let mut rows = Vec::new();
+    Parser::new_ext(source, Options::ENABLE_TABLES)
+        .into_offset_iter()
+        .filter_map(move |(event, range)| {
+            match event {
+                Event::Start(Tag::TableHead | Tag::TableRow) => rows.push(Vec::new()),
+                Event::Start(Tag::TableCell) => {
+                    let text = source[range].trim_matches(['|', ' ']);
+                    let mut cell = layout(&text.replace("\\|", "|"));
+                    if rows.len() == 1 {
+                        for s in &mut cell.sections {
+                            s.format.font_id = bold(13.);
+                        }
+                    }
+                    rows.last_mut()?.push(cell);
+                }
+                Event::End(TagEnd::Table) => {
+                    return Some((range, Table(std::mem::take(&mut rows))));
+                }
+                _ => {}
+            }
+            None
+        })
+}
+
+/// Columns keep their natural width while they fit. Then the widest ones give way.
+fn columns(mut natural: Vec<f32>, room: f32) -> Vec<f32> {
+    let mut left = room.max(1.);
+    let mut order: Vec<_> = (0..natural.len()).collect();
+    order.sort_by(|a, b| natural[*a].total_cmp(&natural[*b]));
+    for (done, &i) in order.iter().enumerate() {
+        let share = left / (order.len() - done) as f32;
+        natural[i] = natural[i].min(share);
+        left -= natural[i];
+    }
+    natural
+}
+
+impl Table {
+    pub(super) fn show(self, ui: &mut Ui) {
+        const GAP: f32 = 16.;
+        const PAD: f32 = 6.;
+        let count = self.0.iter().map(Vec::len).max().unwrap_or(0);
+        if count == 0 {
+            return;
+        }
+        let width = ui.available_width();
+        let mut natural = vec![0f32; count];
+        for row in &self.0 {
+            for (i, cell) in row.iter().enumerate() {
+                let size = ui.fonts(|f| f.layout_job(cell.clone())).size();
+                natural[i] = natural[i].max(size.x.ceil() + 1.);
+            }
+        }
+        let widths = columns(natural, width - GAP * (count - 1) as f32);
+        ui.add_space(4.);
+        let last = self.0.len() - 1;
+        for (n, row) in self.0.into_iter().enumerate() {
+            let line = ui
+                .horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = GAP;
+                    for (cell, width) in row.into_iter().zip(&widths) {
+                        ui.allocate_ui_with_layout(
+                            vec2(*width, 0.),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(*width);
+                                ui.add(Label::new(cell).wrap().selectable(true));
+                            },
+                        );
+                    }
+                })
+                .response
+                .rect;
+            ui.add_space(PAD);
+            if n < last {
+                let ink = Color32::from_white_alpha(if n == 0 { 60 } else { 22 });
+                let y = line.bottom() + PAD * 0.5 + 1.;
+                ui.painter().hline(
+                    line.left()..=line.left() + width,
+                    y,
+                    Stroke::new(1_f32, ink),
+                );
+            }
+        }
+        ui.add_space(4.);
+    }
+}
+
 fn layout(source: &str) -> text::LayoutJob {
     let mut job = text::LayoutJob::default();
     let mut style = TextFormat {
@@ -115,6 +208,29 @@ fn layout(source: &str) -> text::LayoutJob {
     job
 }
 
+#[cfg(test)]
+#[test]
+fn tables_become_rows_and_columns_that_fit() {
+    let source = "Before\n\n| Bar | What happens |\n|---|---|\n| 1 | **Clean** guitar |\n| 9 | Bass \\| toms |\n\nAfter";
+    let (range, table) = tables(source).next().unwrap();
+    assert!(source[..range.start].trim() == "Before" && source[range.end..].trim() == "After");
+    let text: Vec<Vec<_>> = table
+        .0
+        .iter()
+        .map(|r| r.iter().map(|c| c.text.as_str()).collect())
+        .collect();
+    assert_eq!(
+        text,
+        [
+            ["Bar", "What happens"],
+            ["1", "Clean guitar"],
+            ["9", "Bass | toms"]
+        ]
+    );
+    assert_eq!(tables("a | b, not a table").count(), 0);
+    assert_eq!(columns(vec![20., 60.], 100.), [20., 60.]);
+    assert_eq!(columns(vec![20., 400., 90.], 200.), [20., 90., 90.]);
+}
 #[cfg(test)]
 #[test]
 fn formats_nested_markdown_without_changing_code() {

@@ -14,6 +14,8 @@ pub struct Options {
     pub log: crate::providers::work::Log,
     /// The newest draft for the arrangement to show, until someone takes it.
     pub draft: Arc<Mutex<Option<Project>>>,
+    /// The checklist and the open question.
+    pub board: board::Board,
     pub listen: bool,
     pub web: bool,
     /// Whether the sample search may look online.
@@ -151,6 +153,29 @@ pub(crate) fn tools() -> Value {
             }})
         ),
         tool(
+            "plan",
+            "Show the plan",
+            "Show the musician a checklist for work with three or more steps, and send the whole list again as each step starts or finishes.",
+            json!({"type":"object","required":["steps"],"properties":{"steps":{"type":"array","maxItems":12,"items":{
+                "type":"object","required":["step","status"],"properties":{
+                    "step":{"type":"string","description":"A few plain words"},
+                    "status":{"type":"string","enum":["todo","doing","done"]}}}}}}),
+        ),
+        tool(
+            "ask",
+            "Ask the musician",
+            "Ask one question and wait for the answer. Only when a wrong guess would waste the work. Offer 2-4 short options, best first. They can also type their own.",
+            json!({"type":"object","required":["question"],"properties":{
+                "question":{"type":"string"},
+                "options":{"type":"array","maxItems":5,"items":{"type":"string"}}}}),
+        ),
+        tool(
+            "skill",
+            "Producer skills",
+            "List or read musical procedures. Save a new skill at revision 0, update or undo with the current revision. Built-ins are read-only.",
+            json!({"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["list","read","save","undo"]},"name":{"type":"string"},"revision":{"type":"integer"},"description":{"type":"string"},"procedure":{"type":"string"}}})
+        ),
+        tool(
             "note",
             "Remember the plan",
             "Replace this thread's working notes: a concise musical plan, decisions and remaining work. Up to 2048 bytes.",
@@ -176,6 +201,7 @@ impl Prompt {
         stage: &'a dyn Fn(&'static str),
     ) -> Workspace<'a> {
         let mut sampler = sampling::Sampler::new(cancel, stage);
+        sampler.attachments = &request.attachments;
         sampler.repo = options.repo.clone();
         sampler.online = options.online;
         Workspace {
@@ -208,7 +234,35 @@ impl Workspace<'_> {
             "inspect" => items(args, "queries").and_then(|v| self.inspect(&v)),
             "script" => self.script(args["code"].as_str().unwrap_or_default()),
             "act" => items(args, "actions").and_then(|v| self.act(v)),
+            "skill" => {
+                let write = matches!(args["action"].as_str(), Some("save" | "undo"));
+                let log = &self.options.log;
+                let step = log.start(
+                    if write {
+                        "Updating Producer skills"
+                    } else {
+                        "Checking Producer skills"
+                    },
+                    json!({"action":args["action"],"name":args["name"]}),
+                );
+                let result = learned::run(
+                    args,
+                    !self.request.ask && self.scope.target.is_none() && !(self.sampler.cancel)(),
+                );
+                log.finish(
+                    step,
+                    if write {
+                        result.as_ref().ok().cloned().unwrap_or_default()
+                    } else {
+                        Value::Null
+                    },
+                    result.is_err(),
+                );
+                result.map(|v| (v, None))
+            }
             "note" => self.note(args["text"].as_str().unwrap_or_default()),
+            "plan" => self.options.board.plan(args).map(|v| (v, None)),
+            "ask" => self.ask(args),
             _ => Err(anyhow::anyhow!("Vibe has no tool named {tool}")),
         };
         let failed = result.is_err();
@@ -530,6 +584,23 @@ impl Workspace<'_> {
         }
         Ok((json!({"queued":queued}), None))
     }
+    fn ask(&mut self, args: &Value) -> Result<Reading> {
+        (self.stage)("Waiting for your answer");
+        let log = self.options.log.clone();
+        let step = log.start("Asked you", args.clone());
+        let cancel = self.sampler.cancel;
+        match self.options.board.ask(args, &|| cancel()) {
+            Ok((question, answer)) => {
+                let row = json!({"question":question,"answer":answer});
+                log.finish(step, row.clone(), false);
+                Ok((row, None))
+            }
+            Err(e) => {
+                log.finish(step, json!({"error":e.to_string()}), true);
+                Err(e)
+            }
+        }
+    }
     fn note(&mut self, text: &str) -> Result<Reading> {
         ensure!(text.len() <= 2048, "Notes exceed 2048 bytes");
         self.options.log.text(text);
@@ -568,10 +639,24 @@ impl Workspace<'_> {
             ensure!(!(self.sampler.cancel)(), "Cancelled");
             (self.stage)(q.stage());
             let step = log.start(&format!("{}{}", q.stage(), self.place(args)), args.clone());
-            let mut v = self
-                .read(&q)
-                .unwrap_or_else(|e| json!({"error":e.to_string()}));
-            q.reveal(&self.draft.project, &mut self.scope);
+            let value = if let Inspect::Audition { source, offset } = &q {
+                let listen = self.hears && self.options.listen && wav.is_none();
+                self.sampler
+                    .audition(&self.draft.project.samples, source, *offset, listen)
+                    .map(|(mut v, bytes)| {
+                        v["audio_attached"] = json!(bytes.is_some());
+                        if bytes.is_some() {
+                            wav = bytes;
+                        }
+                        v
+                    })
+            } else {
+                self.read(&q)
+            };
+            let mut v = value.unwrap_or_else(|e| json!({"error":e.to_string()}));
+            if v.get("error").is_none() {
+                q.reveal(&self.draft.project, &mut self.scope);
+            }
             if matches!(q, Inspect::Listen(_)) {
                 let status = if !self.hears {
                     "This model has no audio input. Use the measurements"
@@ -595,7 +680,7 @@ impl Workspace<'_> {
             }
             let v = page(v, index);
             // Raw file contents must not be copied into the saved work log.
-            let log_value = if matches!(q, Inspect::Attachment { .. }) {
+            let log_value = if matches!(q, Inspect::Attachment { .. } | Inspect::Reference { .. }) {
                 Value::Null
             } else {
                 v.clone()

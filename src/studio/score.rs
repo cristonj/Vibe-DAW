@@ -1,17 +1,22 @@
 //! Parts, transposition and reading options belong to a project tab, never to the mix.
 use super::*;
+mod chords;
 mod hands;
 mod layout;
 mod listen;
 mod music;
 mod page;
+mod reading;
+pub(crate) use reading::inspect_score;
 mod rhythm;
+const GRIDS: [i32; 4] = [24, 12, 6, 3];
 pub(super) mod xml;
 use crate::model::{KeyChange, MeterMap, SharedList, Signature};
 use music::*;
 use rhythm::*;
 pub(super) use xml::save;
 const PAGE_BARS: u32 = 2048;
+const ZOOM: [f32; 2] = [0.25, 2.];
 
 #[derive(Clone)]
 pub(super) struct Score {
@@ -26,6 +31,8 @@ pub(super) struct Score {
     concert: bool,
     names: bool,
     fingers: bool,
+    /// Chord diagrams over guitar parts.
+    chords: bool,
     muted: bool,
     paper: bool,
     scale: f32,
@@ -35,6 +42,100 @@ pub(super) struct Score {
     engraving: layout::Engraving,
 }
 impl Score {
+    /// Called from the Connect worker. Use the engraved fingerings, including the
+    /// score's eight-bar rule for repeated shapes.
+    pub(super) fn phone_chords(&mut self, p: &Project) -> anyhow::Result<Vec<serde_json::Value>> {
+        use serde_json::json;
+        use std::time::{Duration, Instant};
+
+        anyhow::ensure!(
+            self.last - self.first < PAGE_BARS,
+            "Choose a shorter section for chord diagrams."
+        );
+        if !self.active(p).any(|(part, _)| part.instrument == "Guitar") {
+            // A piano chord has a name but no guitar fingering. Use the same
+            // quantized onsets as the printed score, ignoring tied continuations.
+            let mut events = vec![];
+            for (part, t) in self
+                .active(p)
+                .filter(|(part, _)| part.clef != Clef::Percussion)
+            {
+                let bars = measures(p, t, false, self.first, self.last, self);
+                for (i, bar) in bars.iter().enumerate() {
+                    let number = self.first + i as u32;
+                    let flat = fifths(
+                        p.key_at(p.meter.bar_start(number)),
+                        part.shift(self.concert),
+                    ) < 0;
+                    for slice in bar {
+                        let mut notes: Vec<_> = slice
+                            .notes
+                            .iter()
+                            .filter(|n| n.start == slice.at)
+                            .map(|n| n.midi)
+                            .collect();
+                        if notes.len() < 3 {
+                            continue;
+                        }
+                        notes.sort_unstable();
+                        if let Some(name) = chords::name(&notes, flat) {
+                            events.push((number, slice.at, name));
+                            anyhow::ensure!(
+                                events.len() <= 4096,
+                                "Choose fewer parts to show chords."
+                            );
+                        }
+                    }
+                }
+            }
+            events.sort();
+            events.dedup();
+            return Ok(events
+                .into_iter()
+                .map(|(bar, _, name)| json!({"bar":bar,"name":name}))
+                .collect());
+        }
+        self.chords = true;
+        let started = Instant::now();
+        let page = loop {
+            if let Some(page) = layout::page(p, self, self.first, self.last) {
+                break page;
+            }
+            anyhow::ensure!(
+                started.elapsed() < Duration::from_secs(15),
+                "Score took too long. Choose fewer tracks."
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let mut chords = vec![];
+        for (i, bar) in page.bars.iter().enumerate() {
+            let mut events = vec![];
+            for row in &page.rows {
+                for staff in &row.staves {
+                    for (tick, d) in staff.chords(i) {
+                        let mut entry = json!({"bar":bar.number,"name":d.title()});
+                        if !d.again {
+                            let strings: Vec<_> = d
+                                .strings
+                                .iter()
+                                .map(|h| h.map(|h| (h.fret, h.finger)))
+                                .collect();
+                            entry["shape"] = json!({"base":d.base,"rows":d.rows,"open":staff.open,"strings":strings,"barre":d.barre()});
+                        }
+                        events.push((*tick, entry));
+                        anyhow::ensure!(
+                            events.len() + chords.len() <= 4096,
+                            "Choose fewer parts for chord diagrams."
+                        );
+                    }
+                }
+            }
+            events.sort_by_key(|event| event.0);
+            chords.extend(events.into_iter().map(|(_, entry)| entry));
+        }
+        Ok(chords)
+    }
+
     pub(super) fn new(p: &Project) -> Self {
         Self {
             page: 0,
@@ -47,6 +148,7 @@ impl Score {
             concert: true,
             names: false,
             fingers: false,
+            chords: false,
             muted: false,
             paper: false,
             scale: 0.85,
@@ -201,7 +303,7 @@ impl Score {
         ));
         ui.separator();
         ui.ink_menu_button(format!("Grid  1/{}", 96 / self.grid), |ui| {
-            for i in [24, 12, 6, 3] {
+            for i in GRIDS {
                 if ui
                     .ink_selectable_value(&mut self.grid, i, format!("1/{}", 96 / i))
                     .clicked()
@@ -229,6 +331,7 @@ impl Score {
                 ("Concert pitch", &mut self.concert),
                 ("Note names", &mut self.names),
                 ("Fingering", &mut self.fingers),
+                ("Chord diagrams", &mut self.chords),
                 ("Section markers", &mut self.markers),
                 ("Include muted clips", &mut self.muted),
                 ("Light paper", &mut self.paper),
@@ -238,7 +341,7 @@ impl Score {
             }
         });
         if ui.ink_button("−").clicked() {
-            self.scale = (self.scale - 0.1).max(0.65)
+            self.zoom(-1.)
         }
         if ui
             .ink_button(format!("{:.0}%", self.scale * 100.))
@@ -247,8 +350,15 @@ impl Score {
             self.scale = 1.
         }
         if ui.ink_button("+").clicked() {
-            self.scale = (self.scale + 0.1).min(2.)
+            self.zoom(1.)
         }
+    }
+    /// Ten percent at a time, and five once the page is small.
+    fn zoom(&mut self, way: f32) {
+        let small = self.scale + way * 0.01 < 0.5;
+        let step = if small { 0.05 } else { 0.1 };
+        let next = ((self.scale / step).round() + way) * step;
+        self.scale = next.clamp(ZOOM[0], ZOOM[1]);
     }
     fn sidebar(&mut self, ui: &mut Ui, s: &Studio) {
         let reads = |t: &Track| readable(&s.project, t);
@@ -304,20 +414,19 @@ impl Score {
                         {
                             self.focus = i
                         }
-                        if ui
-                            .add_sized(
-                                [ui.available_width(), 28.],
-                                InkButton::selectable(self.focus == i, &t.name),
-                            )
-                            .on_hover_text(&t.name)
-                            .clicked()
-                        {
+                        let name = InkButton::selectable(self.focus == i, &t.name)
+                            .min_size(vec2(ui.available_width(), 28.))
+                            .truncate();
+                        let hit = ui
+                            .with_layout(Layout::top_down_justified(Align::Min), |ui| ui.add(name))
+                            .inner;
+                        if hit.on_hover_text(&t.name).clicked() {
                             self.focus = i;
                         }
                     });
                     if !has_notes(t) {
                         ui.horizontal(|ui| {
-                            ui.add_space(46.);
+                            ui.add_space(50.);
                             let text = match &part.heard {
                                 _ if !part.on => "Recording",
                                 _ if part.listening => "Listening…",
@@ -347,11 +456,7 @@ impl Score {
                 ScrollArea::vertical().max_height(260.).show(ui, |ui| {
                     for &(name, clef, shift) in PARTS {
                         if ui.ink_selectable(part.instrument == name, name).clicked() {
-                            part.instrument = name.into();
-                            part.clef = clef;
-                            part.shift = shift;
-                            part.tuning = None;
-                            part.auto = false;
+                            part.set_instrument(name, clef, shift);
                             ui.close()
                         }
                     }
@@ -393,6 +498,10 @@ impl Score {
                     }
                 });
             });
+            if part.instrument == "Guitar" {
+                ui.add(switch(&mut self.chords, "Chord diagrams", MINT))
+                    .on_hover_text("Where to put your fingers whenever the chord changes.");
+            }
             ui.horizontal(|ui| {
                 label(ui, "Tuning");
                 let name = part.tuning.map_or("Automatic", |i| tunings[i].name);
@@ -464,7 +573,15 @@ impl Studio {
     pub(super) fn score_window(&mut self, ctx: &Context) {
         let id = self.score_id();
         if self.capture_target("score") {
-            self.open_score(ctx)
+            self.open_score(ctx);
+            // `VIBE_CHORDS` is the first bar to show with chord diagrams.
+            let bar = std::env::var("VIBE_CHORDS").ok();
+            if let Some(bar) = bar.and_then(|bar| bar.parse().ok()) {
+                ctx.data_mut(|d| {
+                    let opt = d.get_temp_mut_or_insert_with(id, || Score::new(&self.project));
+                    (opt.chords, opt.first) = (true, bar);
+                });
+            }
         }
         let Some(mut opt) = ctx.data(|d| d.get_temp::<Score>(id)).filter(|o| o.open) else {
             return;

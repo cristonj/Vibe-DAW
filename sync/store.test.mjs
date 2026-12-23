@@ -58,6 +58,7 @@ test('preserves the native project version, meter and channel data on cloud save
   const db = fixture()
   const file = native()
   file.version = 3
+  file.insert_ids = [["af12345678345678"]]
   file.project.meter = [{ bar: 1, start: 0, numerator: 7, denominator: 8 }]
   file.project.tracks[0].automation = [{ target: 'pan', points: [{ beat: 1, value: 0.25 }] }]
   const saved = await db.save({ ...fresh, file })
@@ -149,4 +150,21 @@ test('unsafe paths, malformed saves and oversized Firestore payloads fail before
   file.project.tracks[0].name = 'あ'.repeat(300000)
   await assert.rejects(db.save({ ...fresh, file }), /900 KB/)
   assert.equal(db.docs.size + db.audio.size, 0)
+})
+
+test('reader floor, optional metadata and insert IDs survive inline and chunked audio', async () => {
+  for (const version of [5, 300]) {
+    const db = fixture()
+    const file = native([wav(version === 5 ? 10 : 400000).toString('base64')])
+    file.version = version
+    file.min_reader = 5
+    file.project.extensions = { 'org.example.score': { layers: [true, null, 1] } }
+    file.insert_ids = [['deafbeef12345678']]
+    const saved = await db.save({ ...fresh, file })
+    assert.deepEqual(await db.open(saved.id, saved.revision), file)
+    file.min_reader = 6
+    await assert.rejects(db.save({ ...saved, file }), /native Vibe project/)
+    file.min_reader = 5
+    assert.deepEqual(await db.open(saved.id, saved.revision), file)
+  }
 })

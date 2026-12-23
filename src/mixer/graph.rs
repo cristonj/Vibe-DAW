@@ -58,7 +58,12 @@ fn response(b: Band, hz: f32) -> f32 {
     let power = |x: f64, y: f64, z: f64| ((x + z) * c + y).powi(2) + ((x - z) * s).powi(2);
     (10. * (power(b0, b1, b2) / power(a0, a1, a2)).max(1e-12).log10()) as f32
 }
-pub(super) fn eq(ui: &mut Ui, fx: &mut ChannelFx, spectrum: Option<[f32; 10]>) {
+pub(super) fn eq(
+    ui: &mut Ui,
+    fx: &mut ChannelFx,
+    spectrum: Option<[f32; 10]>,
+    live: Option<&crate::dsp::live::Live>,
+) {
     let (r, hit) =
         ui.allocate_exact_size(vec2(ui.available_width(), 162.), Sense::click_and_drag());
     let p = ui.painter_at(r);
@@ -66,7 +71,30 @@ pub(super) fn eq(ui: &mut Ui, fx: &mut ChannelFx, spectrum: Option<[f32; 10]>) {
     let x = |hz: f32| r.left() + r.width() * (hz / 20.).log10() / 3.;
     let y = |db: f32| r.center().y - db * r.height() / 48.;
     let freq = |v: f32| 20. * 1000f32.powf(v);
-    if let Some(s) = spectrum {
+    if let Some(live) = live {
+        let curve = live.curve();
+        let mut fill = Mesh::default();
+        let mut top = Vec::with_capacity(curve.len());
+        for (i, db) in curve.iter().enumerate() {
+            let at = pos2(
+                r.left() + r.width() * i as f32 / (curve.len() - 1) as f32,
+                r.bottom() - r.height() * ((*db + 90.) / 90.).clamp(0., 1.),
+            );
+            let k = fill.vertices.len() as u32;
+            fill.colored_vertex(at, MINT.gamma_multiply(0.30));
+            fill.colored_vertex(pos2(at.x, r.bottom()), MINT.gamma_multiply(0.06));
+            if k > 0 {
+                fill.add_triangle(k - 2, k - 1, k);
+                fill.add_triangle(k, k - 1, k + 1);
+            }
+            top.push(at);
+        }
+        p.add(fill);
+        p.add(Shape::line(
+            top,
+            Stroke::new(1_f32, MINT.gamma_multiply(0.55)),
+        ));
+    } else if let Some(s) = spectrum {
         for (i, db) in s.iter().enumerate() {
             let hz = 31.5 * 2f32.powi(i as i32);
             p.rect_filled(

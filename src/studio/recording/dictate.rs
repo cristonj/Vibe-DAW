@@ -1,115 +1,99 @@
-//! Reuse the recording engine, but never insert or monitor a dictation take.
+//! Reuse the recording engine, but never insert or monitor what is said to Producer.
 use super::input::{self, Capture, Route};
+use crate::{
+    files::Sample,
+    producer::attachments::{File, mono_wav},
+    speech::Stage,
+};
 use anyhow::{Context, Result, ensure};
 use std::{
     process::Command,
+    sync::Arc,
     sync::mpsc::{Receiver, TryRecvError},
     time::Duration,
 };
 
+/// The longest recording a provider is given to hear.
+pub(crate) const RECORD_SECONDS: usize = 30;
+
+/// Speech from the default microphone, as text.
 pub(crate) fn dictate(
     stop: Receiver<()>,
     ready: impl Fn(),
-    processing: impl Fn(),
+    stage: impl Fn(Stage),
+    cancel: &dyn Fn() -> bool,
 ) -> Result<String> {
+    let take = capture(stop, 90, ready)?;
+    stage(Stage::Listening(0.));
+    let text = if let Some(model) = std::env::var_os("VIBE_WHISPER_MODEL") {
+        whisper(&model, &mono_wav(&take.frames, take.rate, 16000)?)?
+    } else {
+        let words = crate::speech::words(&take.frames, take.rate, cancel, &stage)?;
+        words.into_iter().map(|w| w.text + " ").collect()
+    };
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     ensure!(
-        cfg!(windows) || std::env::var_os("VIBE_WHISPER_MODEL").is_some(),
-        "Local dictation requires whisper-cli and VIBE_WHISPER_MODEL set to a local model file."
+        !text.is_empty(),
+        "No speech recognized. Try again closer to the microphone."
     );
+    Ok(text)
+}
+/// A hummed idea or a played riff, as a file for the draft.
+pub(crate) fn record(
+    stop: Receiver<()>,
+    ready: impl Fn(),
+    processing: impl Fn(),
+    name: String,
+) -> Result<File> {
+    let take = capture(stop, RECORD_SECONDS, ready)?;
+    processing();
+    File::new(name, mono_wav(&take.frames, take.rate, 24000)?)
+}
+
+fn capture(stop: Receiver<()>, seconds: usize, ready: impl Fn()) -> Result<Arc<Sample>> {
     let input = input::inputs()?.remove(0);
-    let limit = input.config.sample_rate().0 as usize * 90;
+    let limit = input.config.sample_rate().0 as usize * seconds;
     let capture = Capture::start(input, Route::default(), limit, false, None)?;
     let mut listening = false;
-    let take = loop {
+    loop {
         if !listening && capture.ready() {
             ready();
             listening = true;
         }
         match stop.try_recv() {
             Ok(()) => capture.finish(true),
-            Err(TryRecvError::Disconnected) => anyhow::bail!("Dictation cancelled"),
+            Err(TryRecvError::Disconnected) => anyhow::bail!("Recording cancelled"),
             _ => {}
         }
         match capture.result.recv_timeout(Duration::from_millis(30)) {
-            Ok(result) => break result?.context("No speech recorded")?,
+            Ok(result) => return Ok(result?.context("Nothing was recorded")?.sample),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             Err(_) => anyhow::bail!("Microphone stopped"),
         }
-    };
-    processing();
-    let wav = crate::producer::attachments::mono_wav(&take.sample.frames, take.sample.rate, 16000)?;
-    transcribe(&wav)
+    }
 }
 
-fn transcribe(wav: &[u8]) -> Result<String> {
+/// A whisper.cpp model someone set up themselves, for other languages.
+fn whisper(model: &std::ffi::OsStr, wav: &[u8]) -> Result<String> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("speech.wav");
     std::fs::write(&file, wav)?;
-    let mut command = if let Some(model) = std::env::var_os("VIBE_WHISPER_MODEL") {
-        let mut c = Command::new(
-            std::env::var_os("VIBE_WHISPER_CLI").unwrap_or_else(|| "whisper-cli".into()),
-        );
-        c.arg("-m")
-            .arg(model)
-            .args(["-l", "auto", "-nt", "-np", "-f"])
-            .arg(&file);
-        c
-    } else {
-        #[cfg(not(windows))]
-        anyhow::bail!("Set VIBE_WHISPER_MODEL to a local Whisper model.");
-        #[cfg(windows)]
-        {
-            let mut c = Command::new(
-                std::path::PathBuf::from(
-                    std::env::var_os("SystemRoot").context("Missing Windows folder")?,
-                )
-                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
-            );
-            c.env("VIBE_DICTATION_FILE", &file).args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                r#"
-$ErrorActionPreference='Stop'
-[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-Add-Type -AssemblyName System.Speech
-$engine=[System.Speech.Recognition.SpeechRecognitionEngine]::new()
-try {
-    $engine.LoadGrammar([System.Speech.Recognition.DictationGrammar]::new())
-    $engine.SetInputToWaveFile($env:VIBE_DICTATION_FILE)
-    # The recognizer detaches a WAV at EOF, including after a successful phrase.
-    $read=$false
-    try {
-        while($phrase=$engine.Recognize([TimeSpan]::FromSeconds(90))) {
-            $phrase.Text
-            $read=$true
-        }
-    } catch [InvalidOperationException] { if (!$read) { throw } }
-} finally { $engine.Dispose() }
-"#,
-            ]);
-            c
-        }
-    };
+    let mut command =
+        Command::new(std::env::var_os("VIBE_WHISPER_CLI").unwrap_or_else(|| "whisper-cli".into()));
+    command
+        .arg("-m")
+        .arg(model)
+        .args(["-l", "auto", "-nt", "-np", "-f"])
+        .arg(&file);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    let output = command
-        .output()
-        .context("Could not start the local speech recognizer")?;
+    let output = command.output().context("Could not start whisper-cli")?;
     ensure!(
         output.status.success(),
-        "Local transcription failed. Check the installed speech language or Whisper model."
+        "Local transcription failed. Check your Whisper model."
     );
-    let text = String::from_utf8(output.stdout)?
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    ensure!(
-        !text.is_empty(),
-        "No speech recognized. Try again closer to the microphone."
-    );
-    Ok(text)
+    Ok(String::from_utf8(output.stdout)?)
 }

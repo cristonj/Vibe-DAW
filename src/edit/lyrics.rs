@@ -112,6 +112,98 @@ fn rebuild(q: &mut Cue) {
         q.text.push_str(&w.text)
     }
 }
+/// Adds sung words as timed lines, one per phrase. Lines that are already there
+/// stay as they were written, and nothing is added on top of them.
+pub fn heard(p: &mut Project, words: &[crate::speech::Spoken], from: f64) -> Result<String> {
+    ensure!(!words.is_empty(), "No clear words in this recording");
+    // A breath ends a line. A slow hymn leaves more room between words than
+    // quick speech, so the breath is measured against the pace around it.
+    let gaps: Vec<f32> = words
+        .windows(2)
+        .map(|w| (w[1].start - w[0].end).max(0.))
+        .collect();
+    let breath = |i: usize| {
+        let mut near = gaps[i.saturating_sub(8)..(i + 8).min(gaps.len())].to_vec();
+        near.sort_by(f32::total_cmp);
+        (near[near.len() / 2] * 2.).clamp(0.55, 4.)
+    };
+    let mut lines: Vec<Vec<&crate::speech::Spoken>> = vec![];
+    for (i, w) in words.iter().enumerate() {
+        let fresh = lines.last().is_none_or(|line| {
+            let last = line[line.len() - 1];
+            let gap = w.start - last.end;
+            let pause = last.text.ends_with(['.', '?', '!', ',', ';']);
+            // The model starts a sentence with a capital. "I" always has one.
+            let capital = w.text.starts_with(char::is_uppercase)
+                && !(w.text == "I" || w.text.starts_with("I'"));
+            gap > breath(i - 1)
+                || line.len() >= 3 && capital && gap > 0.3
+                || last.text.ends_with(['.', '?', '!'])
+                || line.len() >= 6 && (pause || gap > 0.3)
+                || line.len() >= 12
+        });
+        if fresh {
+            lines.push(vec![]);
+        }
+        lines.last_mut().unwrap().push(w);
+    }
+    let clock = p.clock();
+    let start = clock.seconds(from);
+    let beat = |s: f32| clock.beat(start + f64::from(s)) as f32;
+    let taken: Vec<(f32, f32)> = p
+        .cues
+        .iter()
+        .filter(|c| c.lyric)
+        .map(|c| (c.start, c.end().unwrap_or(c.start + 0.25)))
+        .collect();
+    let (mut added, mut kept, mut first) = (0, 0, f32::MAX);
+    for (i, line) in lines.iter().enumerate() {
+        let (a, end) = (beat(line[0].start), beat(line[line.len() - 1].end));
+        if taken.iter().any(|t| t.0 < end && t.1 > a) {
+            kept += 1;
+            continue;
+        }
+        // The model marks where a word begins. It rings until the next one.
+        let next = lines.get(i + 1).map_or(f32::MAX, |l| beat(l[0].start));
+        let mut words: Vec<Word> = vec![];
+        for (j, w) in line.iter().enumerate() {
+            let at = beat(w.start);
+            let until = match line.get(j + 1) {
+                Some(n) => beat(n.start),
+                None => end.max(at + 0.25).min(next),
+            };
+            let last = j + 1 == line.len();
+            let text = if last {
+                w.text.trim_end_matches(['.', ',', ';'])
+            } else {
+                &w.text
+            };
+            let mut out = word(text, false);
+            out.start = at - a;
+            out.duration = (until - at).max(0.02);
+            words.push(out);
+        }
+        let mut q = Cue::new(a, "", true);
+        q.length = words.last().map_or(0., |w| w.start + w.duration);
+        q.words = words.into();
+        rebuild(&mut q);
+        p.cues.push(q);
+        added += 1;
+        first = first.min(a);
+    }
+    ensure!(
+        added > 0,
+        "These bars already have lyrics. Delete them to write new ones."
+    );
+    p.validate()?;
+    let lines = if added == 1 { "line" } else { "lines" };
+    let bar = p.meter.bar_at(first);
+    Ok(if kept > 0 {
+        format!("Wrote {added} {lines} from bar {bar}. Kept {kept} already there.")
+    } else {
+        format!("Wrote {added} {lines} from bar {bar}. Check them by ear.")
+    })
+}
 /// Set absolute attack beats, with an optional final release.
 pub fn taps(p: &mut Project, i: usize, beats: &[f32]) -> Result<String> {
     if line(p, i)?.words.is_empty() {
@@ -372,4 +464,64 @@ pub fn import_srt(p: &mut Project, text: &str) -> Result<String> {
     }
     ensure!(p.cues.len() > old, "Supply numbered SRT blocks");
     done(p, "Imported SRT", p.cues[old].start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::speech::Spoken;
+
+    /// Words a steady time apart, with a longer breath after each `/`.
+    fn sung(text: &str, apart: f32, breath: f32) -> Vec<Spoken> {
+        let mut at = 0.;
+        let mut out = vec![];
+        for w in text.split_whitespace() {
+            if w == "/" {
+                at += breath;
+                continue;
+            }
+            out.push(Spoken {
+                text: w.into(),
+                start: at,
+                end: at + 0.2,
+            });
+            at += apart;
+        }
+        out
+    }
+    fn lines(p: &Project) -> Vec<&str> {
+        p.cues.iter().map(|c| c.text.as_str()).collect()
+    }
+    #[test]
+    fn a_sung_line_ends_at_a_breath_at_any_pace() -> Result<()> {
+        let verse = "Amazing grace how sweet the sound / that saved a wretch like me";
+        for (apart, breath) in [(0.3, 0.8), (1.2, 2.5), (2., 3.)] {
+            let mut p = Project::default();
+            p.cues.clear();
+            heard(&mut p, &sung(verse, apart, breath), 4.)?;
+            assert_eq!(
+                lines(&p),
+                [
+                    "Amazing grace how sweet the sound",
+                    "that saved a wretch like me"
+                ],
+                "{apart} s apart"
+            );
+            assert_eq!(p.cues[0].start, 4.);
+            assert!(p.cues[0].end().unwrap() <= p.cues[1].start);
+        }
+        Ok(())
+    }
+    #[test]
+    fn a_capital_starts_a_line_and_written_lyrics_stay() -> Result<()> {
+        let mut p = Project::default();
+        p.cues.clear();
+        let words = sung("Now I see Twas grace that I knew", 0.8, 0.);
+        heard(&mut p, &words, 0.)?;
+        assert_eq!(lines(&p), ["Now I see", "Twas grace that I knew"]);
+        assert!(heard(&mut p, &words, 0.).is_err());
+        assert_eq!(p.cues.len(), 2);
+        assert!(heard(&mut p, &[], 0.).is_err());
+        Ok(())
+    }
 }

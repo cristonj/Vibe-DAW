@@ -9,7 +9,7 @@ pub(super) fn starts_selection(hit: &Response) -> bool {
 
 /// A plain click replaces the selection. A drag or context click inside it
 /// keeps the group intact so the ensuing command can act on every member.
-fn pick<K: Ord + Copy>(
+pub(crate) fn pick<K: Ord + Copy>(
     ids: &mut BTreeSet<K>,
     key: K,
     anchor: Option<K>,
@@ -17,7 +17,8 @@ fn pick<K: Ord + Copy>(
     extend: impl FnOnce(&mut BTreeSet<K>, K),
 ) -> Option<K> {
     let modifiers = hit.ctx.input(|i| i.modifiers);
-    if hit.clicked() && (modifiers.ctrl || modifiers.command) {
+    let add = modifiers.ctrl || modifiers.command;
+    if hit.clicked() && add {
         if !ids.insert(key) {
             ids.remove(&key);
             return ids.first().copied();
@@ -29,7 +30,10 @@ fn pick<K: Ord + Copy>(
         extend(ids, start);
         return anchor;
     } else if hit.clicked() || !ids.contains(&key) {
-        ids.clear();
+        // The pointer often slips during a click. With Ctrl held that adds too.
+        if !(add && hit.drag_started_by(PointerButton::Primary)) {
+            ids.clear();
+        }
         ids.insert(key);
     }
     Some(key)
@@ -56,7 +60,7 @@ pub(super) fn pick_note(
     })
 }
 
-pub(super) fn marquee(hit: &Response, p: &Painter) -> Option<Rect> {
+pub(crate) fn marquee(hit: &Response, p: &Painter) -> Option<Rect> {
     if !hit.dragged_by(PointerButton::Primary) {
         return None;
     }
@@ -73,6 +77,25 @@ pub(super) fn marquee(hit: &Response, p: &Painter) -> Option<Rect> {
         StrokeKind::Inside,
     );
     Some(rect)
+}
+
+/// The channel controls that several tracks can share.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Mix {
+    volume: f32,
+    pan: f32,
+    mute: bool,
+    solo: bool,
+}
+impl Mix {
+    pub(crate) fn of(t: &Track) -> Self {
+        Self {
+            volume: t.volume_db,
+            pan: t.pan,
+            mute: t.mute,
+            solo: t.solo,
+        }
+    }
 }
 
 impl Studio {
@@ -104,12 +127,32 @@ impl Studio {
             self.arrange_edit(|p| crate::edit::split_clips(p, &ids, true, &[at]));
             return true;
         }
-        if self.dock != Dock::Editor {
-            return false;
-        }
         let m = ctx.input(|i| i.modifiers);
         let key = |k| ctx.input(|i| i.key_pressed(k));
-        if (m.command || m.ctrl) && key(Key::A) && self.selected().is_some() {
+        let all = (m.command || m.ctrl) && key(Key::A);
+        if key(Key::Escape) && self.tracks_selected.len() > 1 {
+            self.tracks_selected.clear();
+            return true;
+        }
+        match self.dock {
+            Dock::Editor => {}
+            Dock::Automation if all => {
+                if let Some(t) = self.project.tracks.get(self.track) {
+                    self.lane.select_all(t);
+                }
+                return true;
+            }
+            Dock::Cues if all => {
+                self.cues_selected = (0..self.project.cues.len()).collect();
+                return true;
+            }
+            Dock::Mixer | Dock::Rack if all => {
+                self.tracks_selected = self.project.tracks.iter().map(|t| t.id.0).collect();
+                return true;
+            }
+            _ => return false,
+        }
+        if all && self.selected().is_some() {
             self.note_command(
                 note_menu::Command::Action("Select all"),
                 ctx,
@@ -223,6 +266,83 @@ impl Studio {
         self.set_clips(ids, Some(key));
     }
 
+    /// Tracks picked together with this one. A single track stands alone.
+    pub(crate) fn tracks_with(&self, i: usize) -> Vec<usize> {
+        let ids: Vec<_> = self
+            .project
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| self.tracks_selected.contains(&t.id.0))
+            .map(|(k, _)| k)
+            .collect();
+        if ids.contains(&i) { ids } else { vec![i] }
+    }
+
+    pub(crate) fn track_lit(&self, i: usize) -> bool {
+        i == self.track
+            || self
+                .project
+                .tracks
+                .get(i)
+                .is_some_and(|t| self.tracks_selected.contains(&t.id.0))
+    }
+
+    /// Ctrl adds or removes one track, Shift takes everything in between.
+    pub(crate) fn pick_track(&mut self, i: usize, hit: &Response) {
+        let mut ids: BTreeSet<_> = self.tracks_with(self.track).into_iter().collect();
+        let first = pick(&mut ids, i, Some(self.track), hit, |ids, from| {
+            ids.extend(from.min(i)..=from.max(i))
+        });
+        let at = first.unwrap_or(i);
+        let clips = self.project.tracks.get(at).map_or(0, |t| t.clips.len());
+        self.select(at, (clips > 0).then_some(0));
+        if ids.len() > 1 {
+            self.tracks_selected = ids.iter().map(|&k| self.project.tracks[k].id.0).collect();
+        }
+    }
+
+    /// The other tracks take on what was just changed on this one.
+    pub(crate) fn share_mix(&mut self, i: usize, old: Mix) {
+        let new = Mix::of(&self.project.tracks[i]);
+        if new == old {
+            return;
+        }
+        for k in self.tracks_with(i) {
+            if k == i {
+                continue;
+            }
+            let t = &mut self.project.tracks[k];
+            if new.mute != old.mute {
+                t.mute = new.mute;
+            }
+            if new.solo != old.solo {
+                t.solo = new.solo;
+            }
+            t.volume_db = (t.volume_db + new.volume - old.volume).clamp(-60., 12.);
+            t.pan = (t.pan + new.pan - old.pan).clamp(-1., 1.);
+        }
+    }
+
+    /// Cues picked together with this one, in descending order for removal.
+    pub(crate) fn cues_with(&self, i: usize) -> Vec<usize> {
+        if self.cues_selected.contains(&i) {
+            self.cues_selected.iter().rev().copied().collect()
+        } else {
+            vec![i]
+        }
+    }
+
+    pub(crate) fn remove_cues(&mut self, i: usize) {
+        for k in self.cues_with(i) {
+            if k < self.project.cues.len() {
+                self.project.cues.remove(k);
+            }
+        }
+        self.cues_selected.clear();
+        self.selected_cue = i.min(self.project.cues.len().saturating_sub(1));
+    }
+
     pub(super) fn duplicate_clips(&mut self) {
         let mut left = f32::INFINITY;
         let mut right = 0_f32;
@@ -273,6 +393,11 @@ impl Studio {
         if matches!(self.dock, Dock::Cues | Dock::Automation) {
             return;
         }
+        if self.tracks_selected.len() > 1 {
+            let ids = self.tracks_with(self.track);
+            self.arrange_edit(|p| crate::edit::duplicate_tracks(p, &ids, true));
+            return;
+        }
         if self.clips_selected.len() > 1 {
             self.duplicate_clips();
             return;
@@ -308,12 +433,17 @@ impl Studio {
             return;
         }
         if self.dock == Dock::Cues {
-            if self.selected_cue < self.project.cues.len() {
-                self.project.cues.remove(self.selected_cue);
+            self.remove_cues(self.selected_cue);
+            return;
+        }
+        if self.tracks_selected.len() > 1 && self.note.is_none() {
+            let ids = self.tracks_with(self.track);
+            if self.arrange_edit(|p| crate::edit::delete_tracks(p, &ids)) {
+                self.select(ids[0], None);
             }
             return;
         }
-        if self.dock == Dock::Mixer {
+        if matches!(self.dock, Dock::Mixer | Dock::Rack) {
             return;
         }
         if self.note.is_some() {

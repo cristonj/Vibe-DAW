@@ -1,11 +1,17 @@
 //! Engraves each part once per edit. Playback only moves the finished page, so
 //! scrolling never lays anything out. All distances are in staff spaces.
-use super::{hands::*, *};
+use super::{chords::Diagram, hands::*, *};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, PoisonError, mpsc},
 };
 
+/// Room for a name, the string marks and the frets of a chord diagram.
+pub(super) const DIAGRAM: f32 = 13.4;
+/// From one string of a diagram to the next.
+pub(super) const ACROSS: f32 = 1.45;
+/// Bars before a chord that comes back is drawn in full again.
+const REMIND: usize = 8;
 /// Clear space between anything in neighbouring columns.
 const GAP: f32 = 0.32;
 const HEAD: f32 = 0.59;
@@ -44,7 +50,11 @@ pub(super) enum Ink {
         size: f32,
         soft: bool,
     },
-    Fret(String),
+    /// A fret, in brackets when it only rings on.
+    Fret {
+        text: String,
+        held: bool,
+    },
     /// A note name, in rows under the staff.
     Name(usize, String),
 }
@@ -74,11 +84,16 @@ struct Room {
 struct Engraved {
     marks: Vec<Mark>,
     room: Vec<Room>,
+    chords: Vec<(i32, Diagram)>,
+    /// Diagrams keep clear of each other, not of the notes below.
+    above: Vec<Room>,
 }
 pub(super) struct Staff {
     pub clef: Clef,
     /// The strings of a tab staff. Zero for five lines.
     pub strings: usize,
+    /// How the strings under the diagrams are tuned.
+    pub open: &'static [u8],
     pub top: f32,
     pub bottom: f32,
     /// Where note names start.
@@ -86,6 +101,9 @@ pub(super) struct Staff {
     bars: Vec<Engraved>,
 }
 impl Staff {
+    pub fn chords(&self, bar: usize) -> &[(i32, Diagram)] {
+        &self.bars[bar].chords
+    }
     pub fn marks(&self, bar: usize) -> &[Mark] {
         &self.bars[bar].marks
     }
@@ -96,10 +114,19 @@ impl Staff {
             (5, 1.)
         }
     }
+    /// How far a meter moves up to sit in the middle of a tab staff.
+    pub fn meter_lift(&self) -> f32 {
+        self.height() / 2. - 2.
+    }
     pub fn height(&self) -> f32 {
         let (n, gap) = self.lines();
         (n - 1) as f32 * gap
     }
+}
+/// The gap a fret number leaves in its string.
+pub(super) fn fret_width(text: &str) -> f32 {
+    let narrow = text.bytes().filter(|b| matches!(b, b'(' | b')')).count();
+    0.3 + 0.72 * (text.len() - narrow) as f32 + 0.5 * narrow as f32
 }
 /// The staves of one part.
 pub(super) struct Row {
@@ -189,17 +216,24 @@ impl Page {
         }
         self.bars[i].beat + (self.bars[i].len - 1) as f32 / DIV as f32
     }
+    /// Where to draw the line while playing. Barlines and new meters take room but
+    /// no time, so the way over them is spread over the beat around it.
+    pub fn playhead(&self, beat: f32) -> f32 {
+        self.smooth(beat, 1., 24, |x| x)
+    }
     /// How far to scroll while playing. Averaging the way ahead with the way
     /// behind keeps the page gliding, however wide each bar is.
     pub fn follow(&self, beat: f32, view: f32) -> f32 {
-        const AROUND: f32 = 6.;
-        const STEPS: i32 = 96;
         let end = (self.width - view).max(0.);
+        self.smooth(beat, 6., 96, |x| (x - view * 0.42).clamp(0., end))
+    }
+    /// The average position some beats around this one, nearer ones counting more.
+    fn smooth(&self, beat: f32, around: f32, steps: i32, of: impl Fn(f32) -> f32) -> f32 {
         let (mut sum, mut all) = (0., 0.);
-        for i in -STEPS..=STEPS {
-            let t = i as f32 / (STEPS + 1) as f32;
+        for i in -steps..=steps {
+            let t = i as f32 / (steps + 1) as f32;
             let weight = 1. + (t * std::f32::consts::PI).cos();
-            sum += weight * (self.at(beat + t * AROUND) - view * 0.42).clamp(0., end);
+            sum += weight * of(self.at(beat + t * around));
             all += weight;
         }
         sum / all
@@ -221,7 +255,7 @@ struct Shared {
     first: u32,
     last: u32,
     grid: i32,
-    flags: [bool; 5],
+    flags: [bool; 6],
     meter: MeterMap,
     key: String,
     keys: SharedList<KeyChange>,
@@ -253,7 +287,7 @@ pub(super) fn page(p: &Project, o: &Score, first: u32, last: u32) -> Option<Arc<
         first,
         last,
         grid: o.grid,
-        flags: [o.concert, o.names, o.fingers, o.muted, o.thirds],
+        flags: [o.concert, o.names, o.fingers, o.chords, o.muted, o.thirds],
         meter: p.meter.clone(),
         key: p.key.clone(),
         keys: p.keys.clone(),
@@ -458,7 +492,8 @@ fn row(p: &Project, part: &Part, t: &Track, shared: &Shared, o: &Score) -> Row {
             staves.push(staff(clef, &bars, &hands, left));
         }
     } else {
-        let (hands, tuned) = if tab || o.fingers {
+        let diagrams = o.chords && part.instrument == "Guitar";
+        let (hands, tuned) = if tab || o.fingers || diagrams {
             places(p, part, &bars, first, false)
         } else {
             (vec![], None)
@@ -472,7 +507,11 @@ fn row(p: &Project, part: &Part, t: &Track, shared: &Shared, o: &Score) -> Row {
             let alone = part.view == View::Tab;
             let engraved = bars
                 .iter()
-                .map(|slices| tab_bar(slices, &hands, t.open.len(), alone))
+                .enumerate()
+                .map(|(i, slices)| {
+                    let beat = pulse(ticks_at(p, first, i));
+                    tab_bar(slices, &hands, t.open.len(), alone, beat)
+                })
                 .collect();
             let mut staff = frame(part.clef, engraved, false);
             staff.strings = t.open.len();
@@ -480,11 +519,83 @@ fn row(p: &Project, part: &Part, t: &Track, shared: &Shared, o: &Score) -> Row {
             staff.bottom = staff.bottom.max(1.6);
             staves.push(staff);
         }
+        if diagrams && let Some(t) = tuned {
+            let flat = |i: usize| fifths[i] < 0;
+            shapes(&mut staves[0], &bars, &hands, t.open.len(), flat);
+            staves[0].open = t.open;
+        }
     }
     Row {
         staves,
         tuning,
         fifths,
+    }
+}
+/// Puts a diagram over a staff wherever a different chord is struck.
+fn shapes(
+    staff: &mut Staff,
+    bars: &[Vec<Slice>],
+    hands: &[Option<Place>],
+    strings: usize,
+    flat: impl Fn(usize) -> bool,
+) {
+    let mut last = vec![];
+    let mut drawn: Vec<(Vec<Option<super::chords::Held>>, usize)> = vec![];
+    let mut any = false;
+    for (i, slices) in bars.iter().enumerate() {
+        let bar = &mut staff.bars[i];
+        for s in slices {
+            // Loose notes are a melody. Chords are struck together.
+            if s.notes.iter().filter(|n| n.start == s.at).count() < 3 {
+                continue;
+            }
+            let mut on = vec![None; strings + 1];
+            let mut notes = s.notes.clone();
+            notes.sort_by_key(|n| n.start);
+            for n in notes {
+                if let Some(Some(p)) = hands.get(n.id) {
+                    on[p.string as usize] = Some((n.midi, *p));
+                }
+            }
+            let notes: Vec<_> = on.into_iter().flatten().collect();
+            let Some(mut d) = Diagram::of(&notes, strings, flat(i)) else {
+                continue;
+            };
+            if d.strings == last {
+                continue;
+            }
+            last = d.strings.clone();
+            // A riff goes round the same few shapes. Songbooks draw each one once
+            // and then write its name.
+            match drawn.iter_mut().find(|s| s.0 == d.strings) {
+                Some(s) if i - s.1 < REMIND && !d.name.is_empty() => d.again = true,
+                Some(s) => s.1 = i,
+                None => drawn.push((d.strings.clone(), i)),
+            }
+            let grid = if d.again {
+                0.
+            } else {
+                (strings - 1) as f32 / 2. * ACROSS + 1.
+            };
+            let name = d.name.chars().count() as f32 * 0.66 + 0.3;
+            if bar.above.is_empty() && s.at > 0 {
+                bar.above.push(Room {
+                    tick: 0,
+                    left: 0.,
+                    right: 0.,
+                });
+            }
+            bar.above.push(Room {
+                tick: s.at,
+                left: name.max(grid + if d.base > 1 && !d.again { 2. } else { 0. }),
+                right: name.max(grid),
+            });
+            bar.chords.push((s.at, d));
+            any = true;
+        }
+    }
+    if any {
+        staff.top += DIAGRAM;
     }
 }
 fn ticks_at(p: &Project, first: u32, i: usize) -> Signature {
@@ -572,6 +683,7 @@ fn frame(clef: Clef, bars: Vec<Engraved>, names: bool) -> Staff {
     Staff {
         clef,
         strings: 0,
+        open: &[],
         top: top + 1.1,
         bottom: floor + 1.1 + if names { rows as f32 * 1.35 } else { 0. },
         floor: floor + 1.,
@@ -1150,11 +1262,17 @@ pub(super) fn tuplet(slices: &[Slice]) -> &'static str {
 }
 
 /// Fret numbers on strings. Alone, a tab staff also carries the rhythm.
-fn tab_bar(slices: &[Slice], hands: &[Option<Place>], strings: usize, alone: bool) -> Engraved {
+fn tab_bar(
+    slices: &[Slice],
+    hands: &[Option<Place>],
+    strings: usize,
+    alone: bool,
+    beat: i32,
+) -> Engraved {
     let mut e = Engraved::default();
     let height = (strings - 1) as f32 * STRING;
     let (base, tip) = (0.9, 3.6);
-    let groups = if alone { beams(slices, DIV) } else { vec![] };
+    let groups = if alone { beams(slices, beat) } else { vec![] };
     let thirds = triplets(slices);
     for g in &groups {
         e.marks.push(Mark {
@@ -1223,14 +1341,30 @@ fn tab_bar(slices: &[Slice], hands: &[Option<Place>], strings: usize, alone: boo
                 }
             }
         } else {
-            for n in s.notes.iter().filter(|n| n.start >= s.at) {
-                if let Some(Some(place)) = hands.get(n.id) {
-                    let text = place.fret.to_string();
-                    let half = 0.2 + 0.36 * text.len() as f32;
+            // What rings on is written again at a barline, and under every stem
+            // that would otherwise stand alone.
+            let quiet = s.notes.iter().all(|n| n.start < s.at);
+            let again = s.at == 0 || alone && quiet;
+            let on = |n: &Span| hands.get(n.id).copied().flatten();
+            for n in s.notes.iter().filter(|n| again || n.start >= s.at) {
+                // A string only sounds the last thing played on it.
+                let over = |o: &Span| {
+                    o.start > n.start && on(o).map(|p| p.string) == on(n).map(|p| p.string)
+                };
+                if let Some(place) = on(n)
+                    && !s.notes.iter().any(over)
+                {
+                    let held = n.start < s.at;
+                    let text = if held {
+                        format!("({})", place.fret)
+                    } else {
+                        place.fret.to_string()
+                    };
+                    let half = fret_width(&text) / 2. + 0.05;
                     room.left = room.left.max(half);
                     room.right = room.right.max(half);
                     let y = -((strings - place.string as usize) as f32) * STRING;
-                    mark(0., y, Ink::Fret(text));
+                    mark(0., y, Ink::Fret { text, held });
                 }
             }
             if alone {
@@ -1261,6 +1395,19 @@ fn tab_bar(slices: &[Slice], hands: &[Option<Place>], strings: usize, alone: boo
         }
         e.room.push(room);
     }
+    for r in thirds.iter().filter(|r| alone && !groups.contains(r)) {
+        let (a, b) = (slices[r.start].at, slices[r.end - 1].at);
+        e.marks.push(Mark {
+            tick: (a + b) / 2,
+            dx: 0.3,
+            y: tip + 1.,
+            ink: Ink::Text {
+                text: tuplet(&slices[r.clone()]).into(),
+                size: 1.4,
+                soft: false,
+            },
+        });
+    }
     e
 }
 
@@ -1285,9 +1432,14 @@ fn space(p: &Project, shared: &Shared, rows: Vec<Arc<Row>>) -> Page {
         );
         ticks.sort_unstable();
         ticks.dedup();
-        let first = staves
+        let rooms: Vec<&[Room]> = staves
             .iter()
-            .filter_map(|s| s.bars[i].room.first())
+            .flat_map(|s| [&s.bars[i].room[..], &s.bars[i].above[..]])
+            .filter(|r| !r.is_empty())
+            .collect();
+        let first = rooms
+            .iter()
+            .map(|r| &r[0])
             .map(|r| r.left)
             .fold(0., f32::max);
         let most = rows
@@ -1301,15 +1453,14 @@ fn space(p: &Project, shared: &Shared, rows: Vec<Arc<Row>>) -> Page {
             .unwrap_or(0);
         let signs = if change { 3.6 + most as f32 } else { 0. };
         let mut columns: Vec<(i32, f32)> = Vec::with_capacity(ticks.len());
-        let mut cursors = vec![0_usize; staves.len()];
+        let mut cursors = vec![0_usize; rooms.len()];
         for (k, &tick) in ticks.iter().enumerate() {
             let mut at = if k == 0 {
                 signs + 0.75 + first
             } else {
                 columns[k - 1].1 + natural(tick - ticks[k - 1])
             };
-            for (s, cursor) in staves.iter().zip(&mut cursors) {
-                let room = &s.bars[i].room;
+            for (room, cursor) in rooms.iter().zip(&mut cursors) {
                 if k > 0 && room.get(*cursor + 1).is_some_and(|r| r.tick == tick) {
                     let before = &room[*cursor];
                     let from = columns[ticks.partition_point(|t| *t < before.tick)].1;
@@ -1321,8 +1472,8 @@ fn space(p: &Project, shared: &Shared, rows: Vec<Arc<Row>>) -> Page {
         }
         let last = columns[columns.len() - 1];
         let mut right = (last.1 + natural(len - last.0)).max(8.);
-        for s in &staves {
-            if let Some(r) = s.bars[i].room.last() {
+        for room in &rooms {
+            if let Some(r) = room.last() {
                 let from = columns[ticks.partition_point(|t| *t < r.tick)].1;
                 right = right.max(from + r.right + 0.5);
             }
@@ -1439,6 +1590,127 @@ mod tests {
         for beat in [0., 3.25, 17., 40.5, 99.75] {
             assert!((page.beat(page.at(beat)) - beat).abs() < 0.02, "{beat}");
         }
+    }
+
+    #[test]
+    fn diagrams_show_each_new_chord_and_never_overlap() {
+        let mut p = song();
+        p.tracks.truncate(1);
+        p.tracks[0].sound = Sound::Pluck;
+        let mut c = Clip::new("Strum", 0., 16.);
+        let shapes: [&[u8]; 2] = [&[40, 47, 52, 55, 59, 64], &[48, 52, 55, 60, 64]];
+        for k in 0..32 {
+            // Twice each, then a melody that needs no diagram.
+            for &n in shapes[k / 2 % 2] {
+                c.add(n, k as f32 / 4., 0.25, 0.8);
+            }
+            c.add(64 + (k % 5) as u8, 8. + k as f32 / 4., 0.25, 0.8);
+        }
+        p.tracks[0].clips = vec![c].into();
+        let mut o = Score::new(&p);
+        let plain = laid(&p, &mut o);
+        o.chords = true;
+        let page = laid(&p, &mut o);
+        assert!(
+            plain.rows[0].staves[0]
+                .bars
+                .iter()
+                .all(|b| b.chords.is_empty())
+        );
+        let staff = &page.rows[0].staves[0];
+        assert!(staff.top > plain.rows[0].staves[0].top + 8.);
+        let mut names = vec![];
+        let mut full = 0;
+        let mut last = f32::NEG_INFINITY;
+        for (i, bar) in page.bars.iter().enumerate() {
+            for (tick, d) in staff.chords(i) {
+                let x = bar.at(*tick);
+                let half = if d.again { 0.9 } else { 4.4 };
+                assert!(x - half > last, "{last} then {x}");
+                last = x + half;
+                names.push(d.name.clone());
+                full += usize::from(!d.again);
+            }
+        }
+        assert_eq!(names, ["Em", "C"].repeat(8));
+        // Both shapes are drawn once, and their names say the rest.
+        assert_eq!(full, 2);
+    }
+
+    #[test]
+    fn a_held_chord_keeps_its_frets_in_tab() {
+        let ring = |start, end| Span {
+            start,
+            end,
+            midi: 40,
+            id: 0,
+        };
+        let place = Place {
+            string: 6,
+            fret: 3,
+            ..Place::default()
+        };
+        let slices = [0, 24, 48].map(|at| Slice {
+            at,
+            duration: 24,
+            notes: vec![ring(0, 80)],
+        });
+        let two = [Slice {
+            at: 0,
+            duration: 24,
+            notes: vec![
+                ring(-24, 6),
+                Span {
+                    id: 1,
+                    ..ring(0, 24)
+                },
+            ],
+        }];
+        let next = [Slice {
+            at: 0,
+            duration: 8,
+            notes: vec![ring(-72, 8)],
+        }];
+        let read = |slices: &[Slice], alone| -> Vec<String> {
+            let e = tab_bar(
+                slices,
+                &[Some(place), Some(Place { fret: 0, ..place })],
+                6,
+                alone,
+                DIV,
+            );
+            let frets = e.marks.into_iter().filter_map(|m| match m.ink {
+                Ink::Fret { text, .. } => Some(text),
+                _ => None,
+            });
+            frets.collect()
+        };
+        // No stem stands without a number.
+        assert_eq!(read(&slices, true), ["3", "(3)", "(3)"]);
+        assert_eq!(read(&slices, false), ["3"], "the notes above show the ties");
+        assert_eq!(read(&next, false), ["(3)"]);
+        assert_eq!(read(&two, true), ["0"], "a new note takes over its string");
+    }
+
+    #[test]
+    fn the_playhead_does_not_leap_over_barlines() {
+        let mut p = song();
+        for b in 0..20 {
+            let n = if b % 2 == 0 { 5 } else { 7 };
+            let sig = crate::model::Signature::new(n, 8);
+            p.set_meter(b * 2 + 2, Some(sig)).unwrap();
+        }
+        let page = laid(&p, &mut Score::new(&p));
+        let paces = |at: &dyn Fn(f32) -> f32| {
+            let beats = (0..4000).map(|i| 8. + i as f32 * 0.02);
+            let mut all: Vec<_> = beats.map(|b| (at(b + 0.02) - at(b)) / 0.02).collect();
+            all.sort_by(f32::total_cmp);
+            (all[0], all[2000], all[3999])
+        };
+        let (_, usual, most) = paces(&|b| page.at(b));
+        assert!(most > usual * 3., "exact positions leap");
+        let (least, usual, most) = paces(&|b| page.playhead(b));
+        assert!(least > 0. && most < usual * 1.75, "{least} {usual} {most}");
     }
 
     #[test]

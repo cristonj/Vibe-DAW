@@ -186,3 +186,56 @@ fn extended_automation_and_live_refresh() {
     assert_eq!(cfg.echo.unwrap().feedback, 0.2);
     assert_eq!(cfg.reverb.unwrap().decay, 2.);
 }
+
+#[test]
+fn a_jump_leaves_every_tail_behind() {
+    // One loud bar into echo and reverb on the track, a bus and the master.
+    let wet = || ChannelFx {
+        echo: Some(Default::default()),
+        reverb: Some(crate::model::Reverb {
+            decay: 8.,
+            ..Default::default()
+        }),
+        limiter_db: Some(-1.),
+        compressor: Some(Default::default()),
+        ..Default::default()
+    };
+    let mut p = Project {
+        bpm: 120.,
+        ..Default::default()
+    };
+    let mut t = Track::new("Lead", Sound::Lead);
+    (t.delay, t.space) = (0.6, 0.8);
+    t.fx = wet();
+    let mut c = Clip::new("Hit", 4., 28.);
+    c.add(60, 0., 2., 1.);
+    t.clips.push(c);
+    let mut bus = Track::new("Room", Sound::Audio);
+    bus.bus = true;
+    (bus.delay, bus.space) = (0.6, 0.8);
+    bus.fx = wet();
+    t.routing.sends[0] = (Some(1), 0.8);
+    p.tracks = vec![t, bus];
+    p.master_fx = wet();
+    p.validate().unwrap();
+    let mut live = Renderer::new(&p, 48000, true);
+    live.seek(4.);
+    let peak = |r: &mut Renderer, n: usize| {
+        (0..n).fold(0f32, |m, _| {
+            let x = r.next().unwrap();
+            m.max(x[0].abs()).max(x[1].abs())
+        })
+    };
+    assert!(peak(&mut live, 60_000) > 0.1);
+    assert!(peak(&mut live, 4_800) > 0.01, "the room rings");
+    // Back to the silent bars before it.
+    live.seek(0.);
+    assert_eq!(peak(&mut live, 90_000), 0.);
+    // And from there it plays as if for the first time.
+    let mut fresh = Renderer::new(&p, 48000, true);
+    fresh.seek(4.);
+    live.seek(4.);
+    for i in 0..90_000 {
+        assert_eq!(live.next(), fresh.next(), "frame {i}");
+    }
+}

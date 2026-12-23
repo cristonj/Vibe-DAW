@@ -96,6 +96,13 @@ pub(super) struct Part {
     pub heard: Option<std::sync::Arc<listen::Reading>>,
 }
 impl Part {
+    pub fn set_instrument(&mut self, name: &str, clef: Clef, shift: i32) {
+        self.instrument = name.into();
+        self.clef = clef;
+        self.shift = shift;
+        self.tuning = None;
+        self.auto = false;
+    }
     pub fn new(t: &Track) -> Self {
         let inst = match t.sound {
             Sound::Drums => "Drum kit",
@@ -111,9 +118,7 @@ impl Part {
         }
         Self {
             id: t.id.0,
-            // Listening costs work and few songs want every recording on the page,
-            // so a recording waits to be asked for.
-            on: has_notes(t),
+            on: true,
             instrument: if inst == "Custom" {
                 t.sound.name().into()
             } else {

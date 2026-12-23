@@ -1,12 +1,13 @@
 //! Browse plugins and edit the insert rack for the selected track.
 
 use super::*;
-use crate::plugins::{self, Entry, MAX_INSERTS};
+use crate::plugins::{self, Bends, Change, Editor, Entry, MAX_INSERTS, Slot};
 use std::sync::Arc;
 
 #[path = "instrument.rs"]
 mod instrument;
 mod slot_menu;
+mod windows;
 type Entries = Vec<Arc<Entry>>;
 enum Loaded {
     Paths(Vec<PathBuf>),
@@ -25,6 +26,27 @@ pub(crate) struct Inserts {
     choices: Entries,
     busy: Option<Receiver<Result<Loaded>>>,
     note: Option<String>,
+    asked: Option<(AutomationTarget, Ask)>,
+    /// Open plug-in windows by channel and slot.
+    windows: Vec<(u64, u64, Editor)>,
+    /// The plug-in whose presets the browser should show.
+    presets: Option<String>,
+}
+
+impl Studio {
+    /// Adds an approved plug-in to the selected track.
+    pub(super) fn insert_plugin(&mut self, uid: &str) -> Result<()> {
+        self.insert_on(self.track, uid)
+    }
+    fn insert_on(&mut self, track: usize, uid: &str) -> Result<()> {
+        let entry = plugins::lookup(uid).ok_or_else(|| anyhow::anyhow!("Plug-in unavailable"))?;
+        let Some(t) = self.project.tracks.get_mut(track) else {
+            anyhow::bail!("Select a track first")
+        };
+        self.inserts.select(t, entry)?;
+        self.inserts.channel = Some(t.channel_id());
+        Ok(())
+    }
 }
 
 impl Inserts {
@@ -86,6 +108,8 @@ impl Inserts {
             plugins::authorize(entry)?;
             // Keep the song's parameter edits when locating a missing module.
             slot.settings = t.inserts[i].settings.clone();
+            slot.preset = t.inserts[i].preset.clone();
+            slot.bends = t.inserts[i].bends;
             slot.id = t.inserts[i].id;
             slot.bypass = true;
             t.inserts[i] = slot;
@@ -253,7 +277,7 @@ impl Inserts {
             self.note = Some(e.to_string());
         }
     }
-    fn rack(&mut self, ui: &mut Ui, t: &mut Track, accent: Color32) {
+    fn rack(&mut self, ui: &mut Ui, t: &mut Track, accent: Color32, live: &controllers::Live) {
         self.selection = self.selection.min(t.inserts.len() - 1);
         let mut reset = None;
         let mut down = None;
@@ -350,6 +374,7 @@ impl Inserts {
         }
         ui.separator();
         ui.horizontal(|ui| {
+            ui.set_min_height(33.);
             if ui
                 .add_enabled(
                     t.inserts.len() < MAX_INSERTS
@@ -374,7 +399,9 @@ impl Inserts {
                 t.inserts[self.selection].settings.clear();
             }
         });
+        self.sound(ui, t);
         let slots = t.inserts.len();
+        let (track, lanes) = (t.id.0, t.automation.clone());
         let slot = &mut t.inserts[self.selection];
         let Some(entry) = plugins::lookup(&slot.uid) else {
             label(
@@ -401,35 +428,55 @@ impl Inserts {
         }
         ScrollArea::vertical()
             .id_salt(("controls", self.selection))
-            .max_height((361. - slots as f32 * 33.).max(80.))
+            .max_height((327. - slots as f32 * 33.).max(80.))
             .show_rows(ui, 28., controls.len(), |ui, rows| {
                 for i in rows {
                     let k = controls[i];
                     ui.push_id(k.id, |ui| {
                         ui.horizontal(|ui| {
-                            ui.add_sized(
-                                [201., 28.],
-                                Label::new(k.name.as_str()).truncate().halign(Align::Min),
-                            )
-                            .on_hover_text(&k.name);
-                            let mut v = slot.value(k.id).unwrap_or(k.initial) as f32;
-                            let before = v;
+                            ui.allocate_ui_with_layout(
+                                vec2(201., 28.),
+                                Layout::left_to_right(Align::Center),
+                                |ui| {
+                                    ui.set_min_width(201.);
+                                    ui.add(Label::new(k.name.as_str()).truncate())
+                                        .on_hover_text(&k.name);
+                                },
+                            );
+                            let target = AutomationTarget::Plugin(slot.id.into(), k.id);
+                            let lane = lanes.read(target, live.beat);
+                            let mut base = slot.shown(k.id).unwrap_or(k.initial) as f32;
+                            let start = base;
                             let (rect, hit) =
                                 ui.allocate_exact_size(vec2(220., 27.), Sense::click_and_drag());
                             let rail = rect.shrink2(vec2(8., 0.));
-                            value_menu(&hit, &mut v, 0.0..=1., k.initial as f32, None);
-                            let next =
-                                travel(&hit, v, rail.left(), rail.width(), false, k.initial as f32);
-                            if next != before {
-                                v = if k.steps > 0 {
-                                    (next * k.steps as f32).round() / k.steps as f32
-                                } else {
-                                    next
-                                };
-                                if before != v {
-                                    slot.set(k.id, v as f64);
+                            let zero = slot.rest(k.id).unwrap_or(k.initial) as f32;
+                            let on = (Some(track), target);
+                            let ask = live.run(on, &mut base, lane, |v, auto, link| {
+                                let mut x = auto.unwrap_or(*v);
+                                let locked = auto.is_some();
+                                let ask =
+                                    control_menu(&hit, &mut x, 0.0..=1., zero, Some(locked), link);
+                                if locked {
+                                    return ask.or(hit.clicked().then_some(Ask::Automation));
                                 }
+                                let next = travel(&hit, x, rail.left(), rail.width(), false, zero);
+                                if next != *v {
+                                    *v = if k.steps > 0 {
+                                        (next * k.steps as f32).round() / k.steps as f32
+                                    } else {
+                                        next
+                                    };
+                                }
+                                ask
+                            });
+                            if let Some(ask) = ask {
+                                self.asked = Some((target, ask));
                             }
+                            if base != start {
+                                slot.set(k.id, f64::from(base));
+                            }
+                            let v = live.shown(on, base, lane);
                             slider_thumb(
                                 ui.painter(),
                                 rail,
@@ -439,9 +486,11 @@ impl Inserts {
                                 false,
                             );
                             hit.on_hover_cursor(CursorIcon::ResizeHorizontal)
-                                .on_hover_text(
-                                    "Drag to adjust · Shift for precision · double-click to reset",
-                                );
+                                .on_hover_text(if lane.is_some() {
+                                    "Automated · Click to edit this lane"
+                                } else {
+                                    "Drag to adjust · Shift for precision · double-click to reset"
+                                });
                             label(ui, &format!("{:.1}%", v * 100.));
                         });
                     });
@@ -453,6 +502,7 @@ impl Inserts {
 impl Studio {
     pub(super) fn plugin_ui(&mut self, ctx: &Context) {
         self.channel_windows(ctx);
+        self.plugin_windows(ctx);
         let rack = &mut self.inserts;
         let Some(id) = rack.channel else { return };
         let Some(index) = self
@@ -464,6 +514,8 @@ impl Studio {
             rack.channel = None;
             return;
         };
+        let live = self.live();
+        let rack = &mut self.inserts;
         let t = &mut self.project.tracks[index];
         rack.poll(ctx);
         let mut open = true;
@@ -472,7 +524,7 @@ impl Studio {
             if t.inserts.is_empty() || rack.browsing {
                 rack.browser(ui, t);
             } else {
-                rack.rack(ui, t, color(index));
+                rack.rack(ui, t, color(index), &live);
             }
             if let Some(note) = &rack.note {
                 ui.add_space(4.);
@@ -481,6 +533,13 @@ impl Studio {
         });
         if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
             rack.channel = None;
+        }
+        if let Some(uid) = rack.presets.take() {
+            self.library.show_presets(&uid);
+        }
+        let rack = &mut self.inserts;
+        if let Some((target, ask)) = rack.asked.take() {
+            self.asked(Some(index), target, ask);
         }
     }
 }

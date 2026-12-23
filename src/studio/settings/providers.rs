@@ -171,12 +171,40 @@ impl Studio {
         if self.updates.client(Provider::OpenAI) == ClientUpdate::Unknown {
             self.updates.read_clients(ctx);
         }
+        self.ask_plans(ctx);
+    }
+    /// Reads each connected plan, at most every few minutes.
+    pub(crate) fn ask_plans(&mut self, ctx: &Context) {
+        if self.capture.is_some() || cfg!(test) {
+            return;
+        }
         for p in Provider::ALL {
             // Ask only where someone is signed in and wants Vibe to look.
             if self.producer.account(p).standing == Standing::Connected {
                 self.book.providers.ask(ctx, p);
             }
         }
+    }
+    /// The tightest limit of each plan, as last read.
+    pub(crate) fn plans(&self) -> [Option<crate::panel::PlanLeft>; 3] {
+        Provider::ALL.map(|p| {
+            let report = self.book.providers.report(p)?;
+            let limit = report
+                .limits
+                .iter()
+                .max_by(|a, b| a.used.total_cmp(&b.used))?;
+            Some(crate::panel::PlanLeft {
+                name: limit.name.clone(),
+                used: limit.used,
+                resets: limit.resets,
+            })
+        })
+    }
+    /// Threads in any open song that a provider is answering.
+    fn working_on(&self, p: Provider) -> usize {
+        (0..self.project_count())
+            .map(|i| self.project_at(i).1.working_on(p))
+            .sum()
     }
     pub(super) fn providers_page(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -192,7 +220,7 @@ impl Studio {
                     self.book.providers.at = [None; 3];
                     self.updates.read_clients(&ctx);
                 }
-                let locked = self.producer.accounts_locked();
+                let locked = newer.iter().any(|p| self.working_on(*p) > 0);
                 if newer.len() > 1
                     && ui
                         .add_enabled(!locked, InkButton::new("Update all"))
@@ -207,7 +235,7 @@ impl Studio {
         });
         label(
             ui,
-            "Producer works through each provider’s own app and your plan there. Vibe never sees your password.",
+            "Every provider you connect works at the same time. Pick a model where you type, and give each thread its own. Vibe uses each provider’s own app and never sees your password.",
         );
         ui.add_space(4.);
         for p in Provider::ALL {
@@ -218,16 +246,12 @@ impl Studio {
     fn provider_card(&mut self, ui: &mut Ui, p: Provider) {
         let account = self.producer.account(p);
         let client = self.updates.client(p);
-        let locked = self.producer.accounts_locked();
+        let working = self.working_on(p);
+        let locked = working > 0;
         let missing = client == ClientUpdate::Missing;
-        let edge = if account.current {
-            Color32::from_white_alpha(70)
-        } else {
-            Color32::from_white_alpha(20)
-        };
         frame(Color32::from_white_alpha(9), 13, 10)
             .corner_radius(9.)
-            .stroke(Stroke::new(1_f32, edge))
+            .stroke(Stroke::new(1_f32, Color32::from_white_alpha(20)))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(8., 5.);
@@ -244,15 +268,33 @@ impl Studio {
                         ui.label(RichText::new(v).size(12.5).color(DIM));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if account.current {
-                            ui.label(RichText::new("In use").size(12.5).color(MINT));
-                        } else if account.standing == Standing::Connected
-                            && ui
-                                .add_enabled(!locked, InkButton::new("Use"))
-                                .on_disabled_hover_text(BUSY)
-                                .clicked()
-                        {
-                            self.producer.use_provider(p);
+                        if missing {
+                            return;
+                        }
+                        let was =
+                            matches!(account.standing, Standing::Connected | Standing::Checking);
+                        let mut on = was;
+                        ui.add_enabled(!locked, switch(&mut on, "", MINT))
+                            .on_hover_text(if was {
+                                format!("Turn off in Vibe. {} stays signed in.", short(p))
+                            } else {
+                                "Turn on. Signs in with the provider if you haven’t yet.".into()
+                            })
+                            .on_disabled_hover_text(BUSY)
+                            .widget_info(|| {
+                                let name = format!("Use {}", p.title());
+                                WidgetInfo::selected(WidgetType::Checkbox, !locked, was, name)
+                            });
+                        if on && !was {
+                            self.producer.sign_in(p);
+                        } else if was && !on {
+                            self.producer.leave(p);
+                            self.book.providers.forget(p);
+                        }
+                        if working > 0 {
+                            let s = if working == 1 { "" } else { "s" };
+                            let text = format!("{working} thread{s} working");
+                            ui.label(RichText::new(text).size(12.5).color(MINT));
                         }
                     });
                 });
@@ -311,18 +353,6 @@ impl Studio {
                                 return;
                             }
                             if ui
-                                .add_enabled(!locked, InkButton::new("Disconnect"))
-                                .on_disabled_hover_text(BUSY)
-                                .on_hover_text(format!(
-                                    "Vibe stops using it. {} stays signed in.",
-                                    short(p)
-                                ))
-                                .clicked()
-                            {
-                                self.producer.leave(p);
-                                self.book.providers.forget(p);
-                            }
-                            if ui
                                 .add_enabled(!locked, InkButton::new("Sign out…"))
                                 .on_disabled_hover_text(BUSY)
                                 .on_hover_text(format!(
@@ -342,7 +372,7 @@ impl Studio {
                         }
                         Standing::SignedOut | Standing::Disconnected => {
                             if ui
-                                .add_enabled(!locked, InkButton::new("Connect"))
+                                .add_enabled(!locked, InkButton::new("Sign in"))
                                 .on_disabled_hover_text(BUSY)
                                 .on_hover_text("Signs in with the provider if you haven’t yet.")
                                 .clicked()
@@ -386,18 +416,32 @@ impl Studio {
                     .map(|n| format!("{n} plan"));
                 // OpenAI's account line already names the plan.
                 let who = account.identity.clone().or(plan);
-                let parts = [who, account.model.clone()];
-                let all: Vec<_> = parts.into_iter().flatten().collect();
-                all.join("  ·  ")
+                who.unwrap_or_else(|| "Signed in".into())
             }
             Standing::Checking => {
                 "Checking your sign-in. Finish in the browser if it opens.".into()
             }
             Standing::SignedOut => "Signed out".into(),
-            Standing::Disconnected => "Disconnected from Vibe".into(),
+            Standing::Disconnected => "Turned off in Vibe".into(),
         };
         let line = Label::new(RichText::new(&text).size(12.5).color(DIM)).truncate();
         ui.add(line).on_hover_text(text);
+        if p == Provider::Google {
+            // Antigravity's own terms ask people to know this before they share work with it.
+            label(
+                ui,
+                "For adults 18 and over. On personal plans Google may review and use what you send, unless you turn that off in Antigravity.",
+            );
+            ui.hyperlink_to(
+                RichText::new("Terms").size(12.5),
+                "https://antigravity.google/terms",
+            );
+        } else if p == Provider::Claude {
+            label(
+                ui,
+                "Works from measurements. It cannot listen to your song.",
+            );
+        }
     }
     /// Install, update or say that nothing is newer.
     fn client_button(&mut self, ui: &mut Ui, p: Provider, locked: bool) {

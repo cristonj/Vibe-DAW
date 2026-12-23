@@ -13,6 +13,8 @@ pub struct File {
     pub name: String,
     pub bytes: Arc<[u8]>,
     pub kind: Kind,
+    // Full source stays local. Provider adapters see only the bounded excerpt.
+    original: Option<Arc<[u8]>>,
 }
 #[derive(Clone)]
 pub enum Kind {
@@ -67,9 +69,20 @@ impl File {
             Ok(image::ImageFormat::Gif) => Kind::Image("image/gif"),
             _ if matches!(
                 ext.as_str(),
-                "wav" | "flac" | "ogg" | "mp3" | "m4a" | "aac" | "aiff" | "aif"
+                "wav"
+                    | "flac"
+                    | "ogg"
+                    | "mp3"
+                    | "m4a"
+                    | "mp4"
+                    | "m4v"
+                    | "mov"
+                    | "aac"
+                    | "aiff"
+                    | "aif"
             ) =>
             {
+                let original = Arc::from(bytes.as_slice());
                 let sample = Sample::decode(bytes, crate::files::MAX_FRAMES)
                     .context("Could not decode attached audio")?;
                 let rate = sample.rate;
@@ -82,6 +95,7 @@ impl File {
                     name,
                     bytes: mono_wav(excerpt, rate, 24000)?.into(),
                     kind: Kind::Audio(analysis),
+                    original: Some(original),
                 });
             }
             _ if !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok() => Kind::Text,
@@ -90,8 +104,21 @@ impl File {
         Ok(Self {
             name,
             kind,
+            original: None,
             bytes: bytes.into(),
         })
+    }
+    pub fn size(&self) -> usize {
+        self.original.as_ref().map_or(self.bytes.len(), |source| {
+            source.len().max(self.bytes.len())
+        })
+    }
+    pub(super) fn recording(&self, limit: usize) -> Result<Arc<Sample>> {
+        let bytes = self
+            .original
+            .as_ref()
+            .context("This attachment has no audio")?;
+        Sample::decode(bytes.to_vec(), limit)
     }
     pub fn description(&self, hears: bool) -> &'static str {
         match self.kind {
@@ -110,7 +137,10 @@ impl File {
                 info["text"] = json!(&text[..text.floor_char_boundary(text.len().min(12000))]);
                 info["total_bytes"] = json!(text.len());
             }
-            Kind::Audio(metrics) => info["analysis"] = metrics.clone(),
+            Kind::Audio(metrics) => {
+                info["analysis"] = metrics.clone();
+                info["source"] = json!(format!("attachment-{id}"));
+            }
             Kind::Binary => info["total_bytes"] = json!(self.bytes.len()),
             Kind::Image(mime) => info["mime"] = json!(mime),
         }

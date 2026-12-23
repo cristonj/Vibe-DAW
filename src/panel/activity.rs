@@ -77,6 +77,15 @@ pub(super) fn show(ui: &mut Ui, a: &mut Producer) {
     if a.sending {
         rows.retain(|r| !r.text || r.label.trim() != message.trim());
     }
+    if let Some(job) = &a.job {
+        let board = job.board().clone();
+        cards::plan(ui, &board.steps());
+        if let Some(q) = board.question()
+            && let Some(answer) = cards::question(ui, &q, &a.prompt)
+        {
+            board.answer(&answer);
+        }
+    }
     let elapsed = a.started.filter(|_| a.sending).map(|t| t.elapsed());
     ui.push_id((a.chat_id, a.started), |ui| {
         work::show(

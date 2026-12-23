@@ -9,13 +9,13 @@ use std::{io::Cursor, sync::LazyLock};
 pub static INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
     [
         include_str!("instructions.md"),
-        include_str!("edits.md"),
         include_str!("inspect.md"),
-        include_str!("script.md"),
-        include_str!("actions.md"),
+        include_str!("edits.md")
+            .split("EVERYTHING ELSE")
+            .next()
+            .unwrap(),
         &skills::library(),
-        include_str!("sampling.md"),
-        &json!(sampling::catalog("")).to_string(),
+        include_str!("reference.md"),
     ]
     .join("\n")
 });
@@ -36,7 +36,10 @@ impl Prompt {
     pub(crate) fn configure(&mut self, options: &Options, hears: bool) {
         self.data["draft_audio"] = json!(options.listen && hears);
         self.data["web_research"] = json!(options.web);
-        self.data["producer_notes"] = json!(options.notes);
+        self.data["online_samples"] = json!(options.online);
+        if !options.notes.is_empty() {
+            self.data["producer_notes"] = json!(options.notes);
+        }
         if !options.wishes.is_empty() {
             self.data["standing_wishes"] = json!(options.wishes);
         }
@@ -46,7 +49,7 @@ impl Prompt {
         let data = self.data.as_object_mut().expect("A message is an object");
         let song = data.remove("session").unwrap_or_default();
         data.remove("recent_chat");
-        data.remove("producer_notes");
+
         data.insert("session_changes".into(), changes(before, &song));
     }
     pub(crate) fn check(&self) -> Result<()> {
@@ -310,7 +313,7 @@ impl Request {
             };
             other(a.0).cmp(&other(b.0)).then(a.1.total_cmp(&b.1))
         });
-        let mut remaining = NOTE_BUDGET;
+        let mut remaining = if target.is_some() { NOTE_BUDGET } else { 2048 };
         let mut omitted = HashSet::new();
         for (id, _, len) in order {
             if len <= remaining {
@@ -404,4 +407,32 @@ impl Request {
             },
         })
     }
+}
+
+pub(super) fn reference(topic: &str) -> Result<Value> {
+    let edits = include_str!("edits.md");
+    let topic = topic.trim().to_ascii_lowercase();
+    let text = match topic.as_str() {
+        "script" => include_str!("script.md"),
+        "actions" => include_str!("actions.md"),
+        "sampling" => include_str!("sampling.md"),
+        "edits" => edits,
+        name => {
+            ensure!(
+                name.len() <= 48 && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
+                "Use an operation name"
+            );
+            let key = format!(r#""op":"{name}""#);
+            let line = edits
+                .lines()
+                .find(|l| l.contains(&key))
+                .context("Unknown operation. Read edits, script, actions or sampling.")?;
+            let common = edits
+                .lines()
+                .find(|l| l.starts_with("EVERYTHING ELSE"))
+                .unwrap_or_default();
+            return Ok(json!(format!("{common}\n{line}")));
+        }
+    };
+    Ok(json!(text))
 }

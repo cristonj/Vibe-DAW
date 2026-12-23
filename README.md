@@ -6,7 +6,7 @@
 
 **The open-source agentic DAW. Not a music generator.**
 
-Record, arrange and mix on Windows, macOS and Linux. Work offline on your own or invite Producer to edit the same notes, clips and effects you do.
+A complete music studio for Windows, macOS and Linux, with an AI producer that edits the same notes, clips and effects you do. Native, offline-first and free for good.
 
 **[Download](https://vibedaw.org/)** · [User guide](docs/guide.md) · [Releases](https://github.com/cristonj/Vibe-DAW/releases) · [Contributing](CONTRIBUTING.md)
 
@@ -20,57 +20,70 @@ Vibe applies the idea behind AI coding tools to music production. A coding assis
 
 You can describe a musical goal even if you don’t know the technique to achieve it. Ask Producer to make the vocal easier to hear, or specify exactly which frequencies to cut on the guitars. You can inspect the resulting EQ settings, adjust them yourself and hear the difference.
 
-You decide how much to delegate. Producer can help arrange a whole song, edit a few selected bars or explain a mix without changing anything. [Music Version Control (MVC)](docs/versions.md) lets you hear two mixes at the same beat, combine versions or undo a bass edit while keeping the drums you changed later. You can [back up songs in Git or review them on GitHub](docs/guide.md#git-and-github). The full studio works offline without AI.
+You decide how much to delegate. Producer can help arrange a whole song, edit a few selected bars or explain a mix without changing anything. The full studio works offline without AI.
 
 This page describes the latest work on `main`. See the [release notes](https://github.com/cristonj/Vibe-DAW/releases/latest) for what’s in the current download.
 
 ## Highlights
 
-**A real studio, locally, for free.** A Rust audio engine with MIDI and audio tracks, a piano roll and drum grid, automation, VST® 3 instruments and effects, bus routing with sends and sidechain ducking, mixed meters, punch and loop recording, DAWproject exchange, stems and MIDI. Export native WAV or use an installed FFmpeg for FLAC, AIFF, MP3, AAC, Opus and Vorbis. No account needed.
+### Producer works inside your song
 
-**Producer, your second pair of ears.** Ask, plan or let it edit. It reads the whole arrangement, measures and listens to what it is working on, writes scripts for the fiddly parts, and makes changes you can undo in one step. Connect through the official Codex, Antigravity or Claude Code client. Listening is disabled for Claude, which can still use local measurements.
+- **Real edits, live.** Producer reads the whole arrangement, measures levels and frequency balance, and changes the actual notes, clips, automation and effects. Each edit lights up as it lands and plays on the next pass. You can keep editing at the same time. One undo takes back the whole reply.
+- **All your AI plans at once.** Connect the official Codex, Antigravity and Claude Code clients. Give each thread a different one, in the same song or across several. Models that accept audio can listen to the mix. Listening is disabled for Claude, which can still use local measurements.
+- **Steer it mid-reply.** Send a correction or queue what comes next. Codex takes live updates and Gemini resumes with your new prompt. Ask for several takes and compare them with your original.
+- **Scripts for the fiddly parts.** Producer writes short scripts to accent every downbeat, match vocal levels or synthesize a sound from raw samples. They run in a closed engine with no files or network. A script that fails changes nothing.
+- **Precise context.** Mention a track, sample or effect with `@`. Combine skills like `$groove` and `$mix`. Attach a reference recording, screenshot or lyric sheet, or [dictate on your own computer](docs/guide.md#working-with-producer).
+- **Know what is left.** See each plan's limits, update its client in one click and follow usage by day and model. [Plans and usage](docs/guide.md#plans-limits-and-usage)
 
-**Tab to complete music.** Write a couple of bars and press **Alt+P** to hear the suggested continuation in your mix. Vibe shows one idea at a time, including every proposed lyric line. Keep a word, a bar or the whole phrase. Suggestions run locally in the part you’re editing.
+### A complete studio without it
 
-**Read the parts.** Open Sheet music for the full MIDI arrangement or choose the tracks and bars you need. Guitar and bass parts come with tab. Vibe can also listen to a recording and write down its notes or drum hits. Set a clef and instrument for each part, switch between concert and written pitch, then export MusicXML for printing or editing.
+- **An engine that keeps up.** The audio engine is native Rust. Our [stress test](docs/development.md#performance-checks) plays 98,304 notes on 48 channels while making more than 900 edits in eight seconds, with no missing audio frames.
+- **Compose.** Piano roll, step grid, a rack for every instrument, linked patterns, ghost notes, groove extraction, strum, arpeggiate, humanize, scale tools, and bends and slides for each note. Mix odd meters, tempo ramps and key changes in one song.
+- **Tab to complete music.** Write a couple of bars and press **Alt+P** to hear a continuation in your mix. Keep a word, a bar or the whole phrase with **Tab**. It runs locally for drums, melodies, lyrics and arrangements.
+- **Record.** 24-bit takes with count-in, punch, loop passes, ratings and comping. MIDI keyboards, pads and controllers connect by themselves.
+- **Edit audio.** Warp markers, time-stretch, pitch and formant shifts, vocal tuning, noise repair, beat and key detection, transient slicing and estimated stem separation, all on your computer.
+- **Mix.** VST® 3 instruments and effects, buses, eight sends per track, sidechain ducking, EQ, compression, gate, limiter, LUFS and true peak. Automate anything by drawing it or performing it on a hardware knob. Freeze heavy tracks.
+- **Select anything together.** Hold **Ctrl** to pick clips, tracks, notes, automation points or lyrics, then change them in one move. Right-click for a menu on everything.
 
-**Pro editing.** Multi-note and multi-clip selection, right-click menus on everything, and FL-style tools: quantize, humanize, strum, arpeggiate, chop, glue, flip and snap to key.
+### From performance to page
 
-**Bring a session across.** Open a copy of a DAWproject, REAPER, Ableton Live or LMMS arrangement. For exact sounds, bring stems too. See [what transfers](docs/guide.md#formats-and-limits).
+- **Recordings become sheet music.** Vibe listens to an instrument or a drum kit on your computer and writes down what it is sure of.
+- **Notation for players.** Guitar and bass get real tab with optional chord diagrams. Other instruments get fingerings, valves or slide positions. Transpose each part and export MusicXML.
+- **Lyrics that sing.** Turn an English vocal into timed lines without uploading it. Tap along to time each word, add pronunciation cues and perform with a full-screen teleprompter.
 
-**Keep your tools close.** Pin Master effects, collapse it by clicking the title and choose **Open pinned on new projects** from its menu. Vibe remembers floating panels for each saved project.
+### Version control for songs
 
-**Deep audio editing.** Listen to selected clips once or loop them while you edit. Remap playback and editing keys in **Settings → Shortcuts**. Audio tools include warp markers, time-stretching, pitch and formant shifts, beat and key detection, vocal tuning, noise repair and estimated stem separation, all on your computer.
+- **Nothing is lost.** Branch an idea, hear two mixes at the same beat and merge at the level of notes and tracks. Undo a bass edit and keep the drums you changed later.
+- **An open format.** History is stored in [Music Version Control (MVC)](https://github.com/cristonj/mvc), a separate open standard with its own specification, Rust library and command line. You can also [back up songs in Git or review them on GitHub](docs/guide.md#git-and-github).
 
-**Vibe Connect.** Keep shared songs on your own computer. Pair another computer once with a private code, then open and edit shared copies over the internet while the host is running. This experimental mode needs no account, browser tab or Firebase storage. An iPhone app, now in testing, pairs the same way to play mixes, show lyrics and sheet music, and chat with Producer. [Pair your devices](docs/guide.md#vibe-connect).
+### Your songs go where you go
 
-**Plug in and play.** MIDI keyboards, pads and controllers connect by themselves and play the selected instrument. Press Record to keep the notes.
-
-**Lyrics that sing.** A word lane with timing, "say it like" pronunciation, tap-along sync, a customizable teleprompter with syllable cues and rest markers, and quick retakes.
-
-**Give Producer context.** Mention a track, sample or effect with `@`, combine skills like `$groove` and `$mix`, or attach a reference recording, screenshot or lyric sheet. Dictate locally and review the text before sending. Ask for a chart to compare levels before and after an edit. [Composer shortcuts and local dictation](docs/guide.md#working-with-producer)
-
-**Steer Producer as it works.** Send a correction mid-turn or queue a follow-up. Codex takes live updates. Gemini resumes on the same draft with a new prompt. Expand the status to inspect measurements and edits. Ask for multiple takes to compare them alongside your original.
-
-**See what your plans have left.** Settings shows the limits of each provider, updates its client and adds up what Vibe used across all three. [Plans and usage](docs/guide.md#plans-limits-and-usage)
-
-**Many songs, many threads.** Keep several songs open in tabs, each with its own Producer threads. Threads keep working in the background, and **Ctrl+P** finds any song, thread or message.
+- **Bring a session across.** Open a copy of an Ableton Live, REAPER, LMMS or DAWproject arrangement. See [what transfers](docs/guide.md#formats-and-limits).
+- **Export everything.** WAV up to 96 kHz and 32-bit float, aligned stems, DAWproject and expressive MIDI. With FFmpeg installed, also FLAC, AIFF, MP3, AAC, Opus and Vorbis.
+- **Edit on another computer.** [Vibe Connect](docs/guide.md#vibe-connect) opens every project on your main computer from another one, or from your phone, after pairing once with a private code. It is experimental and needs no account.
+- **Take it to the couch.** An iPhone app, now in testing, pairs the same way to play mixes, record vocal takes, follow lyrics and sheet music, and chat with Producer.
 
 <table>
 <tr>
 <td width="50%"><img src="site/threads.webp" alt="Producer threads grouped by project"></td>
-<td width="50%"><img src="site/score.webp" alt="Last Light in sheet music view with track selection and MusicXML export"></td>
+<td width="50%"><img src="site/score.webp" alt="Last Light in sheet music view with guitar tab, track selection and MusicXML export"></td>
+</tr>
+<tr>
+<td><img src="site/usage.webp" alt="Messages, tokens and working time for three AI plans over 30 days"></td>
+<td><img src="site/history.webp" alt="Song history with a harmony on its own branch merged into Main"></td>
 </tr>
 </table>
 
 <table>
 <tr>
-<td width="54%">
-<img src="site/piano.webp" alt="Piano roll with note velocities">
+<td width="50%">
+<img src="site/mixer.webp" alt="Mixer with effect dials, faders and meters">
+<img src="site/rack.webp" alt="Rack with the steps of every instrument for one bar">
+</td>
+<td width="50%">
 <img src="site/automation.webp" alt="A low-pass filter sweep">
 <img src="site/lyrics.webp" alt="Word timing for the first line of a verse">
 </td>
-<td width="46%"><img src="site/activity.webp" alt="Producer explains the timing of the verse and where to breathe"></td>
 </tr>
 </table>
 

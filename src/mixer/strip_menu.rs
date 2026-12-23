@@ -2,7 +2,65 @@
 
 use super::*;
 use eframe::egui;
+#[derive(Clone, Copy, PartialEq)]
+enum Route {
+    Output,
+    Send(usize),
+    Duck,
+}
+impl Route {
+    fn of(self, r: &mut crate::model::Routing) -> &mut Option<usize> {
+        match self {
+            Self::Output => &mut r.output,
+            Self::Send(k) => &mut r.sends[k].0,
+            Self::Duck => &mut r.duck,
+        }
+    }
+}
 impl Studio {
+    /// Choose where one of a channel's connections goes. Loops are not offered.
+    fn route(&mut self, ui: &mut Ui, i: usize, route: Route) {
+        let (label, none) = match route {
+            Route::Output => ("Output", "Master"),
+            Route::Send(k) => (Target::send(k).label(), "Off"),
+            Route::Duck => ("Sidechain", "Off"),
+        };
+        let old = self.project.tracks[i].routing;
+        let current = *route.of(&mut old.clone());
+        let name = current.map_or(none, |j| self.project.tracks[j].name.as_str());
+        egui::ComboBox::from_label(label)
+            .truncate()
+            .selected_text(name)
+            .show_ui(ui, |ui| {
+                let all = (0..self.project.tracks.len()).map(Some);
+                for target in std::iter::once(None).chain(all) {
+                    if target.is_some_and(|j| route != Route::Duck && !self.project.tracks[j].bus) {
+                        continue;
+                    }
+                    let mut r = old;
+                    *route.of(&mut r) = target;
+                    self.project.tracks[i].routing = r;
+                    let valid = self.project.order().is_some();
+                    self.project.tracks[i].routing = old;
+                    let text = target.map_or_else(
+                        || none.to_string(),
+                        |j| format!("{} {}", j + 1, self.project.tracks[j].name),
+                    );
+                    let choice = egui::Button::new(text)
+                        .truncate()
+                        .selected(current == target);
+                    if ui
+                        .add_enabled(valid, choice)
+                        .on_disabled_hover_text("Would create feedback")
+                        .clicked()
+                    {
+                        self.project.tracks[i].routing = r;
+                        break;
+                    }
+                }
+            });
+    }
+
     pub(super) fn strip_menu(&mut self, hit: &Response, i: usize, master: bool) {
         hit.context_menu(|ui| {
             let idx = (!master).then_some(i);
@@ -81,99 +139,44 @@ impl Studio {
                 }
                 return;
             }
-            let beat = self.cursor_beat();
+            let live = self.live();
             let mut lane = None;
             ui.menu_button("Routing and sends", |ui| {
-                for (slot, label) in ["Output", "Send A", "Send B", "Sidechain"]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let old = self.project.tracks[i].routing;
-                    let current = match slot {
-                        0 => old.output,
-                        3 => old.duck,
-                        _ => old.sends[slot - 1].0,
-                    };
-                    let none = if slot == 0 { "Master" } else { "Off" };
-                    let name = current.map_or(none, |j| self.project.tracks[j].name.as_str());
-                    egui::ComboBox::from_label(label)
-                        .truncate()
-                        .selected_text(name)
-                        .show_ui(ui, |ui| {
-                            for target in std::iter::once(None)
-                                .chain((0..self.project.tracks.len()).map(Some))
-                            {
-                                if target.is_some_and(|j| slot != 3 && !self.project.tracks[j].bus)
-                                {
-                                    continue;
-                                }
-                                let mut r = old;
-                                match slot {
-                                    0 => r.output = target,
-                                    3 => r.duck = target,
-                                    _ => r.sends[slot - 1].0 = target,
-                                }
-                                self.project.tracks[i].routing = r;
-                                let valid = self.project.order().is_some();
-                                self.project.tracks[i].routing = old;
-                                let text = target.map_or_else(
-                                    || none.to_string(),
-                                    |j| format!("{} {}", j + 1, self.project.tracks[j].name),
-                                );
-                                if ui
-                                    .add_enabled(
-                                        valid,
-                                        egui::Button::new(text)
-                                            .truncate()
-                                            .selected(current == target),
-                                    )
-                                    .on_disabled_hover_text("Would create feedback")
-                                    .clicked()
-                                {
-                                    self.project.tracks[i].routing = r;
-                                    break;
-                                }
-                            }
+                let sends = self.project.tracks[i].routing.sends;
+                // Show what is in use, at least two sends, and one free slot after them.
+                let used = sends
+                    .iter()
+                    .rposition(|s| s.0.is_some())
+                    .map_or(0, |k| k + 1);
+                let shown = (used + 1).clamp(2, crate::model::SENDS);
+                self.route(ui, i, Route::Output);
+                for k in 0..shown {
+                    self.route(ui, i, Route::Send(k));
+                    let target = Target::send(k);
+                    let auto = self.project.tracks[i].automation.read(target, live.beat);
+                    let on = (Some(self.project.tracks[i].id.0), target);
+                    let send = &mut self.project.tracks[i].routing.sends[k];
+                    if send.0.is_some() {
+                        let (rect, _) = ui.allocate_exact_size(vec2(90., 72.), Sense::hover());
+                        let id = ui.id().with(("send", k));
+                        let ask = live.run(on, &mut send.1, auto, |v, auto, link| {
+                            knob(ui, rect, id, target.label(), v, color(i), auto, link)
                         });
-                    let target = if slot == 1 {
-                        Target::SendA
-                    } else {
-                        Target::SendB
-                    };
-                    let auto = self.project.tracks[i].automation.read(target, beat);
-                    let r = &mut self.project.tracks[i].routing;
-                    if current.is_some() {
-                        match slot {
-                            1 | 2 => {
-                                let (rect, _) =
-                                    ui.allocate_exact_size(vec2(90., 72.), Sense::hover());
-                                if knob(
-                                    ui,
-                                    rect,
-                                    ui.id().with(slot),
-                                    label,
-                                    &mut r.sends[slot - 1].1,
-                                    color(i),
-                                    auto,
-                                ) {
-                                    lane = Some(target);
-                                    ui.close();
-                                }
-                            }
-                            3 => {
-                                ui.add(egui::Slider::new(&mut r.amount, 0.0..=1.).text("Amount"));
-                                ui.add(
-                                    egui::Slider::new(&mut r.release, 0.01..=5.)
-                                        .text("Release (s)"),
-                                );
-                            }
-                            _ => {}
+                        if let Some(ask) = ask {
+                            lane = Some((target, ask));
+                            ui.close();
                         }
                     }
                 }
+                self.route(ui, i, Route::Duck);
+                let r = &mut self.project.tracks[i].routing;
+                if r.duck.is_some() {
+                    ui.add(egui::Slider::new(&mut r.amount, 0.0..=1.).text("Amount"));
+                    ui.add(egui::Slider::new(&mut r.release, 0.01..=5.).text("Release (s)"));
+                }
             });
-            if let Some(target) = lane {
-                self.open_automation(i, target);
+            if let Some((target, ask)) = lane {
+                self.asked(Some(i), target, ask);
             }
             let t = &mut self.project.tracks[i];
             ui.label("Rename track");

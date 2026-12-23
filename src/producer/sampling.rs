@@ -20,6 +20,7 @@ use std::{
 };
 
 pub(super) struct Sampler<'a> {
+    pub attachments: &'a [super::attachments::File],
     cache: HashMap<String, (Arc<Sample>, String, Option<String>)>,
     pub cancel: &'a (dyn Fn() -> bool + Sync),
     /// Song history, when the song has one.
@@ -34,6 +35,7 @@ pub(super) struct Sampler<'a> {
 impl<'a> Sampler<'a> {
     pub fn new(cancel: &'a (dyn Fn() -> bool + Sync), progress: &'a dyn Fn(&'static str)) -> Self {
         Self {
+            attachments: &[],
             cache: HashMap::new(),
             cancel,
             repo: None,
@@ -61,7 +63,18 @@ impl<'a> Sampler<'a> {
                 "Use at most 32 source recordings in one pass"
             );
             (self.progress)("Finding a recording");
-            let found = if online::is(source) {
+            let found = if let Some(id) = source.strip_prefix("attachment-") {
+                let file = self
+                    .attachments
+                    .get(id.parse::<usize>()?)
+                    .context("No such audio attachment in this request")?;
+                let used: usize = self.cache.values().map(|(s, _, _)| s.frames.len()).sum();
+                (
+                    file.recording(MAX_FRAMES.saturating_sub(used))?,
+                    file.name.clone(),
+                    None,
+                )
+            } else if online::is(source) {
                 ensure!(self.online, "Online samples are off in Settings");
                 let (sample, item) = online::load(source, self.cancel)?;
                 (sample, item.label(), item.credit())
@@ -177,11 +190,30 @@ pub(super) fn catalog(request: &str) -> Vec<serde_json::Value> {
         let mut matches = RECORDINGS
             .iter()
             .filter_map(|r| {
-                let score = words
+                let name = r.name.to_lowercase();
+                let mut terms = format!("{} {} {}", r.id, name, r.tags);
+                terms = terms.replace(['-', '_', ','], " ");
+                let exact = words
                     .iter()
-                    .filter(|w| r.tags.contains(**w) || r.id.contains(**w))
+                    .filter(|&&w| terms.split_whitespace().any(|t| t == w))
                     .count();
-                (score > 0).then_some((score, r))
+                let hits = words
+                    .iter()
+                    .filter(|&&w| terms.contains(w) || r.id.contains(w))
+                    .count();
+                if hits == 0 {
+                    return None;
+                }
+                let release = terms
+                    .split_whitespace()
+                    .any(|w| matches!(w, "rel" | "releases" | "release"));
+                let wanted = words.iter().any(|w| w.starts_with("rel"));
+                let score = hits * 4
+                    + exact * 2
+                    + usize::from(name.contains(&lower)) * 3
+                    + usize::from(release == wanted) * 3
+                    + usize::from(r.id == lower) * 100;
+                Some((score, r))
             })
             .collect::<Vec<_>>();
         matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
@@ -193,4 +225,56 @@ pub(super) fn catalog(request: &str) -> Vec<serde_json::Value> {
     rows.iter()
         .map(|r| serde_json::json!([r.id, r.name, r.root]))
         .collect()
+}
+
+impl Sampler<'_> {
+    /// Audition without adding a track or claiming credit for unused material.
+    pub fn audition(
+        &mut self,
+        samples: &[Arc<Sample>],
+        source: &str,
+        offset: f32,
+        listen: bool,
+    ) -> Result<(serde_json::Value, Option<Vec<u8>>)> {
+        use crate::dsp::analysis;
+        use serde_json::json;
+        let previous = self.owed.len();
+        let (sample, origin) = self.find(samples, source)?;
+        self.owed.truncate(previous);
+        ensure!(
+            offset.is_finite() && offset >= 0. && offset < sample.seconds(),
+            "Choose a position inside this source"
+        );
+        let rate = sample.rate;
+        let start = (offset * rate as f32) as usize;
+        let excerpt = &sample.frames[start..sample.frames.len().min(start + 8 * rate as usize)];
+        ensure!(!excerpt.is_empty(), "No audio at this offset");
+        let mut voiced = analysis::pitch(excerpt, rate)
+            .into_iter()
+            .filter(|p| p.confidence >= 0.8)
+            .filter_map(|p| p.midi)
+            .collect::<Vec<_>>();
+        voiced.sort_by(f32::total_cmp);
+        let median = voiced.get(voiced.len() / 2).copied();
+        let stable = median.filter(|m| {
+            voiced.len() >= 6
+                && voiced.iter().filter(|x| (**x - m).abs() < 0.5).count() * 4 >= voiced.len() * 3
+        });
+        let root = RECORDINGS
+            .iter()
+            .find(|r| r.id == source)
+            .and_then(|r| r.root);
+        let mut hits = analysis::transients(excerpt, rate, 0.5);
+        hits.truncate(24);
+        let long = excerpt.len() >= rate as usize * 2;
+        let data = json!({"source":source,"origin":origin,"duration":sample.seconds(),"offset":offset,
+            "seconds":excerpt.len() as f32/rate as f32,"catalog_midi":root,"stable_midi_estimate":stable,
+            "check_tuning":stable.zip(root).is_some_and(|(m,r)|(m-f32::from(r)).abs()>0.55),
+            "levels":analysis::levels(excerpt,rate),"attacks":hits,
+            "tempo":long.then(||analysis::tempo(excerpt,rate,None)),"key":long.then(||analysis::key(excerpt,rate))});
+        let wav = listen
+            .then(|| super::attachments::mono_wav(excerpt, rate, 24000))
+            .transpose()?;
+        Ok((data, wav))
+    }
 }

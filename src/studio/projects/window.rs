@@ -233,7 +233,12 @@ impl Studio {
                         "Sync paused. Check the shared version before saving, or save a new copy.",
                     );
                 }
-                ui.add_enabled_ui(available, |ui| {
+                // A host's own projects are all shared already.
+                let hosting = state.pc.host && !state.linked();
+                ui.add_enabled_ui(available && !hosting, |ui| {
+                    if hosting {
+                        return;
+                    }
                     ui.horizontal(|ui| {
                         let linked = state.linked();
                         if button(
@@ -258,7 +263,9 @@ impl Studio {
                 });
                 label(
                     ui,
-                    if state.direct() {
+                    if state.pc.host {
+                        "Every project on this computer is ready on your paired devices. New ones appear by themselves."
+                    } else if state.direct() {
                         "Only shared copies sync, including audio. Use Save as for a local copy."
                     } else {
                         "Linked projects sync automatically, including audio. Use Save as for a local copy."
@@ -279,7 +286,7 @@ impl Studio {
                     label(
                         ui,
                         if source == Source::Cloud {
-                            "No shared projects yet."
+                            "No projects yet."
                         } else {
                             "No matching projects in this browser profile."
                         },
@@ -312,7 +319,12 @@ impl Studio {
                                 }
 
                                 let current = source == Source::Cloud
-                                    && state.linked.as_ref().is_some_and(|s| s.id == song.id);
+                                    && match &song.path {
+                                        Some(path) => self.path.as_ref() == Some(path),
+                                        None => {
+                                            state.linked.as_ref().is_some_and(|s| s.id == song.id)
+                                        }
+                                    };
                                 let entry = InkButton::selectable(current, title(&song.name, 14.))
                                     .right_text(
                                         RichText::new(song.detail(now)).size(12.).color(DIM),
@@ -326,7 +338,9 @@ impl Studio {
                         });
                     });
             });
-            if let Some(song) = pick {
+            if let Some(path) = pick.as_mut().and_then(|song| song.path.take()) {
+                selected = Some(path);
+            } else if let Some(song) = pick {
                 let command = json!({
                     "type": "open",
                     "local": source == Source::Browser,

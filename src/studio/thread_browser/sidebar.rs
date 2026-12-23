@@ -1,7 +1,10 @@
-//! Render the Producer thread list and its sidebar controls.
+//! One list of threads for every project, open or closed. The Producer panel and the
+//! column beside it both show it.
 
 use super::*;
-use crate::panel::ThreadEdit;
+use crate::panel::{Brief, ThreadEdit};
+use crate::studio::closed_threads::Want;
+use std::collections::{HashMap, HashSet};
 
 #[test]
 fn keyboard_navigation_on_either_dock() {
@@ -39,18 +42,178 @@ fn keyboard_navigation_on_either_dock() {
     }
 }
 
+/// Threads a project shows before "Show more".
+const FEW: usize = 6;
+
 #[derive(Default)]
 pub(in crate::studio) struct Sidebar {
     open: bool,
-    focus: bool,
-    working: bool,
-    archived: bool,
-    query: String,
-    filter: String,
+    pub(in crate::studio) focus: bool,
+    /// All, Working, Attention or Archived.
+    pub(in crate::studio) filter: usize,
+    pub(in crate::studio) query: String,
+    needle: String,
     selected: Option<u64>,
     rename: Option<(u64, String)>,
     confirm: Option<u64>,
-    matches: std::collections::HashMap<u64, (usize, u64, bool)>,
+    matches: HashMap<u64, (usize, u64, bool)>,
+    /// Projects somebody folded or unfolded. The rest follow whether they are open.
+    folded: HashMap<u64, bool>,
+    expanded: HashSet<u64>,
+}
+
+/// A thread in an open song, or the summary of one in a closed project.
+#[derive(Clone, Copy)]
+enum Item<'a> {
+    Open(usize, &'a Producer),
+    Closed(&'a Path, &'a Brief),
+}
+
+struct Group<'a> {
+    id: u64,
+    name: &'a str,
+    dirty: bool,
+    source: Source<'a>,
+    /// How many threads work or wait for an answer.
+    working: usize,
+    waiting: usize,
+    folded: bool,
+    hidden: usize,
+    rows: Vec<(u64, Item<'a>)>,
+}
+
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Tab(usize),
+    File(&'a Path),
+}
+
+/// Ids of tabs and threads are small counters, so the top bit keeps files apart.
+fn file_id(value: impl std::hash::Hash) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(value) | 1 << 63
+}
+
+impl Item<'_> {
+    fn title(&self) -> &str {
+        let text = match self {
+            Item::Open(_, t) => t.caption(),
+            Item::Closed(_, b) => &b.title,
+        };
+        text.trim().lines().next().unwrap_or_default()
+    }
+    fn status(&self) -> Option<(&'static str, Color32)> {
+        match self {
+            Item::Open(_, t) => t.tag(),
+            Item::Closed(_, b) if b.stopped => Some(("Stopped", PINK)),
+            Item::Closed(_, b) if b.unread => Some(("Done", ACCENT)),
+            Item::Closed(..) => None,
+        }
+    }
+    fn detail(&self) -> String {
+        match self {
+            Item::Open(_, t) => t.detail(),
+            Item::Closed(_, b) => b.detail.clone(),
+        }
+    }
+    fn favorite(&self) -> bool {
+        match self {
+            Item::Open(_, t) => t.favorite(),
+            Item::Closed(_, b) => b.starred,
+        }
+    }
+    fn age(&self) -> String {
+        match self {
+            Item::Open(_, t) => t.relative_time(),
+            Item::Closed(_, b) => b.age(),
+        }
+    }
+    fn updated(&self) -> u64 {
+        match self {
+            Item::Open(_, t) => t.updated(),
+            Item::Closed(_, b) => b.updated,
+        }
+    }
+}
+
+/// Click the name to fold the project. Returns whether it was, and which button.
+fn project_header(ui: &mut Ui, g: &Group) -> (bool, Option<bool>) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::hover());
+    let closed = matches!(g.source, Source::File(_));
+    let buttons = if closed { 58. } else { 31. };
+    let name = Rect::from_min_max(r.min, r.max - vec2(buttons, 0.));
+    let hit = ui.interact(name, ui.id().with(("project", g.id)), Sense::click());
+    let title = if g.name.trim().is_empty() {
+        "Untitled"
+    } else {
+        g.name
+    };
+    let p = ui.painter();
+    let face = quiet_face(p, name, &hit, false);
+    let c = face.left_center() + vec2(13., 0.);
+    let arm = if g.folded {
+        [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
+    } else {
+        [vec2(-4., -2.), vec2(0., 2.), vec2(4., -2.)]
+    };
+    p.add(Shape::line(
+        arm.map(|v| c + v).to_vec(),
+        Stroke::new(1.6_f32, DIM),
+    ));
+    let mut right = name.right() - 6.;
+    for (n, ink) in [(g.waiting, AMBER), (g.working, MINT)] {
+        if n > 0 {
+            let text = p.layout_no_wrap(n.to_string(), bold(11.5), ink);
+            let width = text.mesh_bounds.width();
+            p.galley(ink_origin(&text, pos2(right, c.y), Align::Max), text, ink);
+            p.circle_filled(pos2(right - width - 7., c.y), 2.6, ink);
+            right -= width + 18.;
+        }
+    }
+    let at = face.left_center() + vec2(28., 0.);
+    let ink = if closed { ACCENT } else { FG };
+    let used = clipped(p, at, right - at.x - 12., title, bold(14.), ink);
+    if g.dirty {
+        p.circle_filled(at + vec2(9. + used, 0.), 2.6, AMBER);
+    }
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::CollapsingHeader, true, !g.folded, title));
+    let mut hint = match g.source {
+        Source::File(path) => format!("{title} · Closed\n{}", path.display()),
+        Source::Tab(_) if g.dirty => format!("{title} · Unsaved changes"),
+        Source::Tab(_) => title.to_owned(),
+    };
+    for (n, what) in [(g.working, "working"), (g.waiting, "waiting for you")] {
+        if n > 0 {
+            hint += &format!("\n{n} {what}");
+        }
+    }
+    let toggled = hit
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(hint)
+        .clicked();
+    let button = |x: f32, name: &str, glyph, hint: &str| {
+        icon_button(
+            ui,
+            r.right_center() - vec2(x, 0.),
+            ui.id().with((name, g.id)),
+            glyph,
+            DIM,
+            hint,
+        )
+    };
+    let mut action = None;
+    if button(
+        15.,
+        "new thread",
+        Icon::NewChat,
+        "New thread in this project",
+    ) {
+        action = Some(true);
+    }
+    if closed && button(43., "open project", Icon::Folder, "Open this project") {
+        action = Some(false);
+    }
+    (toggled, action)
 }
 
 impl Studio {
@@ -66,37 +229,159 @@ impl Studio {
         if !self.workspace.sidebar.open || self.workspace.browser {
             return;
         }
-        let mut s = std::mem::take(&mut self.workspace.sidebar);
         SidePanel::new(side, "producer thread column")
-            .default_width(272.)
+            .default_width(292.)
             .width_range(216.0..=(ctx.screen_rect().width() * 0.32).clamp(216., 420.))
             .resizable(true)
             .frame(frame(PANEL, 9, 12))
             .show(ctx, |ui| {
                 console_panel(ui, vec2(9., 12.), PANEL);
-                s.show(self, ui)
+                ui.horizontal(|ui| {
+                    ui.label(title("Threads", 15.).color(FG));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if tool(ui, Icon::Close, "Hide thread column").clicked() {
+                            self.workspace.sidebar.open = false
+                        }
+                        if tool(ui, Icon::Folder, shortcut!("Projects · ", "Shift+O")).clicked() {
+                            self.projects.open = true;
+                        }
+                    });
+                });
+                self.thread_list(ui);
             });
+    }
+
+    pub(super) fn thread_list(&mut self, ui: &mut Ui) {
+        self.refresh_closed_threads(ui.ctx());
+        let mut s = std::mem::take(&mut self.workspace.sidebar);
+        s.show(self, ui);
         self.workspace.sidebar = s;
     }
 }
 
 impl Sidebar {
-    fn show(&mut self, studio: &mut Studio, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.label(title("Projects", 15.).color(FG));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if tool(ui, Icon::Close, "Hide thread column").clicked() {
-                    self.open = false
+    fn admits(&self, item: Item) -> bool {
+        let archived = match item {
+            Item::Open(_, t) => t.archived(),
+            Item::Closed(_, b) => b.archived,
+        };
+        match (self.filter, item) {
+            (3, _) => archived,
+            _ if archived => false,
+            (1, Item::Open(_, t)) => t.is_running(),
+            (2, Item::Open(_, t)) => t.needs_attention(),
+            (1, _) => false,
+            (2, Item::Closed(_, b)) => b.unread || b.stopped,
+            _ => true,
+        }
+    }
+    fn found(&mut self, id: u64, item: Item, input: bool) -> bool {
+        let needle = &self.needle;
+        match item {
+            // Replies may arrive without input. Drafts and titles only
+            // need to be checked after UI events.
+            Item::Open(_, t) => {
+                let turns = t.turn_count();
+                let hit = self
+                    .matches
+                    .entry(id)
+                    .or_insert_with(|| (turns, t.stamp(), t.matches_query(needle)));
+                if hit.0 != turns || (input && hit.1 != t.stamp()) {
+                    *hit = (turns, t.stamp(), t.matches_query(needle));
                 }
-                if ui
-                    .add(InkButton::new(title("Browse", 12.).color(DIM)).frame_when_inactive(false))
-                    .on_hover_text(shortcut!("All project threads · ", "P"))
-                    .clicked()
-                {
-                    studio.open_threads()
+                hit.2
+            }
+            Item::Closed(_, b) => {
+                self.matches
+                    .entry(id)
+                    .or_insert_with(|| (0, 0, b.matches(needle)))
+                    .2
+            }
+        }
+    }
+    fn groups<'a>(&mut self, studio: &'a Studio, input: bool) -> Vec<Group<'a>> {
+        let current = studio.producer.id();
+        let narrowed = self.filter != 0 || !self.needle.is_empty();
+        let mut groups = Vec::new();
+        let mut add = |list: &mut Self, mut g: Group<'a>, items: Vec<(u64, Item<'a>)>| {
+            let named = list.needle.is_empty() || g.name.to_lowercase().contains(&list.needle);
+            for (id, item) in items {
+                if let Item::Open(_, t) = item {
+                    g.working += usize::from(t.is_running());
+                    g.waiting += usize::from(t.waits());
                 }
+                if list.admits(item) && (named || list.found(id, item, input)) {
+                    g.rows.push((id, item));
+                }
+            }
+            if narrowed && g.rows.is_empty() {
+                return;
+            }
+            // Newest first. Choosing a thread does not move its row away from the pointer.
+            g.rows
+                .sort_by_key(|(id, t)| (!t.favorite(), std::cmp::Reverse(t.updated()), *id));
+            let closed = matches!(g.source, Source::File(_));
+            g.folded = !narrowed && *list.folded.get(&g.id).unwrap_or(&closed);
+            if g.folded {
+                g.rows.clear();
+            } else if !narrowed && !list.expanded.contains(&g.id) && g.rows.len() > FEW + 1 {
+                let all = g.rows.len();
+                let mut n = 0;
+                g.rows.retain(|(id, _)| {
+                    n += 1;
+                    n <= FEW || *id == current
+                });
+                g.hidden = all - g.rows.len();
+            }
+            groups.push(g);
+        };
+        let group = |id, name, dirty, source| Group {
+            id,
+            name,
+            dirty,
+            source,
+            working: 0,
+            waiting: 0,
+            folded: false,
+            hidden: 0,
+            rows: vec![],
+        };
+        for index in 0..studio.project_count() {
+            let (project, owner, dirty) = studio.project_at(index);
+            let items = owner
+                .all()
+                .map(|t| (t.id(), Item::Open(index, t)))
+                .collect();
+            let id = studio.tab_id(index);
+            add(
+                self,
+                group(id, &project.name, dirty, Source::Tab(index)),
+                items,
+            );
+        }
+        let titles = &studio.projects.recent.titles;
+        for c in &studio.workspace.closed.list {
+            let name = titles
+                .get(&c.path)
+                .map(String::as_str)
+                .or_else(|| c.path.file_stem()?.to_str())
+                .unwrap_or("Project");
+            let items = c.threads.iter().enumerate().map(|(n, b)| {
+                (
+                    file_id((&c.path, n, b.updated)),
+                    Item::Closed(c.path.as_path(), b),
+                )
             });
-        });
+            let items = items.collect();
+            add(
+                self,
+                group(file_id(&c.path), name, false, Source::File(&c.path)),
+                items,
+            );
+        }
+        groups
+    }
+    fn show(&mut self, studio: &mut Studio, ui: &mut Ui) {
         let search = ui.id().with("thread search");
         // egui releases text focus on Escape before laying out this frame.
         let focused = ui.memory(|m| m.has_focus(search) || m.had_focus_last_frame(search));
@@ -106,7 +391,9 @@ impl Sidebar {
         let up = navigating && key(Key::ArrowUp);
         let enter = navigating && key(Key::Enter);
         let rename = navigating && key(Key::F2);
-        let clear = navigating && key(Key::Escape);
+        // With nothing to clear, Escape belongs to whoever shows the list.
+        let clear =
+            navigating && (!self.query.is_empty() || self.confirm.is_some()) && key(Key::Escape);
         if clear {
             self.query.clear();
             self.confirm = None;
@@ -130,200 +417,241 @@ impl Sidebar {
         let mut reset = changed || clear;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
-            for (archived, working, name) in [
-                (false, false, "All"),
-                (false, true, "Working"),
-                (true, false, "Archived"),
-            ] {
-                if tab(
-                    ui,
-                    name,
-                    self.archived == archived && self.working == working,
-                )
-                .clicked()
-                {
-                    self.archived = archived;
-                    self.working = working;
+            for (i, name) in ["All", "Working", "Attention", "Archived"]
+                .into_iter()
+                .enumerate()
+            {
+                if tab(ui, name, self.filter == i).clicked() {
+                    self.filter = i;
                     reset = true;
                     ui.memory_mut(|m| m.request_focus(search));
                 }
             }
         });
         if reset {
-            self.filter = self.query.trim().to_lowercase();
             self.matches.clear();
             self.selected = None;
             self.confirm = None;
             self.rename = None;
         }
+        let needle = self.query.trim().to_lowercase();
+        if needle != self.needle {
+            self.needle = needle;
+            self.matches.clear();
+        }
         ui.separator();
         let input = ui.input(|i| !i.events.is_empty());
-        let mut rows = Vec::new();
-        for index in 0..studio.project_count() {
-            let (project, owner, _) = studio.project_at(index);
-            for t in owner.list_threads(self.archived) {
-                if self.working && !t.is_working() {
-                    continue;
+        let groups = self.groups(studio, input);
+        if groups.is_empty() {
+            ui.add_space(6.);
+            label(
+                ui,
+                if !self.needle.is_empty() {
+                    "No matching threads"
+                } else {
+                    [
+                        "",
+                        "No threads are running.",
+                        "Everything is caught up.",
+                        "No archived threads.",
+                    ][self.filter]
+                },
+            );
+            ui.add_space(4.);
+            if ui.ink_button("Show all threads").clicked() {
+                self.filter = 0;
+                self.query.clear();
+                self.focus = true;
+            }
+            return;
+        }
+        let flat: Vec<_> = groups.iter().flat_map(|g| &g.rows).copied().collect();
+        let mut picked = None;
+        if let Some(last) = flat.len().checked_sub(1) {
+            let target = self.selected.unwrap_or(studio.producer.id());
+            let found = flat.iter().position(|r| r.0 == target);
+            let mut pos = found.unwrap_or(0);
+            if up {
+                pos = pos.saturating_sub(1)
+            }
+            if down {
+                pos = (pos + 1).min(last)
+            }
+            let (id, current) = flat[pos];
+            // A folded project keeps its current thread out of sight, not another one selected.
+            if found.is_some() || up || down || !self.needle.is_empty() {
+                self.selected = Some(id);
+                if enter {
+                    picked = Some(current);
                 }
-                if !self.filter.is_empty() && !project.name.to_lowercase().contains(&self.filter) {
-                    // Replies may arrive without input. Drafts and titles only
-                    // need to be checked after UI events.
-                    let turns = t.turn_count();
-                    let hit = self
-                        .matches
-                        .entry(t.id())
-                        .or_insert_with(|| (turns, t.stamp(), t.matches_query(&self.filter)));
-                    if hit.0 != turns || (input && hit.1 != t.stamp()) {
-                        *hit = (turns, t.stamp(), t.matches_query(&self.filter));
-                    }
-                    if !hit.2 {
-                        continue;
-                    }
+                if rename && matches!(current, Item::Open(..)) {
+                    self.rename = Some((id, current.title().into()));
                 }
-                rows.push((index, project.name.as_str(), t));
             }
         }
-        // Choosing a thread swaps the owner. Keep its row under the pointer.
-        rows.sort_unstable_by_key(|(index, _, t)| (*index, !t.favorite(), t.id()));
-        let Some(last) = rows.len().checked_sub(1) else {
-            label(ui, "No matching threads");
-            return;
-        };
-        let target = self.selected.unwrap_or(studio.producer.id());
-        let mut pos = rows.iter().position(|r| r.2.id() == target).unwrap_or(0);
-        if up {
-            pos = pos.saturating_sub(1)
-        }
-        if down {
-            pos = (pos + 1).min(last)
-        }
-        let (index, _, current) = rows[pos];
-        self.selected = Some(current.id());
-        let mut open = enter.then_some((index, current.id()));
-        if rename {
-            self.rename = Some((current.id(), current.caption().into()));
-        }
+        let mut open = picked;
+        let mut project = None;
+        let mut stop = None;
         let mut edit = None;
-        let mut new_thread = None;
+        let mut fold = None;
         ScrollArea::vertical()
             .id_salt("songs")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.;
                 ui.set_width(ui.available_width() - 7.);
-                let mut group = None;
-                for (index, _, t) in rows {
-                    if group != Some(index) {
-                        group = Some(index);
-                        ui.add_space(6.);
-                        let (project, _, dirty) = studio.project_at(index);
-                        if project_header(ui, index, project, dirty) {
-                            new_thread = Some(index);
-                        }
+                for (n, g) in groups.iter().enumerate() {
+                    if n > 0 {
+                        ui.add_space(if g.folded { 1. } else { 7. });
                     }
-                    let id = t.id();
-                    let selected = self.selected == Some(id);
-                    let mut apply = |op| edit = Some((index, id, op));
-                    if let Some((_, name)) = self.rename.as_mut().filter(|r| r.0 == id) {
-                        let cancel = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-                        let response = ui.add(input_box(
-                            TextEdit::singleline(name)
-                                .id_salt(("rename", id))
-                                .char_limit(100),
-                            false,
-                        ));
-                        if !response.has_focus() && !response.lost_focus() && !cancel {
-                            response.request_focus();
-                        }
-                        if cancel || response.lost_focus() {
-                            if !cancel {
-                                apply(ThreadEdit::Rename(name.clone()));
-                            }
-                            self.rename = None;
-                            self.focus = true;
-                        }
-                        continue;
+                    let (toggled, action) = project_header(ui, g);
+                    if toggled {
+                        fold = Some((g.id, !g.folded));
                     }
-                    let (r, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 46.), Sense::hover());
-                    let mut body = r;
-                    body.max.x -= 25.;
-                    let hit = ui.interact(body, ui.id().with(id), Sense::click());
-                    if selected && (up || down || reset) {
-                        hit.scroll_to_me(None)
+                    if let Some(new) = action {
+                        project = Some((g.source, new));
                     }
-                    if ui.is_rect_visible(r) {
-                        let p = ui.painter();
-                        let face = quiet_face(p, r, &hit, selected);
-                        let (status, ink) = t.tag().unwrap_or(("", DIM));
-                        let x = r.left() + 28.;
-                        let y = face.center().y;
-                        let width = body.right() - x - 5.;
-                        if t.favorite() {
-                            icon(p, pos2(r.left() + 13., y), Icon::Bookmark, AMBER);
-                        } else if !status.is_empty() || selected {
-                            p.circle_filled(
-                                pos2(r.left() + 13., y),
-                                3.,
-                                if status.is_empty() { ACCENT } else { ink },
-                            );
-                        }
-                        clipped(
-                            p,
-                            pos2(x, y - 9.),
-                            width,
-                            t.caption().lines().next().unwrap_or_default(),
-                            bold(13.),
-                            if selected { FG } else { ACCENT },
-                        );
-                        let age = t.relative_time();
-                        anchored_text(
-                            p,
-                            pos2(body.right() - 5., y + 9.),
-                            Align::Max,
-                            &age,
-                            FontId::proportional(11.),
-                            DIM,
-                        );
-                        let detail = if status.is_empty() {
-                            t.detail()
-                        } else {
-                            status.to_owned()
+                    for &(id, item) in &g.rows {
+                        let selected = self.selected == Some(id);
+                        let t = item;
+                        let index = match item {
+                            Item::Open(index, _) => index,
+                            Item::Closed(..) => usize::MAX,
                         };
-                        clipped(
-                            p,
-                            pos2(x, y + 9.),
-                            width - 38.,
-                            &detail,
-                            FontId::proportional(11.5),
-                            ink,
-                        );
-                        hit.clone().on_hover_text(t.caption());
-                    }
-                    let mut start = hit.double_clicked();
-                    if hit.clicked() || hit.secondary_clicked() {
-                        self.selected = Some(id);
-                        ui.memory_mut(|m| m.request_focus(search));
-                        if hit.clicked() && !start {
-                            open = Some((index, id))
+                        let mut apply = |op| edit = Some((index, id, op));
+                        if let Some((_, name)) = self.rename.as_mut().filter(|r| r.0 == id) {
+                            let cancel =
+                                ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+                            let response = ui.add(input_box(
+                                TextEdit::singleline(name)
+                                    .id_salt(("rename", id))
+                                    .char_limit(100),
+                                false,
+                            ));
+                            if !response.has_focus() && !response.lost_focus() && !cancel {
+                                response.request_focus();
+                            }
+                            if cancel || response.lost_focus() {
+                                if !cancel {
+                                    apply(ThreadEdit::Rename(name.clone()));
+                                }
+                                self.rename = None;
+                                self.focus = true;
+                            }
+                            continue;
                         }
-                    }
-                    let more = ui
-                        .place(
-                            Rect::from_center_size(
-                                r.right_center() - vec2(12.5, 0.),
-                                vec2(25., 28.),
-                            ),
-                            InkButton::more().frame_when_inactive(false),
-                        )
-                        .on_hover_text("Thread actions");
-                    if selected && studio.capture_target("thread-actions") {
-                        Popup::open_id(ui.ctx(), Popup::default_response_id(&more));
-                    }
-                    let mut actions = |ui: &mut Ui| {
-                        ui.set_width(166.);
-                        ui.spacing_mut().item_spacing.y = 2.;
-                        let row =
-                            |ui: &mut Ui, glyph: Icon, name: &str, enabled: bool, danger: bool| {
+                        let (r, _) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 46.), Sense::hover());
+                        let mut body = r;
+                        // Stop and the menu stay separate targets, also for the keyboard.
+                        let running = matches!(item, Item::Open(_, t) if t.is_running());
+                        body.max.x -= match item {
+                            Item::Open(..) if running => 53.,
+                            Item::Open(..) => 25.,
+                            Item::Closed(..) => 0.,
+                        };
+                        let hit = ui.interact(body, ui.id().with(id), Sense::click());
+                        if selected && (up || down || reset) {
+                            hit.scroll_to_me(None)
+                        }
+                        if ui.is_rect_visible(r) {
+                            let p = ui.painter();
+                            let face = quiet_face(p, r, &hit, selected);
+                            let (status, ink) = t.status().unwrap_or(("", DIM));
+                            let x = r.left() + 28.;
+                            let y = face.center().y;
+                            let width = body.right() - x - 5.;
+                            if t.favorite() {
+                                icon(p, pos2(r.left() + 13., y), Icon::Bookmark, AMBER);
+                            } else if !status.is_empty() || selected {
+                                p.circle_filled(
+                                    pos2(r.left() + 13., y),
+                                    3.,
+                                    if status.is_empty() { ACCENT } else { ink },
+                                );
+                            }
+                            clipped(
+                                p,
+                                pos2(x, y - 9.),
+                                width,
+                                t.title(),
+                                bold(13.),
+                                if selected { FG } else { ACCENT },
+                            );
+                            let age = t.age();
+                            anchored_text(
+                                p,
+                                pos2(body.right() - 5., y + 9.),
+                                Align::Max,
+                                &age,
+                                FontId::proportional(11.),
+                                DIM,
+                            );
+                            let detail = if status.is_empty() {
+                                t.detail()
+                            } else {
+                                status.to_owned()
+                            };
+                            clipped(
+                                p,
+                                pos2(x, y + 9.),
+                                width - 38.,
+                                &detail,
+                                FontId::proportional(11.5),
+                                ink,
+                            );
+                            hit.clone()
+                                .on_hover_text(format!("{}\n{}", t.title(), t.detail()));
+                        }
+                        hit.widget_info(|| {
+                            WidgetInfo::selected(
+                                WidgetType::SelectableLabel,
+                                true,
+                                selected,
+                                t.title(),
+                            )
+                        });
+                        let mut start = hit.double_clicked();
+                        if hit.clicked() || hit.secondary_clicked() {
+                            self.selected = Some(id);
+                            ui.memory_mut(|m| m.request_focus(search));
+                            if hit.clicked() && !start {
+                                open = Some(item)
+                            }
+                        }
+                        if running
+                            && icon_button(
+                                ui,
+                                r.right_center() - vec2(39., 0.),
+                                hit.id.with("stop"),
+                                Icon::Stop,
+                                PINK,
+                                "Stop this thread",
+                            )
+                        {
+                            stop = Some((index, id));
+                        }
+                        let Item::Open(_, t) = item else { continue };
+                        let more = ui
+                            .place(
+                                Rect::from_center_size(
+                                    r.right_center() - vec2(12.5, 0.),
+                                    vec2(25., 28.),
+                                ),
+                                InkButton::more().frame_when_inactive(false),
+                            )
+                            .on_hover_text("Thread actions");
+                        if selected && studio.capture_target("thread-actions") {
+                            Popup::open_id(ui.ctx(), Popup::default_response_id(&more));
+                        }
+                        let mut actions = |ui: &mut Ui| {
+                            ui.set_width(166.);
+                            ui.spacing_mut().item_spacing.y = 2.;
+                            let row = |ui: &mut Ui,
+                                       glyph: Icon,
+                                       name: &str,
+                                       enabled: bool,
+                                       danger: bool| {
                                 let hit = ui
                                     .add_enabled_ui(enabled, |ui| {
                                         let (r, hit) = ui.allocate_exact_size(
@@ -363,55 +691,90 @@ impl Sidebar {
                                     false
                                 }
                             };
-                        start |= row(ui, Icon::Pen, "Rename", true, false);
-                        if row(
-                            ui,
-                            Icon::Bookmark,
-                            if t.favorite() { "Unpin" } else { "Pin" },
-                            true,
-                            false,
-                        ) {
-                            apply(ThreadEdit::Pin);
+                            start |= row(ui, Icon::Pen, "Rename", true, false);
+                            if row(
+                                ui,
+                                Icon::Bookmark,
+                                if t.favorite() { "Unpin" } else { "Pin" },
+                                true,
+                                false,
+                            ) {
+                                apply(ThreadEdit::Pin);
+                            }
+                            if row(
+                                ui,
+                                Icon::Archive,
+                                if t.archived() { "Unarchive" } else { "Archive" },
+                                true,
+                                false,
+                            ) {
+                                apply(ThreadEdit::Archive);
+                            }
+                            ui.separator();
+                            if row(ui, Icon::Trash, "Delete…", t.can_delete(), true) {
+                                self.confirm = Some(id);
+                            }
+                        };
+                        let frame = glass_menu(ui);
+                        Popup::context_menu(&hit).frame(frame).show(&mut actions);
+                        Popup::menu(&more).frame(frame).show(actions);
+                        if start {
+                            self.rename = Some((id, t.caption().into()));
                         }
-                        if row(
-                            ui,
-                            Icon::Archive,
-                            if t.archived() { "Unarchive" } else { "Archive" },
-                            true,
-                            false,
-                        ) {
-                            apply(ThreadEdit::Archive);
+                        if self.confirm == Some(id) {
+                            ui.horizontal(|ui| {
+                                if ui.ink_button("Cancel").clicked() {
+                                    self.confirm = None
+                                }
+                                if ui.ink_button("Delete thread").clicked() {
+                                    edit = Some((index, id, ThreadEdit::Delete));
+                                    self.confirm = None;
+                                }
+                            });
                         }
-                        ui.separator();
-                        if row(ui, Icon::Trash, "Delete…", t.can_delete(), true) {
-                            self.confirm = Some(id);
-                        }
-                    };
-                    let frame = glass_menu(ui);
-                    Popup::context_menu(&hit).frame(frame).show(&mut actions);
-                    Popup::menu(&more).frame(frame).show(actions);
-                    if start {
-                        self.rename = Some((id, t.caption().into()));
                     }
-                    if self.confirm == Some(id) {
-                        ui.horizontal(|ui| {
-                            if ui.ink_button("Cancel").clicked() {
-                                self.confirm = None
-                            }
-                            if ui.ink_button("Delete thread").clicked() {
-                                edit = Some((index, id, ThreadEdit::Delete));
-                                self.confirm = None;
-                            }
-                        });
+                    if g.hidden > 0
+                        && ui
+                            .add(
+                                InkButton::new(
+                                    title(format!("Show {} more", g.hidden), 12.).color(DIM),
+                                )
+                                .frame_when_inactive(false),
+                            )
+                            .clicked()
+                    {
+                        self.expanded.insert(g.id);
                     }
                 }
             });
-        if let Some(index) = new_thread {
-            studio.queue(Action::NewThread(index));
-        } else if let Some((index, id, op)) = edit {
+        let target = |item: Item| match item {
+            Item::Open(index, t) => Ok(Action::Thread(index, t.id())),
+            Item::Closed(path, b) => Err((path.to_owned(), Want::Saved(b.clone()))),
+        };
+        let mut next = open.map(target);
+        match project {
+            Some((Source::Tab(index), _)) => next = Some(Ok(Action::NewThread(index))),
+            Some((Source::File(path), true)) => next = Some(Err((path.to_owned(), Want::New))),
+            Some((Source::File(path), false)) => {
+                let path = path.to_owned();
+                studio.open(&path);
+                return;
+            }
+            None => {}
+        }
+        if let Some((id, folded)) = fold {
+            self.folded.insert(id, folded);
+        }
+        if let Some((index, id, op)) = edit {
             studio.thread_owner_mut(index).edit_thread(id, op);
-        } else if let Some((index, id)) = open {
-            studio.queue(Action::Thread(index, id));
+        } else if let Some((index, id)) = stop {
+            studio.queue(Action::StopThread(index, id));
+        } else {
+            match next {
+                Some(Ok(action)) => studio.queue(action),
+                Some(Err((path, want))) => studio.open_closed_thread(&path, want),
+                None => {}
+            }
         }
     }
 }

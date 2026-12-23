@@ -375,6 +375,19 @@ impl Voice {
                 if !notations.is_empty() {
                     write!(w, "<notations>{notations}</notations>")?;
                 }
+                if o.names && j == 0 && !drums && self.tuning.is_none() {
+                    let names = notes
+                        .iter()
+                        .filter(|n| n.start == s.at || (bar.first && s.at == 0))
+                        .map(|n| {
+                            Pitch::new(n.midi, part, o.concert, bar.fifths).label(part.octaves())
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if !names.is_empty() {
+                        write!(w, "<lyric><text>{names}</text></lyric>")?;
+                    }
+                }
                 writeln!(w, "</note>")?;
             }
         }

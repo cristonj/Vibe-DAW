@@ -17,16 +17,19 @@ FRAME = {False: (1800, 1080), True: (1250, 850)}
 VIEWS = (
     ("producer", "song", False, "studio", None),
     ("threads", "threads", True, "threads", None),
-    ("producer", "song", False, "activity", (1300, 119, 1800, 624)),
-    ("settings", "settings", True, "settings", (106, 38, 1144, 813)),
+    ("producer", "song", False, "activity", (1356, 119, 1800, 624)),
+    ("settings", "settings", True, "settings", (106, 62, 1144, 787)),
+    ("usage", "settings", True, "usage", (106, 62, 1144, 787)),
+    ("mixer", "song", True, "mixer", (1, 500, 890, 812)),
+    ("rack", "song", True, "rack", (1, 500, 890, 812)),
     ("record", "record", True, "recording", (344, 189, 906, 661)),
-    ("automation", "automation", True, "automation", (1, 500, 873, 812)),
+    ("automation", "automation", True, "automation", (1, 500, 890, 812)),
     ("autocomplete", "autocomplete", False, "autocomplete", (0, 556, 1288, 1039)),
     ("accepted", "accepted", False, "accepted", (0, 556, 1288, 1039)),
-    ("roll", "roll", False, "piano", (1, 556, 1300, 1042)),
-    ("lyric", "song", True, "lyrics", (1, 500, 873, 812)),
-    ("drums", "drums", True, "drums", (1, 500, 873, 812)),
-    ("suggestion", "suggest-lyric", True, "lyric-suggestion", (316, 383, 859, 609)),
+    ("roll", "roll", False, "piano", (1, 556, 1356, 1042)),
+    ("lyric", "song", True, "lyrics", (1, 500, 890, 812)),
+    ("drums", "drums", True, "drums", (1, 500, 890, 812)),
+    ("suggestion", "suggest-lyric", True, "lyric-suggestion", (322, 450, 876, 674)),
     ("prompter", "prompter", False, "prompter", (360, 252, 1440, 792)),
     ("score", "song", False, "score", None),
     # One complete bar of guitar and piano, with room for both clefs.
@@ -45,18 +48,25 @@ def display_scale():
 
 def capture(exe, folder):
     scale = display_scale()
+    # A fresh profile, so the musician's own layout never moves a crop.
+    home = folder / "home"
+    home.mkdir(exist_ok=True)
     for name, view, compact in dict.fromkeys(row[:3] for row in VIEWS):
         env = {key: value for key, value in os.environ.items() if not key.startswith("VIBE_")}
-        env.update(VIBE_SCREENSHOT=str(folder / f"{name}.png"), VIBE_VIEW=view,
+        env.update(USERPROFILE=str(home), VIBE_SCREENSHOT=str(folder / f"{name}.png"), VIBE_VIEW=view,
                    VIBE_CAPTURE_SCALE="1.25",
                    VIBE_CAPTURE_SIZE="x".join(str(n / scale) for n in FRAME[compact]))
         if name == "settings":
             env["VIBE_PAGE"] = "providers"
+        elif name == "usage":
+            env["VIBE_PAGE"] = "usage"
         # These views use Afterglow or their own timed lyric fixtures.
         if name not in ("drums", "threads", "suggestion", "prompter"):
             env["VIBE_SONG"] = str(ROOT / "examples/last-light/last-light.vibe")
         if name == "lyric":
             env["VIBE_DOCK"] = "cues"
+        elif name == "rack":
+            env["VIBE_DOCK"] = "rack"
         elif name in ("history", "score"):
             env["VIBE_MENU"] = name
         if compact:
@@ -77,7 +87,7 @@ def refresh(folder, suffix):
                 raise ValueError(f"{src} expected {size}, got {frame.size}. Check display scaling.")
             # A change to Producer's width can cut the last editor control off
             # even when the window dimensions are identical.
-            if target in ("drums", "piano", "lyrics", "automation", "activity"):
+            if target in ("drums", "piano", "lyrics", "automation", "mixer", "rack", "activity"):
                 left, top, right, bottom = box
                 divider = left if target == "activity" else right
                 for y in (top + 20, (top + bottom) // 2, bottom - 22):

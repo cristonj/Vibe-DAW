@@ -175,7 +175,11 @@ impl Studio {
             Some("paired") => {
                 state.pc.invite = None;
                 state.pc.count = event["count"].as_u64().unwrap_or_default();
-                state.notice = "Device paired. It can now open and edit shared songs.".into();
+                state.notice = "Device paired. It can now open and edit your projects.".into();
+            }
+            Some("changed") if state.pc.host => {
+                let path: PathBuf = serde_json::from_value(event["path"].take())?;
+                self.reload_own(path);
             }
             Some("hello") => {
                 state.pc.host = event["host"] == true;
@@ -232,10 +236,12 @@ impl Studio {
                         .map(|code| (code.into(), Instant::now()));
                 }
                 Some(Request::List) => {
-                    let entries: Vec<Song> = serde_json::from_value(event["items"].take())?;
+                    let mut entries: Vec<Song> = serde_json::from_value(event["items"].take())?;
                     ensure!(entries.len() <= 1000, "Project list too large.");
-                    for song in &entries {
+                    for song in &mut entries {
                         song.check()?;
+                        // Another computer never picks a file on this one.
+                        song.path.take_if(|_| !state.pc.host);
                     }
                     state.items = entries;
                 }
@@ -307,16 +313,23 @@ impl Studio {
     fn phone(&mut self, remote: super::super::link::Remote) -> Result<Value> {
         let cmd = &remote.command;
         let id = cmd["id"].as_str().unwrap_or_default();
-        ensure!((remote.allowed)(), "Device unlinked. Pair again.");
+        (remote.allowed)()?;
         ensure!(
             self.projects.uid.starts_with("pc-"),
             "Connect is starting. Retry shortly."
         );
-        let key = thread_store::Key::cloud(&self.projects.uid, id);
+        let own = remote.path.clone();
+        let key = own.as_deref().map_or_else(
+            || thread_store::Key::cloud(&self.projects.uid, id),
+            thread_store::Key::local,
+        );
         let previous = self.project_index();
         if cmd["type"] == "song.edit" {
             let open = self.key_in_use(&key);
             if let Some(index) = open {
+                if index == previous && self.restoring_threads() {
+                    bail!(super::super::link::OPENING);
+                }
                 ensure!(
                     !self.recording.open
                         && self.file_job.is_none()
@@ -331,32 +344,43 @@ impl Studio {
             // the same lock as regular Connect saves. Never open a closed song.
             let result = (|| {
                 if open.is_some() {
+                    if own.is_some() && self.autosaving() && (self.dirty || self.autosave_busy()) {
+                        // The save finishes in a moment.
+                        bail!(super::super::link::OPENING);
+                    }
+                    let current = if let Some(path) = &own {
+                        self.disk_stamp() == stamp(path)
+                    } else {
+                        let linked = self.projects.linked.as_ref();
+                        !self.projects.saving()
+                            && linked.is_some_and(|s| s.id == id && cmd["revision"] == s.revision)
+                    };
                     ensure!(
-                        !self.dirty
-                            && self.baseline.as_ref() == Some(&self.project)
-                            && !self.projects.saving()
-                            && self
-                                .projects
-                                .linked
-                                .as_ref()
-                                .is_some_and(|s| s.id == id && cmd["revision"] == s.revision),
+                        !self.dirty && self.baseline.as_ref() == Some(&self.project) && current,
                         "Save or reopen this song on the computer before editing."
                     );
                 }
                 let (head, project) = (remote.load)()?;
-                let song: Song = serde_json::from_value(head.clone())?;
-                let response = Link::phone_summary(&head, &project);
+                let mut song: Song = serde_json::from_value(head.clone())?;
+                song.path.clone_from(&own);
+                // The worker builds the full arrangement from the committed project.
+                let response = json!({"type":"result","song":head});
                 if open.is_some() {
-                    if self.project != project {
-                        self.history.versions.edit(&self.project, &project, None);
-                        self.history
-                            .record(self.project.clone(), self.editor_selection(), false);
-                        self.project = project;
-                        self.baseline = Some(self.project.clone());
-                        self.changed();
-                        self.history.versions.cloud_saved(&self.project);
+                    let changed = self.project != project;
+                    if changed {
+                        self.take_edit(project);
                     }
-                    self.projects.linked = Some(song.clone());
+                    if let Some(path) = &own {
+                        self.note_disk_stamp(stamp(path));
+                        if changed {
+                            self.history.versions.saved(path, &self.project);
+                        }
+                    } else {
+                        if changed {
+                            self.history.versions.cloud_saved(&self.project);
+                        }
+                        self.projects.linked = Some(song.clone());
+                    }
                 }
                 self.projects.items.retain(|s| s.id != id);
                 self.projects.items.insert(0, song);
@@ -377,13 +401,20 @@ impl Studio {
                     && self.pending.is_none(),
                 "Studio busy. Try again shortly."
             );
+            ensure!(remote.ready, super::super::link::DECODE);
+            let seen = own.as_deref().and_then(stamp);
             let (head, p) = (remote.load)()?;
             ensure!(Instant::now() < remote.expires, "Request expired");
             let song: Song = serde_json::from_value(head)?;
             song.check()?;
-            self.open_project(p, None);
-            self.bind_threads(key, true);
-            self.projects.linked = Some(song);
+            let local = own.is_some();
+            self.open_project(p, own);
+            if local {
+                self.note_disk_stamp(seen);
+            } else {
+                self.bind_threads(key, true);
+                self.projects.linked = Some(song);
+            }
             self.project_index()
         };
         // Stay on a newly opened song until its saved threads are restored.
@@ -414,12 +445,70 @@ impl Studio {
             );
             self.switch_project(index);
         }
-        let result = self.phone_write(cmd);
+        let result = self.phone_write(cmd, remote.recording);
         self.mark_threads();
         result
     }
 
+    /// Another device's edit becomes the open song. Undo brings back the old one.
+    fn take_edit(&mut self, project: Project) {
+        self.history.versions.edit(&self.project, &project, None);
+        self.history
+            .record(self.project.clone(), self.editor_selection(), false);
+        self.project = project;
+        self.baseline = Some(self.project.clone());
+        self.changed();
+    }
+    fn reload_own(&mut self, path: PathBuf) {
+        let key = thread_store::Key::local(&path);
+        if self.key_in_use(&key).is_none() {
+            return;
+        }
+        let (send, song) = mpsc::channel();
+        let file = path.clone();
+        std::thread::spawn(move || {
+            let _ = send.send((|| {
+                let seen = stamp(&file).context("The file is gone")?;
+                let project = files::load(&file)?.0;
+                ensure!(stamp(&file) == Some(seen.clone()), "The file changed again");
+                Ok((seen, project))
+            })());
+        });
+        self.projects.reload = Some(Reload { path, song });
+    }
+    /// Shows what another device saved, unless this one has newer edits. Then
+    /// the automatic save keeps both.
+    fn finish_reload(&mut self) {
+        if self.autosave_busy() || self.file_job.is_some() || self.recording.open {
+            return;
+        }
+        let Some(reload) = &self.projects.reload else {
+            return;
+        };
+        let loaded = match reload.song.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return,
+            loaded => loaded,
+        };
+        let path = self.projects.reload.take().unwrap().path;
+        let (Ok(Ok((seen, project))), Some(index)) =
+            (loaded, self.key_in_use(&thread_store::Key::local(&path)))
+        else {
+            return;
+        };
+        let previous = self.project_index();
+        self.switch_project(index);
+        if !self.dirty && self.disk_stamp() != Some(seen.clone()) {
+            if self.project != project {
+                self.take_edit(project);
+                self.history.versions.saved(&path, &self.project);
+            }
+            self.note_disk_stamp(Some(seen));
+        }
+        self.switch_project(previous);
+    }
+
     pub(in crate::studio) fn poll_projects(&mut self, ctx: &Context) {
+        self.finish_reload();
         while let Some(remote) = self
             .projects
             .link
@@ -552,10 +641,13 @@ fn phone_edits_protect_dirty_tabs_and_allow_undo() -> Result<()> {
         let mut p = original.clone();
         p.bpm = 120.;
         Remote {
+            recording: None,
             command: json!({"type":"song.edit","id":"id","revision":"a"}),
             reply: sync_channel(1).0,
             expires: Instant::now() + Duration::from_secs(10),
-            allowed: Box::new(|| true),
+            path: None,
+            ready: true,
+            allowed: Box::new(|| Ok(())),
             load: Box::new(move || Ok((next.clone(), p.clone()))),
         }
     };
@@ -570,5 +662,96 @@ fn phone_edits_protect_dirty_tabs_and_allow_undo() -> Result<()> {
     s.perform(Action::Undo)?;
     assert_eq!(s.project.bpm, 100.);
     assert!(s.dirty);
+    Ok(())
+}
+
+#[test]
+fn devices_edit_this_computers_own_projects_in_place() -> Result<()> {
+    use super::super::link::{DECODE, OPENING, Remote};
+    use std::sync::mpsc::sync_channel;
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("Mine.vibe");
+    let original = Project::default();
+    files::save(&original, &path)?;
+    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(Context::default()));
+    s.projects.uid = "pc-test".into();
+    let head = json!({"id":"id","name":"Untitled","bpm":100,"revision":"a","legacy":false});
+    let request = |kind: &str, ready: bool, bpm: f32| {
+        let (head, file) = (head.clone(), path.clone());
+        let edit = kind == "song.edit";
+        Remote {
+            recording: None,
+            command: json!({"type":kind,"id":"id","revision":"a"}),
+            reply: sync_channel(1).0,
+            expires: Instant::now() + Duration::from_secs(10),
+            path: Some(path.clone()),
+            ready,
+            allowed: Box::new(|| Ok(())),
+            load: Box::new(move || {
+                let mut p = files::load(&file)?.0;
+                if edit {
+                    p.bpm = bpm;
+                    files::save(&p, &file)?;
+                }
+                Ok((head.clone(), p))
+            }),
+        }
+    };
+    // A closed song decodes elsewhere first, then opens as the file it is.
+    let error = s.phone(request("producer.threads", false, 0.)).unwrap_err();
+    assert_eq!(error.to_string(), DECODE);
+    let error = s.phone(request("producer.threads", true, 0.)).unwrap_err();
+    assert_eq!(error.to_string(), OPENING);
+    let ctx = Context::default();
+    for _ in 0..500 {
+        s.thread_tick(&ctx);
+        if !s.restoring_threads() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(s.path.as_ref(), Some(&path));
+    assert!(!s.projects.linked() && !s.dirty);
+    let tabs = s.project_count();
+
+    s.phone(request("song.edit", true, 121.))?;
+    assert_eq!((s.project.bpm, s.project_count()), (121., tabs));
+    assert!(!s.dirty && s.disk_stamp() == stamp(&path));
+    s.phone(request("song.edit", true, 122.))?;
+    s.perform(Action::Undo)?;
+    assert_eq!(s.project.bpm, 121.);
+    assert!(s.phone(request("song.edit", true, 123.)).is_err());
+    s.perform(Action::Redo)?;
+    s.dirty = false;
+
+    // Another computer saved over the file. The open song follows.
+    let mut next = original;
+    next.bpm = 140.;
+    files::save(&next, &path)?;
+    let event = json!({"type":"changed","path":path});
+    s.projects.pc.host = true;
+    s.received(event.clone())?;
+    let settle = |s: &mut Studio| {
+        for _ in 0..500 {
+            s.finish_reload();
+            if s.projects.reload.is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("Still loading");
+    };
+    settle(&mut s);
+    assert_eq!(s.project.bpm, 140.);
+    assert!(!s.dirty && s.disk_stamp() == stamp(&path));
+    // Newer edits here stay.
+    s.project.bpm = 77.;
+    s.changed();
+    next.bpm = 150.;
+    files::save(&next, &path)?;
+    s.received(event)?;
+    settle(&mut s);
+    assert_eq!(s.project.bpm, 77.);
+    assert!(s.disk_stamp() != stamp(&path));
     Ok(())
 }

@@ -159,6 +159,9 @@ impl Studio {
         view.meter = self.project.meter.clone();
         view.arrange(&cues);
         self.selected_cue = self.selected_cue.min(cues.len().saturating_sub(1));
+        if !self.cues_selected.contains(&self.selected_cue) {
+            self.cues_selected.clear();
+        }
         let index = self.selected_cue;
         view.reveal |= view.edited != Some(index);
 
@@ -176,7 +179,18 @@ impl Studio {
 
         let mut act = None;
         let mut edited = None;
-        cue_list(ui, left, self.cursor_beat(), index, &mut view, &mut act);
+        let mut chosen = self.cues_selected.clone();
+        chosen.insert(index);
+        let picked = &mut chosen;
+        cue_list(
+            ui,
+            left,
+            self.cursor_beat(),
+            index,
+            picked,
+            &mut view,
+            &mut act,
+        );
         if let Some(cue) = cues.get(index) {
             if cue.lyric {
                 let mut panel = pane(ui, "line editor", right, Layout::top_down(Align::Min));
@@ -250,10 +264,19 @@ impl Studio {
                     ));
                     view.focus = true
                 }
-                Act::Select(i) => self.selected_cue = i,
+                Act::Select(i) => {
+                    self.selected_cue = i;
+                    self.cues_selected = chosen;
+                }
                 Act::Seek(i) => {
                     self.selected_cue = i;
                     self.seek(self.project.cues[i].start)
+                }
+                Act::Remove(i) if self.cues_selected.len() > 1 => {
+                    let n = self.cues_with(i).len();
+                    self.remove_cues(i);
+                    view.edited = None;
+                    self.status = format!(shortcut!("Removed {} lines · ", "Z", " to undo"), n)
                 }
                 Act::Remove(i) => {
                     let lyric = self.project.cues.remove(i).lyric;
@@ -280,6 +303,7 @@ fn cue_list(
     r: Rect,
     playhead: f32,
     selected: usize,
+    picked: &mut std::collections::BTreeSet<usize>,
     view: &mut Workspace,
     act: &mut Option<Act>,
 ) {
@@ -365,8 +389,27 @@ fn cue_list(
             let first = (visible.top() / ROW).max(0.) as usize;
             let last = ((visible.bottom() / ROW).ceil().max(0.) as usize).min(order.len());
             for (n, &i) in order.iter().enumerate().take(last).skip(first) {
-                if let Some(a) = cue_row(ui, row(n), i, &cues[i], i == selected, &view.meter) {
-                    *act = Some(a)
+                let on = picked.contains(&i);
+                let (hit, a) = cue_row(ui, row(n), i, &cues[i], on, &view.meter);
+                *act = a.or(*act);
+                if hit.clicked() {
+                    let at = crate::editor::selection::pick(
+                        picked,
+                        i,
+                        Some(selected),
+                        &hit,
+                        |ids, from| {
+                            let spot = |k| order.iter().position(|&o| o == k).unwrap_or(n);
+                            let (a, b) = (spot(from), n);
+                            ids.extend(&order[a.min(b)..=a.max(b)]);
+                        },
+                    );
+                    if picked.is_empty() {
+                        picked.insert(i);
+                    }
+                    if !matches!(act, Some(Act::Seek(_))) {
+                        *act = Some(Act::Select(at.unwrap_or(i)));
+                    }
                 }
             }
         });
@@ -379,7 +422,7 @@ fn cue_row(
     cue: &Cue,
     selected: bool,
     meter: &MeterMap,
-) -> Option<Act> {
+) -> (Response, Option<Act>) {
     let col = accent(cue.lyric);
     let kind = if cue.lyric { "Lyric" } else { "Note" };
     let id = ui.id().with(("cue row", index));
@@ -449,11 +492,9 @@ fn cue_row(
     origin.y = r.center().y - cap.mesh_bounds.center().y;
     p.galley(origin, galley, words_color);
 
-    if hit.double_clicked() || time.clicked() {
-        Some(Act::Seek(index))
-    } else {
-        hit.clicked().then_some(Act::Select(index))
-    }
+    let plain = ui.input(|i| !i.modifiers.any());
+    let seek = plain && hit.double_clicked() || time.clicked();
+    (hit, seek.then_some(Act::Seek(index)))
 }
 
 /// Note or lyric, as one control with two halves.

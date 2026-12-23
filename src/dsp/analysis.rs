@@ -20,52 +20,56 @@ pub struct Levels {
     pub width_db: Option<f32>,
     pub dc_offset: f32,
 }
-pub fn levels(frames: &[Frame], rate: u32) -> Levels {
-    let r = rate.max(1) as f32;
-    let mut info = Levels {
-        seconds: frames.len() as f32 / r,
-        ..Default::default()
-    };
-    if frames.is_empty() {
-        return info;
+/// Feedforward and feedback coefficients, then two samples of state per channel.
+type Biquad = ([f32; 3], [f32; 2], [[f32; 2]; 2]);
+/// The two filters of ITU-R BS.1770, for both channels.
+pub(super) struct Weighting([Biquad; 2]);
+impl Weighting {
+    pub fn new(rate: u32) -> Self {
+        let r = rate.max(1) as f32;
+        Self([true, false].map(|shelf| {
+            let k = (PI * (if shelf { 1681.974 } else { 38.135 }) / r).tan();
+            let q = if shelf { 0.707175 } else { 0.500327 };
+            let den = 1. + k / q + k * k;
+            let a = [2. * (k * k - 1.) / den, (1. - k / q + k * k) / den];
+            let b = if shelf {
+                let g = 1.584864;
+                let m = 1.25872 * k / q;
+                [
+                    (g + m + k * k) / den,
+                    2. * (k * k - g) / den,
+                    (g - m + k * k) / den,
+                ]
+            } else {
+                [1., -2., 1.]
+            };
+            (b, a, [[0.; 2]; 2])
+        }))
     }
-    let mut x = frames.to_vec();
-    for shelf in [true, false] {
-        let k = (PI * (if shelf { 1681.974 } else { 38.135 }) / r).tan();
-        let q = if shelf { 0.707175 } else { 0.500327 };
-        let den = 1. + k / q + k * k;
-        let a = [2. * (k * k - 1.) / den, (1. - k / q + k * k) / den];
-        let b = if shelf {
-            let g = 1.584864;
-            let m = 1.25872 * k / q;
-            [
-                (g + m + k * k) / den,
-                2. * (k * k - g) / den,
-                (g - m + k * k) / den,
-            ]
-        } else {
-            [1., -2., 1.]
-        };
-        for c in 0..2 {
-            let (mut u, mut v) = (0., 0.);
-            for f in &mut x {
-                let y = b[0] * f[c] + u;
-                u = b[1] * f[c] - a[0] * y + v;
-                v = b[2] * f[c] - a[1] * y;
-                f[c] = y
+    pub fn run(&mut self, mut f: Frame) -> Frame {
+        for (b, a, z) in &mut self.0 {
+            for (x, [u, v]) in f.iter_mut().zip(z) {
+                let y = b[0] * *x + *u;
+                *u = b[1] * *x - a[0] * y + *v;
+                *v = b[2] * *x - a[1] * y;
+                *x = y;
             }
         }
+        f
     }
-    let hop = (rate as usize / 10).max(1);
-    let blocks: Vec<_> = x
-        .chunks(hop)
-        .map(|s| s.iter().flatten().map(|v| v * v).sum::<f32>() / s.len() as f32)
-        .collect();
+}
+/// Loudness units of a mean square after weighting.
+pub(super) fn units(energy: f32) -> f32 {
+    -0.691 + 10. * energy.log10()
+}
+/// Integrated loudness from the mean square of each tenth of a second.
+pub(super) fn gated(blocks: &[f32]) -> Option<f32> {
     let energies: Vec<_> = blocks
-        .windows(4.min(blocks.len()))
+        .windows(4.min(blocks.len().max(1)))
         .map(|w| w.iter().sum::<f32>() / w.len() as f32)
         .collect();
     let mut gate = 10f32.powf((-70. + 0.691) / 10.);
+    let mut loudness = None;
     for _ in 0..2 {
         let mut count = 0;
         let sum = energies
@@ -75,16 +79,66 @@ pub fn levels(frames: &[Frame], rate: u32) -> Levels {
             .sum::<f32>();
         if count > 0 {
             let e = sum / count as f32;
-            info.lufs = Some(-0.691 + 10. * e.log10());
+            loudness = Some(units(e));
             gate = gate.max(e * 0.1)
         }
     }
-    let taps: [[f32; 24]; 3] = std::array::from_fn(|p| {
-        std::array::from_fn(|i| {
-            let a = PI * (i as f32 - 11. - (p + 1) as f32 * 0.25);
-            a.sin() / a * (0.5 + 0.5 * (a / 12.).cos())
+    loudness
+}
+/// The highest value between samples too, where it exceeds `most`. Interpolating
+/// needs 11 frames before a point and 12 after it.
+pub(super) fn true_peak(padded: &[Frame], most: f32) -> f32 {
+    static TAPS: std::sync::OnceLock<[[f32; 24]; 3]> = std::sync::OnceLock::new();
+    let taps = TAPS.get_or_init(|| {
+        std::array::from_fn(|p| {
+            std::array::from_fn(|i| {
+                let a = PI * (i as f32 - 11. - (p + 1) as f32 * 0.25);
+                a.sin() / a * (0.5 + 0.5 * (a / 12.).cos())
+            })
         })
     });
+    // A point between samples can only exceed the loudest one if its neighborhood
+    // is loud enough, so quiet blocks never need the interpolation.
+    let gain = taps
+        .iter()
+        .map(|t| t.iter().map(|w| w.abs()).sum::<f32>())
+        .fold(1., f32::max);
+    let mut tp = padded.iter().copied().map(peak).fold(most, f32::max);
+    for start in (0..padded.len().saturating_sub(23)).step_by(64) {
+        let block = &padded[start..(start + 64 + 23).min(padded.len())];
+        if block.iter().copied().map(peak).fold(0., f32::max) * gain <= tp {
+            continue;
+        }
+        for near in block.windows(24) {
+            for filter in taps {
+                let mut v = [0f32; 2];
+                for (s, w) in near.iter().zip(filter) {
+                    v[0] += s[0] * w;
+                    v[1] += s[1] * w
+                }
+                tp = tp.max(peak(v))
+            }
+        }
+    }
+    tp
+}
+pub fn levels(frames: &[Frame], rate: u32) -> Levels {
+    let r = rate.max(1) as f32;
+    let mut info = Levels {
+        seconds: frames.len() as f32 / r,
+        ..Default::default()
+    };
+    if frames.is_empty() {
+        return info;
+    }
+    let mut weighting = Weighting::new(rate);
+    let x: Vec<_> = frames.iter().map(|&f| weighting.run(f)).collect();
+    let hop = (rate as usize / 10).max(1);
+    let blocks: Vec<_> = x
+        .chunks(hop)
+        .map(|s| s.iter().flatten().map(|v| v * v).sum::<f32>() / s.len() as f32)
+        .collect();
+    info.lufs = gated(&blocks);
     let mut max = 0f32;
     let (mut l, mut rr, mut cross, mut dc) = (0f64, 0f64, 0f64, 0f64);
     for &f in frames {
@@ -96,32 +150,10 @@ pub fn levels(frames: &[Frame], rate: u32) -> Levels {
         max = max.max(peak(f));
         info.clipped += f.iter().filter(|v| v.abs() >= 1.).count();
     }
-    // A point between samples can only exceed the loudest one if its neighborhood
-    // is loud enough, so quiet blocks never need the interpolation.
-    let gain = taps
-        .iter()
-        .map(|t| t.iter().map(|w| w.abs()).sum::<f32>())
-        .fold(1., f32::max);
     let mut padded = vec![[0f32; 2]; 11];
     padded.extend_from_slice(frames);
     padded.extend([[0.; 2]; 12]);
-    let mut tp = max;
-    for start in (0..frames.len()).step_by(64) {
-        let block = &padded[start..(start + 64 + 23).min(padded.len())];
-        if block.iter().copied().map(peak).fold(0., f32::max) * gain <= tp {
-            continue;
-        }
-        for near in block.windows(24) {
-            for filter in &taps {
-                let mut v = [0f32; 2];
-                for (s, w) in near.iter().zip(filter) {
-                    v[0] += s[0] * w;
-                    v[1] += s[1] * w
-                }
-                tp = tp.max(peak(v))
-            }
-        }
-    }
+    let tp = true_peak(&padded, max);
     let len = 2. * frames.len() as f64;
     info.dc_offset = (dc / len) as f32;
     if max > 0. {

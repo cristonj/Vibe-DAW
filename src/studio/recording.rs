@@ -2,7 +2,8 @@
 //! insertion point. Microphone access starts only on Check levels or Record.
 mod dictate;
 mod input;
-pub(crate) use dictate::dictate;
+pub(crate) use dictate::RECORD_SECONDS;
+pub(crate) use dictate::{dictate, record};
 #[path = "recording/midi.rs"]
 mod midi_input;
 mod passes;
@@ -380,7 +381,7 @@ impl Recorder {
                         if ui
                             .add(
                                 InkButton::new(RichText::new("Record").strong().color(BASE))
-                                    .branded(),
+                                    .fill(ACCENT),
                             )
                             .clicked()
                         {
@@ -433,12 +434,12 @@ impl Studio {
         });
         let armed = self.recording.live.is_some();
         let p = ui.painter();
-        let face = key_face(p, key, &hit, if armed { VIOLET } else { RAISED }, armed);
         if armed {
-            brand_face(p, hit.id, face, 6., false, 0.12);
-            p.circle_filled(face.center(), 7., BASE);
+            let face = key_face(p, key, &hit, Color32::from_rgb(226, 44, 58), true);
+            p.circle_filled(face.center(), 6., FG);
         } else {
-            brand_dot(p, hit.id, face.center(), 7.);
+            let face = toolbar::cap(p, key, &hit, false);
+            p.circle_filled(face.center(), 6., FG);
         }
         if hit.on_hover_text(tip).clicked() {
             if notes {

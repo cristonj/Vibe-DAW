@@ -21,6 +21,8 @@ pub enum AutomationTarget {
     Width,
     SendA,
     SendB,
+    /// Sends after the first two, counted from zero over all of them.
+    Send(u8),
     EchoFeedback,
     ReverbDecay,
     CompThreshold,
@@ -43,6 +45,9 @@ impl AutomationTarget {
             Self::Width => "Width",
             Self::SendA => "Send A",
             Self::SendB => "Send B",
+            Self::Send(i) => ["Send C", "Send D", "Send E", "Send F", "Send G", "Send H"]
+                .get((i as usize).wrapping_sub(2))
+                .unwrap_or(&"Send"),
             Self::EchoFeedback => "Echo feedback",
             Self::ReverbDecay => "Reverb decay",
             Self::CompThreshold => "Threshold",
@@ -56,8 +61,17 @@ impl AutomationTarget {
         Self::ALL.iter().position(|t| *t == self)
     }
 
-    /// Fixed targets beyond the basic six. EQ bands and plug-in parameters
-    /// depend on the track.
+    /// The lane that automates one send.
+    pub fn send(i: usize) -> Self {
+        match i {
+            0 => Self::SendA,
+            1 => Self::SendB,
+            _ => Self::Send(i as u8),
+        }
+    }
+
+    /// Fixed targets beyond the basic six. More sends, EQ bands and plug-in
+    /// parameters depend on the track.
     pub const MORE: [Self; 7] = [
         Self::HighPass,
         Self::Width,
@@ -89,6 +103,7 @@ impl AutomationTarget {
             Self::Width => track.fx.width,
             Self::SendA => track.routing.sends[0].1,
             Self::SendB => track.routing.sends[1].1,
+            Self::Send(i) => track.routing.sends.get(i as usize).map_or(0., |s| s.1),
             Self::EchoFeedback => track.fx.echo.unwrap_or_default().feedback,
             Self::ReverbDecay => track.fx.reverb.unwrap_or_default().decay,
             Self::CompThreshold => track.fx.compressor.unwrap_or_default().threshold_db,
@@ -97,7 +112,7 @@ impl AutomationTarget {
                 .inserts
                 .iter()
                 .find(|s| s.id.0 == slot.0)
-                .and_then(|s| s.value(id))
+                .and_then(|s| s.shown(id))
                 .unwrap_or(0.) as f32,
         }
     }

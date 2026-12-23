@@ -51,6 +51,9 @@ pub(super) fn ranged(
         let (a, b) = library::beats(&p, cmd, false)?;
         options.range(&p, a, b);
     }
+    if !cmd["reading"].is_null() {
+        options.apply_reading(&cmd["reading"])?;
+    }
     let midi: Vec<_> = all.iter().copied().filter(|i| has_midi(i)).collect();
     let shown = match tracks {
         Some(chosen) => options.only(&p, &chosen).then_some(chosen),
@@ -65,18 +68,69 @@ pub(super) fn ranged(
     )?;
     let mut xml = Vec::new();
     write_score(&mut xml, &p, &options)?;
-    Ok(json!({
+    let mut result = json!({
         "type":"result",
         "revision":revision,
         "musicxml":String::from_utf8(xml)?,
         "tracks":list,
         "shown":shown,
-    }))
+    });
+    if !cmd["reading"].is_null() {
+        result["reading"] = options.reading(&p, &all);
+    }
+    if cmd["chords"] == true {
+        result["chords"] = Value::Array(options.phone_chords(&p)?);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_chords_are_opt_in_and_reduce_repeats() -> Result<()> {
+        use crate::model::{Clip, Sound, Track};
+        let mut p = Project::default();
+        let mut t = Track::new("Guitar", Sound::Pluck);
+        let mut clip = Clip::new("Verse", 0., 12.);
+        let shapes: [&[u8]; 2] = [&[40, 47, 52, 55, 59, 64], &[48, 52, 55, 60, 64]];
+        for i in 0..3 {
+            for &note in shapes[i % 2] {
+                clip.add(note, 4. * i as f32, 1., 0.8);
+            }
+        }
+        t.clips.push(clip);
+        p.tracks.push(t);
+        assert!(
+            score(&json!("one"), p.clone(), None)?
+                .get("chords")
+                .is_none()
+        );
+        let r = ranged(&json!("one"), p, None, &json!({"chords":true}))?;
+        let chords = &r["chords"];
+        assert_eq!(chords[0]["shape"]["strings"].as_array().unwrap().len(), 6);
+        assert_eq!(chords[0]["name"], chords[2]["name"]);
+        assert_eq!(chords[2]["bar"], 3);
+        assert!(chords[2]["shape"].is_null());
+        Ok(())
+    }
+
+    #[test]
+    fn piano_shows_chord_names_without_a_neck() -> Result<()> {
+        use crate::model::{Clip, Sound, Track};
+        let mut p = Project::default();
+        let mut t = Track::new("Piano", Sound::Keys);
+        let mut c = Clip::new("Triad", 0., 4.);
+        for pitch in [60, 64, 67] {
+            c.add(pitch, 0., 1., 0.7);
+        }
+        t.clips.push(c);
+        p.tracks.push(t);
+        let r = ranged(&json!("one"), p, None, &json!({"chords":true}))?;
+        assert_eq!(r["chords"], json!([{"bar":1,"name":"C"}]));
+        Ok(())
+    }
 
     fn parts(response: &Value) -> Result<(Vec<String>, usize)> {
         let doc = roxmltree::Document::parse(response["musicxml"].as_str().unwrap())?;
@@ -204,5 +258,31 @@ mod tests {
             t.clips = vec![].into();
         }
         assert!(score(&Value::Null, silent, None).is_err());
+    }
+    #[test]
+    fn phone_uses_desktop_reading_options() -> Result<()> {
+        let p = Project::demo();
+        let cmd = json!({"reading":{"first":2,"last":2,"names":true,"grid":8,"thirds":false,
+            "parts":[{"index":0,"instrument":"Guitar","tuning":"Drop D","view":"Notes only","clef":"Treble"}]}});
+        let result = ranged(&Value::Null, p.clone(), Some(vec![0]), &cmd)?;
+        assert_eq!(parts(&result)?.1, 1);
+        let r = &result["reading"];
+        assert_eq!(r["parts"][0]["tuning"], "Drop D");
+        assert_eq!(r["grid"], 8);
+        assert_eq!(r["thirds"], false);
+        assert_eq!(
+            r["starts"][0],
+            json!(p.clock().seconds(p.meter.bar_start(2).into()))
+        );
+        assert!(result["musicxml"].as_str().unwrap().contains("<lyric>"));
+        for bad in [
+            json!({"first":0}),
+            json!({"grid":7}),
+            json!({"parts":[{"index":0,"shift":37}]}),
+            json!({"parts":[{"index":0,"instrument":"Guitar","tuning":"Imaginary"}]}),
+        ] {
+            assert!(ranged(&Value::Null, p.clone(), None, &json!({"reading":bad})).is_err());
+        }
+        Ok(())
     }
 }

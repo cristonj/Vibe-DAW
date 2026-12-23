@@ -15,6 +15,11 @@ Expanded Groove MIDI Dataset by Callender, Hawthorne and Engel, https://magenta.
 Groove MIDI Dataset by Gillick, Roberts, Engel, Eck and Bamman, https://magenta.tensorflow.org/datasets/groove
 DRSKit and MuldjordKit by the DrumGizmo project, https://drumgizmo.org/wiki/doku.php?id=kits
 
+Speech in recordings is read by two downloads that Vibe fetches the first time they are used.
+Neither is included here:
+transcribe.cpp 0.6.0 with ggml, MIT, https://github.com/handy-computer/transcribe.cpp
+Parakeet Unified EN 0.6B by NVIDIA, NVIDIA Open Model License, https://huggingface.co/nvidia/parakeet-unified-en-0.6b
+
 Packages
 
 ab_glyph 0.2.33  Apache-2.0  https://github.com/alexheretic/ab-glyph
@@ -388,6 +393,7 @@ serde 1.0.230  MIT  https://github.com/serde-rs/serde
 serde_bytes 0.11.19  MIT  https://github.com/serde-rs/bytes
 serde_core 1.0.230  MIT  https://github.com/serde-rs/serde
 serde_derive 1.0.230  MIT  https://github.com/serde-rs/serde
+serde_ignored 0.1.14  MIT  https://github.com/dtolnay/serde-ignored
 serde_json 1.0.157  MIT  https://github.com/serde-rs/json
 serde_repr 0.1.21  MIT  https://github.com/dtolnay/serde-repr
 serdect 0.4.3  MIT  https://github.com/RustCrypto/formats
@@ -581,7 +587,7 @@ zvariant_derive 5.15.1  MIT  https://github.com/z-galaxy/zbus/
 zvariant_utils 4.2.0  MIT  https://github.com/z-galaxy/zbus/
 
 ================================================================================
-adler2, allocator-api2, anyhow, async-channel, async-executor, async-fs, async-io, async-lock, async-net, async-process, async-recursion, async-signal, async-task, async-trait, atomic-waker, blocking, concurrent-queue, curve25519-dalek-derive, displaydoc, endi, enumn, event-listener, event-listener-strategy, fastrand, futures-lite, glow, home, itoa, lazy_static, linux-raw-sys, num_enum, num_enum_derive, once_cell, ordered-stream, parking, pin-project, pin-project-internal, pin-project-lite, piper, polling, portable-atomic, proc-macro-crate, proc-macro2, quote, rtrb, rustc-hash, rustix, rustversion, serde, serde_bytes, serde_core, serde_derive, serde_json, serde_repr, smol_str, syn, thiserror, thiserror-impl, unicode-ident, utf8-zero, vst3, wmi, x11-dl, zmij, zvariant_utils
+adler2, allocator-api2, anyhow, async-channel, async-executor, async-fs, async-io, async-lock, async-net, async-process, async-recursion, async-signal, async-task, async-trait, atomic-waker, blocking, concurrent-queue, curve25519-dalek-derive, displaydoc, endi, enumn, event-listener, event-listener-strategy, fastrand, futures-lite, glow, home, itoa, lazy_static, linux-raw-sys, num_enum, num_enum_derive, once_cell, ordered-stream, parking, pin-project, pin-project-internal, pin-project-lite, piper, polling, portable-atomic, proc-macro-crate, proc-macro2, quote, rtrb, rustc-hash, rustix, rustversion, serde, serde_bytes, serde_core, serde_derive, serde_ignored, serde_json, serde_repr, smol_str, syn, thiserror, thiserror-impl, unicode-ident, utf8-zero, vst3, wmi, x11-dl, zmij, zvariant_utils
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

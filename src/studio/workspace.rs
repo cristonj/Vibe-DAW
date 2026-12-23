@@ -67,13 +67,11 @@ pub(super) struct Workspace {
     active: usize,
     pub(super) id: u64,
     next_id: u64,
-    store: Store<Archive>,
+    pub(super) store: Store<Archive>,
     memory: Memory,
     pub(super) sidebar: super::thread_browser::Sidebar,
     pub(super) browser: bool,
-    pub(super) search: String,
-    pub(super) filter: usize,
-    pub(super) focus_search: bool,
+    pub(super) closed: closed_threads::ClosedProjects,
     pub(super) switched: bool,
 }
 impl Workspace {
@@ -91,9 +89,7 @@ impl Workspace {
             memory: Memory::default(),
             sidebar: Default::default(),
             browser: false,
-            search: String::new(),
-            filter: 0,
-            focus_search: false,
+            closed: Default::default(),
             switched: false,
         }
     }
@@ -213,6 +209,8 @@ impl Session {
         studio.section = None;
         studio.playing = false;
         studio.scrubbing = None;
+        studio.tracks_selected.clear();
+        studio.cues_selected.clear();
         studio.drag = None;
         studio.last_status.clear();
         studio.status_until = None;
@@ -273,6 +271,14 @@ impl Studio {
             (&s.project, &s.producer, s.dirty)
         }
     }
+    /// Stays the same while the tab moves.
+    pub(super) fn tab_id(&self, index: usize) -> u64 {
+        if index == self.workspace.active {
+            self.workspace.id
+        } else {
+            self.workspace.parked[self.workspace.offset(index)].id
+        }
+    }
     pub(super) fn thread_owner_mut(&mut self, index: usize) -> &mut Producer {
         let w = &mut self.workspace;
         if index == w.active {
@@ -287,9 +293,10 @@ impl Studio {
     }
     pub(crate) fn open_threads(&mut self) {
         self.workspace.browser = true;
-        self.workspace.search.clear();
-        self.workspace.filter = 0;
-        self.workspace.focus_search = true;
+        let list = &mut self.workspace.sidebar;
+        list.query.clear();
+        list.filter = 0;
+        list.focus = true;
         self.show_producer = true;
     }
     pub(super) fn mark_threads(&mut self) {
@@ -591,12 +598,24 @@ impl Studio {
         if let Some(msg) = failure {
             self.error = Some(format!("Local Producer history · {msg}"));
         }
+        self.settle_wanted_thread();
+        let mut called = self.producer.take_call();
+        for s in &mut self.workspace.parked {
+            called |= s.producer.take_call();
+        }
+        if called && !ctx.input(|i| i.focused) {
+            // Flashes the taskbar button or bounces the dock icon until Vibe is in front.
+            ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
+                UserAttentionType::Informational,
+            ));
+        }
     }
     pub(super) fn after_threads(&mut self, ctx: &Context, before: Option<u64>) {
         let w = &mut self.workspace;
-        if self.producer.wants_reset() {
+        let left = self.producer.take_left();
+        if !left.is_empty() {
             for s in &mut w.parked {
-                s.producer.forget_accounts();
+                left.iter().for_each(|p| s.producer.drop_account(*p));
                 s.memory.mark();
             }
             w.memory.mark();

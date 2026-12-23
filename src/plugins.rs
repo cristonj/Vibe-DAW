@@ -1,5 +1,6 @@
 //! VST3 trust is local. A song can refer to a class and its normalized
 //! controls, but it cannot name a module to execute, or supply a state blob.
+//! A preset's state stays on this computer. The song only names it by its hash.
 use crate::{
     files,
     model::{SharedList, Sound, Track},
@@ -16,9 +17,35 @@ use std::{
 };
 use vst3_host::{Plugin, Vst3Host};
 
+mod editor;
+mod presets;
+pub(crate) use editor::{Change, Editor};
+pub use presets::{Preset, Program, Source};
+pub(crate) use presets::{files as preset_files, load as load_preset, stored};
+
 pub const QUANTUM: usize = 128;
 pub const MAX_INSERTS: usize = 8;
 const MAX_PARAMS: usize = 4096;
+/// How far most instruments bend for a whole turn of the pitch wheel.
+pub const WHEEL: u8 = 2;
+
+/// How an instrument hears slides and bends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Bends {
+    /// Note by note where the plug-in can, or else with the wheel.
+    #[default]
+    Auto,
+    /// The pitch wheel, set to this many semitones in the plug-in.
+    Wheel(u8),
+    /// A channel per note, for a plug-in in MPE mode.
+    Mpe,
+}
+impl Bends {
+    fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 struct Health(Arc<AtomicBool>);
@@ -38,6 +65,11 @@ pub struct Slot {
     pub instrument: bool,
     pub bypass: bool,
     pub settings: SharedList<(u32, f64)>,
+    /// The sound the settings start from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<Preset>,
+    #[serde(default, skip_serializing_if = "Bends::is_auto")]
+    pub bends: Bends,
     #[serde(skip)]
     health: Health,
 }
@@ -53,6 +85,22 @@ impl Slot {
             .binary_search_by_key(&id, |v| v.0)
             .ok()
             .map(|i| self.settings[i].1)
+    }
+    /// Where a control stands: moved in the song, set by the preset, or as it came.
+    pub fn shown(&self, id: u32) -> Option<f64> {
+        self.value(id).or_else(|| self.rest(id))
+    }
+    /// Where a control goes back to.
+    pub fn rest(&self, id: u32) -> Option<f64> {
+        self.preset.as_ref().and_then(|p| p.value(id)).or_else(|| {
+            let entry = lookup(&self.uid)?;
+            Some(entry.controls.iter().find(|k| k.id == id)?.initial)
+        })
+    }
+    /// Starts from another sound. Moved controls belonged to the last one.
+    pub fn start_from(&mut self, preset: Option<Preset>) {
+        self.preset = preset;
+        self.settings.clear();
     }
     pub fn set(&mut self, id: u32, value: f64) {
         match self.settings.binary_search_by_key(&id, |v| v.0) {
@@ -86,6 +134,11 @@ pub fn validate(track: &Track) -> Result<()> {
                 && slot.settings.windows(2).all(|p| p[0].0 < p[1].0),
             "Invalid VST 3 parameter settings"
         );
+        ensure!(
+            slot.preset.as_ref().is_none_or(Preset::valid)
+                && !matches!(slot.bends, Bends::Wheel(n) if !(1..=96).contains(&n)),
+            "Invalid VST 3 preset or bend range"
+        );
     }
     Ok(())
 }
@@ -105,6 +158,9 @@ pub struct Entry {
     pub name: String,
     pub instrument: bool,
     pub controls: Vec<Knob>,
+    /// The plug-in's own sounds. None until it has been asked.
+    #[serde(default)]
+    pub programs: Option<Vec<Program>>,
 }
 
 impl Entry {
@@ -116,6 +172,8 @@ impl Entry {
             instrument: self.instrument,
             bypass: false,
             settings: Default::default(),
+            preset: None,
+            bends: Bends::Auto,
             health: Default::default(),
         }
     }
@@ -204,6 +262,9 @@ pub fn open(slot: &Slot, rate: u32) -> Result<Plugin> {
         "VST 3 instrument or effect type changed"
     );
     let mut plug = host(rate)?.load_plugin_class(&entry.path, &slot.uid)?;
+    if let Some(preset) = &slot.preset {
+        plug.load_vstpreset(preset.path()?)?;
+    }
     for &(id, v) in &slot.settings {
         plug.set_parameter(id, v)?;
     }
@@ -245,6 +306,7 @@ pub fn inspect(path: &Path) -> Result<Vec<Arc<Entry>>> {
                 steps: p.step_count,
             })
             .collect();
+        let programs = Some(presets::programs(&plug));
         let mut silence =
             vst3_host::AudioBuffers::new(if instrument { 0 } else { 2 }, 2, QUANTUM, 48000.);
         plug.start_processing()?;
@@ -257,6 +319,7 @@ pub fn inspect(path: &Path) -> Result<Vec<Arc<Entry>>> {
             name: class.name,
             instrument,
             controls,
+            programs,
         }));
     }
     ensure!(
@@ -279,11 +342,28 @@ mod tests {
             bypass: false,
             instrument: false,
             settings: Default::default(),
+            preset: None,
+            bends: Bends::Auto,
             health: Default::default(),
         };
         let mut value = serde_json::to_value(&slot).unwrap();
         value["path"] = "anything.vst3".into();
         assert!(serde_json::from_value::<Slot>(value).is_err());
+        // Songs from before presets still open, and still open in that version.
+        let value = serde_json::to_value(&slot).unwrap();
+        assert!(value.get("preset").is_none() && value.get("bends").is_none());
+        assert_eq!(serde_json::from_value::<Slot>(value).unwrap(), slot);
+        let mut bad = t.clone();
+        bad.inserts.push(slot.clone());
+        bad.inserts[0].bends = Bends::Wheel(0);
+        assert!(validate(&bad).is_err());
+        bad.inserts[0].bends = Bends::Mpe;
+        assert!(validate(&bad).is_ok());
+        bad.inserts[0].start_from(Some(Preset {
+            name: "Up".into(),
+            state: "../elsewhere".into(),
+        }));
+        assert!(validate(&bad).is_err());
         t.inserts.push(slot);
         t.inserts[0].set(1, 0.75);
         t.inserts[0].set(0, 0.2);

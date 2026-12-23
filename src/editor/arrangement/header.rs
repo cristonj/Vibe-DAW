@@ -36,7 +36,8 @@ impl Studio {
                 spare -= extra;
                 true
             };
-            let show_samples = fits(button_width("Samples") + gap);
+            let show_follow = fits(button_width("Follow") + gap);
+            let show_samples = fits(button_width("Browser") + gap);
             let show_heading = fits(text_width("Arrangement", 16.) + gap + 7.);
             let show_range = fits(button_width(&bars) - 30.);
             let show_add = fits(text_width("Add track", 13.) + 42. - 30.);
@@ -75,7 +76,7 @@ impl Studio {
                         }
                     }
                     if ui
-                        .add(InkButton::new("Sample library…").leading(Icon::AudioFile, DIM))
+                        .add(InkButton::new("Browser…").leading(Icon::AudioFile, DIM))
                         .clicked()
                     {
                         self.library.open = true;
@@ -106,16 +107,27 @@ impl Studio {
             }
             if show_samples
                 && ui
-                    .ink_button("Samples")
-                    .on_hover_text("Browse and preview the sample library")
+                    .add(
+                        InkButton::selectable(self.library.open, "Browser")
+                            .frame_when_inactive(true),
+                    )
+                    .on_hover_text("Browse sounds, files, projects and presets")
                     .clicked()
             {
-                self.library.open = true;
+                self.library.open = !self.library.open;
             }
             aligned_field(ui, &mut self.project.key, 62., 16, Align::Center)
                 .on_hover_text("Song key");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.timeline_zoom(ui, width - 10.);
+                if show_follow
+                    && ui
+                        .add(InkButton::selectable(self.follow, "Follow").frame_when_inactive(true))
+                        .on_hover_text("Keep the playhead in view while the song plays")
+                        .clicked()
+                {
+                    self.follow = !self.follow;
+                }
                 let range = if show_range {
                     ui.ink_button(bars)
                 } else {

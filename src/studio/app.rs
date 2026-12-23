@@ -8,6 +8,7 @@ pub enum Dock {
     Mixer,
     Automation,
     Cues,
+    Rack,
 }
 #[derive(Clone, Copy)]
 pub enum Action {
@@ -48,7 +49,7 @@ pub struct Studio {
     pub(super) pending: Option<Action>,
     pub(super) closing: bool,
     pub(super) player: Option<audio::Player>,
-    pub(super) playing: bool,
+    pub(crate) playing: bool,
     pub beat: f32,
     pub scrubbing: Option<f32>,
     pub(super) peak: f32,
@@ -68,13 +69,22 @@ pub struct Studio {
     pub notes_selected: std::collections::BTreeSet<usize>,
     pub selected_range: Option<(f32, f32)>,
     pub clips_selected: std::collections::BTreeSet<(usize, usize)>,
+    /// Tracks picked together, by identity. Empty unless there are several.
+    pub(crate) tracks_selected: std::collections::BTreeSet<u64>,
+    /// Notes and lyrics picked together. Holds `selected_cue` when not empty.
+    pub(crate) cues_selected: std::collections::BTreeSet<usize>,
     pub note: Option<usize>,
     pub dock: Dock,
     pub(crate) floating: Floating,
     pub(crate) panes: panes::Panes,
+    /// Timelines scroll along while the song plays.
+    pub(crate) follow: bool,
+    pub(super) autoscroll: super::autoscroll::Autoscroll,
     pub lane: crate::automation::LaneEditor,
+    pub(crate) rack: crate::editor::rack::Rack,
     pub(super) recording: recording::Recorder,
     pub(super) plugged: plugged::Plugged,
+    pub(crate) controls: controllers::Controllers,
     pub(crate) inserts: inserts::Inserts,
     pub snap: f32,
     pub zoom: f32,
@@ -90,10 +100,8 @@ pub struct Studio {
     pub(super) keys: super::shortcuts::KeyEditor,
     pub(super) settings_open: bool,
     pub(crate) book: super::settings::Book,
-    /// Tests open the account menu without aiming at it.
-    #[cfg(test)]
-    pub(crate) account_open: bool,
     pub(super) credits: bool,
+    pub(super) palette: super::palette::Palette,
     pub(crate) updates: crate::updates::Updates,
     pub(super) sounds: feedback::Sounds,
     pub focus_prompt: bool,
@@ -103,10 +111,13 @@ pub struct Studio {
     pub roll_focus: bool,
     pub drum_lanes: Vec<(u8, String)>,
     pub levels_master: f32,
+    /// The song as it plays, for the spectrum and loudness displays.
+    pub(crate) heard: audio::Listener,
     pub(super) playhead: update::Playhead,
     pub(super) dropped: Option<PathBuf>,
     pub(super) capture: Option<PathBuf>,
     pub(super) frames: u32,
+    pub(super) window: window_memory::WindowMemory,
     pub(super) wordmark: Wordmark,
     pub(super) integrated_header: bool,
     #[cfg(windows)]
@@ -151,14 +162,20 @@ impl Studio {
             clip: Some(0),
             notes_selected: Default::default(),
             clips_selected: Default::default(),
+            tracks_selected: Default::default(),
+            cues_selected: Default::default(),
             selected_range: None,
             note: None,
             dock: Dock::Mixer,
             floating: Floating::default(),
             panes: panes::Panes::default(),
+            follow: true,
+            autoscroll: Default::default(),
             lane: Default::default(),
+            rack: Default::default(),
             recording: Default::default(),
             plugged: Default::default(),
+            controls: Default::default(),
             inserts: Default::default(),
             snap: 0.25,
             zoom: 1.,
@@ -178,9 +195,8 @@ impl Studio {
             keys: Default::default(),
             settings_open: false,
             book: Default::default(),
-            #[cfg(test)]
-            account_open: false,
             credits: false,
+            palette: Default::default(),
             updates: Default::default(),
             sounds: feedback::Sounds::default(),
             focus_prompt: false,
@@ -191,6 +207,7 @@ impl Studio {
             roll_focus: true,
             drum_lanes: vec![],
             levels_master: 0.,
+            heard: Default::default(),
             playhead: Default::default(),
             dropped: None,
             wordmark: Wordmark::new(&cc.egui_ctx, capture.is_some()),
@@ -207,6 +224,7 @@ impl Studio {
             ),
             capture,
             frames: 0,
+            window: window_memory::WindowMemory::new(cc.storage),
         };
         if s.capture.is_some() {
             // Save menus in their settled state even on high-refresh displays.
@@ -238,6 +256,16 @@ impl Studio {
                 Ok("producer") => s.producer.example(),
                 Ok("auto") => s.producer.example_auto(),
                 Ok("samples") => s.library.example(),
+                Ok("reply") => s.producer.example_reply(&s.project),
+                Ok("patterns") => s.library.show_patterns(),
+                Ok("plug-in") => {
+                    let entry = crate::plugins::approved().into_iter().next();
+                    if let Some(e) = entry
+                        && s.insert_plugin(&e.uid).is_ok()
+                    {
+                        s.library.show_presets(&e.uid);
+                    }
+                }
                 Ok("mix") => s.mix.open = true,
                 Ok("landing") => {
                     s.producer.example_busy();
@@ -252,6 +280,8 @@ impl Studio {
                     s.baseline = Some(s.project.clone());
                 }
                 Ok("busy") => s.producer.example_busy(),
+                Ok("palette") => s.palette.open = true,
+                Ok("playing") => s.playing = true,
                 Ok("threads" | "tabs" | "sidebar") => {
                     s.producer.example_threads();
                     s.workspace_action(Action::New);
@@ -264,7 +294,7 @@ impl Studio {
                     s.switch_project(0);
                     if std::env::var("VIBE_VIEW").as_deref() == Ok("threads") {
                         s.open_threads();
-                        s.workspace.focus_search = false;
+                        s.workspace.sidebar.focus = false;
                     } else if std::env::var("VIBE_VIEW").as_deref() == Ok("sidebar") {
                         s.toggle_sidebar();
                     }
@@ -286,6 +316,7 @@ impl Studio {
                 }
                 Ok("connect") => s.projects.open_cloud().expect("offline capture"),
                 Ok("cloud") => s.projects.example(),
+                Ok("hosting") => s.projects.example_host(),
                 Ok("sounds") => s.sounds.open = true,
                 Ok("settings") => {
                     s.settings_open = true;
@@ -381,6 +412,7 @@ impl Studio {
                 }
                 Ok("words" | "prompter" | "rest") => s.lyric_example(),
                 Ok("cues") => s.dock = Dock::Cues,
+                Ok("rack") => s.dock = Dock::Rack,
                 Ok("lyrics") => {
                     s.dock = Dock::Cues;
                     s.selected_cue = 1;

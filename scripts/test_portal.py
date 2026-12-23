@@ -42,7 +42,7 @@ class PublicPortal(TestCase):
             self.assertIn('src="history.webp"', html)
             views = html.split('<nav class="views"', 1)[1].split("</nav>", 1)[0]
             self.assertEqual(re.findall(r'href="([^"]+)"', views),
-                             ["drums.webp", "piano.webp", "automation.webp", "lyrics.webp"])
+                             ["drums.webp", "piano.webp", "rack.webp", "mixer.webp", "automation.webp", "lyrics.webp"])
             self.assertIn('<h1>The open-source agentic DAW</h1>', html)
             self.assertIn('id="moving-from-web"', html)
             self.assertIn('#moving-from-the-web-edition', html)

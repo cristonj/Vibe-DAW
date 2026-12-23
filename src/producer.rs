@@ -16,6 +16,7 @@ mod workspace;
 pub(crate) use workspace::tools;
 pub use workspace::{Answer, Options};
 pub mod actions;
+pub mod board;
 use actions::Action;
 pub(crate) mod sample_catalog;
 mod sample_render;
@@ -24,6 +25,7 @@ mod sampling;
 #[cfg(test)]
 mod tests;
 pub use context::{INSTRUCTIONS, Prompt};
+mod learned;
 pub mod skills;
 pub use skills::Skills;
 

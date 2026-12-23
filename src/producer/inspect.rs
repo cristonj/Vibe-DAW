@@ -17,6 +17,20 @@ pub(super) enum Inspect {
         #[serde(default)]
         offset: usize,
     },
+    Reference {
+        topic: String,
+    },
+    Score {
+        tracks: Vec<usize>,
+        first: u32,
+        last: Option<u32>,
+        concert: Option<bool>,
+    },
+    Audition {
+        source: String,
+        #[serde(default)]
+        offset: f32,
+    },
     Diff,
     /// Every track, clip and marker with its current ID.
     Outline,
@@ -197,6 +211,9 @@ impl Inspect {
     }
     pub fn stage(&self) -> &'static str {
         match self {
+            Self::Reference { .. } => "Checked the tool reference",
+            Self::Score { .. } => "Read sheet music",
+            Self::Audition { .. } => "Checked a recording",
             Self::Attachment { .. } => "Read an attachment",
             Self::Diff | Self::Changes { .. } => "Compared changes",
             Self::Outline | Self::Track { .. } => "Read the arrangement",
@@ -232,6 +249,14 @@ impl Inspect {
                 .context("Missing clip")
         };
         Ok(match self {
+            Self::Reference { topic } => context::reference(topic)?,
+            Self::Score {
+                tracks,
+                first,
+                last,
+                concert,
+            } => crate::studio::inspect_score(p, tracks, *first, *last, *concert)?,
+            Self::Audition { .. } => bail!("Audition through the inspect tool"),
             Self::Attachment { .. } => bail!("No attachment in this context"),
             Self::Diff => changes(&crate::versions::diff(old, p)),
             Self::Outline => outline(p),
@@ -263,12 +288,7 @@ impl Inspect {
                 query,
                 online: true,
             } => super::online::search(query, cancel)?,
-            Self::Samples { query, .. } => json!(
-                sampling::catalog(query)
-                    .into_iter()
-                    .take(32)
-                    .collect::<Vec<_>>()
-            ),
+            Self::Samples { query, .. } => json!(sampling::catalog(query)),
             Self::Automation { track, target } => {
                 let t = p.tracks.get(*track).context("Missing track")?;
                 json!(t.automation.lane(target.resolve(t)?))
@@ -280,10 +300,10 @@ impl Inspect {
                         let mut controls = vec![];
                         if let Some(e) = crate::plugins::lookup(&slot.uid) {
                             for k in &e.controls {
-                                controls.push(json!({"id":k.id,"name":k.name,"value":slot.value(k.id).unwrap_or(k.initial),"steps":k.steps}));
+                                controls.push(json!({"id":k.id,"name":k.name,"value":slot.shown(k.id).unwrap_or(k.initial),"steps":k.steps}));
                             }
                         }
-                        inserts.push(json!({"track":i,"insert":n,"name":slot.name,"bypass":slot.bypass,"parameters":controls}));
+                        inserts.push(json!({"track":i,"insert":n,"name":slot.name,"bypass":slot.bypass,"preset":slot.preset.as_ref().map(|p|&p.name),"parameters":controls}));
                     }
                 }
                 json!({"installed":crate::plugins::approved().iter().map(|e|json!({"name":e.name,"instrument":e.instrument})).collect::<Vec<_>>(),"inserts":inserts})

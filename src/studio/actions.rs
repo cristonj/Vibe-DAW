@@ -19,6 +19,7 @@ impl Studio {
         self.dock = Dock::Editor;
         self.zoom = 1.;
         self.lane = Default::default();
+        self.rack = Default::default();
         self.inserts = Default::default();
         self.stop();
         self.status.clear();
@@ -93,10 +94,7 @@ impl Studio {
             }
             Action::Import => {
                 if let Some(path) = FileDialog::new()
-                    .add_filter(
-                        "Audio or MIDI",
-                        &["wav", "flac", "mp3", "ogg", "m4a", "mid", "midi"],
-                    )
+                    .add_filter("Audio or MIDI", &super::library::PLAYABLE)
                     .pick_file()
                 {
                     self.import(&path)?

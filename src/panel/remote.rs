@@ -11,39 +11,6 @@ impl Producer {
     fn phone_id(&self) -> String {
         format!("{:016x}", self.history_thread.unwrap_or(self.id()))
     }
-    /// What a phone must ask before its next message, or null. Sending from the phone
-    /// already covers this thread's own history going back to the same provider.
-    fn phone_sharing(&self) -> Value {
-        let from = self
-            .unreviewed()
-            .map(|t| t.provider)
-            .find(|p| *p != self.provider);
-        if from.is_none() && (self.restored || !self.needs_review()) {
-            return Value::Null;
-        }
-        json!({"from":from.map(Provider::title),"to":self.provider.title()})
-    }
-    /// Applies the phone's answer. `history` is "share", "skip" or missing.
-    fn phone_review(&mut self, history: &Value) -> Result<()> {
-        match history.as_str() {
-            Some("skip") => {
-                self.history_start = self.history.len();
-                self.approved_history = None;
-                self.producer_notes.clear();
-            }
-            Some("share") => self.approve_history(),
-            _ => {
-                ensure!(
-                    self.phone_sharing().is_null(),
-                    "Choose what to share. Update Vibe on your phone, or send once from the computer."
-                );
-                if self.needs_review() {
-                    self.approve_history();
-                }
-            }
-        }
-        Ok(())
-    }
     pub(crate) fn assign_phone_ids(&mut self) {
         for a in std::iter::once(&mut self.history_thread)
             .chain(self.chats.iter_mut().map(|a| &mut a.history_thread))
@@ -64,15 +31,20 @@ impl Producer {
                 self.phone_target(cmd)?
             };
             let connection = a.connection.as_ref();
-            let models: Vec<_> = connection
+            let models = |c: &Connected| -> Vec<_> {
+                let row = |(id, _): &(String, bool)| {
+                    let efforts = c.efforts.iter().find(|(k, _)| k == id).map(|(_, v)| v);
+                    json!({"id":id,"name":picker::model_name(id),"efforts":efforts})
+                };
+                c.models.iter().map(row).collect()
+            };
+            // Every connected provider. Phones before 0.10 read only this thread's own models.
+            let providers: Vec<_> = Provider::ALL
                 .into_iter()
-                .flat_map(|c| {
-                    c.models.iter().map(|(id, _)| {
-                        let efforts = c.efforts.iter().find(|(k, _)| k == id).map(|(_, v)| v);
-                        json!({"id":id,"name":picker::model_name(id),"efforts":efforts})
-                    })
-                })
+                .filter_map(|p| Some((p, a.connected(p)?)))
+                .map(|(p, c)| json!({"provider":p.title(),"models":models(c),"sharing":null}))
                 .collect();
+            let models = connection.map(models).unwrap_or_default();
             let tracks = project
                 .tracks
                 .iter()
@@ -81,13 +53,22 @@ impl Producer {
                 .collect::<Vec<_>>();
             let skills = skills::all().map(Guide::token).collect::<Vec<_>>();
             return Ok(
-                json!({"type":"result","provider":a.provider.title(),"model":connection.map(|c|&c.model),"effort":connection.and_then(|c|c.effort.as_deref()),"models":models,"tracks":tracks,"skills":skills}),
+                json!({"type":"result","provider":a.provider.title(),"model":connection.map(|c|&c.model),"effort":connection.and_then(|c|c.effort.as_deref()),"models":models,"providers":providers,"tracks":tracks,"skills":skills}),
             );
         }
         if cmd["type"] == "producer.threads" {
-            let rows = self.list_threads(false).map(|a| {
+            let include_archived = cmd["includeArchived"] == true;
+            let query = cmd["query"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_lowercase();
+            let rows = self.list_threads(false)
+                .chain(self.list_threads(true).filter(|_| include_archived))
+                .filter(|a| a.matches_query(&query))
+                .map(|a| {
                 let preview = a.history.last().map(|t| t.answer.chars().take(160).collect::<String>()).unwrap_or_default();
-                json!({"thread":a.phone_id(),"title":a.caption(),"updatedAt":a.updated.saturating_mul(1000),"busy":a.busy(),"pending":false,"unread":a.unread,"preview":preview})
+                json!({"thread":a.phone_id(),"title":a.caption(),"updatedAt":a.updated.saturating_mul(1000),"busy":a.busy(),"pending":a.waits(),"unread":a.unread,"preview":preview,"archived":a.archived(),"pinned":a.starred})
             }).collect::<Vec<_>>();
             let provider = self
                 .connection
@@ -95,25 +76,38 @@ impl Producer {
                 .map(|c| format!("{} \u{b7} {}", self.provider.title(), c.model))
                 .unwrap_or_default();
             return Ok(
-                json!({"type":"result","connected":self.connection.is_some(),"provider":provider,"threads":rows}),
+                json!({"type":"result","connected":self.connection.is_some(),"provider":provider,"threads":rows,"search":true}),
             );
         }
         let a = self.phone_target(cmd)?;
-        let turns=a.history.iter().map(|t|json!({"parts":parts(project,&t.question,&t.answer,&t.work.regions,t.work.summary.as_deref().unwrap_or_default()),"question":t.question,"answer":t.answer,"mode":t.mode.name().to_lowercase(),"workedSecs":t.worked_secs.unwrap_or_default(),"steps":t.work.steps,"checks":t.work.checks,"summary":t.work.summary})).collect::<Vec<_>>();
-        let live=a.job.as_ref().filter(|_|a.sending).map(|j|json!({"steps":j.milestones().into_iter().map(|m|m.0).collect::<Vec<_>>(),"text":j.progress()}));
+        let turns=a.history.iter().map(|t|json!({"parts":parts(project,&t.question,&t.answer,&t.work.regions,t.work.summary.as_deref().unwrap_or_default()),"question":t.question,"attachments":t.work.attachments,"answer":t.answer,"origin":t.origin,"mode":t.mode.name().to_lowercase(),"workedSecs":t.worked_secs.unwrap_or_default(),"steps":t.work.steps,"checks":t.work.checks,"summary":t.work.summary})).collect::<Vec<_>>();
+        let live=a.job.as_ref().filter(|_|a.sending).map(|j|json!({"question":a.sent,"attachments":a.inputs.sent.iter().map(|f|&f.name).collect::<Vec<_>>(),"steps":j.milestones().into_iter().map(|m|m.0).collect::<Vec<_>>(),"text":j.progress()}));
+        let queue: Vec<_> = a.followups.iter().map(|(s, _)| s).chain(&a.queue).collect();
+        let question = a
+            .question()
+            .map(|q| json!({"question":q.question,"options":q.options}));
+        let plan = a
+            .job
+            .as_ref()
+            .filter(|_| a.sending)
+            .map(|j| j.board().steps());
         let started = a.started.filter(|_| a.busy()).map(|t| {
             threads::now()
                 .saturating_mul(1000)
                 .saturating_sub(t.elapsed().as_millis() as u64)
         });
         Ok(
-            json!({"type":"result","thread":{"thread":a.phone_id(),"title":a.caption(),"mode":a.mode.name().to_lowercase(),"busy":a.busy(),"startedAt":started,"error":a.error,"permission":"auto","queue":a.queue,"live":live,"pending":null,"sharing":a.phone_sharing(),"turns":turns}}),
+            json!({"type":"result","thread":{"thread":a.phone_id(),"title":a.caption(),"mode":a.mode.name().to_lowercase(),"busy":a.busy(),"startedAt":started,"error":a.error,"permission":"auto","queue":queue,"question":question,"plan":plan,"live":live,"pending":null,"sharing":null,"turns":turns}}),
         )
     }
 }
 
 impl Studio {
-    pub(crate) fn phone_write(&mut self, cmd: &Value) -> Result<Value> {
+    pub(crate) fn phone_write(
+        &mut self,
+        cmd: &Value,
+        recording: Option<crate::producer::attachments::File>,
+    ) -> Result<Value> {
         let a = &mut self.producer;
         let op = cmd["type"].as_str().unwrap_or_default();
         if op == "producer.send" {
@@ -123,6 +117,10 @@ impl Studio {
                 "Enter a shorter, non-empty message."
             );
             let starts = cmd["thread"].is_null() || !a.phone_target(cmd)?.busy();
+            ensure!(
+                starts || recording.is_none(),
+                "Wait for this reply before sending audio."
+            );
             let choice = if cmd["choice"].is_null() {
                 None
             } else {
@@ -154,19 +152,27 @@ impl Studio {
             }
             ensure!(a.connection.is_some(), "Reconnect before sending.");
             if a.busy() {
-                ensure!(a.queue.len() < MAX_DRAFTS, "The message queue is full.");
-                a.queue.push(text.into());
+                ensure!(a.followups.len() < MAX_DRAFTS, "The message queue is full.");
+                a.followups.push((text.into(), Default::default()));
             } else {
-                ensure!(!a.pinned(), "Review the pending request first.");
-                a.phone_review(&cmd["history"])?;
-                a.mode = Mode::Edit;
-                if let Some(choice) = choice {
+                ensure!(!a.pinned(), "Wait for the last reply to land.");
+                if let Some((provider, choice)) = choice {
+                    a.switch_route(provider);
                     a.connection = Some(choice);
                 }
+                // Phones paired with an older Vibe could leave the chat out.
+                if cmd["history"] == "skip" {
+                    a.history_start = a.history.len();
+                    a.producer_notes.clear();
+                }
+                a.mode = Mode::Edit;
                 let draft = std::mem::replace(&mut a.prompt, text.into());
                 let audio = a.audio;
+                // request() moves the composer's files into the sent turn.
+                // Leave the computer's unsent attachments with its draft.
+                let files = std::mem::replace(&mut a.inputs.files, recording.into_iter().collect());
                 a.request(Request {
-                    attachments: vec![],
+                    attachments: a.inputs.files.clone(),
                     focus: Default::default(),
                     project: self.project.clone(),
                     track: 0,
@@ -184,6 +190,7 @@ impl Studio {
                     conversation: None,
                 });
                 a.prompt = draft;
+                a.inputs.files = files;
                 a.audio = audio;
                 if let Some(error) = &a.error {
                     bail!("{error}")
@@ -195,6 +202,14 @@ impl Studio {
         let id = target.id();
         match op {
             "producer.stop" => a.stop_thread(id),
+            "producer.answer" => {
+                let text = cmd["text"].as_str().unwrap_or_default().trim();
+                ensure!(
+                    !text.is_empty() && text.chars().count() <= MAX_PROMPT_CHARS,
+                    "Enter a shorter, non-empty message."
+                );
+                ensure!(a.answer_thread(id, text), "Producer already went on.");
+            }
             "producer.decide" => bail!("Producer's edits are already in the song."),
             _ => bail!("Unsupported Connect operation"),
         }
@@ -203,15 +218,15 @@ impl Studio {
 }
 
 impl Producer {
-    fn phone_choice(&self, choice: &Value) -> Result<Connected> {
-        ensure!(
-            choice["provider"] == self.provider.title(),
-            "Provider changed. Reopen this thread."
-        );
+    fn phone_choice(&self, choice: &Value) -> Result<(Provider, Connected)> {
+        let provider = Provider::ALL
+            .into_iter()
+            .find(|p| choice["provider"] == p.title())
+            .context("Unknown provider. Reopen this thread.")?;
         let mut c = self
-            .connection
-            .clone()
-            .context("Reconnect before sending.")?;
+            .connected(provider)
+            .cloned()
+            .context("Sign in to this provider on the computer first.")?;
         let id = choice["model"].as_str().context("Missing model.")?;
         ensure!(c.select_model(id), "This model is no longer available.");
         c.effort = serde_json::from_value(choice["effort"].clone())?;
@@ -221,7 +236,7 @@ impl Producer {
                 .is_none_or(|e| c.available_efforts().contains(e)),
             "This model does not support that effort."
         );
-        Ok(c)
+        Ok((provider, c))
     }
 }
 
@@ -245,7 +260,7 @@ fn phone_models_are_scoped_to_the_connected_provider() {
     let mut choice =
         json!({"provider":a.provider.title(),"model":"claude-sonnet-5-5","effort":"high"});
     assert_eq!(
-        a.phone_choice(&choice).unwrap().effort.as_deref(),
+        a.phone_choice(&choice).unwrap().1.effort.as_deref(),
         Some("high")
     );
     choice["effort"] = json!("max");
@@ -253,40 +268,80 @@ fn phone_models_are_scoped_to_the_connected_provider() {
     choice["effort"] = Value::Null;
     choice["provider"] = json!("another");
     assert!(a.phone_choice(&choice).is_err());
+    choice["provider"] = json!(Provider::Google.title());
+    assert!(a.phone_choice(&choice).is_err(), "Google is not signed in");
 }
 
 #[test]
-fn phones_answer_the_sharing_review_themselves() {
-    let thread = |restored, provider| {
-        let mut a = Producer::default();
-        a.example();
-        a.history[0].shared = true;
-        a.restored = restored;
-        a.provider = provider;
-        a.producer_notes = "Private".into();
-        assert!(a.needs_review());
-        a
+fn phones_choose_from_every_connected_provider() {
+    let account = |model: &str| Connected {
+        model: model.into(),
+        models: vec![(model.into(), false)],
+        ..Default::default()
     };
-    // Your own thread, reopened with the same provider, just continues.
-    let mut a = thread(true, Provider::OpenAI);
-    assert!(a.phone_sharing().is_null());
-    a.phone_review(&Value::Null).unwrap();
-    assert!(!a.needs_review() && a.recent_history().len() == 1);
-    // Imported chats, a new sign-in and another provider ask first.
-    a.revoke_session();
-    assert_eq!(a.phone_sharing()["from"], Value::Null);
-    assert!(a.phone_review(&Value::Null).is_err() && a.needs_review());
-    let mut a = thread(true, Provider::Google);
-    assert_eq!(
-        a.phone_sharing(),
-        json!({"from":Provider::OpenAI.title(),"to":Provider::Google.title()})
-    );
-    assert!(a.phone_review(&Value::Null).is_err() && a.needs_review());
-    a.phone_review(&json!("share")).unwrap();
-    assert!(!a.needs_review() && a.phone_sharing().is_null());
-    let mut a = thread(false, Provider::Google);
-    a.phone_review(&json!("skip")).unwrap();
-    assert!(!a.needs_review() && a.recent_history().is_empty() && a.producer_notes.is_empty());
+    let mut a = Producer {
+        provider: Provider::Claude,
+        connection: Some(account("claude-sonnet-5-5")),
+        ..Default::default()
+    };
+    a.accounts[slot(Provider::OpenAI)] = Some(account("gpt-5.6"));
+    a.example();
+    a.provider = Provider::Claude;
+    a.history
+        .iter_mut()
+        .for_each(|t| t.provider = Provider::Claude);
+    let options = a
+        .phone_read(&json!({"type":"producer.options"}), &Project::default())
+        .unwrap();
+    let rows = options["providers"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let row = |p: Provider| rows.iter().find(|r| r["provider"] == p.title()).unwrap();
+    assert!(row(Provider::Claude)["sharing"].is_null());
+    // Sending is enough, whoever wrote the chat so far.
+    assert!(row(Provider::OpenAI)["sharing"].is_null());
+    let choice = json!({"provider":Provider::OpenAI.title(),"model":"gpt-5.6","effort":null});
+    let (provider, c) = a.phone_choice(&choice).unwrap();
+    assert_eq!((provider, c.model.as_str()), (Provider::OpenAI, "gpt-5.6"));
+}
+
+#[test]
+fn phones_see_and_answer_a_question() {
+    let mut a = Producer::default().fresh();
+    a.assign_phone_ids();
+    let (job, _reply) = crate::providers::Job::fixture();
+    let board = job.board().clone();
+    a.job = Some(job);
+    a.sending = true;
+    let asking = std::thread::spawn(move || board.wait_for_test("Which mood?", &["Warm", "Dark"]));
+    let cmd = json!({"type":"producer.thread","thread":a.phone_id()});
+    let read = |a: &Producer| a.phone_read(&cmd, &Project::default()).unwrap()["thread"].clone();
+    for _ in 0..400 {
+        if !read(&a)["question"].is_null() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(read(&a)["question"]["options"], json!(["Warm", "Dark"]));
+    assert!(a.answer_thread(a.id(), "Dark"));
+    assert_eq!(asking.join().unwrap(), "Dark");
+    assert!(!a.answer_thread(a.id(), "Late"));
+}
+
+#[test]
+fn phone_search_includes_archives_only_on_request() {
+    let mut a = Producer::default();
+    a.example();
+    a.archived = true;
+    a.history[0].question = "Find this phrase".into();
+    let project = Project::default();
+    let mut cmd = json!({"type":"producer.threads"});
+    assert_eq!(a.phone_read(&cmd, &project).unwrap()["threads"], json!([]));
+    cmd["includeArchived"] = true.into();
+    cmd["query"] = "THIS PHRASE".into();
+    let matches = a.phone_read(&cmd, &project).unwrap();
+    assert_eq!(matches["threads"][0]["archived"], true);
+    cmd["query"] = "unmatched phrase".into();
+    assert_eq!(a.phone_read(&cmd, &project).unwrap()["threads"], json!([]));
 }
 
 #[test]
@@ -309,9 +364,9 @@ fn phone_thread_lookup() {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Region {
-    track: usize,
-    start: f32,
-    end: f32,
+    pub track: usize,
+    pub start: f32,
+    pub end: f32,
 }
 
 pub(super) fn regions(old: &Project, p: &Project) -> Vec<Region> {

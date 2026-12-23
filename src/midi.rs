@@ -471,8 +471,20 @@ pub fn export(p: &Project, path: &Path) -> Result<()> {
         }
         notes.sort_by_key(|x| x.0);
         let mut zone = false;
+        // A slide starts at the pitch of the last note to begin before it.
+        let (mut before, mut latest) = (None, None);
         for (on, off, n) in notes {
             let e = n.expression;
+            if latest.is_some_and(|(at, _)| at < on) {
+                before = latest;
+            }
+            latest = Some((on, n.pitch));
+            let interval = match before {
+                Some((_, from)) if e.articulation == Articulation::Slide => {
+                    f32::from(from) - f32::from(n.pitch)
+                }
+                _ => 0.,
+            };
             let member = if !e.is_default() {
                 if !zone {
                     for msg in [
@@ -523,7 +535,7 @@ pub fn export(p: &Project, path: &Path) -> Result<()> {
                 ] {
                     times.push((on, 1, send(msg)));
                 }
-                let steps = if e.bend_from == e.bend_to {
+                let steps = if e.bend_from == e.bend_to && interval == 0. {
                     0
                 } else {
                     (off - on - 1).min(32)
@@ -531,7 +543,9 @@ pub fn export(p: &Project, path: &Path) -> Result<()> {
                 for j in 0..=steps {
                     let f = j as f32 / steps.max(1) as f32;
                     let bend = midly::PitchBend::from_f32(
-                        (e.bend_from + (e.bend_to - e.bend_from) * f) / 48.,
+                        ((e.bend_from + (e.bend_to - e.bend_from) * f + e.slide(interval, f))
+                            / 48.)
+                            .clamp(-1., 1.),
                     );
                     times.push((
                         on + (off - on - 1) * j / steps.max(1),

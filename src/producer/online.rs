@@ -58,7 +58,7 @@ impl Found {
     }
     fn row(&self) -> Value {
         let seconds = (f64::from(self.seconds) * 10.).round() / 10.;
-        serde_json::json!([self.id, self.name, self.license, seconds])
+        serde_json::json!([self.id, self.name, self.license, seconds, self.author])
     }
 }
 
@@ -318,7 +318,7 @@ pub(super) fn search(query: &str, cancel: &(dyn Fn() -> bool + Sync)) -> Result<
         }
     };
     let mut out = serde_json::json!({
-        "columns": ["source", "title", "license", "seconds"],
+        "columns": ["source", "title", "license", "seconds", "creator"],
         "recordings": rows.iter().map(Found::row).collect::<Vec<_>>(),
     });
     if !trouble.is_empty() {

@@ -1,14 +1,15 @@
-## What’s new
+## What’s new in Vibe 0.10.0
 
-- **Watch Producer work.** Edits land in the song as Producer makes them and light up for a moment, even while it plays. There is nothing to approve. One undo takes back a whole reply, and History keeps the song as it was before.
-- **Plug in and play.** MIDI keyboards, pads and controllers connect by themselves and play the selected instrument straight away. Press Record to keep the notes.
-- **Sheet music from recordings.** Switch on an audio track and Vibe listens to it on your computer and writes down its notes. Recorded drum kits become drum notation. Guitar and bass parts come with real tabs, and the page now scrolls smoothly during playback.
-- **All your AI plans in one place.** Settings shows how much of each Codex, Antigravity and Claude Code limit is used and when it resets, updates each client with one click, and adds up what Vibe has used across all three.
-- **A fuller Settings window.** Choose your audio devices, test the sound, tell Producer how you like to work, and see and clear what Vibe keeps on your computer.
-- **More sounds for Producer.** It can look for free recordings online beyond the built-in catalog, with credits kept for each one.
-- **Ready for the iPhone app.** This version can pair with the coming iPhone app, now in testing, to play mixes, arrange, read lyrics and sheet music, record vocal takes and chat with Producer.
-- **Smaller things.** The export window estimates the file size, the position display can show minutes and seconds, and live previews, rendering, editing and recovery are faster. The activity line no longer says “Quiet” while Claude is still working.
+- **Build a beat across tracks.** Use Rack to change several parts in the same bar. Drag a pattern from the Browser to place a linked copy. Change a phrase once and hear the edit wherever it repeats.
+- **Play and mix with more control.** Record automation from your MIDI controller, use up to eight sends, open VST 3 editors and save presets. Color notes and shape the timing of slides in the piano roll.
+- **Remix a video from chat.** Attach a supported MP4 and ask Producer to chop its soundtrack. It can audition samples, check the score and save useful techniques as local skills. Changed tracks stay behind **Details**.
+- **Follow the song.** Read guitar chord shapes and tabs, zoom out on the score, follow the playhead and scroll with the middle mouse button. Seeking clears lingering effect tails. Local transcription can turn a vocal take into timed lyrics.
+- **Work from your phone.** While hosting, saved local projects are available to paired devices. The updated iPhone app can start playback while the full mix loads, edit Rack steps, adjust inserts and change how a score is written.
 
-[Installation and platform notes](https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#install) · [User guide](https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md) · [Full changes](https://github.com/cristonj/Vibe-DAW/compare/v0.8.0...v0.9.0)
+## Before sharing a project
 
-Windows packages are unsigned. The universal Mac image is not notarized. Compare your download with SHA256SUMS.txt before installing.
+Vibe keeps older file formats when the song allows it. Newer features such as note colors, extra sends, custom plug-in bends and stored patterns use format 5. Keep a separate copy before editing if another musician still uses an older version.
+
+[Installation and platform notes](https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/Vibe-DAW/blob/main/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/Vibe-DAW/compare/v0.9.0...v0.10.0)
+
+Windows packages are unsigned. The universal Mac image lacks Apple notarization. Compare your download with SHA256SUMS.txt before installing.

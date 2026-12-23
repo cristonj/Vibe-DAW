@@ -10,6 +10,8 @@ use std::sync::{
     mpsc,
 };
 
+/// Progress from here on is the first download of the speech model.
+const FETCHING: usize = 1000;
 type Output = Result<(Project, String)>;
 #[derive(Clone)]
 struct Job {
@@ -68,9 +70,17 @@ pub(crate) fn poll(ui: &mut Ui, s: &mut Studio) {
                 .resizable(false)
                 .collapsible(false)
                 .show(ui.ctx(), |ui| {
+                    let mut done = job.progress.load(Relaxed);
+                    if done >= FETCHING {
+                        done -= FETCHING;
+                        ui.label(format!(
+                            "Downloading the speech model · {}, once",
+                            crate::speech::DOWNLOAD
+                        ));
+                    }
                     ui.horizontal(|ui| {
                         ui.add(
-                            ProgressBar::new(job.progress.load(Relaxed) as f32 / 100.)
+                            ProgressBar::new(done as f32 / 100.)
                                 .desired_width(140.)
                                 .animate(true),
                         );
@@ -96,35 +106,54 @@ pub(crate) fn poll(ui: &mut Ui, s: &mut Studio) {
     }
     ui.ctx().data_mut(|d| d.remove::<Job>(key()));
 }
+/// The song with only these clips, and the beats they span.
+fn excerpt(p: &Project, ids: &[edit::ClipId]) -> (Project, f32, f32) {
+    let mut mix = p.clone();
+    let (mut a, mut b) = (MAX_BEATS, 0_f32);
+    for &(i, j) in ids {
+        let c = &p.tracks[i].clips[j];
+        a = a.min(c.start);
+        b = b.max(c.end());
+    }
+    for (i, t) in mix.tracks.iter_mut().enumerate() {
+        let mut j = 0;
+        t.clips.retain(|_| {
+            j += 1;
+            ids.contains(&(i, j - 1))
+        });
+    }
+    (mix, a, b)
+}
 pub(crate) fn render(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>, bounce: bool) {
     start(ctx, s, move |p, cancel, progress| {
-        let mut mix = p.clone();
-        let keep: std::collections::BTreeSet<_> = ids.iter().copied().collect();
-        let mut tracks = vec![];
-        let (mut a, mut b) = (MAX_BEATS, 0_f32);
-        for &(i, j) in &ids {
-            let c = &p.tracks[i].clips[j];
-            a = a.min(c.start);
-            b = b.max(c.end());
-            if !tracks.contains(&i) {
-                tracks.push(i)
+        if !bounce {
+            // One render per track keeps every part on a channel of its own.
+            let mut by_track = std::collections::BTreeMap::<usize, Vec<edit::ClipId>>::new();
+            for &id in &ids {
+                by_track.entry(id.0).or_default().push(id);
             }
-        }
-        for (i, t) in mix.tracks.iter_mut().enumerate() {
-            let mut j = 0;
-            t.clips.retain(|_| {
-                j += 1;
-                keep.contains(&(i, j - 1))
+            let count = by_track.len();
+            let mut done = String::new();
+            for (n, (i, ids)) in by_track.into_iter().enumerate() {
+                progress.store(5 + 90 * n / count, Relaxed);
+                let (mix, a, b) = excerpt(p, &ids);
+                let frames = crate::audio::render_range(&mix, a, b, Some(&[i]), false, cancel)?;
+                done = edit::consolidate(p, &ids, frames)?;
+            }
+            return Ok(if count == 1 {
+                done
+            } else {
+                format!("Consolidated clips on {count} tracks")
             });
         }
+        let mut tracks: Vec<_> = ids.iter().map(|id| id.0).collect();
+        tracks.sort_unstable();
+        tracks.dedup();
+        let (mix, a, b) = excerpt(p, &ids);
         progress.store(20, Relaxed);
         let frames = crate::audio::render_range(&mix, a, b, Some(&tracks), false, cancel)?;
         progress.store(85, Relaxed);
-        if bounce {
-            edit::bounce(p, &tracks, "Bounce", a, frames)
-        } else {
-            edit::consolidate(p, &ids, frames)
-        }
+        edit::bounce(p, &tracks, "Bounce", a, frames)
     });
 }
 pub(crate) fn export(ctx: &Context, s: &Studio, a: f32, b: f32) {
@@ -145,6 +174,38 @@ pub(crate) fn export(ctx: &Context, s: &Studio, a: f32, b: f32) {
             Ok(())
         })?;
         Ok(format!("Exported {}", path.display()))
+    });
+}
+/// Writes what is sung in these clips as timed lyrics.
+pub(crate) fn lyrics(ctx: &Context, s: &Studio, ids: Vec<edit::ClipId>) {
+    start(ctx, s, move |p, cancel, progress| {
+        let mut tracks: Vec<_> = ids.iter().map(|id| id.0).collect();
+        tracks.sort_unstable();
+        tracks.dedup();
+        let (mut mix, a, b) = excerpt(p, &ids);
+        // Words are clearest without effects or a fader pulled down.
+        for &i in &tracks {
+            let t = &mut mix.tracks[i];
+            let mut dry = Track::new(&t.name, t.sound);
+            dry.id = t.id;
+            dry.clips = std::mem::take(&mut t.clips);
+            for c in &mut dry.clips {
+                c.muted = false;
+            }
+            *t = dry;
+        }
+        let frames = crate::audio::render_range(&mix, a, b, Some(&tracks), false, cancel)?;
+        let words = crate::speech::words(&frames, 48000, cancel, &|stage| {
+            use crate::speech::Stage::*;
+            progress.store(
+                match stage {
+                    Downloading(x) => FETCHING + (x * 100.) as usize,
+                    Listening(x) => 5 + (x * 90.) as usize,
+                },
+                Relaxed,
+            );
+        })?;
+        edit::lyrics::heard(p, &words, f64::from(a))
     });
 }
 pub(super) enum Tool {

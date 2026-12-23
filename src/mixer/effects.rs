@@ -20,7 +20,9 @@ fn section<T: Clone + Send + Sync + 'static>(
 fn parameters(ui: &mut Ui, fields: &mut [(&str, &mut f32, f32, f32)]) {
     parameter_grid(ui, |span| (span / 500.).min(10.), fields);
 }
-pub(super) fn preset(name: &str) -> ChannelFx {
+/// Effect chains to start from.
+pub(crate) const PRESETS: [&str; 5] = ["Vocal", "Drum bus", "Bass", "Master glue", "Telephone"];
+pub(crate) fn preset(name: &str) -> ChannelFx {
     let mut f = ChannelFx::default();
     let peak = |freq, gain_db| Band {
         kind: BandKind::Peak,
@@ -103,6 +105,11 @@ impl Studio {
 
     fn draw_effects(&mut self, ctx: &Context, index: Option<usize>) {
         let bar = self.project.meter.signature_at(self.cursor_beat()).length();
+        let live = if index.is_none() {
+            self.heard.mix.as_ref()
+        } else {
+            self.heard.track.as_ref()
+        };
         let panel = &mut self.inserts.panel;
         let state = if index.is_none() {
             &mut self.floating.master
@@ -131,14 +138,7 @@ impl Studio {
             ui.spacing_mut().item_spacing = vec2(10., 6.);
             ui.horizontal(|ui| {
                 ui.ink_menu_button("Presets", |ui| {
-                    for n in [
-                        "Vocal",
-                        "Drum bus",
-                        "Bass",
-                        "Master glue",
-                        "Telephone",
-                        "Reset",
-                    ] {
+                    for n in PRESETS.into_iter().chain(["Reset"]) {
                         if menu_item(ui, n, None) {
                             *fx = preset(n);
                         }
@@ -174,6 +174,39 @@ impl Studio {
                             let target = if panel.target { -9. } else { -14. };
                             ui.label(format!("{:+.1} dB to target", target - v));
                         }
+                    }
+                });
+            }
+            if index.is_none()
+                && let Some(live) = live
+            {
+                let now = live.loudness();
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 5.;
+                    for (name, value, about) in [
+                        (
+                            "Momentary",
+                            now.momentary,
+                            "Loudness of the last 0.4 seconds",
+                        ),
+                        ("Short", now.short, "Loudness of the last 3 seconds"),
+                        (
+                            "Integrated",
+                            now.integrated,
+                            "Loudness since playback started",
+                        ),
+                        (
+                            "Peak",
+                            now.true_peak,
+                            "Highest true peak since playback started, dBTP",
+                        ),
+                    ] {
+                        ui.colored_label(DIM, name).on_hover_text(about);
+                        let text = value.map_or("–".into(), |v| format!("{v:.1}"));
+                        let hot = name == "Peak" && value.is_some_and(|v| v > -0.1);
+                        let ink = if hot { AMBER } else { MINT };
+                        // A steady width keeps the row still while the numbers move.
+                        ui.add_sized([38., 18.], Label::new(RichText::new(text).color(ink)));
                     }
                 });
             }
@@ -213,6 +246,7 @@ impl Studio {
                 } else {
                     panel.spectrum
                 },
+                live,
             );
             ui.colored_label(DIM,"Double-click to add a band     Drag to shape     Scroll for Q     Right-click for type");
             ui.separator();
@@ -331,7 +365,7 @@ impl Studio {
 }
 #[test]
 fn presets_validate() {
-    for n in ["Vocal", "Drum bus", "Bass", "Master glue", "Telephone"] {
+    for n in PRESETS {
         let fx = preset(n);
         assert!(!fx.is_default());
         fx.validate().unwrap();

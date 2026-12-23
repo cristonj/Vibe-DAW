@@ -68,7 +68,7 @@ fn delayed_device_can_drain_missed_periods_without_a_permanent_latency_cost() {
         }
     }
     assert!(queued * BLOCK >= 48 * 160 + 480);
-    assert!(queued > max_render_lead(48_000));
+    assert!(queued > 3 * base);
     assert_eq!(queue_target(48_000, 480), base);
     assert_eq!(
         clock.backlog(start + block * 31, queued - 30, 480, block),
@@ -98,7 +98,8 @@ impl RenderLead {
             primed: false,
             extra: 0,
             stable: 0,
-            decay: (rate / BLOCK as u32).max(1),
+            // What was needed once is likely to be needed again.
+            decay: (8 * rate / BLOCK as u32).max(1),
         }
     }
     pub(super) fn reserve(&mut self, margin: usize, base: usize, limit: usize) {

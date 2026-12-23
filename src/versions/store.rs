@@ -235,6 +235,13 @@ impl Store {
                         if let Some(e) = n.get("expression") {
                             row.as_array_mut().unwrap().push(e.clone());
                         }
+                        if let Some(color) = n.get("color") {
+                            let row = row.as_array_mut().unwrap();
+                            if row.len() == 4 {
+                                row.push(json!(crate::model::Expression::default()));
+                            }
+                            row.push(color.clone());
+                        }
                         row
                     })
                     .collect();
@@ -350,6 +357,9 @@ impl Store {
                         json!({"pitch":n[0],"start":n[1],"duration":n[2],"velocity":n[3]});
                     if let Some(e) = n.get(4) {
                         expanded[j]["expression"] = e.clone()
+                    }
+                    if let Some(color) = n.get(5) {
+                        expanded[j]["color"] = color.clone()
                     }
                 }
                 *notes = expanded;
@@ -470,6 +480,12 @@ mod tests {
         assert_eq!(count(&store), n + 4);
         assert_eq!(store.restore(&b)?, p);
         assert_ne!(store.restore(&a)?, p);
+        // A color is kept with and without expression beside it.
+        p.tracks[0].clips[0].notes[0].color = 3;
+        p.tracks[0].clips[0].notes[1].color = 5;
+        p.tracks[0].clips[0].notes[1].expression.pan = 0.5;
+        let (c, _) = store.record(&p, Author::Musician, "Colors".into())?;
+        assert_eq!(store.restore(&c)?, p);
         Ok(())
     }
     #[test]

@@ -67,6 +67,10 @@ impl History {
             self.turn = None;
         }
     }
+    /// The Producer turn that one undo would take back.
+    pub fn newest_turn(&self) -> Option<u64> {
+        self.turn
+    }
     pub fn finish(&mut self) {
         self.grouping = false
     }

@@ -97,6 +97,7 @@ impl Track {
             || self.frozen.is_some()
             || self.disabled
             || self.swing.is_some()
+            || self.routing.modern()
             || !self.folder.is_empty()
             || !self.keyswitches.is_empty()
             || self.automation.modern()
@@ -107,7 +108,9 @@ impl Track {
                     || !c.controls.is_empty()
                     || c.link.is_some()
                     || c.group.is_some()
-                    || c.notes.iter().any(|n| !n.expression.is_default())
+                    || c.notes
+                        .iter()
+                        .any(|n| !n.expression.is_default() || n.color != 0)
             })
     }
     pub(crate) fn duplicate_channel(&self) -> Self {

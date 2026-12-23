@@ -118,8 +118,16 @@ impl Projects {
                 name: name.into(),
                 bpm,
                 legacy,
+                path: None,
             });
         }
+    }
+    pub(in crate::studio) fn example_host(&mut self) {
+        self.example();
+        self.account = "This computer".into();
+        self.pc.host = true;
+        self.pc.count = 2;
+        self.items.iter_mut().for_each(|s| s.legacy = false);
     }
     pub(in crate::studio) fn linked(&self) -> bool {
         self.linked.is_some()

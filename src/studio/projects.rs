@@ -1,8 +1,12 @@
 //! Each project has one save destination. Direct links and legacy browser
 //! sessions use separate device credentials and project identities.
 use super::*;
-use super::{link::Link, recent::Recent};
-use anyhow::{bail, ensure};
+use super::{
+    link::Link,
+    recent::Recent,
+    workspace::recovery::{Stamp, stamp},
+};
+use anyhow::{Context as _, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Instant;
@@ -28,6 +32,14 @@ struct Song {
     #[serde(default, rename = "updatedAt")]
     updated_at: u64,
     legacy: bool,
+    /// This computer's own file, when it is the host.
+    #[serde(default, skip_serializing)]
+    path: Option<PathBuf>,
+}
+/// A project that another device saved over.
+struct Reload {
+    path: PathBuf,
+    song: Receiver<Result<(Stamp, Project)>>,
 }
 
 fn now_ms() -> u64 {
@@ -106,6 +118,7 @@ pub(super) struct Projects {
     auto_saving: bool,
     auto_wait: Option<Instant>,
     retry_link: Option<Instant>,
+    reload: Option<Reload>,
     paused: std::collections::HashSet<(String, String)>,
 }
 #[derive(Clone, Default, Deserialize, Serialize)]

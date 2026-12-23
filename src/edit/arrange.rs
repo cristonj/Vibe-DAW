@@ -59,18 +59,10 @@ pub fn duplicate_tracks(p: &mut Project, ids: &[usize], clips: bool) -> Result<S
         p.tracks.push(t)
     }
     for t in &mut p.tracks[start..] {
-        let r = &mut t.routing;
-        for dest in [&mut r.output, &mut r.duck, &mut r.sends[0].0] {
-            if let Some(i) = dest
-                && let Some(j) = v.iter().position(|x| x == i)
-            {
+        for i in t.routing.destinations().flatten() {
+            if let Some(j) = v.iter().position(|x| x == i) {
                 *i = start + j
             }
-        }
-        if let Some(i) = &mut r.sends[1].0
-            && let Some(j) = v.iter().position(|x| x == i)
-        {
-            *i = start + j
         }
     }
     done(p, "Duplicated tracks", 0.)

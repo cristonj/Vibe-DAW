@@ -12,9 +12,13 @@ impl LaneEditor {
     ) {
         let id = hit.id.with("lane position");
         if let Some(pos) = crate::editor::menu::opening_position(hit) {
-            self.selection = None;
-            if let Some(p) = plot.nearest(t, pos) {
-                self.select(t, p);
+            match plot.nearest(t, pos) {
+                // A click on one of several keeps them all.
+                Some(p) if self.group.contains(&p) => {
+                    self.selection = Some((t.channel_id(), self.target, p));
+                }
+                Some(p) => self.select(t, p),
+                None => self.selection = None,
             }
             hit.ctx
                 .data_mut(|d| d.insert_temp(id, plot.point(pos, snap, meter)));
@@ -53,10 +57,22 @@ impl LaneEditor {
                     }
                 });
                 number_entry(ui, "Set point value…", &mut p.value, target.range());
-                if old != p {
-                    self.move_point(t, p);
+                if old.curve != p.curve {
+                    let all = self.members(t);
+                    let points = &mut t.automation.lane_mut(target).points;
+                    for &k in &all {
+                        points[k].curve = p.curve;
+                    }
+                    self.set_members(t, &all, i);
+                } else if old != p {
+                    self.move_group(t, p);
                 }
-                if menu_item(ui, "Delete point", None) {
+                let name = if self.members(t).len() > 1 {
+                    "Delete points"
+                } else {
+                    "Delete point"
+                };
+                if menu_item(ui, name, None) {
                     self.remove(t);
                 }
             }
@@ -114,6 +130,11 @@ impl LaneEditor {
                     .chain(Target::MORE)
                     .map(|v| (v, v.label().to_owned()))
                     .collect();
+                for (i, send) in t.routing.sends.iter().enumerate().skip(2) {
+                    if send.0.is_some() {
+                        options.push((Target::send(i), Target::send(i).label().to_owned()));
+                    }
+                }
                 for (i, b) in t.fx.eq.iter().enumerate() {
                     options.push((
                         Target::EqGain(i as u8),
@@ -161,7 +182,14 @@ impl LaneEditor {
                 ui.data_mut(|d| d.insert_temp(id, q));
             });
     }
-    pub(super) fn commands(&mut self, ui: &mut Ui, p: &mut Project, i: usize, status: &mut String) {
+    pub(super) fn commands(
+        &mut self,
+        ui: &mut Ui,
+        p: &mut Project,
+        i: usize,
+        status: &mut String,
+    ) -> bool {
+        let mut learn = false;
         let id = Id::new("automation clipboard");
         let target = self.target;
         let tools = ui.ink_button("Lane tools");
@@ -174,6 +202,7 @@ impl LaneEditor {
         Popup::menu(&tools)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
+                learn = menu_item(ui, "Learn controller", None);
                 let a = &mut p.tracks[i].automation;
                 let lane = a.lane(target);
                 if ui
@@ -251,6 +280,7 @@ impl LaneEditor {
                     Err(e) => *status = e.to_string(),
                 }
             });
+        learn
     }
 }
 
