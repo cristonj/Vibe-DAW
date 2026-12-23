@@ -385,11 +385,13 @@ kbd {
 .moving .on {opacity:1;transform:none;transition:opacity .3s .1s,transform .5s .1s cubic-bezier(.2,.8,.2,1);pointer-events:auto}
 .moving h3 {grid-area:2 / 1;align-self:end;margin-top:clamp(16px,3svh,30px)}
 .moving figcaption {grid-area:3 / 1;max-width:92ch;margin-top:clamp(5px,.9svh,9px)}
-.moving .shot {position:absolute;left:0;top:0;width:0;height:0;margin:0;aspect-ratio:auto;visibility:hidden;box-shadow:0 30px 90px #000a}
-.moving .shot > :is(img,.wires),.ghosts img {position:absolute;left:0;top:0;width:1280px;height:768px;max-width:none;transform-origin:0 0;will-change:transform}
+.moving .shot {position:absolute;left:0;top:0;width:0;height:0;margin:0;aspect-ratio:auto;display:none;box-shadow:0 30px 90px #000a}
+.moving .shot > :is(img,.wires),.ghosts img {position:absolute;left:0;top:0;width:1280px;height:768px;max-width:none;transform-origin:0 0}
+.moving .shot.on,.ghosts img.on {display:block}
+.moving .shot.on > :is(img,.wires),.ghosts img.on {will-change:transform}
 /* The rest of the window fades out before the caption. */
 .ghosts {--foot:calc(var(--floor,70vh) + var(--lift,0px));position:absolute;inset:0;overflow:clip;-webkit-mask:linear-gradient(#0000,#000 12%,#000 calc(var(--foot) * .66),#0000 var(--foot));mask:linear-gradient(#0000,#000 12%,#000 calc(var(--foot) * .66),#0000 var(--foot))}
-.ghosts img {visibility:hidden}
+.ghosts img {display:none}
 .halo {
   position:absolute;
   left:0;

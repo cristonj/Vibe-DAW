@@ -355,9 +355,12 @@ const ease = t => t * t * (3 - 2 * t);
       track.classList.toggle('moving', moving);
       if (!moving) {
         track.style.height = stage.style.transform = '';
-        for (const {shot, layers, scene} of shots) {
-          for (const element of [shot, ...layers]) element.removeAttribute('style');
-          scene && scene.draw();
+        for (const shot of shots) {
+          shot.on = false;
+          shot.shot.classList.remove('on');
+          shot.ghost.classList.remove('on');
+          for (const element of [shot.shot, ...shot.layers]) element.removeAttribute('style');
+          shot.scene && shot.scene.draw();
         }
         return;
       }
@@ -416,12 +419,16 @@ const ease = t => t * t * (3 - 2 * t);
       const left = box.x + (box.w - width) / 2, top = box.y + (box.h - height) / 2;
       stage.style.setProperty('--lift', `${top - box.y > 1 ? box.y - top : 0}px`);
       shots.forEach((shot, k) => {
-        const on = k === i ? t < 1 : k === i + 1 && t > 0;
+        const on = near && (k === i ? t < 1 : k === i + 1 && t > 0);
         if (on !== shot.on) {
           shot.on = on;
-          shot.shot.style.visibility = shot.ghost.style.visibility = on ? 'visible' : 'hidden';
+          shot.shot.classList.toggle('on', on);
+          shot.ghost.classList.toggle('on', on);
+          if (on) {
+            for (const image of [...shot.images, shot.ghost]) image.loading = 'eager';
+          }
         }
-        if (shot.scene) shot.scene.draw(clamp((at - shot.start - 12) / (shot.hold - 60)));
+        if (shot.scene && near) shot.scene.draw(clamp((at - shot.start - 12) / (shot.hold - 60)));
         if (!on) return;
         const incoming = k !== i;
         const {style} = shot.shot;
@@ -457,7 +464,11 @@ const ease = t => t * t * (3 - 2 * t);
         if (on) button.setAttribute('aria-current', 'step');
         else button.removeAttribute('aria-current');
       }
-      if (near) for (const {images} of shots.slice(index + 1, index + 3)) for (const image of images) image.decode().catch(() => {});
+      if (near) {
+        for (const shot of shots.slice(index, index + 2)) {
+          for (const image of [...shot.images, shot.ghost]) image.loading = 'eager';
+        }
+      }
     }
     // Follow the scroll position with a little inertia.
     function follow(now) {
@@ -481,11 +492,24 @@ const ease = t => t * t * (3 - 2 * t);
     addEventListener('scroll', wake, {passive: true});
     new IntersectionObserver(([entry]) => {
       near = entry.isIntersecting;
-      if (!near) return;
-      // Fetch the pictures of a tour before it is on screen.
-      for (const {images, ghost} of shots) for (const image of [...images, ghost]) image.loading = 'eager';
-      wake();
-    }, {rootMargin: '150% 0px'}).observe(track);
+      if (!moving) return;
+      if (near) {
+        draw(shown);
+        if (active !== undefined) {
+          for (const shot of shots.slice(active, active + 2)) {
+            for (const image of [...shot.images, shot.ghost]) image.loading = 'eager';
+          }
+        }
+        wake();
+      } else {
+        for (const shot of shots) {
+          if (!shot.on) continue;
+          shot.on = false;
+          shot.shot.classList.remove('on');
+          shot.ghost.classList.remove('on');
+        }
+      }
+    }, {rootMargin: '80% 0px'}).observe(track);
     still.addEventListener('change', measure);
     const resized = new ResizeObserver(measure);
     resized.observe(area);
