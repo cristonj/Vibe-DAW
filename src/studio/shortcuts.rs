@@ -348,3 +348,36 @@ impl Studio {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GUIDE: &str = include_str!("../../docs/guide.md");
+
+    #[test]
+    fn the_guide_lists_every_shortcut_and_import() {
+        let table = GUIDE
+            .split("### Shortcuts")
+            .nth(1)
+            .and_then(|s| s.split("\n### ").next())
+            .unwrap();
+        for (_, name, chord) in ALL {
+            let keys = chord
+                .display()
+                .replace("Cmd+", "Ctrl+")
+                .replace("Comma", ",");
+            assert!(table.contains(&format!("**{keys}**")), "{name}: {keys}");
+        }
+        let imports = GUIDE.lines().find(|l| l.starts_with("| Import |")).unwrap();
+        for kind in crate::studio::library::PLAYABLE {
+            let kind = kind.to_uppercase();
+            assert!(
+                imports
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == kind),
+                "{kind}"
+            );
+        }
+    }
+}

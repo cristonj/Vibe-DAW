@@ -81,7 +81,7 @@ Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up 
 
 - **General** has the panels, Producer side, zoom, position display and what new projects open.
 - **Audio & MIDI** picks the device Vibe plays through and records from, tests the sound, lists connected keyboards and sets the control sounds.
-- **Editing** has snap, new-note defaults and Tab suggestions. **Shortcuts** changes any key.
+- **Editing** has snap, new-note defaults and Tab suggestions. **Shortcuts** changes the keys for most commands. **S**, **L**, **F2**, **Tab**, **Ctrl+F**, **Alt+P** and the arrow keys are fixed.
 - **Producer** sets what it may hear and look up, and **How you like to work** is sent with every message, such as your genre or how much to explain.
 - **Providers** and **Usage** show your plans. See [Plans, limits and usage](#plans-limits-and-usage).
 - **Files & sharing** shows what Vibe keeps on this computer and clears it.
@@ -234,19 +234,23 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | Keys | Action |
 | --- | --- |
 | **Space** / **Home** | Play or pause / stop |
+| **Shift+Space** | Listen to the selection |
+| **Ctrl+Shift+Space** | Loop the selection |
+| **Ctrl+Space** | Suggest what comes next |
 | **Ctrl+,** | Open Settings |
 | **Ctrl+L** | Follow the playhead |
 | **Ctrl+N** / **Ctrl+O** | New / open project |
 | **Ctrl+Shift+O** | Projects, sync and web recovery |
 | **Ctrl+Tab** / **Ctrl+Shift+Tab** | Next / previous project |
 | **Ctrl+Shift+N** / **Ctrl+W** | Fork / close the current project |
+| **Middle-click** a tab | Close that project |
 | **Ctrl+P** / **Ctrl+T** | Find threads in open and recent projects / new thread |
 | **Ctrl+Shift+P** | Find any action, setting, thread or project by name |
 | **F2** | Rename the active project |
-| **Middle-click** a tab | Close that project |
 | **Ctrl+S** / **Ctrl+Shift+S** | Save immediately / choose a new local file |
 | **Ctrl+I** / **Ctrl+E** | Import / export WAV |
-| **Ctrl+Z** / **Ctrl+Y** | Undo / redo |
+| **Ctrl+Z** / **Ctrl+Y** or **Ctrl+Shift+Z** | Undo / redo |
+| **L** | Open or close the teleprompter |
 | **S** | Split selected clips at the playhead |
 | **Ctrl+F** | Find and replace names, lyrics or pitches |
 | **Shift+drag** on the ruler | Select whole bars across tracks |
@@ -282,8 +286,9 @@ Select an audio clip and open **Audio**. Use the magnifiers or drag the percenta
 
 | Area | Support |
 | --- | --- |
-| Import | WAV, FLAC, MP3, OGG, M4A, MID and MIDI |
-| Song | One tempo from 30 to 300 BPM, up to 48 tracks and 4,096 quarter notes (1,024 bars in 4/4) |
+| Import | WAV, FLAC, MP3, OGG, M4A, AIF, AIFF, MID and MIDI. MP4, M4V and MOV bring in their soundtrack |
+| Open | VIBE, DAWPROJECT, ALS, RPP, MMP and MMPZ projects |
+| Song | Tempo from 30 to 300 BPM, with changes and ramps. Up to 48 tracks and 4,096 quarter notes (1,024 bars in 4/4) |
 | Time signatures | 1–32 beats per bar, with a denominator of 1, 2, 4, 8 or 16. Changes start on a bar line |
 | Automation | Six lanes per track, up to 4,096 points per lane |
 | Audio | Mono or stereo, up to ten minutes of total decoded audio at 48 kHz |
@@ -397,7 +402,7 @@ Producer can write tracks, sampled audio clips, MIDI clips, note changes, drum p
 
 **Scripts.** For repetitive or measured work Producer can write a short script: change every clip that matches, balance a track until it reaches a level, or build a sound from raw audio such as a plucked string, a room's echo or a riser. Scripts run inside Vibe in a closed engine with no files, network or other programs. They can only read and change this song, and a script that fails changes nothing. Open the step in the thread to read the script.
 
-**Measurements and scripts.** Try ?Match the level of each backing vocal to the first one? or ?Make a glass bell and put it on beat four.? Producer can measure several passages in parallel and run JavaScript locally to process samples and edit the song in one step. The script runs without file or network access.
+**Measurements and scripts.** Try “Match the level of each backing vocal to the first one” or “Make a glass bell and put it on beat four.” Producer can measure several passages in parallel and run JavaScript locally to process samples and edit the song in one step. The script runs without file or network access.
 
 **Learning from edits.** Producer can save a useful, verified technique, revise it after a correction and undo a revision. Ask “What skills have you learned?” or “Undo the last revision of the drum-room skill.” It keeps up to eight revisions of each of 64 learned procedures in `~/.vibe/producer-skills.json` on the host. Ask mode and clip lock disable these writes. Your own skill files and built-in procedures are protected.
 
