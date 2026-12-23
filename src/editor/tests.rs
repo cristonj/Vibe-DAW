@@ -62,7 +62,7 @@ fn drag_note(start: f32, duration: f32, grip: f32, delta: Vec2) -> Note {
     s.project.tracks[0].clips = vec![c].into();
     s.select(0, Some(0));
     s.note = Some(0);
-    s.snap = 0.25;
+    s.snap = 0.25_f32.into();
     let mut tick = |events| {
         ctx.run(
             RawInput {
@@ -148,12 +148,15 @@ fn meter_changes_reset_clip_and_step_grids_even_with_a_coarse_snap() {
     p.set_meter(1, Some(Signature::new(7, 8))).unwrap();
     p.set_meter(3, Some(Signature::new(3, 4))).unwrap();
     let m = &p.meter;
-    assert_eq!(grid_cell(m, 0., 3.25, 1.), (3., 3.5));
-    assert_eq!(grid_cell(m, 0., 3.5, 1.), (3.5, 4.5));
-    assert_eq!(snap_at(m, 0., 3.4, 1.), 3.5);
-    assert_eq!(snap_at(m, 0., 3.6, 1.), 3.5);
-    assert_eq!(snap_at(m, 0., 6.8, 1.), 7.);
-    assert_eq!(grid_cell(m, 1.25, 2., 1.), (1.25, 2.25));
+    let grid = Snap::from(1.);
+    let grid_cell = |m, origin, at| grid.cell(m, origin, at);
+    let snap_at = |m, origin, at| grid.snap(m, origin, at);
+    assert_eq!(grid_cell(m, 0., 3.25), (3., 3.5));
+    assert_eq!(grid_cell(m, 0., 3.5), (3.5, 4.5));
+    assert_eq!(snap_at(m, 0., 3.4), 3.5);
+    assert_eq!(snap_at(m, 0., 3.6), 3.5);
+    assert_eq!(snap_at(m, 0., 6.8), 7.);
+    assert_eq!(grid_cell(m, 1.25, 2.), (1.25, 2.25));
     assert_eq!(pattern(m, 6.75), Clip::new("Pattern", 3.5, 3.5));
     assert_eq!(pattern(m, 7.), Clip::new("Pattern", 7., 3.));
     assert_eq!(pattern(m, MAX_BEATS).end(), MAX_BEATS);

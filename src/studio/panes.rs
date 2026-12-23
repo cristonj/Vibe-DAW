@@ -2,10 +2,13 @@
 use super::*;
 
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(default)]
 pub(crate) struct Panes {
     pub collapsed: bool,
     pub tracks_hidden: bool,
     pub track_width: Option<f32>,
+    /// The clip grid, when it differs from the editor grid.
+    pub arrange_grid: Option<crate::editor::Snap>,
 }
 
 impl Panes {

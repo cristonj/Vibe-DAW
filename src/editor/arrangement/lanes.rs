@@ -148,7 +148,9 @@ impl Range {
         p.rect_filled(body, 3., BASE);
         let x = |beat: f32| x0 + beat * ppb;
         let at = |pos: Pos2| {
-            snap_at(&s.project.meter, 0., (pos.x - x0) / ppb, s.snap).clamp(0., MAX_BEATS)
+            s.arrange_grid()
+                .snap(&s.project.meter, 0., (pos.x - x0) / ppb)
+                .clamp(0., MAX_BEATS)
         };
         let y = |bpm: f32| r.top() + 37. - (bpm - 30.) * 32. / 270.;
         let tempo = |pos: Pos2| {

@@ -7,7 +7,7 @@ impl LaneEditor {
         hit: &Response,
         plot: Plot,
         t: &mut Track,
-        snap: f32,
+        snap: Snap,
         meter: &MeterMap,
     ) {
         let id = hit.id.with("lane position");

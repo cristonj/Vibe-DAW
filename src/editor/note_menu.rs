@@ -265,7 +265,7 @@ impl Studio {
             }
             _ => {
                 transform(&mut subset, 0..indices.len(), cmd, c.length, |x| {
-                    snap_at(&meter, c.start, c.start + x, snap) - c.start
+                    snap.snap(&meter, c.start, c.start + x) - c.start
                 });
                 for (i, n) in indices.into_iter().zip(subset) {
                     notes[i] = n;

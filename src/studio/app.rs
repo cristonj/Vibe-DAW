@@ -93,7 +93,7 @@ pub struct Studio {
     pub(super) plugged: plugged::Plugged,
     pub(crate) controls: controllers::Controllers,
     pub(crate) inserts: inserts::Inserts,
-    pub snap: f32,
+    pub(crate) snap: crate::editor::Snap,
     pub zoom: f32,
     /// A zoom step from the keyboard, for the next arrangement frame.
     pub(crate) zoom_by: Option<f32>,
@@ -193,7 +193,7 @@ impl Studio {
             plugged: Default::default(),
             controls: Default::default(),
             inserts: Default::default(),
-            snap: 0.25,
+            snap: crate::editor::Snap::SIXTEENTH,
             zoom: 1.,
             zoom_by: None,
             pitch_top: 65,

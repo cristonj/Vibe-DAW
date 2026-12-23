@@ -43,6 +43,10 @@ impl Studio {
         self.dock = Dock::Editor;
         self.ghost.roll(0., None, sound == Sound::Drums);
     }
+    /// The grid for clips. It follows the editor grid until it gets its own.
+    pub(crate) fn arrange_grid(&self) -> Snap {
+        self.panes.arrange_grid.unwrap_or(self.snap)
+    }
     // Both editors use the same horizontal clock, so a node stays directly
     // below its clip through zoom, meter changes and scrolling.
     pub(crate) fn arrangement_scale(&self, width: f32) -> (f32, f32, f32) {
@@ -69,6 +73,7 @@ impl Studio {
         let mut menu = context::Menus::default();
         let meter = self.project.meter.clone();
         lanes::windows(ui, self);
+        let grid = self.arrange_grid();
         let state_id = ui.id().with("time selection");
         let mut state = ui
             .ctx()
@@ -314,8 +319,10 @@ impl Studio {
                             && let Some(pos) = cue_hit.interact_pointer_pos()
                         {
                             let mut value = (*c).clone();
-                            value.start =
-                                snap_at(&meter, 0., (pos.x - x0) / ppb, self.snap).max(0.);
+                            value.start = grid
+                                .unless_shift(ui.ctx())
+                                .snap(&meter, 0., (pos.x - x0) / ppb)
+                                .max(0.);
                             move_cue = Some((index, value));
                         }
                         if cue_hit.double_clicked() {
@@ -365,7 +372,7 @@ impl Studio {
                 }
                 let selecting = state.gesture(&hit, self, x0, ppb);
                 if !selecting && pan.is_none() && !hit.drag_stopped_by(PointerButton::Secondary) {
-                    self.ruler_input(&hit, x0, ppb, 0.);
+                    self.ruler_input(&hit, x0, ppb, 0., grid);
                 }
                 if let Some((a, b)) = self.selected_range {
                     lanes::wash(
@@ -515,7 +522,7 @@ impl Studio {
                     if let Some(rect) = selection::marquee(&empty, &p) {
                         band = Some(rect);
                     }
-                    menu.grid(&empty, &self.project, i, x0, ppb, self.snap);
+                    menu.grid(&empty, &self.project, i, x0, ppb, grid);
                     let t = &mut self.project.tracks[i];
                     if empty.double_clicked()
                         && t.sound != Sound::Audio
@@ -554,7 +561,7 @@ impl Studio {
                             && self.drag.is_none()
                             && let Some(pos) = response.hover_pos()
                         {
-                            let at = snap_at(&meter, 0., (pos.x - x0) / ppb, self.snap);
+                            let at = grid.snap(&meter, 0., (pos.x - x0) / ppb);
                             let c = &self.project.tracks[i].clips[j];
                             if at > c.start && at < c.end() {
                                 let x = x0 + at * ppb;
@@ -633,9 +640,10 @@ impl Studio {
                                 *v
                             });
                             let base = if edge == 1 { start + len } else { start };
-                            let at =
-                                snap_at(&meter, 0., base + (pos.x - origin.x) / ppb, self.snap)
-                                    .max(0.);
+                            let at = grid
+                                .unless_shift(ui.ctx())
+                                .snap(&meter, 0., base + (pos.x - origin.x) / ppb)
+                                .max(0.);
                             let to = rows.target(pos.y - y0, row).unwrap_or(i);
                             let drag = commands::ClipDrag {
                                 anchor: (i, j),
@@ -834,7 +842,10 @@ impl Studio {
             return;
         };
         let at = (pos.x - lanes.left() + self.lane.offset) / ppb;
-        let beat = snap_at(&self.project.meter, 0., at, self.snap).max(0.);
+        let beat = self
+            .arrange_grid()
+            .snap(&self.project.meter, 0., at)
+            .max(0.);
         let track = rows
             .target(pos.y - lanes.top() + scroll_y, row)
             .filter(|&i| item.suits(&self.project.tracks[i]));

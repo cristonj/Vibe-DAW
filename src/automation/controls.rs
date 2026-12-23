@@ -124,10 +124,10 @@ impl Studio {
                         }
                     });
                     ui.add_space(5.);
-                    crate::editor::menu::snap_spacing(
+                    crate::editor::menu::grid_menu(
                         ui,
                         &mut self.snap,
-                        Some("Grid spacing"),
+                        "Grid spacing",
                         capture_grid,
                     );
                     if ui.available_width() > 172.

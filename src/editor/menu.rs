@@ -8,21 +8,50 @@ pub(crate) fn opening_position(hit: &Response) -> Option<Pos2> {
         .filter(|_| hit.secondary_clicked())
 }
 
-pub(crate) fn snap_spacing(ui: &mut Ui, step: &mut f32, tooltip: Option<&str>, open: bool) {
-    let mut button = ui.add(
-        InkButton::new(format!("1/{}", (4. / *step) as u32))
-            .min_size(vec2(63., 0.))
-            .dropdown(),
-    );
-    if let Some(text) = tooltip {
-        button = button.on_hover_text(text);
-    }
+/// Every place that picks a grid shows the same list.
+pub(crate) fn grid_menu(ui: &mut Ui, grid: &mut Snap, tooltip: &str, open: bool) {
+    let mut choice = Some(*grid);
+    let label = grid.label();
+    grid_choice(ui, &mut choice, &label, None, tooltip, open);
+    *grid = choice.unwrap_or(*grid);
+}
+/// For tools that need a length, so not Off or Bar.
+pub(crate) fn step_menu(ui: &mut Ui, step: &mut f32) {
+    let now = Snap::from(*step);
+    ui.ink_menu_button(now.label(), |ui| {
+        for (value, _, name) in Snap::ALL {
+            if value.step() == f32::from(value) && ui.ink_selectable(now.is(value), name).clicked()
+            {
+                *step = value.step();
+                ui.close();
+            }
+        }
+    });
+}
+/// The same with a first entry that follows another grid.
+pub(crate) fn grid_choice(
+    ui: &mut Ui,
+    grid: &mut Option<Snap>,
+    label: &str,
+    same: Option<&str>,
+    tooltip: &str,
+    open: bool,
+) {
+    let button = ui
+        .add(InkButton::new(label).min_size(vec2(63., 0.)).dropdown())
+        .on_hover_text(tooltip);
     if open {
         Popup::open_id(&button.ctx, Popup::default_response_id(&button));
     }
-    Popup::menu(&button).width(button.rect.width()).show(|ui| {
-        for n in [4, 8, 16, 32] {
-            ui.ink_selectable_value(step, 4. / n as f32, format!("1/{n}"));
+    Popup::menu(&button).width(120.).show(|ui| {
+        if let Some(same) = same {
+            ui.ink_selectable_value(grid, None, same);
+        }
+        for (value, _, name) in Snap::ALL {
+            let on = grid.is_some_and(|g| g.is(value));
+            if ui.ink_selectable(on, name).clicked() {
+                *grid = Some(value);
+            }
         }
     });
 }

@@ -157,10 +157,10 @@ impl Lane {
             .unwrap_or_else(|| s.selected().unwrap());
         let snap = s.snap;
         let max = c.length.next_down();
-        for i in (((r.left() - x) / ppb / snap).max(0.) as usize)
-            ..=(((r.right() - x) / ppb / snap).min(max / snap) as usize)
-        {
-            let px = x + i as f32 * snap * ppb;
+        let (start, meter) = (c.start, s.transport_meter());
+        let seen = start + ((r.left() - x) / ppb).max(0.)..start + ((r.right() - x) / ppb).min(max);
+        for q in snap.lines(meter, start, seen, ppb) {
+            let px = x + (q - start) * ppb;
             line(&p, pos2(px, r.top()), pos2(px, r.bottom()), RAISED);
         }
         line(&p, r.left_center(), r.right_center(), BORDER);
@@ -287,7 +287,13 @@ impl Lane {
             };
         }
         let (mut a, u) = self.anchor.unwrap_or((b, v));
+        let meter = s.transport_meter().clone();
         let c = s.selected_mut().unwrap();
+        let start = c.start;
+        let cell = |beat: f32| {
+            let (a, b) = snap.stepped().cell(&meter, start, start + beat);
+            (a - start, b - start)
+        };
         if self.mode == Mode::Move {
             if let Some(i) = self.moving
                 && let Some(q) = c
@@ -316,8 +322,8 @@ impl Lane {
             return;
         }
         if self.mode == Mode::Steps {
-            a = (a / snap).floor() * snap;
-            b = (b / snap).floor() * snap;
+            a = cell(a).0;
+            b = cell(b).0;
         }
         let (l, r) = (a.min(b), a.max(b));
         if let Some(control) = self.control {
@@ -326,12 +332,11 @@ impl Lane {
             let pad = 4. / ppb;
             for n in &mut c.notes {
                 if n.start >= l - pad
-                    && n.start
-                        <= r + if self.mode == Mode::Steps {
-                            snap - f32::EPSILON
-                        } else {
-                            pad
-                        }
+                    && if self.mode == Mode::Steps {
+                        n.start < cell(r).1
+                    } else {
+                        n.start <= r + pad
+                    }
                 {
                     n.velocity = if self.mode == Mode::Erase {
                         0.

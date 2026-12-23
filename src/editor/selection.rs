@@ -161,7 +161,9 @@ impl Studio {
         if self.note.is_none() || m.command || m.ctrl {
             return false;
         }
-        let dt = (key(Key::ArrowRight) as i16 - key(Key::ArrowLeft) as i16) as f32 * self.snap;
+        let dt = (key(Key::ArrowRight) as i16 - key(Key::ArrowLeft) as i16) as f32;
+        let at = self.selected().map_or(0., |c| c.start);
+        let dt = dt * self.snap.nudge(&self.project.meter, at);
         let dp =
             (key(Key::ArrowUp) as i16 - key(Key::ArrowDown) as i16) * if m.shift { 12 } else { 1 };
         if dt == 0. && dp == 0 {

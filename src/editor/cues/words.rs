@@ -106,11 +106,11 @@ impl Studio {
             .unwrap_or(2. * v.meter.signature_at(c.start).length());
         ui.horizontal_wrapped(|ui| {
             if ui.ink_button("Time words").clicked() {
-                spread(c, span, self.snap);
+                spread(c, span, self.snap.step());
             }
             if ui.ink_button("Tap along").clicked() {
                 if c.words.is_empty() {
-                    spread(c, span, self.snap);
+                    spread(c, span, self.snap.step());
                 }
                 self.begin_taps(c);
             }
@@ -228,7 +228,7 @@ impl Studio {
                         if ui.input(|s| s.modifiers.alt) {
                             t
                         } else {
-                            snap_at(&v.meter, c.start, c.start + t, self.snap) - c.start
+                            self.snap.snap(&v.meter, c.start, c.start + t) - c.start
                         }
                     };
                     let lo = if i == 0 { 0. } else { c.words[i - 1].start };

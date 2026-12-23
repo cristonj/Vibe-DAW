@@ -29,7 +29,12 @@ impl Studio {
                 ui.spacing_mut().item_spacing.x = 5.;
                 ui.spacing_mut().button_padding.x = 7.;
             }
-            menu::snap_spacing(ui, &mut self.snap, None, false);
+            menu::grid_menu(
+                ui,
+                &mut self.snap,
+                "Grid · Hold Shift while dragging to ignore it",
+                false,
+            );
             if !drums {
                 if ui
                     .add(InkButton::new("−12").min_size(vec2(44., 28.)))
@@ -151,9 +156,9 @@ impl Studio {
         let width = ui.available_width() - 10.;
         let fit = ((width - key) / length).max(0.01);
         let base = fit.max(if drums {
-            18. / self.snap
+            18. / self.snap.step()
         } else {
-            7. / self.snap
+            7. / self.snap.step()
         });
         let ppb = (base * scale).max(fit);
         scale = ppb / base;
@@ -205,6 +210,13 @@ impl Studio {
         if reserve > 0. {
             scroll = scroll.max_height(h.max(40.)).auto_shrink([false, false]);
         }
+        // Drum hits need a cell to sit in, even with the grid off.
+        let grid_now = if drums {
+            self.snap.stepped()
+        } else {
+            self.snap
+        };
+        let step = grid_now.step();
         let mut segments = Vec::new();
         let mut from = origin;
         for to in self
@@ -322,14 +334,20 @@ impl Studio {
                 let from = start.max(origin);
                 let end = meter.bar_end(bar).min(origin + length);
                 let unit = meter.signature_at(start).unit();
-                let first = ((left - from) / self.snap).max(0.) as u32;
-                let last = ((right.min(end) - from) / self.snap).ceil() as u32;
-                for step in first..last {
-                    let q = from + step as f32 * self.snap;
+                let step = if drums {
+                    step
+                } else {
+                    grid_now.drawn(&meter, start, ppb)
+                };
+                // Rounding in thirds must not add a line just before the bar.
+                let first = ((left - from) / step).max(0.) as u32;
+                let last = ((right.min(end) - from) / step - 1e-3).ceil().max(0.) as u32;
+                for n in first..last {
+                    let q = from + n as f32 * step;
                     let x = x0 + ppb * (q - origin);
                     if drums {
-                        let size = ppb * self.snap.min(end - q);
-                        let shade = if ((q - start) / unit) as u32 % 2 == 1 {
+                        let size = ppb * step.min(end - q);
+                        let shade = if ((q - start) / unit + 1e-3) as u32 % 2 == 1 {
                             BORDER
                         } else {
                             RAISED
@@ -348,7 +366,7 @@ impl Studio {
                     } else {
                         let shade = if q == start {
                             DIM
-                        } else if (q - start) % unit == 0. {
+                        } else if ((q - start) / unit - ((q - start) / unit).round()).abs() < 1e-3 {
                             BORDER
                         } else {
                             RAISED
@@ -447,7 +465,7 @@ impl Studio {
                         127 - pitch as i32
                     }
                 },
-                drums.then_some(self.snap),
+                drums.then_some(step),
             );
             for (g, level) in self.glow.gone().filter(|(g, _)| g.clip == Some(c.id.0)) {
                 let lane = if drums {
@@ -466,12 +484,12 @@ impl Studio {
             let range = if drag.is_some() {
                 0..c.notes.len()
             } else {
-                index.visible(start_beat, end_beat, self.snap)
+                index.visible(start_beat, end_beat, step)
             };
             for i in range {
                 let n = &c.notes[i];
                 let dragged = selected == Some(i) && drag.is_some();
-                let duration = if drums { self.snap } else { n.duration };
+                let duration = if drums { step } else { n.duration };
                 if !dragged && (n.start > end_beat || n.start + duration < start_beat) {
                     continue;
                 }
@@ -485,8 +503,7 @@ impl Studio {
                 }
                 let x = x0 + n.start * ppb;
                 let box_w = (if drums {
-                    self.snap
-                        .min(meter.bar_end(meter.bar_at(origin + n.start)) - (origin + n.start))
+                    step.min(meter.bar_end(meter.bar_at(origin + n.start)) - (origin + n.start))
                 } else {
                     n.duration
                 })
@@ -613,14 +630,16 @@ impl Studio {
                     let mut new = *n;
                     // A pitch-only gesture must preserve human timing, even
                     // for a pickup or a note closer to the end than one step.
-                    let vertical = d.x.abs() < (self.snap * ppb * 0.5).clamp(3., 6.);
+                    let grid_now = grid_now.unless_shift(ui.ctx());
+                    let nudge = grid_now.nudge(&meter, origin + start);
+                    let vertical = d.x.abs() < (nudge * ppb * 0.5).clamp(3., 6.);
                     if pitch == RESIZE_PITCH {
                         new.duration = if vertical {
                             duration
                         } else {
                             let q = origin + n.start;
-                            let next = grid_cell(&meter, origin, q, self.snap).1;
-                            let end = snap_at(&meter, origin, q + duration + d.x / ppb, self.snap);
+                            let next = grid_now.cell(&meter, origin, q).1;
+                            let end = grid_now.snap(&meter, origin, q + duration + d.x / ppb);
                             (end.max(next) - q)
                                 .min(length - n.start)
                                 .max(MIN_NOTE_BEATS)
@@ -629,9 +648,8 @@ impl Studio {
                         new.start = if vertical {
                             start
                         } else {
-                            (snap_at(&meter, origin, origin + start + d.x / ppb, self.snap)
-                                - origin)
-                                .clamp(0., (length - self.snap.min(duration)).max(0.))
+                            (grid_now.snap(&meter, origin, origin + start + d.x / ppb) - origin)
+                                .clamp(0., (length - nudge.min(duration)).max(0.))
                         };
                         if !drums {
                             new.pitch =
@@ -650,7 +668,7 @@ impl Studio {
             }
             self.note = selected;
             self.notes_selected = ids;
-            let cell_at = |x: f32| grid_cell(&meter, origin, origin + (x - x0) / ppb, self.snap);
+            let cell_at = |x: f32| grid_now.cell(&meter, origin, origin + (x - x0) / ppb);
             note_menu::show(&response, None, &mut command, self);
             if let Some((i, e)) = bend {
                 self.selected_mut().unwrap().notes[i].expression = e;
@@ -746,7 +764,7 @@ impl Studio {
             let hit = ui
                 .interact(ruler, ui.id().with("roll ruler"), Sense::click_and_drag())
                 .on_hover_cursor(CursorIcon::PointingHand);
-            self.ruler_input(&hit, x0, ppb, origin);
+            self.ruler_input(&hit, x0, ppb, origin, self.snap);
         });
         ui.data_mut(|d| d.insert_temp(zoom_id, (scale, result.state.offset.x)));
         if !drums {

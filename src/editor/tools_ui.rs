@@ -265,7 +265,7 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
     }
     use Operation::*;
     if s.grid == 0. {
-        s.grid = studio.snap;
+        s.grid = studio.snap.step();
     }
     macro_rules! live {
         ($ui:ident,$widget:expr,$op:expr) => {{
@@ -305,7 +305,7 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
     }
     ui.separator();
     submenu(ui, "Quantize", |ui| {
-        menu::snap_spacing(ui, &mut s.grid, None, false);
+        menu::step_menu(ui, &mut s.grid);
         ui.checkbox(&mut s.ends, "Quantize ends");
         live!(
             ui,
@@ -324,7 +324,7 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
         );
     });
     submenu(ui, "Groove", |ui| {
-        menu::snap_spacing(ui, &mut s.grid, None, false);
+        menu::step_menu(ui, &mut s.grid);
         ui.add(input_box(TextEdit::singleline(&mut s.name), false));
         run!(
             ui,

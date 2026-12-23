@@ -1,6 +1,6 @@
 //! Played and typed notes share one timestamped path into the song.
 use super::*;
-use crate::model::Control;
+use crate::{editor::Snap, model::Control};
 use std::{collections::BTreeMap, time::Instant};
 
 #[derive(Default)]
@@ -286,7 +286,7 @@ impl Studio {
                 m.performance.feed(
                     &message,
                     (b - m.start).max(0.),
-                    m.quantize.then_some(self.snap),
+                    (m.quantize && self.snap != Snap::OFF).then_some(self.snap.step()),
                 );
             }
         }
@@ -355,10 +355,17 @@ impl Studio {
                             }
                         }
                     });
-                    ui.checkbox(
-                        &mut m.quantize,
-                        format!("Snap to the grid · {} beats", self.snap),
-                    );
+                    let mut off = false;
+                    let on = self.snap != Snap::OFF;
+                    let quantize = if on { &mut m.quantize } else { &mut off };
+                    ui.add_enabled(
+                        on,
+                        Checkbox::new(
+                            quantize,
+                            format!("Snap to the grid · {}", self.snap.label()),
+                        ),
+                    )
+                    .on_disabled_hover_text("The editor grid is off");
                     ui.checkbox(&mut m.typing, "Play with the computer keys, A to P");
                 });
                 if m.recording {

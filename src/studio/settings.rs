@@ -179,15 +179,6 @@ fn zoom_slider(ui: &mut Ui, zoom: &mut f32) {
         .on_hover_text("Zoom · Shift for fine control");
 }
 
-const GRIDS: [(f32, &str); 6] = [
-    (1., "1 beat"),
-    (0.5, "1/8"),
-    (0.25, "1/16"),
-    (0.125, "1/32"),
-    (1. / 3., "1/8 triplet"),
-    (1. / 6., "1/16 triplet"),
-];
-
 pub(super) const GUIDE: &str = "https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md";
 
 impl Studio {
@@ -407,10 +398,7 @@ impl Studio {
     fn editing_page(&mut self, ui: &mut Ui) {
         group(ui, "Notes and clips");
         row(ui, "Snap", "", |ui| {
-            let all = GRIDS;
-            if let Some(v) = menu(ui, &all, self.snap) {
-                self.snap = v;
-            }
+            crate::editor::menu::grid_menu(ui, &mut self.snap, "Grid in the editors", false);
         });
         row(ui, "New note length", "", |ui| {
             let all = [

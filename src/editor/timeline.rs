@@ -2,22 +2,6 @@
 
 use super::*;
 
-/// Reset the edit grid at each downbeat. In a 7/8 bar, for example, a
-/// quarter-note grid has three full cells and a final eighth-note cell.
-pub(super) fn grid_cell(meter: &MeterMap, origin: f32, quarter: f32, step: f32) -> (f32, f32) {
-    let q = quarter.clamp(origin, MAX_BEATS);
-    let bar = meter.bar_at(q);
-    let start = meter.bar_start(bar).max(origin);
-    let left = start + ((q - start) / step).floor() * step;
-    (left, (left + step).min(meter.bar_end(bar)))
-}
-
-/// Snap to the nearest cell boundary, taking the later one on ties.
-pub(crate) fn snap_at(meter: &MeterMap, origin: f32, quarter: f32, step: f32) -> f32 {
-    let (a, b) = grid_cell(meter, origin, quarter, step);
-    if quarter - a < b - quarter { a } else { b }
-}
-
 pub(crate) fn timeline_grid(p: &Painter, meter: &MeterMap, r: Rect, ppb: f32, label_y: f32) {
     let x0 = r.left();
     let first = meter.bar_at((p.clip_rect().left() - x0) / ppb);
@@ -76,16 +60,17 @@ impl Studio {
     /// A ruler drag is a single transport operation. Track the proposed beat
     /// visually, leaving the running renderer alone until the pointer is released.
     /// Re-seeking at UI refresh rate loops a few milliseconds of the same attack.
-    pub(super) fn ruler_input(&mut self, hit: &Response, x0: f32, ppb: f32, start: f32) {
+    pub(super) fn ruler_input(
+        &mut self,
+        hit: &Response,
+        x0: f32,
+        ppb: f32,
+        start: f32,
+        grid: Snap,
+    ) {
         let position = || {
-            hit.interact_pointer_pos().map(|p| {
-                snap_at(
-                    self.transport_meter(),
-                    start,
-                    start + (p.x - x0) / ppb,
-                    self.snap,
-                )
-            })
+            hit.interact_pointer_pos()
+                .map(|p| grid.snap(self.transport_meter(), start, start + (p.x - x0) / ppb))
         };
         if hit.clicked() {
             if let Some(beat) = position() {

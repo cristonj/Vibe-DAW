@@ -50,7 +50,7 @@ struct Tab {
     floating: Option<Floating>,
     dock: Dock,
     lane: crate::automation::LaneEditor,
-    snap: f32,
+    snap: crate::editor::Snap,
     zoom: f32,
     pitch_top: i32,
     velocity: f32,
@@ -173,7 +173,7 @@ impl Window {
             p.selected_cue = t.cue.min(p.project.cues.len().saturating_sub(1));
             p.dock = t.dock;
             p.lane = t.lane;
-            p.snap = t.snap.clamp(0.001, 16.);
+            p.snap = t.snap;
             p.zoom = t.zoom.clamp(ZOOM_MIN, ZOOM_MAX);
             p.pitch_top = t.pitch_top.clamp(0, 127);
             p.velocity = t.velocity.clamp(0., 1.);

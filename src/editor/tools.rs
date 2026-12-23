@@ -1,5 +1,6 @@
 //! Deterministic MIDI transformations and tap tempo estimation.
 
+use crate::editor::Snap;
 use crate::model::{Clip, MIN_NOTE_BEATS, MeterMap, Note};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -112,7 +113,7 @@ pub(crate) fn apply(
         Edit::Quantize { grid, percent } if grid.is_finite() && grid > 0. => {
             for (_, n) in &mut notes {
                 let target =
-                    super::snap_at(meter, clip.start, clip.start + n.start, grid) - clip.start;
+                    Snap::from(grid).snap(meter, clip.start, clip.start + n.start) - clip.start;
                 if target < clip.length {
                     n.start = (n.start + (target - n.start) * f32::from(percent.min(100)) / 100.)
                         .clamp(0., last);
