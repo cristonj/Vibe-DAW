@@ -1,0 +1,20 @@
+# Hosted Mac runners sometimes never arrive. Try those jobs again, and nothing else.
+name: Rerun lost jobs
+on:
+  workflow_run:
+    workflows: [Desktop packages]
+    types: [completed]
+permissions:
+  actions: write
+  checks: read
+  contents: read
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -B scripts/rerun.py "$GITHUB_REPOSITORY" "$RUN"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}

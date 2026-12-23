@@ -18,7 +18,21 @@ jobs:
       - run: python3 -m pip install Pillow
       - run: python3 -B scripts/test_brand.py
       - run: python3 -B scripts/test_portal.py
+      - run: python3 -B scripts/test_rerun.py
       - run: python3 -B scripts/portal.py
       - run: node --check site/brand/wordmark.js
       - run: node --check site/downloads.js
       - run: test ! -e dist-portal/downloads
+  phone:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile/app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npx tsc --noEmit
