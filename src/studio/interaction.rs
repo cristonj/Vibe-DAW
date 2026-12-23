@@ -3,6 +3,7 @@
 use super::*;
 use eframe::App;
 
+mod clipboard;
 mod editing;
 mod keys;
 

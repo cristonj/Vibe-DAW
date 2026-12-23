@@ -8,6 +8,7 @@ mod arrangement;
 #[path = "editor/audio/mod.rs"]
 mod audio;
 mod clip;
+mod clipboard;
 pub(crate) mod context;
 pub(crate) mod cues;
 mod dock;

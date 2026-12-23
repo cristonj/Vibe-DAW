@@ -1,6 +1,8 @@
 //! Piano roll commands, clipboard operations and note transformations.
 
+use super::clipboard::Clipboard;
 use super::*;
+use crate::studio::shortcuts::Command as KeyCommand;
 use Command::*;
 
 pub(super) enum Command {
@@ -25,10 +27,6 @@ pub(super) fn note_color(k: u8, track: Color32) -> Color32 {
     ecolor::Hsva::new(hue, 0.68, 0.98, 1.).into()
 }
 
-fn clipboard() -> Id {
-    Id::new("piano clipboard")
-}
-
 pub(super) fn show(
     hit: &Response,
     note: Option<&Note>,
@@ -40,8 +38,7 @@ pub(super) fn show(
             .data_mut(|d| d.insert_temp(hit.id.with("here"), pos));
     }
     hit.context_menu(|ui| {
-        let empty = ui
-            .data(|d| d.get_temp::<Vec<Note>>(clipboard()).is_none())
+        let empty = (!matches!(Clipboard::read(ui.ctx()), Some(Clipboard::Notes(_))))
             .then_some("Copy notes first");
         let items: &[&'static str] = if note.is_some() {
             &[
@@ -59,15 +56,17 @@ pub(super) fn show(
             &["Paste here", "Select all", "Audition key"]
         };
         for &name in items {
-            if menu_item(
-                ui,
-                name,
-                if name.starts_with("Paste") {
-                    empty
-                } else {
-                    None
-                },
-            ) {
+            let key = match name {
+                "Cut" => command_key("X"),
+                "Copy" => command_key("C"),
+                "Paste" => command_key("V"),
+                "Select all" => command_key("A"),
+                "Duplicate" => studio.key_hint(KeyCommand::Duplicate),
+                "Delete" => studio.key_hint(KeyCommand::Delete),
+                _ => String::new(),
+            };
+            let disabled = empty.filter(|_| name.starts_with("Paste"));
+            if menu_row(ui, name, &key, disabled, vec2(174., 23.)) {
                 *out = Some(Action(name));
             }
         }
@@ -213,6 +212,14 @@ impl Studio {
                 self.apply_tool(edit);
                 return;
             }
+            Action(name @ ("Paste" | "Paste here")) => {
+                if let Some(Clipboard::Notes(notes)) = Clipboard::read(ctx) {
+                    let here = name == "Paste here";
+                    self.paste_notes(&notes, if here { beat } else { self.paste_beat() });
+                }
+                return;
+            }
+            Action("Copy" | "Cut") => self.copy_notes(ctx),
             Tempo(bpm) => {
                 self.project.bpm = bpm;
                 return;
@@ -232,9 +239,6 @@ impl Studio {
                 self.note = any.then_some(0);
             }
             Action(name @ ("Copy" | "Cut" | "Delete")) => {
-                if name != "Delete" {
-                    ctx.data_mut(|d| d.insert_temp(clipboard(), subset.clone()));
-                }
                 if name != "Copy" {
                     for i in indices.into_iter().rev() {
                         notes.remove(i);
@@ -243,19 +247,10 @@ impl Studio {
                     self.notes_selected.clear();
                 }
             }
-            Action(name @ ("Duplicate" | "Paste" | "Paste here")) => {
-                let mut copy = if name == "Duplicate" {
-                    subset.clone()
-                } else {
-                    ctx.data(|d| d.get_temp::<Vec<Note>>(clipboard()))
-                        .unwrap_or_default()
-                };
+            Action("Duplicate") => {
+                let mut copy = subset;
                 let (a, b) = bounds(&copy);
-                let at = if name == "Paste here" {
-                    beat
-                } else {
-                    bounds(&subset).1
-                };
+                let at = b;
                 if copy.is_empty() || at < 0. || at + b - a > c.length + 0.00001 {
                     self.status = "Notes do not fit in this clip".into();
                     return;

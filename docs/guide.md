@@ -50,7 +50,7 @@ Vibe checks GitHub for a new release when it starts. When one is out, an **Updat
 1. **Play the demo.** Press **Space** to play or pause Afterglow. **Home** stops playback.
 2. **Move around.** Click a ruler to seek immediately. Drag the timeline or piano roll ruler to preview a position while the music keeps playing, then release to jump there. **Loop** repeats the bar range shown above the timeline. Open that range to change it, adjust swing or fit the song.
 3. **Start your own.** **File → New project** opens a blank session. Choose **+ Add track**, drag in files or use **Import**. Several files come in together as one undo step. Audio starts at the playhead. MIDI becomes editable tracks from beat zero.
-4. **Arrange clips.** Double-click an empty bar to create a clip. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. Use separate tracks to layer parts at the same time.
+4. **Arrange clips.** Double-click an empty bar to create a clip. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. **Ctrl+C** and **Ctrl+V** copy clips to the playhead, also into another project. Use separate tracks to layer parts at the same time.
 5. **Come back tomorrow.** Close Vibe and reopen it. Your tabs come back in order with the same song in front. Vibe restores the window, panel sizes, editor, selection, zoom and playhead. Playback stays stopped.
 
 ### Where your work goes
@@ -248,6 +248,7 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | **Ctrl+S** / **Ctrl+Shift+S** | Save immediately / choose a new local file |
 | **Ctrl+I** / **Ctrl+E** | Import / export audio |
 | **Ctrl+Z** / **Ctrl+Y** | Undo / redo |
+| **Ctrl+C** / **Ctrl+X** / **Ctrl+V** | Copy / cut / paste clips or notes |
 | **S** | Split selected clips at the playhead |
 | **M** / **Shift+S** | Mute / solo the selected tracks |
 | **Ctrl+Shift+T** | Add a track |

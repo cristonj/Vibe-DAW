@@ -161,6 +161,9 @@ commands! {
 }
 /// Keys that always do the same thing, for the list in Settings.
 const FIXED: &[(&str, &str)] = &[
+    ("Copy", "Ctrl+C"),
+    ("Cut", "Ctrl+X"),
+    ("Paste", "Ctrl+V"),
     ("Select all", "Ctrl+A"),
     ("Clear the selection", "Esc"),
     ("Nudge notes", "Arrows"),
@@ -476,6 +479,7 @@ impl Studio {
             return;
         }
         if !focused
+            && !self.clipboard_keys(ctx)
             && !self.selection_keys(ctx)
             && cfg!(target_os = "macos")
             && ctx.input(|i| i.key_pressed(Key::Backspace))
