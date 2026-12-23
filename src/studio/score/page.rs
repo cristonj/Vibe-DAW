@@ -2,6 +2,7 @@
 //! notes, lines and words never drift against each other while it scrolls.
 use super::{
     chords::Diagram,
+    follow::Turner,
     layout::{ACROSS, Beam, DIAGRAM, Ink, Mark, Page, Row, Staff, fret_width},
     *,
 };
@@ -458,6 +459,7 @@ struct Loose {
     free: bool,
     seen: bool,
     offset: f32,
+    turner: Turner,
 }
 
 /// Returns the beat that was clicked.
@@ -559,11 +561,15 @@ pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool
         let delta = ui.input(|i| i.smooth_scroll_delta);
         delta.x != 0.
     };
-    let seen = (loose.offset..loose.offset + view * u).contains(&(page.playhead(beat) * u));
+    let seen = (loose.offset..loose.offset + view * u).contains(&(page.marker(beat) * u));
     loose.free = playing && (pushed || loose.free && (seen || !loose.seen));
     loose.seen = seen;
-    let glide = (playing && o.follow && shown && !loose.free)
-        .then(|| held(p, &page, view).unwrap_or_else(|| page.follow(beat, view)) * u);
+    let glide = (playing && o.follow && shown && !loose.free).then(|| {
+        let turner = &mut loose.turner;
+        let target =
+            held(p, &page, view, beat).unwrap_or_else(|| page.still(beat, view, turner.rest()));
+        turner.go(first, target, view, ui.input(|i| i.time)) * u
+    });
     let mut area = ScrollArea::both()
         .id_salt(("staves", o.first, o.page))
         .auto_shrink([false, false])
@@ -750,10 +756,9 @@ pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool
             // Between whole pixels, so the line itself never trembles.
             let x = match glide {
                 Some(x) => {
-                    viewport.left() + left + page.playhead(beat) * u - x.min(size.x - view.width())
+                    viewport.left() + left + page.marker(beat) * u - x.min(size.x - view.width())
                 }
-                None if playing => on(page.playhead(beat)),
-                None => on(page.at(beat)),
+                None => on(page.marker(beat)),
             };
             let half = 0.8;
             let line = Rect::from_x_y_ranges(x - half..=x + half, painter.clip_rect().y_range());
@@ -776,12 +781,18 @@ pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool
         }
     });
     loose.offset = out.state.offset.x;
+    if glide.is_none() {
+        loose.turner.place(first, loose.offset / u);
+    }
     ui.data_mut(|d| d.insert_temp(loose_id, loose));
     seek
 }
 
 /// A loop that fits the view needs no scrolling at all.
-fn held(p: &Project, page: &Page, view: f32) -> Option<f32> {
+fn held(p: &Project, page: &Page, view: f32, beat: f32) -> Option<f32> {
+    if !(p.loop_start..p.loop_end).contains(&beat) {
+        return None;
+    }
     let (a, b) = (page.at(p.loop_start), page.at(p.loop_end));
     (p.repeat && b > a && b - a < view * 0.86)
         .then(|| (a - (view - (b - a)) / 2.).clamp(0., (page.width - view).max(0.)))

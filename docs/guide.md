@@ -300,7 +300,7 @@ Open **File → Sheet music** or use the button in **Notes & lyrics**. In a comp
 
 Vibe can also write down recordings. Audio tracks are on from the start. Vibe listens to them in the background, then adds their notes to the page. Switch off any you do not want written down. The notes follow the clip's trim, loop, stretch and pitch, and the recording stays unchanged. It works best on one voice or instrument at a time, playing a line or simple chords. A recorded drum kit is written on a percussion staff: kick, snare, hats, toms and cymbals. Noise and full mixes have no clear notes to write. Vibe leaves out what it is not sure about. Check fast runs, dense chords and quiet notes by ear.
 
-**Section** offers the whole song, current clip, loop, selected bars and named markers. You can also enter inclusive start and end bars. Click a bar to seek. Display options control paper color, note labels, playback following, markers and muted clips. The clef, key and meter stay at the left edge while the music slides under them. Zoom from 25% to 200%.
+**Section** offers the whole song, current clip, loop, selected bars and named markers. You can also enter inclusive start and end bars. Click a bar to seek. Display options control paper color, note labels, playback following, markers and muted clips. During playback the marker glides from note to note while the page stays still, then the page moves ahead when the next bar needs room. The clef, key and meter stay at the left edge. Zoom from 25% to 200%.
 
 **Grid** sets the shortest note Vibe writes. With **Triplets** on, beats played in thirds are written as triplets.
 

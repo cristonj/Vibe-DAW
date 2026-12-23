@@ -179,7 +179,7 @@ impl Page {
             .get(number.checked_sub(self.bars.first()?.number)? as usize)
     }
     /// Each moment of a bar in order, ending where the next bar starts.
-    fn path(&self, i: usize) -> impl Iterator<Item = (i32, f32)> + '_ {
+    pub fn path(&self, i: usize) -> impl Iterator<Item = (i32, f32)> + '_ {
         let b = &self.bars[i];
         let end = self.bars.get(i + 1).map_or(b.right, Bar::start);
         b.columns
@@ -215,28 +215,6 @@ impl Page {
             last = next;
         }
         self.bars[i].beat + (self.bars[i].len - 1) as f32 / DIV as f32
-    }
-    /// Where to draw the line while playing. Barlines and new meters take room but
-    /// no time, so the way over them is spread over the beat around it.
-    pub fn playhead(&self, beat: f32) -> f32 {
-        self.smooth(beat, 1., 24, |x| x)
-    }
-    /// How far to scroll while playing. Averaging the way ahead with the way
-    /// behind keeps the page gliding, however wide each bar is.
-    pub fn follow(&self, beat: f32, view: f32) -> f32 {
-        let end = (self.width - view).max(0.);
-        self.smooth(beat, 6., 96, |x| (x - view * 0.42).clamp(0., end))
-    }
-    /// The average position some beats around this one, nearer ones counting more.
-    fn smooth(&self, beat: f32, around: f32, steps: i32, of: impl Fn(f32) -> f32) -> f32 {
-        let (mut sum, mut all) = (0., 0.);
-        for i in -steps..=steps {
-            let t = i as f32 / (steps + 1) as f32;
-            let weight = 1. + (t * std::f32::consts::PI).cos();
-            sum += weight * of(self.at(beat + t * around));
-            all += weight;
-        }
-        sum / all
     }
 }
 
@@ -1502,6 +1480,7 @@ fn space(p: &Project, shared: &Shared, rows: Vec<Arc<Row>>) -> Page {
 
 #[cfg(test)]
 mod tests {
+    use super::super::follow::Turner;
     use super::*;
 
     fn song() -> Project {
@@ -1560,36 +1539,121 @@ mod tests {
         }
     }
 
+    /// Every note's beat and place, and the ends of the bars.
+    fn onsets(page: &Page) -> Vec<(f32, f32)> {
+        (0..page.bars.len())
+            .flat_map(|i| {
+                let beat = page.bars[i].beat;
+                page.path(i)
+                    .map(move |(t, x)| (beat + t as f32 / DIV as f32, x))
+            })
+            .collect()
+    }
+
     #[test]
-    fn playback_glides_at_a_steady_pace() {
-        let p = song();
-        let page = laid(&p, &mut Score::new(&p));
-        let view = 90.;
-        let step = 158. / 60. / 60.;
-        let mut last: Option<(f32, f32)> = None;
-        let mut pace: Option<f32> = None;
-        for i in 0..3000 {
-            let beat = 12. + i as f32 * step;
-            if beat > 120. {
-                break;
-            }
-            let (x, scroll) = (page.at(beat), page.follow(beat, view));
-            assert!((x - scroll) > 0. && (x - scroll) < view, "playhead in view");
-            if let Some((x0, s0)) = last {
-                assert!(x > x0, "the playhead only moves forward");
-                let now = scroll - s0;
-                if let Some(before) = pace {
-                    // Neighbouring frames differ by a fifth of a pixel at most.
-                    assert!((now - before).abs() < 0.02, "{before} then {now} at {beat}");
+    fn the_marker_meets_every_note_and_never_goes_back() {
+        let mut p = song();
+        for changes in [false, true] {
+            if changes {
+                for b in 0..20 {
+                    let n = if b % 2 == 0 { 5 } else { 7 };
+                    let sig = crate::model::Signature::new(n, 8);
+                    p.set_meter(b * 2 + 2, Some(sig)).unwrap();
                 }
-                pace = Some(now);
             }
-            last = Some((x, scroll));
+            let page = laid(&p, &mut Score::new(&p));
+            for (beat, x) in onsets(&page) {
+                assert!((page.marker(beat) - x).abs() < 0.02, "{beat}");
+            }
+            // 60 frames a second at 158 BPM.
+            let step = 158. / 60. / 60.;
+            let xs: Vec<_> = (0..3600).map(|i| page.marker(i as f32 * step)).collect();
+            let paces: Vec<_> = xs.windows(2).map(|w| w[1] - w[0]).collect();
+            assert!(paces.iter().all(|d| *d > 0.), "only forward");
+            // Compare the hardest change of speed with straight lines between notes.
+            let usual = xs[xs.len() - 1] / xs.len() as f32;
+            let jolt = |xs: &[f32]| {
+                xs.windows(3)
+                    .map(|w| (w[2] - 2. * w[1] + w[0]).abs() / usual)
+                    .fold(0., f32::max)
+            };
+            let straight: Vec<_> = (0..3600).map(|i| page.at(i as f32 * step)).collect();
+            assert!(
+                jolt(&xs) < 0.7 * jolt(&straight),
+                "gentler than straight lines"
+            );
         }
         // A click lands on the beat that was clicked.
+        let page = laid(&p, &mut Score::new(&p));
         for beat in [0., 3.25, 17., 40.5, 99.75] {
             assert!((page.beat(page.at(beat)) - beat).abs() < 0.02, "{beat}");
         }
+    }
+
+    #[test]
+    fn the_page_stays_still_until_the_next_bar_needs_room() {
+        let p = song();
+        let page = laid(&p, &mut Score::new(&p));
+        let step = 158. / 60. / 60.;
+        // The narrow view is smaller than the widest bars.
+        for view in [90., 30.] {
+            let mut turner = Turner::default();
+            turner.place(1, 0.);
+            let (mut turns, mut moving) = (0, 0);
+            for i in 0..3600 {
+                let beat = i as f32 * step;
+                let target = page.still(beat, view, turner.rest());
+                let before = turner.rest();
+                let scroll = turner.go(1, target, view, f64::from(i) / 60.);
+                turns += usize::from(turner.rest() != before);
+                let still = (scroll - turner.rest()).abs() < 1e-3;
+                moving = if still { 0 } else { moving + 1 };
+                assert!(moving < 20, "turns are short");
+                let x = page.marker(beat) - scroll;
+                assert!((0. ..=view).contains(&x), "{x} in view at {beat}");
+                if still {
+                    let number = page.bars.partition_point(|b| b.beat <= beat) - 1;
+                    let bar = &page.bars[number];
+                    if bar.right - bar.left < view - 2. {
+                        assert!(bar.left >= scroll - 0.3 && bar.right <= scroll + view + 0.3);
+                    }
+                }
+            }
+            let distance = page.marker(3600. * step);
+            assert!(
+                turns > 3 && (turns as f32) < distance / (view * 0.4),
+                "{turns}"
+            );
+        }
+    }
+
+    #[test]
+    fn seeks_and_loops_turn_the_page_both_ways() {
+        let p = song();
+        let page = laid(&p, &mut Score::new(&p));
+        let view = 90.;
+        let mut now = 0.;
+        for beat in [60., 4., 100., 99., 0.] {
+            now = page.still(beat, view, now);
+            let x = page.marker(beat) - now;
+            assert!((0. ..=view).contains(&x), "{beat}");
+            // It rests there.
+            assert_eq!(page.still(beat, view, now), now);
+        }
+        // A loop that is already in view never moves the page.
+        let start = page.still(40., view, 0.);
+        let bars = page.bars.iter().filter(|b| b.beat >= 40.);
+        let inside: Vec<_> = bars.take_while(|b| b.right <= start + view).collect();
+        assert!(!inside.is_empty());
+        for bar in inside.iter().chain(inside.iter().rev()) {
+            assert_eq!(page.still(bar.beat + 0.5, view, start), start);
+        }
+        // Another stretch of bars appears at once, without sliding there.
+        let mut turner = Turner::default();
+        turner.place(1, 300.);
+        assert_eq!(turner.go(65, 0., view, 5.), 0.);
+        assert_eq!(turner.go(65, 40., view, 6.), 0.);
+        assert_eq!(turner.go(65, 40., view, 7.), 40.);
     }
 
     #[test]
@@ -1690,27 +1754,6 @@ mod tests {
         assert_eq!(read(&slices, false), ["3"], "the notes above show the ties");
         assert_eq!(read(&next, false), ["(3)"]);
         assert_eq!(read(&two, true), ["0"], "a new note takes over its string");
-    }
-
-    #[test]
-    fn the_playhead_does_not_leap_over_barlines() {
-        let mut p = song();
-        for b in 0..20 {
-            let n = if b % 2 == 0 { 5 } else { 7 };
-            let sig = crate::model::Signature::new(n, 8);
-            p.set_meter(b * 2 + 2, Some(sig)).unwrap();
-        }
-        let page = laid(&p, &mut Score::new(&p));
-        let paces = |at: &dyn Fn(f32) -> f32| {
-            let beats = (0..4000).map(|i| 8. + i as f32 * 0.02);
-            let mut all: Vec<_> = beats.map(|b| (at(b + 0.02) - at(b)) / 0.02).collect();
-            all.sort_by(f32::total_cmp);
-            (all[0], all[2000], all[3999])
-        };
-        let (_, usual, most) = paces(&|b| page.at(b));
-        assert!(most > usual * 3., "exact positions leap");
-        let (least, usual, most) = paces(&|b| page.playhead(b));
-        assert!(least > 0. && most < usual * 1.75, "{least} {usual} {most}");
     }
 
     #[test]
