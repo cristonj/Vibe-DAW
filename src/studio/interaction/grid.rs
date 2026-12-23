@@ -361,3 +361,119 @@ fn a_box_with_shift_adds_to_the_selection() {
     }
     assert_eq!(h.studio.clips_selected, [(0, 0), (1, 0)].into());
 }
+
+#[test]
+fn a_left_edge_moves_starts_and_keeps_ends() {
+    let mut h = Harness::piano_roll([60, 58, 56]);
+    let key = h.studio.project.key.clone();
+    h.studio.snap = 0.25.into();
+    let out = h.tick(vec![]);
+    let name = crate::model::pitch_name_in(60, &key);
+    let text = Harness::spots(&out, &name)
+        .into_iter()
+        .max_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    // The name sits just inside the note, which starts on beat 1.
+    let grid = |h: &mut Harness| {
+        let c = h.studio.selected().unwrap();
+        c.notes
+            .iter()
+            .map(|n| (n.start, n.duration))
+            .collect::<Vec<_>>()
+    };
+    let edge = out.shapes.iter().filter_map(|s| match &s.shape {
+        Shape::Rect(r) if r.rect.contains(text) && r.rect.height() < 40. => Some(r.rect),
+        _ => None,
+    });
+    let note = edge.min_by(|a, b| a.width().total_cmp(&b.width())).unwrap();
+    let from = pos2(note.left() + 2., note.center().y);
+    let beat = (note.width() + 2.) / 2.;
+    h.drag(from, from - vec2(beat * 0.5, 0.));
+    assert_eq!(grid(&mut h), [(0.5, 2.5), (1., 2.), (1., 2.)]);
+    let c = h.studio.selected_mut().unwrap();
+    (c.notes[0].start, c.notes[0].duration) = (1., 2.);
+    h.studio.note = Some(0);
+    h.studio.notes_selected = [0, 1].into();
+    h.tick(vec![]);
+    h.drag(from, from + vec2(beat, 0.));
+    assert_eq!(grid(&mut h), [(2., 1.), (2., 1.), (1., 2.)]);
+}
+
+#[test]
+fn drum_steps_paint_and_clear_in_one_stroke() {
+    let mut h = Harness::drum_edit(false);
+    h.studio.selected_mut().unwrap().notes.clear();
+    h.studio.snap = 0.25.into();
+    h.tick(vec![]);
+    let kick = Harness::ink(&h.tick(vec![]), "Kick");
+    let from = pos2(kick.left() + 80., kick.center().y);
+    h.studio.history.finish();
+    let steps = |h: &Harness| h.studio.selected().unwrap().notes.len();
+    let to = from + vec2(300., 0.);
+    h.drag(from, to);
+    let painted = steps(&h);
+    assert!(painted >= 4, "{painted}");
+    let mut starts: Vec<_> = (h.studio.selected().unwrap().notes.iter())
+        .map(|n| n.start)
+        .collect();
+    starts.sort_by(f32::total_cmp);
+    assert!(starts.windows(2).all(|w| w[1] - w[0] == 0.25), "{starts:?}");
+    h.drag(from, to);
+    assert_eq!(steps(&h), 0);
+    h.studio.perform(Action::Undo).unwrap();
+    assert_eq!(steps(&h), painted);
+    h.studio.perform(Action::Undo).unwrap();
+    assert_eq!(steps(&h), 0);
+}
+
+#[test]
+fn drawing_sets_the_length_and_octaves_step_the_view() {
+    let mut h = Harness::piano_roll([60, 58, 56]);
+    h.studio.selected_mut().unwrap().notes.clear();
+    h.studio.snap = 0.5.into();
+    h.key(Key::B);
+    assert!(h.studio.draw_notes);
+    h.tick(vec![]);
+    let row = Harness::ink(&h.tick(vec![]), "C4");
+    let from = pos2(row.left() + 150., row.center().y);
+    h.drag(from, from + vec2(200., 0.));
+    let notes = h.studio.selected().unwrap().notes.to_vec();
+    assert_eq!(notes.len(), 1);
+    let long = notes[0].duration;
+    assert!(long > 0.5 && long % 0.5 == 0., "{notes:?}");
+    assert_eq!(notes[0].start % 0.5, 0.);
+    h.key(Key::B);
+    let top = h.studio.pitch_top;
+    // The upward octave arrow above the keys (skipping downward menu chevrons).
+    let out = h.tick(vec![]);
+    let arrows = out.shapes.iter().filter_map(|s| match &s.shape {
+        Shape::Path(p)
+            if p.points.len() == 3
+                && p.points[2].x - p.points[0].x == 8.
+                && p.points[1].y < p.points[0].y =>
+        {
+            Some(p.points[1])
+        }
+        _ => None,
+    });
+    let near = arrows.filter(|p| (p.x - row.left()).abs() < 60. && p.y < row.top());
+    let up = near.max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    h.click_at(up);
+    h.tick(vec![]);
+    assert_eq!(h.studio.pitch_top, top + 12);
+}
+
+#[test]
+fn velocity_changes_keep_accents() {
+    let mut h = Harness::piano_roll([60, 58, 56]);
+    let c = h.studio.selected_mut().unwrap();
+    c.notes[0].velocity = 0.4;
+    c.notes[1].velocity = 0.8;
+    h.studio.note = Some(0);
+    h.studio.notes_selected = [0, 1].into();
+    h.studio.shift_velocities(0.5);
+    let v = |h: &Harness, i: usize| h.studio.selected().unwrap().notes[i].velocity;
+    assert!((v(&h, 0) - 0.6).abs() < 1e-3 && (v(&h, 1) - 1.).abs() < 1e-3);
+    h.studio.shift_velocities(-1.);
+    assert!((v(&h, 1) - v(&h, 0) - 0.4).abs() < 1e-3 && v(&h, 0) >= 0.049);
+}

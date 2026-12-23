@@ -27,6 +27,7 @@ mod tools_ui;
 pub(crate) mod zoom;
 
 pub(crate) use grid::Snap;
+pub(crate) use roll::NoteGrip;
 pub(crate) use timeline::timeline_grid;
 use timeline::{pattern, playhead};
 

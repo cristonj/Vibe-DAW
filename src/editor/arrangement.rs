@@ -153,7 +153,8 @@ impl Studio {
         let height = room(w > width);
         let visible = &self.project;
         let cue_h = if visible.cues.is_empty() { 0. } else { 24. };
-        let auto = ((room(scrolls) - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
+        let auto =
+            ((room(scrolls) - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
         let mut row = self.panes.track_height.unwrap_or(auto).clamp(28., 220.);
         if let Some(wheel) = turned {
             let next = (row * wheel.y).clamp(28., 220.);

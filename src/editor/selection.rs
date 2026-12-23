@@ -244,6 +244,33 @@ impl Studio {
         }
     }
 
+    /// Moves the starts of the selected notes and keeps their ends.
+    pub(super) fn trim_starts(&mut self, mut by: f32) {
+        let ids = self.note_indices();
+        let Some(c) = self.selected_mut() else { return };
+        for &i in &ids {
+            let n = c.notes[i];
+            by = by.clamp(-n.start, (n.duration - MIN_NOTE_BEATS).max(0.));
+        }
+        for i in ids {
+            let n = &mut c.notes[i];
+            n.start += by;
+            n.duration -= by;
+        }
+    }
+    /// Changes the velocity of the selected notes together, so accents stay.
+    pub(crate) fn shift_velocities(&mut self, mut by: f32) {
+        let ids = self.note_indices();
+        let Some(c) = self.selected_mut() else { return };
+        for &i in &ids {
+            let v = c.notes[i].velocity;
+            by = by.clamp((0.05 - v).min(0.), (1. - v).max(0.));
+        }
+        for i in ids {
+            c.notes[i].velocity += by;
+        }
+    }
+
     pub(crate) fn clip_ids(&self, i: usize, j: usize) -> BTreeSet<(usize, usize)> {
         if self.clips_selected.contains(&(i, j)) {
             self.clips_selected.clone()

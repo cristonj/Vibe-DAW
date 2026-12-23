@@ -376,6 +376,8 @@ impl eframe::App for Studio {
         self.history.versions.proposal = None;
         if !down {
             self.drag = None;
+            self.note_drag = None;
+            self.drum_stroke = None;
             if !self.riding() && field.is_none() {
                 self.typing = None;
                 self.history.finish()

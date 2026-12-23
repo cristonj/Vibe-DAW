@@ -171,7 +171,8 @@ pub(super) fn paint(
     }
     let a = e.bend_from + interval;
     let scale = (r.height() + 2.) * 0.35;
-    let left = r.left_center() + vec2(3., -a * scale);
+    // Both handles leave the edges free for resizing.
+    let left = r.left_center() + vec2(9., -a * scale);
     let right = r.right_center() - vec2(9., e.bend_to * scale);
     if r.width() > 10. && (a != 0. || e.bend_to != 0.) {
         let ink = Stroke::new(1.6_f32, if selected { DIM } else { FG });
@@ -192,8 +193,13 @@ pub(super) fn paint(
             ));
         }
     }
+    let picks = ui.input(|i| i.modifiers.ctrl || i.modifiers.command || i.modifiers.shift);
     if selected && r.width() > 27. {
         for (start, pos) in [(true, left), (false, right)] {
+            p.circle(pos, 3., BASE, Stroke::new(1_f32, FG));
+            if picks {
+                continue;
+            }
             let h = ui
                 .interact(
                     Rect::from_center_size(pos, vec2(8., 8.)),
@@ -201,7 +207,6 @@ pub(super) fn paint(
                     Sense::drag(),
                 )
                 .on_hover_cursor(CursorIcon::ResizeVertical);
-            p.circle(pos, 3., BASE, Stroke::new(1_f32, FG));
             if h.dragged() {
                 let v = if start {
                     &mut e.bend_from

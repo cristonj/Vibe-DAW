@@ -105,7 +105,13 @@ pub struct Studio {
     pub pitch_top: i32,
     pub velocity: f32,
     pub length: f32,
+    /// A held clip: its start, its length and the edge.
     pub drag: Option<(f32, f32, u8)>,
+    pub(crate) note_drag: Option<(f32, f32, crate::editor::NoteGrip)>,
+    /// Dragging in the piano roll writes a note instead of selecting.
+    pub(crate) draw_notes: bool,
+    /// Whether the drum hits under the pointer are being added, and its last spot.
+    pub(crate) drum_stroke: Option<(bool, eframe::egui::Pos2)>,
     pub selected_cue: usize,
     pub producer: Producer,
     pub show_producer: bool,
@@ -208,6 +214,9 @@ impl Studio {
             velocity: 0.76,
             length: 0.5,
             drag: None,
+            note_drag: None,
+            draw_notes: false,
+            drum_stroke: None,
             selected_cue: 0,
             producer: if capture.is_none() && !cfg!(test) {
                 Producer::restore()

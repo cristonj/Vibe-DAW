@@ -56,6 +56,28 @@ impl Snap {
         let known = Self::ALL.iter().find(|g| self.is(g.0));
         known.map_or_else(|| format!("{} beats", self.0), |g| g.1.into())
     }
+    /// A length as a note value where it has one, or as beats.
+    pub fn length_label(beats: f64) -> String {
+        let named = Self::ALL[2..].iter();
+        let found = named
+            .clone()
+            .find(|g| (f64::from(g.0.0) - beats).abs() < 1e-3);
+        found.map_or_else(
+            || format!("{}", (beats * 1000.).round() / 1000.),
+            |g| g.1.into(),
+        )
+    }
+    /// Reads "1/8", "1/4." or "1/8T", or a number of beats.
+    pub fn read_length(text: &str) -> Option<f64> {
+        let text = text.trim();
+        let named = Self::ALL[2..].iter();
+        let found = named.clone().find(|g| g.1.eq_ignore_ascii_case(text));
+        if let Some(g) = found {
+            return Some(g.0.0.into());
+        }
+        let text = text.trim_end_matches("beats").trim_end_matches("beat");
+        text.trim().parse().ok()
+    }
     /// A length in beats, for step rows that cannot do without one.
     pub fn step(self) -> f32 {
         if self.0 > 0. { self.0 } else { 0.25 }
@@ -138,6 +160,22 @@ impl Snap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lengths_read_and_show_as_note_values() {
+        for (text, beats) in [
+            ("1/8", 0.5),
+            ("1/4.", 1.5),
+            ("1/8t", 1. / 3.),
+            ("2.5 beats", 2.5),
+        ] {
+            assert!((Snap::read_length(text).unwrap() - beats).abs() < 1e-6);
+        }
+        assert_eq!(Snap::length_label(0.5), "1/8");
+        assert_eq!(Snap::length_label(1. / 3.), "1/8T");
+        assert_eq!(Snap::length_label(4.), "4");
+        assert_eq!(Snap::read_length("long"), None);
+    }
     use crate::model::Signature;
 
     fn mixed() -> MeterMap {
