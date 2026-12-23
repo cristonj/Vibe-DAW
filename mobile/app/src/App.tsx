@@ -13,10 +13,12 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { PlaybackProvider, MiniPlayer } from "./Playback";
 import {
   NavigationContainer,
   DarkTheme,
   useFocusEffect,
+  useNavigationContainerRef,
 } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -430,6 +432,8 @@ export default function App() {
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync().catch(() => {});
   }, [ready]);
+  const navRef = useNavigationContainerRef<Routes>();
+  const [routeName, setRouteName] = useState("Songs");
   return (
     <SafeAreaProvider style={{ backgroundColor: c.screen }}>
       <StatusBar barStyle="light-content" />
@@ -448,64 +452,90 @@ export default function App() {
       ) : !paired ? (
         <Pair done={() => set(true)} />
       ) : (
-        <NavigationContainer
-          theme={{
-            ...DarkTheme,
-            colors: {
-              ...DarkTheme.colors,
-              background: c.screen,
-              card: c.screen,
-              border: c.border,
-              primary: c.foreground,
-              text: c.foreground,
-            },
-          }}
-        >
-          <Stack.Navigator
-            screenOptions={{
-              headerShadowVisible: false,
-              headerStyle: { backgroundColor: c.screen },
-              headerTintColor: c.foreground,
-              headerTitleStyle: { fontFamily: font.bold, fontSize: 18 },
-              headerBackButtonDisplayMode: "minimal",
-            }}
-          >
-            <Stack.Screen
-              name="Songs"
-              options={{ headerTitle: () => <Wordmark width={94} /> }}
+        <PlaybackProvider>
+          <View style={s.fill}>
+            <NavigationContainer
+              ref={navRef}
+              onReady={() =>
+                setRouteName(navRef.getCurrentRoute()?.name ?? "Songs")
+              }
+              onStateChange={() =>
+                setRouteName(navRef.getCurrentRoute()?.name ?? "Songs")
+              }
+              theme={{
+                ...DarkTheme,
+                colors: {
+                  ...DarkTheme.colors,
+                  background: c.screen,
+                  card: c.screen,
+                  border: c.border,
+                  primary: c.foreground,
+                  text: c.foreground,
+                },
+              }}
             >
-              {(props) => <Songs {...props} reset={() => set(false)} />}
-            </Stack.Screen>
-            <Stack.Screen
-              name="Song"
-              component={Song}
-              options={({ route }) => ({
-                title: route.params.name,
-                ...headerMark(width < 360 ? 72 : 82),
-              })}
-            />
-            <Stack.Screen
-              name="Thread"
-              component={Thread}
-              options={({ route }) => ({
-                title: route.params.title,
-                ...headerMark(width < 360 ? 66 : 76),
-                headerTitle: () => (
-                  <View style={{ maxWidth: Math.min(240, width - 190) }}>
-                    <Txt weight="bold" numberOfLines={1}>
-                      {route.params.title}
-                    </Txt>
-                    {!!route.params.song && (
-                      <Txt role="caption" color={c.muted} numberOfLines={1}>
-                        {route.params.song}
-                      </Txt>
-                    )}
-                  </View>
-                ),
-              })}
-            />
-          </Stack.Navigator>
-        </NavigationContainer>
+              <Stack.Navigator
+                screenOptions={{
+                  headerShadowVisible: false,
+                  headerStyle: { backgroundColor: c.screen },
+                  headerTintColor: c.foreground,
+                  headerTitleStyle: { fontFamily: font.bold, fontSize: 18 },
+                  headerBackButtonDisplayMode: "minimal",
+                }}
+              >
+                <Stack.Screen
+                  name="Songs"
+                  options={{ headerTitle: () => <Wordmark width={94} /> }}
+                >
+                  {(props) => <Songs {...props} reset={() => set(false)} />}
+                </Stack.Screen>
+                <Stack.Screen
+                  name="Song"
+                  component={Song}
+                  options={({ route }) => ({
+                    title: route.params.name,
+                    ...headerMark(width < 360 ? 72 : 82),
+                  })}
+                />
+                <Stack.Screen
+                  name="Thread"
+                  component={Thread}
+                  options={({ route }) => ({
+                    title: route.params.title,
+                    ...headerMark(width < 360 ? 66 : 76),
+                    headerTitle: () => (
+                      <View style={{ maxWidth: Math.min(240, width - 190) }}>
+                        <Txt weight="bold" numberOfLines={1}>
+                          {route.params.title}
+                        </Txt>
+                        {!!route.params.song && (
+                          <Txt role="caption" color={c.muted} numberOfLines={1}>
+                            {route.params.song}
+                          </Txt>
+                        )}
+                      </View>
+                    ),
+                  })}
+                />
+              </Stack.Navigator>
+            </NavigationContainer>
+            {routeName === "Songs" && (
+              <MiniPlayer
+                onOpen={(activeSong) => {
+                  if (navRef.isReady()) {
+                    navRef.navigate("Song", {
+                      id: activeSong.id,
+                      name: activeSong.name,
+                      revision: activeSong.revision,
+                      bpm: activeSong.bpm,
+                      updatedAt: activeSong.updatedAt,
+                    });
+                  }
+                }}
+              />
+            )}
+          </View>
+        </PlaybackProvider>
       )}
     </SafeAreaProvider>
   );

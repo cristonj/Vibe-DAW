@@ -7,9 +7,14 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   View,
 } from "react-native";
+import { usePlayback } from "./Playback";
+import { musicalPosition } from "./motion";
+import { IconPause, IconPlay } from "./icons";
+import { tabular } from "./theme";
 import { useIsFocused } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
@@ -181,6 +186,12 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
     if (!away) scroll.current?.scrollToEnd({ animated: false });
   }, [dock]);
   const message = error || state?.error;
+  const playback = usePlayback();
+  const activeSong = playback.song && playback.song.id === id ? playback.song : null;
+  const [barWidth, setBarWidth] = useState(1);
+  const pos = activeSong ? musicalPosition(activeSong, playback.time) : null;
+  const insertContext = (snippet: string) =>
+    type((t) => (t.trimEnd() ? t.trimEnd() + " " : "") + snippet + " ");
   return (
     <KeyboardAvoidingView
       style={s.fill}
@@ -188,6 +199,131 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
       keyboardVerticalOffset={insets.top + 44}
     >
       <View style={s.fill}>
+        {activeSong && (
+          <View
+            style={{
+              marginHorizontal: 10,
+              marginTop: 4,
+              marginBottom: 4,
+              backgroundColor: c.card,
+              borderWidth: 1,
+              borderColor: c.border,
+              borderRadius: 12,
+              paddingHorizontal: 10,
+              paddingVertical: 8,
+              gap: 8,
+            }}
+          >
+            <View style={[s.row, { gap: 10 }]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={playback.playing ? "Pause song" : "Play song"}
+                onPress={playback.toggle}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 17,
+                  backgroundColor: playback.playing ? c.primary : c.subtle,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {playback.playing || playback.pending ? (
+                  <IconPause size={18} color={c.onPrimary} />
+                ) : (
+                  <IconPlay size={18} color={c.foreground} />
+                )}
+              </Pressable>
+              <View style={{ flex: 1, gap: 4 }}>
+                <View style={[s.row, { justifyContent: "space-between" }]}>
+                  <Txt role="caption" weight="bold" style={tabular}>
+                    {pos
+                      ? `Bar ${pos.bar}.${pos.unit} · ${Math.floor(playback.time / 60)}:${String(Math.floor(playback.time % 60)).padStart(2, "0")} / ${Math.floor(activeSong.duration / 60)}:${String(Math.floor(activeSong.duration % 60)).padStart(2, "0")}`
+                      : activeSong.name}
+                  </Txt>
+                  <Txt role="micro" color={c.muted} style={tabular}>
+                    {`${Math.round(activeSong.bpm)} BPM · ${activeSong.key}`}
+                  </Txt>
+                </View>
+                <Pressable
+                  onLayout={(e) => setBarWidth(Math.max(1, e.nativeEvent.layout.width))}
+                  onPress={(e) => {
+                    const ratio = Math.max(
+                      0,
+                      Math.min(1, e.nativeEvent.locationX / barWidth),
+                    );
+                    playback.seek(ratio * activeSong.duration);
+                  }}
+                  style={{
+                    height: 16,
+                    justifyContent: "center",
+                  }}
+                >
+                  <View
+                    style={{
+                      height: 5,
+                      borderRadius: 3,
+                      backgroundColor: c.subtle,
+                      overflow: "hidden",
+                    }}
+                  >
+                    <View
+                      style={{
+                        height: 5,
+                        width: `${Math.max(0, Math.min(1, playback.time / Math.max(0.01, activeSong.duration))) * 100}%`,
+                        backgroundColor: c.primary,
+                      }}
+                    />
+                  </View>
+                </Pressable>
+              </View>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{ gap: 6 }}
+            >
+              {pos && (
+                <Pressable
+                  onPress={() => insertContext(`at bar ${pos.bar}`)}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    borderRadius: 999,
+                    backgroundColor: c.subtle,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                  }}
+                >
+                  <Txt role="micro" weight="bold" color={c.primary}>
+                    {`+ Bar ${pos.bar}`}
+                  </Txt>
+                </Pressable>
+              )}
+              {activeSong.tracks.slice(0, 8).map((track, ti) => (
+                <Pressable
+                  key={ti}
+                  onPress={() =>
+                    insertContext(`@${track.name} (track ID ${ti})`)
+                  }
+                  onLongPress={() => context.jump(ti)}
+                  style={{
+                    paddingHorizontal: 10,
+                    paddingVertical: 4,
+                    borderRadius: 999,
+                    backgroundColor: c.subtle,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                  }}
+                >
+                  <Txt role="micro" color={c.foreground} numberOfLines={1}>
+                    {`@${track.name}`}
+                  </Txt>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        )}
         <ScrollView
           ref={scroll}
           style={s.fill}

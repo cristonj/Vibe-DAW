@@ -57,24 +57,47 @@ export function useMix(song: Song, verified: boolean, loop: boolean) {
     player.pause();
     excerpt.pause();
   }, [player, excerpt]);
-  useFocusEffect(useCallback(() => () => pause(), [pause]));
   useEffect(() => {
     player.loop = loop;
   }, [loop, player]);
   // Keep a seek target even when neither audio source has loaded yet.
   const position = useRef(0);
+  const lastSongId = useRef(song.id);
   useEffect(() => {
     if (inPassage || ready) position.current = time;
   }, [time, inPassage, ready]);
+  // Only pause and reset when switching to a different song. When the same song
+  // gets a new revision (e.g. a fader move), keep playing the current mix until
+  // the refreshed mix finishes downloading and hot-swaps in seamlessly.
   useEffect(() => {
-    const at = Math.min(duration, position.current);
-    const resume = wantsPlay.current && verified;
+    if (lastSongId.current === song.id) return;
+    lastSongId.current = song.id;
     pause();
     setPassageError("");
     offset(undefined);
-    move(at);
-    if (resume) wantsPlay.current = true;
-  }, [song.revision, duration, pause, verified]);
+    move(0);
+    position.current = 0;
+    loaded("");
+  }, [song.id, pause]);
+  // Expose Now Playing controls on the iOS Lock Screen & Control Center.
+  const activePlayer = inPassage ? excerpt : player;
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    if (!playing) return;
+    try {
+      activePlayer.setActiveForLockScreen(
+        true,
+        {
+          title: song.name || "Untitled",
+          artist: `Vibe · ${Math.round(song.bpm)} BPM`,
+        },
+        {
+          showSeekForward: true,
+          showSeekBackward: true,
+        },
+      );
+    } catch {}
+  }, [playing, activePlayer, song.name, song.bpm]);
   useEffect(() => {
     if (!verified || !playable) {
       pause();
@@ -157,7 +180,10 @@ export function useMix(song: Song, verified: boolean, loop: boolean) {
     setPassageError("");
     mark(true);
     try {
-      await setAudioModeAsync({ playsInSilentMode: true });
+      await setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+      });
       if (request !== token.current) return;
       if (ready) {
         if (Math.abs(player.currentTime - at) > 0.05 || at === 0)
@@ -220,7 +246,14 @@ export function useMix(song: Song, verified: boolean, loop: boolean) {
     if (playing || pending) return pause();
     if (inPassage && !ready && excerpt.currentTime < excerpt.duration - 0.05) {
       wantsPlay.current = true;
-      excerpt.play();
+      void setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+      })
+        .catch(() => {})
+        .finally(() => {
+          if (wantsPlay.current) excerpt.play();
+        });
       return;
     }
     void playFrom(passage(time, duration).from);

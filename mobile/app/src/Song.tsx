@@ -13,7 +13,7 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
-import { useMix } from "./useMix";
+import { usePlayback } from "./Playback";
 import { call, cachedSong, diskSong, remember } from "./connect";
 import {
   refreshedSong,
@@ -86,7 +86,6 @@ function Studio({
   const reading = tab === "Score" && expanded;
   const [rack, setRack] = useState(false);
   const [follow, setFollow] = useState(true);
-  const [loop, repeat] = useState(false);
   const insets = useSafeAreaInsets();
   const [focus, highlight] = useState<number>();
   useEffect(() => {
@@ -96,6 +95,7 @@ function Studio({
       navigation.setParams({ focusTrack: undefined });
     }
   }, [route.params.focusTrack, navigation]);
+  const playback = usePlayback();
   const {
     player,
     start,
@@ -110,7 +110,13 @@ function Studio({
     received,
     error,
     retryMix,
-  } = useMix(song, verified, loop);
+    loop,
+    setLoop: repeat,
+    bind,
+  } = playback;
+  useEffect(() => {
+    bind(song, verified);
+  }, [bind, song, verified]);
   const [editor, edit] = useState<{
     track: number | null;
     clip: number | null;

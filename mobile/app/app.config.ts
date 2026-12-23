@@ -22,7 +22,7 @@ export default {
         microphonePermission:
           "Record vocal takes, attach audio to chat or dictate a message through your paired computer.",
         recordAudioAndroid: false,
-        enableBackgroundPlayback: false,
+        enableBackgroundPlayback: true,
       },
     ],
   ],
