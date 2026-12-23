@@ -105,6 +105,45 @@ export function parse(text: string, start: number, length: number) {
     }),
   );
 }
+const GAP = 0.04;
+/** The word was held from `start` to `end`. Words after it move out of the way. */
+export function holdWord(line: Line, i: number, start: number, end: number) {
+  end = Math.max(start + GAP, end);
+  const words = line.words.slice();
+  if (i > 0)
+    words[i - 1] = {
+      ...words[i - 1],
+      end: Math.min(words[i - 1].end, start),
+    };
+  words[i] = { ...words[i], start, end };
+  const limit = Math.max(line.end, end + (words.length - i - 1) * 0.1);
+  if (words[i + 1]?.start < end) {
+    const rest = spread({
+      ...line,
+      start: end,
+      end: limit,
+      words: words.slice(i + 1),
+    });
+    words.splice(i + 1, rest.words.length, ...rest.words);
+  }
+  return { ...line, start: Math.min(start, line.start), end: limit, words };
+}
+/** One tap ends the word before and starts this one. One more after the last
+ * word ends it. */
+export function tapWord(line: Line, i: number, at: number): Line {
+  const words = line.words.slice(),
+    before = words[i - 1];
+  if (before) {
+    at = Math.max(at, before.start + GAP);
+    words[i - 1] = { ...before, end: at };
+  }
+  const left = words.length - i;
+  if (left <= 0) return { ...line, end: Math.max(line.end, at), words };
+  const end = Math.max(line.end, at + left * 0.1);
+  const rest = spread({ ...line, start: at, end, words: words.slice(i) });
+  words.splice(i, left, ...rest.words);
+  return { ...line, start: Math.min(at, line.start), end, words };
+}
 export function cue(lines: Line[], time: number, beat: number) {
   let index = 0;
   while (index + 1 < lines.length && lines[index + 1].start <= time) index++;

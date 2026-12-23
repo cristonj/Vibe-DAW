@@ -11,6 +11,7 @@ import {
   type RackEdits,
 } from "./rackEdits";
 import { icons } from "./icons";
+import { stepLabel } from "./spoken";
 import { IconButton, Button, Sheet, Notice, Txt, explain, s } from "./ui";
 import { c } from "./theme";
 export function Rack({
@@ -158,7 +159,7 @@ export function Rack({
                 return (
                   <View key={i} style={{ width: "25%", paddingHorizontal: 3 }}>
                     <Key
-                      label={"Step " + (i + 1)}
+                      label={stepLabel(row.name, i, active)}
                       active={active}
                       disabled={busy}
                       tone={active ? song.tracks[row.track].color : undefined}

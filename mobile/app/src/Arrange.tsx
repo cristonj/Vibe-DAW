@@ -20,7 +20,8 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { timeline } from "./motion";
+import { barBeat, beatTime, musicalPosition, timeline } from "./motion";
+import { trackLabel } from "./spoken";
 import { anchorScroll, headInView, laneWidth } from "./view";
 import type { Signal } from "./Signal";
 import Svg, { Rect, Path } from "react-native-svg";
@@ -229,11 +230,10 @@ function Flags({
   compact?: boolean;
 }) {
   return (
-    <View style={{ flexDirection: "row", gap: compact ? 4 : 5 }}>
+    <View style={{ flexDirection: "row" }}>
       {(["muted", "solo"] as const).map((field, k) => (
         <Pressable
           key={field}
-          hitSlop={{ top: 8, bottom: 8, left: 3, right: 3 }}
           accessibilityRole="button"
           accessibilityLabel={(k ? "Solo " : "Mute ") + t.name}
           accessibilityState={{ selected: t[field] }}
@@ -242,30 +242,43 @@ function Flags({
             mix(i, { [field]: !t[field] });
           }}
           style={({ pressed }) => ({
-            width: compact ? 28 : 38,
-            height: compact ? 22 : 28,
+            width: 44,
+            height: 44,
             alignItems: "center",
             justifyContent: "center",
-            borderRadius: compact ? 5 : 6,
-            boxShadow: edge,
             opacity: pressed ? 0.65 : 1,
-            backgroundColor: t[field] ? (k ? "#1f4a4c" : "#4b3d33") : c.subtle,
           })}
         >
-          <Bevel />
-          <Txt
-            role="micro"
-            weight="bold"
-            color={t[field] ? (k ? c.emerald : c.warning) : c.muted}
+          <View
+            style={{
+              width: compact ? 30 : 38,
+              height: compact ? 24 : 28,
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: compact ? 5 : 6,
+              boxShadow: edge,
+              backgroundColor: t[field]
+                ? k
+                  ? "#1f4a4c"
+                  : "#4b3d33"
+                : c.subtle,
+            }}
           >
-            {k ? "S" : "M"}
-          </Txt>
+            <Bevel />
+            <Txt
+              role="micro"
+              weight="bold"
+              color={t[field] ? (k ? c.emerald : c.warning) : c.muted}
+            >
+              {k ? "S" : "M"}
+            </Txt>
+          </View>
         </Pressable>
       ))}
     </View>
   );
 }
-const label = 118,
+const label = 126,
   row = 68;
 export function Arrange({
   song,
@@ -355,9 +368,8 @@ export function Arrange({
             style={{
               height: row,
               paddingLeft: 8,
-              paddingRight: 7,
+              paddingRight: 5,
               justifyContent: "center",
-              gap: 6,
               borderLeftColor: t.color,
               borderLeftWidth: 3,
               borderRightWidth: 1,
@@ -369,7 +381,8 @@ export function Arrange({
           >
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={"Select " + t.name}
+              accessibilityLabel={trackLabel(t.name, t.clips.length)}
+              accessibilityState={{ selected: i === focus }}
               style={{ flexDirection: "row", alignItems: "center", gap: 5 }}
               onPress={() => select(i)}
               hitSlop={{ top: 6, right: 4, left: 4, bottom: 2 }}
@@ -393,6 +406,8 @@ export function Arrange({
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
+                // Line the drawn buttons up with the name above them.
+                marginLeft: -7,
               }}
             >
               <Flags track={t} mix={mix} i={i} compact />
@@ -520,7 +535,8 @@ export function Arrange({
       length,
     ],
   );
-  const head = x(time);
+  const head = x(time),
+    bar = musicalPosition(song, time + 1e-6).bar;
   const reduced = useReducedMotion();
   const cursor = useRef(new Animated.Value(head)).current;
   const previous = useRef(head);
@@ -702,7 +718,27 @@ export function Arrange({
           }}
         >
           <Pressable
-            accessibilityLabel="Seek in arrangement"
+            accessibilityRole="adjustable"
+            accessibilityLabel="Playhead"
+            accessibilityValue={{ text: "Bar " + bar }}
+            accessibilityActions={[
+              { name: "increment" },
+              { name: "decrement" },
+            ]}
+            onAccessibilityAction={(e) =>
+              seek(
+                beatTime(
+                  song,
+                  barBeat(
+                    song,
+                    Math.max(
+                      1,
+                      bar + (e.nativeEvent.actionName === "increment" ? 1 : -1),
+                    ),
+                  ),
+                ),
+              )
+            }
             onPress={(e) => {
               const at = seconds(e.nativeEvent.locationX),
                 i = Math.floor((e.nativeEvent.locationY - ruler) / row);
@@ -1070,11 +1106,15 @@ export const Mixer = memo(function Mixer({
               }}
             >
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={"Select " + t.name}
+                accessibilityState={{ selected: focus === i }}
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 4,
                   maxWidth: "100%",
+                  minHeight: compact ? 24 : 44,
                 }}
                 onPress={() => select(i)}
               >

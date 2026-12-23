@@ -37,7 +37,7 @@ export const font = {
   mono: Platform.OS === "ios" ? "ui-monospace" : "monospace",
 } as const;
 export const type = {
-  micro: { fontSize: 11, lineHeight: 14 },
+  micro: { fontSize: 12, lineHeight: 15 },
   caption: { fontSize: 12, lineHeight: 16 },
   label: { fontSize: 13, lineHeight: 17 },
   footnote: { fontSize: 14, lineHeight: 19 },

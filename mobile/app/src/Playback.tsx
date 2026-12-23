@@ -87,8 +87,7 @@ export function MiniPlayer({ onOpen }: { onOpen: (song: Song) => void }) {
         bottom: Math.max(10, insets.bottom + 6),
       }}
     >
-      <Pressable
-        onPress={() => onOpen(song)}
+      <View
         style={{
           backgroundColor: c.card,
           borderWidth: 1,
@@ -113,28 +112,30 @@ export function MiniPlayer({ onOpen }: { onOpen: (song: Song) => void }) {
         <View
           style={[
             s.row,
-            { paddingHorizontal: 14, paddingVertical: 10, gap: 12 },
+            { paddingHorizontal: 14, paddingVertical: 6, gap: 12 },
           ]}
         >
-          <View style={{ flex: 1 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={"Open " + (song.name || "Untitled")}
+            onPress={() => onOpen(song)}
+            style={{ flex: 1, minHeight: 44, justifyContent: "center" }}
+          >
             <Txt weight="bold" numberOfLines={1}>
               {song.name || "Untitled"}
             </Txt>
             <Txt role="micro" color={c.muted} style={tabular} numberOfLines={1}>
               {`Bar ${pos.bar}.${pos.unit} · ${clock(time)} / ${clock(song.duration)}`}
             </Txt>
-          </View>
+          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={playing ? "Pause" : "Play"}
-            onPress={(e) => {
-              e.stopPropagation();
-              toggle();
-            }}
+            onPress={toggle}
             style={{
-              width: 38,
-              height: 38,
-              borderRadius: 19,
+              width: 44,
+              height: 44,
+              borderRadius: 22,
               backgroundColor: playing ? c.primary : c.subtle,
               alignItems: "center",
               justifyContent: "center",
@@ -147,7 +148,7 @@ export function MiniPlayer({ onOpen }: { onOpen: (song: Song) => void }) {
             )}
           </Pressable>
         </View>
-      </Pressable>
+      </View>
     </View>
   );
 }
