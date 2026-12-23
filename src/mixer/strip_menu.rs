@@ -88,14 +88,14 @@ impl Studio {
                     self.inserts.panel.zone = 0;
                 }
                 ui.menu_button("Channel", |ui| {
-                    ui.checkbox(&mut t.disabled, "Disabled");
+                    tick(ui, &mut t.disabled, "Disabled");
                     ui.label("Folder");
                     ui.add(input_box(
                         TextEdit::singleline(&mut t.folder).char_limit(64),
                         false,
                     ));
                     let mut local = t.swing.is_some();
-                    if ui.checkbox(&mut local, "Override swing").changed() {
+                    if tick(ui, &mut local, "Override swing").changed() {
                         t.swing = local.then_some(self.project.swing);
                     }
                     if let Some(x) = &mut t.swing {

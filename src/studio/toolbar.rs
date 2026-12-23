@@ -333,8 +333,8 @@ impl Studio {
     fn stem_menu(&mut self, ui: &mut Ui) {
         ui.ink_menu_button("Stems\u{2026}", |ui| {
             let o = &mut self.stem_options;
-            ui.checkbox(&mut o.master, "Include master processing");
-            ui.checkbox(&mut o.normalize, "Normalize each stem");
+            tick(ui, &mut o.master, "Include master processing");
+            tick(ui, &mut o.normalize, "Normalize each stem");
             ui.add(egui::Slider::new(&mut o.tail, 0.0..=10.).text("Tail (s)"));
             if ui
                 .add_enabled(

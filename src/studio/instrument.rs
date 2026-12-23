@@ -184,7 +184,7 @@ fn wave(ui: &mut Ui, s: &Sample, z: &mut Zone) {
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("{:.3} - {:.3} s", z.start, end));
         let mut on = z.looped.is_some();
-        if ui.checkbox(&mut on, "Loop").changed() {
+        if ui.add(switch(&mut on, "Loop", MINT)).changed() {
             z.looped = on.then_some(LoopRegion {
                 start: z.start,
                 end,
@@ -212,7 +212,7 @@ fn switches(ui: &mut Ui, t: &mut Track) {
             ] {
                 ui.horizontal(|ui| {
                     let mut active = t.keyswitches.iter().any(|k| k.articulation == a);
-                    if ui.checkbox(&mut active, format!("{a:?}")).changed() {
+                    if tick(ui, &mut active, format!("{a:?}")).changed() {
                         t.keyswitches.retain(|k| k.articulation != a);
                         if active {
                             t.keyswitches.push(Keyswitch {
@@ -382,7 +382,11 @@ impl Studio {
             if t.inserts.iter().any(|s| s.instrument) {
                 switches(ui, t);
                 if let Some(slot) = t.inserts.iter_mut().find(|s| s.instrument) {
-                    ui.checkbox(&mut slot.bypass, "Bypass VST 3 to hear built-in sound");
+                    ui.add(switch(
+                        &mut slot.bypass,
+                        "Bypass VST 3 to hear built-in sound",
+                        AMBER,
+                    ));
                 }
             }
             let Some(inst) = &mut t.sampler else {
@@ -391,7 +395,7 @@ impl Studio {
             };
             ui.separator();
             ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut inst.one_shot, "One-shot");
+                ui.add(switch(&mut inst.one_shot, "One-shot", MINT));
                 values(
                     ui,
                     &mut [

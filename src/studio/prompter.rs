@@ -358,15 +358,15 @@ impl Studio {
                                                 }
                                             }
                                         });
-                                        ui.checkbox(&mut opts.say, "Pronunciation");
-                                        ui.checkbox(&mut opts.timing, "Syllable timing");
-                                        ui.checkbox(&mut opts.count_rests, "Rest markers");
-                                        ui.checkbox(&mut opts.glow, "Lyric glow");
-                                        ui.checkbox(&mut opts.lift, "Motion");
+                                        ui.add(switch(&mut opts.say, "Pronunciation", MINT));
+                                        ui.add(switch(&mut opts.timing, "Syllable timing", MINT));
+                                        ui.add(switch(&mut opts.count_rests, "Rest markers", MINT));
+                                        ui.add(switch(&mut opts.glow, "Lyric glow", MINT));
+                                        ui.add(switch(&mut opts.lift, "Motion", MINT));
                                         if ui.ink_button("Reset display").clicked() {
                                             *opts = Options::default();
                                         }
-                                        ui.checkbox(&mut opts.mirror, "Mirror glass");
+                                        ui.add(switch(&mut opts.mirror, "Mirror glass", MINT));
                                     });
                                 drag.max.x = ui.available_rect_before_wrap().right();
                             });

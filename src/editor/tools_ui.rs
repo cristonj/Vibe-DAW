@@ -291,7 +291,7 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
     }
 
     let mut ghosts = ghost_notes(ui.ctx());
-    if ui.checkbox(&mut ghosts, "Ghost notes").changed() {
+    if tick(ui, &mut ghosts, "Ghost notes").changed() {
         ui.data_mut(|d| d.insert_temp(Id::new(GHOST_NOTES_ID), ghosts));
     }
     if studio.clips_selected.len() > 1 {
@@ -306,7 +306,7 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
     ui.separator();
     submenu(ui, "Quantize", |ui| {
         menu::snap_spacing(ui, &mut s.grid, None, false);
-        ui.checkbox(&mut s.ends, "Quantize ends");
+        tick(ui, &mut s.ends, "Quantize ends");
         live!(
             ui,
             Slider::new(&mut s.strength, 0..=100).text("Strength %"),

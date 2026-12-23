@@ -137,10 +137,7 @@ pub(crate) fn floating_window(
         if allow_auto {
             let more = button(bar.right() - 78., Icon::More, "Panel options", state.auto);
             Popup::menu(&more).frame(glass_menu(ui)).show(|ui| {
-                if ui
-                    .checkbox(&mut state.auto, "Open pinned on new projects")
-                    .changed()
-                    && state.auto
+                if tick(ui, &mut state.auto, "Open pinned on new projects").changed() && state.auto
                 {
                     state.pinned = true;
                 }

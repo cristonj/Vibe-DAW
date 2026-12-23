@@ -307,7 +307,7 @@ impl Studio {
                             }
                         }
                     });
-                    ui.checkbox(&mut e.ping_pong, "Ping-pong");
+                    tick(ui, &mut e.ping_pong, "Ping-pong");
                     if let Some((v, _)) = &mut wet {
                         ui.add(Slider::new(*v, 0.0..=1.).text("Wet"));
                     }
@@ -341,8 +341,8 @@ impl Studio {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.add(Slider::new(&mut fx.width, 0.0..=2.).text("Width"));
-                ui.checkbox(&mut fx.invert_left, "Invert L");
-                ui.checkbox(&mut fx.invert_right, "Invert R");
+                tick(ui, &mut fx.invert_left, "Invert L");
+                tick(ui, &mut fx.invert_right, "Invert R");
             });
             section(ui, "Limiter", &mut fx.limiter_db, -1.);
             if let Some(v) = &mut fx.limiter_db {

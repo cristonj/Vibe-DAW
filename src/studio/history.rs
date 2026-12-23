@@ -710,7 +710,7 @@ fn parts(ctx: &Context, h: &mut Timeline, p: &Project) {
             .show(ui, |ui| {
                 for c in &d.0 {
                     let mut checked = h.checked.contains(&c.key);
-                    if ui.checkbox(&mut checked, readable(&c.label)).changed() {
+                    if tick(ui, &mut checked, readable(&c.label)).changed() {
                         if checked {
                             h.checked.insert(c.key.clone());
                         } else {

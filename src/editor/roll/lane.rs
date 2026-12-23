@@ -100,7 +100,7 @@ impl Lane {
             }
         }
         if self.control.is_some() {
-            ui.checkbox(&mut self.glide, "Glide");
+            tick(ui, &mut self.glide, "Glide");
         } else if self.mode == Mode::Move {
             self.mode = Mode::Draw;
         }
@@ -248,7 +248,7 @@ impl Lane {
                             .speed(0.01)
                             .prefix("Value "),
                     );
-                    ui.checkbox(&mut q.glide, "Glide to next");
+                    tick(ui, &mut q.glide, "Glide to next");
                     if ui.ink_button("Delete point").clicked() {
                         c.controls.remove(i);
                         ui.close();

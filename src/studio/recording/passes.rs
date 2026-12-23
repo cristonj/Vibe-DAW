@@ -20,11 +20,11 @@ impl Plan {
                 }
             }
             ui.separator();
-            ui.checkbox(&mut self.punch, "Punch");
+            ui.add(switch(&mut self.punch, "Punch", MINT));
             if !self.punch {
                 self.looping = false;
             }
-            ui.add_enabled(self.punch, Checkbox::new(&mut self.looping, "Loop"));
+            ui.add_enabled(self.punch, switch(&mut self.looping, "Loop", MINT));
         });
         if self.punch {
             ui.horizontal(|ui| {

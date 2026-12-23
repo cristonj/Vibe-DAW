@@ -355,11 +355,13 @@ impl Studio {
                             }
                         }
                     });
-                    ui.checkbox(
-                        &mut m.quantize,
-                        format!("Snap to the grid · {} beats", self.snap),
-                    );
-                    ui.checkbox(&mut m.typing, "Play with the computer keys, A to P");
+                    let snap = format!("Snap to the grid · {} beats", self.snap);
+                    ui.add(switch(&mut m.quantize, &snap, MINT));
+                    ui.add(switch(
+                        &mut m.typing,
+                        "Play with the computer keys, A to P",
+                        MINT,
+                    ));
                 });
                 if m.recording {
                     label(
