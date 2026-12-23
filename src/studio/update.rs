@@ -160,7 +160,7 @@ impl Studio {
         if self.frames == 0
             && let Ok(scale) = std::env::var("VIBE_CAPTURE_SCALE")
             && let Ok(scale) = scale.parse::<f32>()
-            && (0.75..=2.).contains(&scale)
+            && (0.75..=3.).contains(&scale)
         {
             ctx.set_pixels_per_point(scale);
         }
@@ -210,6 +210,9 @@ impl eframe::App for Studio {
             return;
         }
         self.poll(ctx);
+        if self.capture.is_some() {
+            showcase::meters(&mut self.levels, &mut self.levels_master);
+        }
         if !self.playing {
             self.producer.audition_end = None;
         }

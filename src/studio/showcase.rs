@@ -22,6 +22,34 @@ pub(super) fn song() -> Option<Project> {
 fn number<T: std::str::FromStr>(name: &str) -> Option<T> {
     std::env::var(name).ok()?.parse().ok()
 }
+fn asked(name: &str) -> bool {
+    std::env::var_os(name).is_some()
+}
+
+/// `VIBE_FOLD` closes the tray, which leaves the window to the arrangement.
+pub(super) fn folded() -> bool {
+    asked("VIBE_FOLD")
+}
+
+/// `VIBE_TRAY` sets the height of the tray, so a crop ends on a whole row.
+pub(super) fn tray() -> Option<f32> {
+    number("VIBE_TRAY")
+}
+
+/// `VIBE_HEARD` waits until Sheet music has written down every recording.
+pub(super) fn heard() -> bool {
+    asked("VIBE_HEARD")
+}
+
+/// `VIBE_LEVELS` lights the meters, which are dark while nothing plays.
+pub(super) fn meters(tracks: &mut [f32], master: &mut f32) {
+    if asked("VIBE_LEVELS") {
+        for (i, level) in tracks.iter_mut().enumerate() {
+            *level = 0.08 + 0.62 * (i as f32 * 2.4).sin().powi(2);
+        }
+        *master = 0.6;
+    }
+}
 
 impl Studio {
     /// The verse sung over the first eight bars, one syllable at a time.
@@ -123,12 +151,30 @@ impl Studio {
         for (t, tint) in self.project.tracks.iter_mut().zip(tints) {
             t.tint = Some(tint);
         }
+        self.frame_shot();
+    }
+
+    /// Several threads writing one song at the same time, named in `VIBE_TEAM`
+    /// as `title=model;title=model`. The first `VIBE_STEP` of them are done.
+    pub(super) fn showcase_team(&mut self) {
+        let team = std::env::var("VIBE_TEAM").unwrap_or_default();
+        self.producer
+            .example_team(&team, number("VIBE_STEP").unwrap_or(0));
+        self.frame_shot();
+        if self.show_producer {
+            self.open_threads();
+            self.workspace.sidebar.focus = false;
+            self.workspace.sidebar.show_all(self.workspace.id);
+        }
+    }
+
+    /// What one shot shows: the part, the tray, the playhead and what is open.
+    fn frame_shot(&mut self) {
         self.beat = number("VIBE_BEAT").unwrap_or(9.5);
-        let track = number::<usize>("VIBE_TRACK").unwrap_or(0);
-        self.select(
-            track.min(self.project.tracks.len() - 1),
-            number("VIBE_CLIP"),
-        );
+        if let Some(last) = self.project.tracks.len().checked_sub(1) {
+            let track = number::<usize>("VIBE_TRACK").unwrap_or(0);
+            self.select(track.min(last), number("VIBE_CLIP"));
+        }
         if let Some(top) = number("VIBE_TOP") {
             self.pitch_top = top;
         }
@@ -139,8 +185,22 @@ impl Studio {
             Ok("rack") => Dock::Rack,
             _ => Dock::Mixer,
         };
-        self.show_producer = std::env::var_os("VIBE_SOLO").is_none();
-        self.prompt.open = std::env::var_os("VIBE_PROMPTER").is_some();
+        self.show_producer = !asked("VIBE_SOLO");
+        self.prompt.open = asked("VIBE_PROMPTER");
+        // Finish stretched and warped recordings before the waveform is drawn.
+        let clock = self.project.clock();
+        for clip in self.project.tracks.iter().flat_map(|t| t.clips.iter()) {
+            if let Some(sample) = clip.sample.and_then(|i| self.project.samples.get(i)) {
+                crate::dsp::stretch::prepared(sample, clip, &clock);
+            }
+        }
+        if let Some(path) = std::env::var_os("VIBE_COMPARE") {
+            let old = crate::files::load(Path::new(&path))
+                .expect("earlier song")
+                .0;
+            let changes = crate::versions::diff(&old, &self.project);
+            self.history.versions.compare = Some((Box::new(old), changes));
+        }
         self.baseline = Some(self.project.clone());
     }
 }

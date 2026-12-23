@@ -260,6 +260,10 @@ impl Studio {
 }
 
 impl Sidebar {
+    /// Shows every thread of one project instead of the newest few.
+    pub(in crate::studio) fn show_all(&mut self, project: u64) {
+        self.expanded.insert(project);
+    }
     fn admits(&self, item: Item) -> bool {
         let archived = match item {
             Item::Open(_, t) => t.archived(),

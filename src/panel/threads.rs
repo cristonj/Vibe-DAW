@@ -887,6 +887,30 @@ impl Producer {
         self.chats.extend(loaded);
         Ok(())
     }
+    /// Threads working on the same song, named as `title=model;title=model`.
+    /// The first `done` of them have finished.
+    pub(crate) fn example_team(&mut self, team: &str, done: usize) {
+        self.example();
+        let mut threads: Vec<_> = team
+            .split(';')
+            .enumerate()
+            .map(|(i, row)| {
+                let (title, model) = row.split_once('=').unwrap_or((row, "gemini-4-neon"));
+                let mut t = self.fresh();
+                t.example_busy();
+                t.chat_name = title.into();
+                if let Some(c) = &mut t.connection {
+                    c.model = model.into();
+                }
+                t.sending = i >= done;
+                t.unread = i < done;
+                t
+            })
+            .collect();
+        std::mem::swap(self, &mut threads[0]);
+        threads.remove(0);
+        self.chats.extend(threads);
+    }
     pub(crate) fn example_threads(&mut self) {
         self.example();
         self.chat_name = "Widen the chorus".into();

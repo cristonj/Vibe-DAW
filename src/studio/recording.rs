@@ -53,6 +53,9 @@ impl Recorder {
     pub(super) fn example(&mut self) {
         self.open = true;
         self.backing = true;
+        if std::env::var_os("VIBE_PUNCH").is_some() {
+            (self.plan.punch, self.plan.from, self.plan.to) = (true, 5, 7);
+        }
         self.peak = 0.32; // Fixture level. Demo captures never open the microphone.
         self.inputs = vec![Input {
             name: "Studio microphone".into(),

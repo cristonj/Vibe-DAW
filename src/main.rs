@@ -122,4 +122,5 @@ fn capture_window(v: egui::ViewportBuilder) -> egui::ViewportBuilder {
     v.with_active(false)
         .with_taskbar(false)
         .with_position([-20_000., -20_000.])
+        .with_clamp_size_to_monitor_size(false)
 }

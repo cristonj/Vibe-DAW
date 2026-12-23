@@ -587,7 +587,7 @@ impl Studio {
             return;
         };
         opt.sync(&self.project);
-        opt.listen(&self.project, false);
+        opt.listen(&self.project, showcase::heard());
         if opt.parts.iter().any(|part| part.listening) {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }

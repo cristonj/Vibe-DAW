@@ -759,6 +759,23 @@ fn capture(s: &mut Studio) {
     use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
     let h = &mut s.history.versions;
     h.open = true;
+    // `VIBE_HISTORY` shows a log saved with `mvc log --json`.
+    if let Some(path) = std::env::var_os("VIBE_HISTORY") {
+        let log = std::fs::read(path).expect("history log");
+        let mut log: serde_json::Value = serde_json::from_slice(&log).expect("history log");
+        h.rows.clear();
+        for cp in log["checkpoints"].as_array_mut().into_iter().flatten() {
+            let id = cp["id"].as_str().unwrap_or_default().to_owned();
+            for name in cp["names"].as_array().into_iter().flatten() {
+                let name = name.as_str().unwrap_or_default();
+                h.status.branches.insert(name.into(), id.clone());
+            }
+            let cp = serde_json::from_value(cp.take()).expect("checkpoint");
+            h.rows.push((id, cp));
+        }
+        h.selected = h.rows.first().map(|(id, _)| id.clone());
+        return;
+    }
     h.status.branches.insert("Main".into(), "9".into());
     h.status.branches.insert("Brighter hook".into(), "7".into());
     h.status.tags.insert("First mix".into(), "4".into());

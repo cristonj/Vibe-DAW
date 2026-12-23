@@ -253,6 +253,7 @@ impl Studio {
                     s.baseline = Some(s.project.clone());
                 }
                 Ok("song") => s.showcase(),
+                Ok("team") => s.showcase_team(),
                 Ok("producer") => s.producer.example(),
                 Ok("auto") => s.producer.example_auto(),
                 Ok("samples") => s.library.example(),
@@ -427,6 +428,9 @@ impl Studio {
         if s.capture.is_none() && !cfg!(test) {
             s.plugged.start(&cc.egui_ctx);
         }
+        if s.capture.is_some() && showcase::folded() {
+            s.panes.collapsed = true;
+        }
         if s.capture.is_some()
             && let Ok(zoom) = std::env::var("VIBE_ZOOM")
             && let Ok(value) = zoom.parse::<f32>()
@@ -454,15 +458,16 @@ impl Studio {
                 .filter(|p| p.is_file())
                 .or(reopen),
         );
-        if s.capture.is_some()
-            && std::env::var_os("VIBE_COMPACT").is_none()
+        // Tall enough to show the whole suggested phrase.
+        let phrase = std::env::var_os("VIBE_COMPACT").is_none()
             && matches!(
                 std::env::var("VIBE_VIEW").as_deref(),
                 Ok("autocomplete" | "accepted")
-            )
+            );
+        if s.capture.is_some()
+            && let Some(height) = showcase::tray().or(phrase.then_some(432.))
         {
-            // Tall enough to show the whole suggested phrase.
-            let rect = Rect::from_min_size(Pos2::ZERO, vec2(1080., 432.));
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(1080., height));
             let key = Id::new(("dock", s.workspace.id, false));
             cc.egui_ctx.data_mut(|d| {
                 d.insert_persisted(key, egui::containers::panel::PanelState { rect })

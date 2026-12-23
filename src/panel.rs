@@ -174,6 +174,7 @@ impl Producer {
     pub(crate) fn example_lyrics(&mut self) {
         use serde_json::json;
         self.example();
+        self.prefs.studio.expand_work = std::env::var_os("VIBE_STEPS").is_some();
         self.history.clear();
         self.producer_notes.clear();
         self.commands.clear();
