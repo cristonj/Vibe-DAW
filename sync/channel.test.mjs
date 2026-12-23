@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseLink, execute, exchange } from './channel.mjs';
-import { resumeLink } from './pairing.mjs';
+import { persistenceFor, resumeLink } from './pairing.mjs';
+
+test('a sign-in outlives the tab only when the computer is remembered', () => {
+  const kinds = { local: 'local', session: 'session' };
+  assert.equal(persistenceFor(true, kinds), 'local');
+  assert.equal(persistenceFor(false, kinds), 'session');
+});
 
 test('browser verifies the desktop before sending an account or accepting a session', async t => {
   const key = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(1),

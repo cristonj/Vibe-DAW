@@ -28,6 +28,9 @@ function decode(value) {
   return Uint8Array.from(atob(value), c => c.charCodeAt(0));
 }
 
+// Without "Remember this computer", the sign-in ends when the tab closes.
+export const persistenceFor = (remember, { local, session }) => remember ? local : session;
+
 export const readDevice = () => deviceStore(store => store.get('device'));
 export const forgetDevice = () => deviceStore(store => store.delete('device'));
 
