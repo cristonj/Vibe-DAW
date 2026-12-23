@@ -615,3 +615,127 @@ fn track_links_only_appear_when_details_are_open() {
         }
     }
 }
+
+#[test]
+fn queued_messages_keep_display_and_persist_their_own_selection_context() {
+    let mut song = Song::new("Contexts");
+    song.project = Project::demo();
+    let (requests, rx) = std::sync::mpsc::channel();
+    song.producer.fixture = Some(requests);
+    song.producer.connection = Some(Connected {
+        model: "test".into(),
+        ..Default::default()
+    });
+    let mut first_focus = crate::producer::MessageFocus {
+        focus: crate::producer::EditorFocus {
+            range: Some((0., 16.)),
+            ..Default::default()
+        },
+        track: 0,
+        clip: Some(0),
+        ..Default::default()
+    };
+    first_focus.label = crate::producer::focus_label(
+        &song.project,
+        &first_focus.focus,
+        first_focus.track,
+        first_focus.clip,
+    );
+    let mut second_focus = crate::producer::MessageFocus {
+        focus: crate::producer::EditorFocus {
+            range: Some((16., 32.)),
+            ..Default::default()
+        },
+        track: 1,
+        clip: Some(0),
+        ..Default::default()
+    };
+    second_focus.label = crate::producer::focus_label(
+        &song.project,
+        &second_focus.focus,
+        second_focus.track,
+        second_focus.clip,
+    );
+    assert_ne!(first_focus.label, second_focus.label);
+    assert!(first_focus.label.starts_with("Bars 1–4"));
+    assert!(second_focus.label.starts_with("Bars 5–8"));
+
+    let mut tx = song.start("First");
+    song.producer.prompt = "Second".into();
+    song.producer.enqueue_followup(first_focus.clone());
+    song.producer.prompt = "Third".into();
+    song.producer.enqueue_followup(second_focus.clone());
+
+    // Archive and reload preserves each queued message's unique selection context.
+    let saved = serde_json::to_vec(&song.producer.archive().unwrap()).unwrap();
+    let mut restored = Producer::default();
+    restored
+        .load_threads(serde_json::from_slice(&saved).unwrap())
+        .unwrap();
+    assert_eq!(restored.followups.len(), 2);
+    assert_eq!(restored.followups[0].1, first_focus);
+    assert_eq!(restored.followups[1].1, second_focus);
+
+    // Paint the queued messages and confirm both cached context labels are visible.
+    let ctx = Context::default();
+    let clips = std::collections::BTreeSet::new();
+    let notes = std::collections::BTreeSet::new();
+    let plans = picker::Plans::default();
+    let out = ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(340., 640.))),
+            ..Default::default()
+        },
+        |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                conversations::user_message(
+                    ui,
+                    &song.producer.sent,
+                    std::iter::empty(),
+                    &song.producer.sent_context,
+                );
+                let sel = controls::ContextSelection {
+                    clips: &clips,
+                    notes: &notes,
+                    range: None,
+                    project: &song.project,
+                    track: 0,
+                    clip: None,
+                    note: None,
+                    beat: 0.,
+                    capture_skills: false,
+                    capture_model: false,
+                    capture_insert: false,
+                    plans: &plans,
+                };
+                cards::waiting(ui, &mut song.producer, &sel);
+            });
+        },
+    );
+    let painted: Vec<String> = out
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            Shape::Text(t) => Some(t.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(painted.iter().any(|s| s == &first_focus.label));
+    assert!(painted.iter().any(|s| s == &second_focus.label));
+
+    // Rename tracks before the queued turns run; each turn still keeps the context from when it was queued.
+    song.project.tracks[0].name = "Renamed 0".into();
+    song.project.tracks[1].name = "Renamed 1".into();
+    for (bpm, expected_label) in (110..).zip([&first_focus.label, &second_focus.label]) {
+        assert!(tx.send(reply(&song.project, bpm)).is_ok());
+        song.tick(true, true);
+        let (_, next) = rx.try_recv().unwrap();
+        assert_eq!(&song.producer.sent_context, expected_label);
+        tx = next;
+    }
+    assert!(tx.send(reply(&song.project, 112)).is_ok());
+    song.tick(true, true);
+    assert_eq!(song.producer.history.len(), 3);
+    assert_eq!(song.producer.history[1].work.contexts, [first_focus.label]);
+    assert_eq!(song.producer.history[2].work.contexts, [second_focus.label]);
+}

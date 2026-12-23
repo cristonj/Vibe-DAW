@@ -71,10 +71,10 @@ impl Steering {
             .push((text.into(), Delivery::Waiting, selection));
         true
     }
-    pub fn updates(&self) -> Vec<(String, &'static str)> {
+    pub fn updates(&self) -> Vec<(String, &'static str, String)> {
         self.messages
             .iter()
-            .map(|(s, d, _)| {
+            .map(|(s, d, focus)| {
                 (
                     s.clone(),
                     match d {
@@ -82,6 +82,7 @@ impl Steering {
                         Delivery::Late => "Too late for this turn",
                         _ => "Sending…",
                     },
+                    focus.label.clone(),
                 )
             })
             .collect()

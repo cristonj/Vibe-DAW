@@ -358,7 +358,7 @@ impl Job {
     pub fn steer(&self, text: &str, selection: crate::producer::MessageFocus) -> bool {
         lock(&self.shared.steering).add(text, selection)
     }
-    pub fn steering_updates(&self) -> Vec<(String, &'static str)> {
+    pub fn steering_updates(&self) -> Vec<(String, &'static str, String)> {
         lock(&self.shared.steering).updates()
     }
     pub fn can_steer(&self) -> bool {

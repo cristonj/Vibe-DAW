@@ -403,21 +403,24 @@ impl Producer {
         let note = scope
             .note
             .filter(|&i| clip.is_some_and(|c| i < project.tracks[track].clips[c].notes.len()));
-        self.request(Request {
-            attachments: vec![],
-            focus: scope.focus,
-            project: project.clone(),
-            track,
-            clip,
-            note,
-            beat: scope.beat,
-            skills: scope.skills,
-            audio: false,
-            ask: self.mode != Mode::Edit,
-            prompt: self.prompt.clone(),
-            history: vec![],
-            conversation: None,
-        });
+        self.request_with_label(
+            Request {
+                attachments: vec![],
+                focus: scope.focus,
+                project: project.clone(),
+                track,
+                clip,
+                note,
+                beat: scope.beat,
+                skills: scope.skills,
+                audio: false,
+                ask: self.mode != Mode::Edit,
+                prompt: self.prompt.clone(),
+                history: vec![],
+                conversation: None,
+            },
+            selection.label,
+        );
         self.followups = prompts;
         self.prompt = next;
     }
@@ -751,6 +754,8 @@ struct Saved {
     style: Option<usize>,
     stopped: Option<String>,
     followups: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    followup_focus: Vec<crate::producer::MessageFocus>,
 }
 impl Producer {
     pub(crate) fn stamp(&self) -> u64 {
@@ -778,8 +783,8 @@ impl Producer {
             &self.failed_prompt,
         )
             .hash(&mut h);
-        for (text, _) in &self.followups {
-            text.hash(&mut h);
+        for (text, focus) in &self.followups {
+            (text, &focus.label).hash(&mut h);
         }
         if let Some(c) = &self.connection {
             (&c.model, &c.effort).hash(&mut h);
@@ -818,6 +823,7 @@ impl Producer {
                         a.failed_prompt.clone()
                     },
                     followups: a.followups.iter().map(|(s, _)| s.clone()).collect(),
+                    followup_focus: a.followups.iter().map(|(_, f)| f.clone()).collect(),
                 })
                 .collect(),
         })
@@ -832,6 +838,8 @@ impl Producer {
             conversations::validate_chat(&record.chat)?;
             anyhow::ensure!(
                 record.followups.len() <= MAX_DRAFTS
+                    && record.followup_focus.len() <= MAX_DRAFTS
+                    && record.followup_focus.iter().all(|f| f.label.len() <= 512)
                     && record
                         .followups
                         .iter()
@@ -867,10 +875,11 @@ impl Producer {
             }
             a.prompt = record.chat.draft;
             a.queue = record.chat.queue;
+            let mut focuses = record.followup_focus.into_iter();
             a.followups = record
                 .followups
                 .into_iter()
-                .map(|s| (s, Default::default()))
+                .map(|s| (s, focuses.next().unwrap_or_default()))
                 .collect();
             a.failed_prompt = record.stopped;
             if a.failed_prompt.is_some() {

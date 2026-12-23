@@ -797,6 +797,7 @@ fn a_message_can_join_the_reply_in_progress() -> Result<()> {
     }
     let mut focus = crate::producer::MessageFocus::default();
     focus.focus.range = Some((8., 36.));
+    focus.label = "Bars 3–10 · Bass".into();
     assert!(lock(&shared.steering).add("Brighter", focus.clone()));
     assert!(lock(&shared.steering).add("Late", focus));
     let Output::Reply(p) = worker.join().unwrap()? else {
@@ -806,8 +807,12 @@ fn a_message_can_join_the_reply_in_progress() -> Result<()> {
     assert_eq!(
         lock(&shared.steering).updates(),
         [
-            ("Brighter".into(), "Steered"),
-            ("Late".into(), "Too late for this turn")
+            ("Brighter".into(), "Steered", "Bars 3–10 · Bass".into()),
+            (
+                "Late".into(),
+                "Too late for this turn",
+                "Bars 3–10 · Bass".into()
+            )
         ]
     );
     let left = lock(&shared.steering).close();

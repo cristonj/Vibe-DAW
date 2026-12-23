@@ -303,7 +303,7 @@ fn a_summary_reads_as_figures() {
 }
 
 /// Messages that send themselves in order. After a stop they wait for the next message.
-pub(super) fn waiting(ui: &mut Ui, a: &mut Producer) {
+pub(super) fn waiting(ui: &mut Ui, a: &mut Producer, selection: &controls::ContextSelection<'_>) {
     if a.followups.is_empty() {
         return;
     }
@@ -320,7 +320,7 @@ pub(super) fn waiting(ui: &mut Ui, a: &mut Producer) {
             "Paused  ·  Continues after your next message"
         },
     );
-    for (i, (text, _)) in a.followups.iter().enumerate().take(3) {
+    for (i, (text, focus)) in a.followups.iter().enumerate().take(3) {
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 1.;
@@ -340,6 +340,17 @@ pub(super) fn waiting(ui: &mut Ui, a: &mut Producer) {
                 });
             });
         });
+        if !focus.label.is_empty() {
+            ui.add(
+                Label::new(
+                    RichText::new(&focus.label)
+                        .size(11.)
+                        .color(ACCENT.lerp_to_gamma(DIM, 0.45)),
+                )
+                .truncate(),
+            )
+            .on_hover_text(format!("Selected when queued · {}", focus.label));
+        }
     }
     if a.followups.len() > 3 {
         label(ui, &format!("{} more", a.followups.len() - 3));
@@ -347,11 +358,11 @@ pub(super) fn waiting(ui: &mut Ui, a: &mut Producer) {
     if let Some(i) = remove {
         a.followups.remove(i);
     } else if let Some(i) = take {
-        // What is being typed takes the message's place in line.
-        let (text, selection) = a.followups.remove(i);
+        // What is being typed takes the message's place in line with the current selection.
+        let (text, _) = a.followups.remove(i);
         let typed = std::mem::replace(&mut a.prompt, text);
         if !typed.trim().is_empty() {
-            a.followups.insert(i, (typed, selection));
+            a.followups.insert(i, (typed, selection.snapshot()));
         }
     } else if let Some(i) = now {
         let (text, selection) = a.followups.remove(i);

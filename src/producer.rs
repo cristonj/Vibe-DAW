@@ -2,7 +2,7 @@
 
 use crate::model::*;
 use anyhow::{Context, Result, bail, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 pub(crate) mod attachments;
 mod context;
@@ -614,7 +614,8 @@ impl Proposal {
 }
 
 /// Additional editor focus is descriptive. Only an explicit clip lock limits edits.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
 pub struct EditorFocus {
     pub clips: std::collections::BTreeSet<(usize, usize)>,
     pub notes: std::collections::BTreeSet<usize>,
@@ -622,13 +623,56 @@ pub struct EditorFocus {
 }
 
 /// Captured per message so a later selection cannot retarget a queued instruction.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
 pub struct MessageFocus {
     pub focus: EditorFocus,
     pub track: usize,
     pub clip: Option<usize>,
     pub note: Option<usize>,
     pub beat: f32,
+    /// Human-readable summary captured when the message was sent or queued.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+/// Short description of the DAW selection attached to a message.
+pub fn focus_label(
+    project: &Project,
+    focus: &EditorFocus,
+    track: usize,
+    clip: Option<usize>,
+) -> String {
+    let Some(t) = project.tracks.get(track) else {
+        return String::new();
+    };
+    let meter = &project.meter;
+    let bars = focus
+        .range
+        .map(|(a, b)| format!("Bars {}–{}", meter.bar_at(a), meter.bar_before(b)));
+    let count =
+        focus.clips.len() + usize::from(clip.is_some_and(|j| !focus.clips.contains(&(track, j))));
+    let mut parts = Vec::new();
+    if let Some(bars) = bars {
+        parts.push(bars);
+    }
+    if count > 1 {
+        parts.push(format!("{count} clips"));
+    } else if let Some((i, j)) = clip
+        .map(|j| (track, j))
+        .or_else(|| focus.clips.first().copied())
+        && let Some(track) = project.tracks.get(i)
+        && let Some(c) = track.clips.get(j)
+    {
+        parts.push(format!("{} · {}", track.name, c.name));
+    }
+    if focus.notes.len() > 1 {
+        parts.push(format!("{} notes", focus.notes.len()));
+    }
+    if parts.is_empty() {
+        parts.push(t.name.clone());
+    }
+    parts.join(" · ")
 }
 
 #[derive(Clone)]

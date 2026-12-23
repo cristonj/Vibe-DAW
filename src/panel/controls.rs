@@ -180,17 +180,20 @@ pub(super) struct ContextSelection<'s> {
 }
 
 impl ContextSelection<'_> {
-    fn snapshot(&self) -> crate::producer::MessageFocus {
+    pub(super) fn snapshot(&self) -> crate::producer::MessageFocus {
+        let focus = crate::producer::EditorFocus {
+            clips: self.clips.clone(),
+            notes: self.notes.clone(),
+            range: self.range,
+        };
+        let label = crate::producer::focus_label(self.project, &focus, self.track, self.clip);
         crate::producer::MessageFocus {
-            focus: crate::producer::EditorFocus {
-                clips: self.clips.clone(),
-                notes: self.notes.clone(),
-                range: self.range,
-            },
+            focus,
             track: self.track,
             clip: self.clip,
             note: self.note,
             beat: self.beat,
+            label,
         }
     }
 }
@@ -204,69 +207,41 @@ fn context_row(ui: &mut Ui, selection: &ContextSelection<'_>) {
             let bars = selection
                 .range
                 .map(|(a, b)| format!("Bars {}–{}", meter.bar_at(a), meter.bar_before(b)));
-            let count = selection.clips.len()
-                + usize::from(
-                    selection
-                        .clip
-                        .is_some_and(|j| !selection.clips.contains(&(selection.track, j))),
-                );
             let accent = tint(t.tint, color(selection.track));
             let ink = track_ink(accent);
-            let mut parts = Vec::new();
-            if let Some(bars) = &bars {
-                parts.push(bars.clone());
-            }
-            if count > 1 {
-                parts.push(format!("{count} clips"));
-            } else if let Some((i, j)) = selection
-                .clip
-                .map(|j| (selection.track, j))
-                .or_else(|| selection.clips.first().copied())
-                && let Some(track) = selection.project.tracks.get(i)
-                && let Some(c) = track.clips.get(j)
-            {
-                parts.push(format!("{} · {}", track.name, c.name));
-            }
-            if selection.notes.len() > 1 {
-                parts.push(format!("{} notes", selection.notes.len()));
-            }
-            if parts.is_empty() {
-                parts.push(t.name.clone());
-            }
+            let label = selection.snapshot().label;
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(
-                    Label::new(RichText::new(parts.join(" · ")).size(12.).color(ink)).truncate(),
-                )
-                .on_hover_ui(|ui| {
-                    if let Some(bars) = bars {
-                        ui.strong(bars);
-                    }
-                    ui.label(format!("Focused track · {}", t.name));
-                    let mut clips = selection.clips.clone();
-                    if let Some(j) = selection.clip {
-                        clips.insert((selection.track, j));
-                    }
-                    let tracks = clips
-                        .iter()
-                        .map(|&(i, _)| i)
-                        .collect::<std::collections::BTreeSet<_>>();
-                    if clips.len() > 1 {
-                        ui.label(format!("{} clips · {} tracks", clips.len(), tracks.len()));
-                    }
-                    for (i, j) in clips {
-                        if let Some(track) = selection.project.tracks.get(i)
-                            && let Some(c) = track.clips.get(j)
-                        {
-                            ui.label(format!(
-                                "{} · {} · {}",
-                                track.name,
-                                c.name,
-                                meter.position(c.start)
-                            ));
+                ui.add(Label::new(RichText::new(label).size(12.).color(ink)).truncate())
+                    .on_hover_ui(|ui| {
+                        if let Some(bars) = bars {
+                            ui.strong(bars);
                         }
-                    }
-                    ui.weak("Selection gives Producer context. It does not lock edits.");
-                });
+                        ui.label(format!("Focused track · {}", t.name));
+                        let mut clips = selection.clips.clone();
+                        if let Some(j) = selection.clip {
+                            clips.insert((selection.track, j));
+                        }
+                        let tracks = clips
+                            .iter()
+                            .map(|&(i, _)| i)
+                            .collect::<std::collections::BTreeSet<_>>();
+                        if clips.len() > 1 {
+                            ui.label(format!("{} clips · {} tracks", clips.len(), tracks.len()));
+                        }
+                        for (i, j) in clips {
+                            if let Some(track) = selection.project.tracks.get(i)
+                                && let Some(c) = track.clips.get(j)
+                            {
+                                ui.label(format!(
+                                    "{} · {} · {}",
+                                    track.name,
+                                    c.name,
+                                    meter.position(c.start)
+                                ));
+                            }
+                        }
+                        ui.weak("Selection gives Producer context. It does not lock edits.");
+                    });
             });
         }
     });
@@ -960,8 +935,8 @@ pub(super) fn composer(
     if !busy {
         // Old threads stored a sticky mode. Producer now tells a question from a request.
         a.mode = Mode::Edit;
-        context_row(ui, &selection);
     }
+    context_row(ui, &selection);
     let locked = a.active_skills().clip_only;
     if !busy && (locked || a.audio) {
         ui.horizontal(|ui| {
@@ -1006,7 +981,7 @@ pub(super) fn composer(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.;
-            cards::waiting(ui, a);
+            cards::waiting(ui, a, &selection);
             a.inputs
                 .strip(ui, a.connection.as_ref().is_some_and(|c| c.audio));
             ScrollArea::vertical()
@@ -1092,21 +1067,25 @@ pub(super) fn composer(
     }
     sharing_status(ui, a);
     if send {
-        a.request(Request {
-            attachments: a.inputs.files.clone(),
-            focus: selection.snapshot().focus,
-            project: project.clone(),
-            track,
-            clip,
-            note,
-            skills: a.active_skills(),
-            beat: if a.audio { a.audio_beat } else { beat },
-            audio: a.audio,
-            ask: a.mode != Mode::Edit,
-            prompt: a.prompt.clone(),
-            history: vec![],
-            conversation: None,
-        });
+        let snap = selection.snapshot();
+        a.request_with_label(
+            Request {
+                attachments: a.inputs.files.clone(),
+                focus: snap.focus,
+                project: project.clone(),
+                track,
+                clip,
+                note,
+                skills: a.active_skills(),
+                beat: if a.audio { a.audio_beat } else { beat },
+                audio: a.audio,
+                ask: a.mode != Mode::Edit,
+                prompt: a.prompt.clone(),
+                history: vec![],
+                conversation: None,
+            },
+            snap.label,
+        );
     }
 }
 

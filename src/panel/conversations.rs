@@ -14,6 +14,9 @@ pub(super) struct Work {
     pub rows: Vec<crate::providers::work::Row>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub boundaries: Vec<usize>,
+    /// Selection context captured when the message and each steered message were sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contexts: Vec<String>,
     /// Filenames only. The file contents expire with the request.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<String>,
@@ -204,6 +207,8 @@ pub(super) fn validate_chat(chat: &Conversation) -> anyhow::Result<()> {
                 && t.work.attachments.len() <= crate::producer::attachments::COUNT
                 && t.work.attachments.iter().all(|s| s.len() <= 1024)
                 && t.work.boundaries.len() <= 64
+                && t.work.contexts.len() <= t.work.boundaries.len() + 1
+                && t.work.contexts.iter().all(|s| s.len() <= 512)
                 && {
                     let mut from = 0;
                     t.work
@@ -323,19 +328,35 @@ pub(super) fn short_title(prompt: &str) -> String {
         .take(60)
         .collect()
 }
-pub(super) fn steer_message(ui: &mut Ui, text: &str, status: &str) {
+pub(super) fn steer_message(ui: &mut Ui, text: &str, status: &str, context: &str) {
     ui.with_layout(Layout::top_down(Align::Max), |ui| {
         ui.label(RichText::new(status).size(11.).color(DIM));
     });
-    user_message(ui, text, std::iter::empty());
+    user_message(ui, text, std::iter::empty(), context);
 }
-pub(super) fn user_message<'a>(ui: &mut Ui, message: &str, files: impl Iterator<Item = &'a str>) {
+pub(super) fn user_message<'a>(
+    ui: &mut Ui,
+    message: &str,
+    files: impl Iterator<Item = &'a str>,
+    context: &str,
+) {
     ui.add_space(6.);
     ui.with_layout(Layout::top_down(Align::Max), |ui| {
         ui.set_max_width(ui.available_width() * 0.9);
         frame(Color32::from_rgb(65, 54, 96), 12, 8)
             .corner_radius(12.)
             .show(ui, |ui| {
+                if !context.is_empty() {
+                    ui.add(
+                        Label::new(
+                            RichText::new(context)
+                                .size(11.5)
+                                .color(Color32::from_rgb(186, 178, 214)),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(format!("Selected when sent · {context}"));
+                }
                 for file in files {
                     let chip = InkButton::new(title(file, 12.))
                         .leading(Icon::Attach, DIM)
@@ -535,12 +556,30 @@ impl Producer {
         }
         for (i, t) in self.history.iter().enumerate().skip(first) {
             let mut from = 0;
-            for end in t.work.boundaries.iter().copied().chain([t.question.len()]) {
+            for (part_i, end) in t
+                .work
+                .boundaries
+                .iter()
+                .copied()
+                .chain([t.question.len()])
+                .enumerate()
+            {
                 if let Some(part) = t.question.get(from..end) {
+                    let context = t
+                        .work
+                        .contexts
+                        .get(part_i)
+                        .map(String::as_str)
+                        .unwrap_or("");
                     if from == 0 {
-                        user_message(ui, part, t.work.attachments.iter().map(String::as_str))
+                        user_message(
+                            ui,
+                            part,
+                            t.work.attachments.iter().map(String::as_str),
+                            context,
+                        )
                     } else {
-                        steer_message(ui, part.trim_start(), "Steered")
+                        steer_message(ui, part.trim_start(), "Steered", context)
                     }
                     from = end;
                 }

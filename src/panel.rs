@@ -87,6 +87,7 @@ pub struct Producer {
     audio_beat: f32,
     error: Option<String>,
     sent: String,
+    sent_context: String,
     started: Option<Instant>,
     prefs: Preferences,
     settings: Option<Settings>,
@@ -282,6 +283,7 @@ impl Producer {
         self.job = None;
         self.sending = false;
         self.sent.clear();
+        self.sent_context.clear();
         self.repo = None;
         self.chats.clear();
         self.reset_thread();
@@ -306,6 +308,7 @@ impl Producer {
         self.commands.clear();
         self.pending = None;
         self.prompt.clear();
+        self.sent_context.clear();
         self.chat_name.clear();
         self.queue.clear();
         self.skills.clip_only = false;
@@ -363,7 +366,7 @@ impl Producer {
             },
         ));
     }
-    fn submit(&mut self, mut request: Request) {
+    fn submit(&mut self, mut request: Request, context_label: String) {
         self.error = None;
         self.failed_prompt = None;
         if self.connection.is_none() {
@@ -373,6 +376,16 @@ impl Producer {
         self.outdated = false;
         self.ready = false;
         self.chain = Some(self.chain_for(&request));
+        self.sent_context = if context_label.is_empty() {
+            crate::producer::focus_label(
+                &request.project,
+                &request.focus,
+                request.track,
+                request.clip,
+            )
+        } else {
+            context_label
+        };
         let started = Instant::now();
         // Without earlier messages it starts a conversation of its own.
         request.conversation = self
@@ -390,7 +403,10 @@ impl Producer {
         self.sending = true;
         self.started = Some(started);
     }
-    fn request(&mut self, mut request: Request) {
+    fn request(&mut self, request: Request) {
+        self.request_with_label(request, String::new());
+    }
+    fn request_with_label(&mut self, mut request: Request, context_label: String) {
         if self.pinned() || self.connection.is_none() || request.prompt.trim().is_empty() {
             return;
         }
@@ -407,7 +423,7 @@ impl Producer {
         }
         self.error = None;
         // Sending is the musician's word that this may be shared.
-        self.submit(request)
+        self.submit(request, context_label)
     }
     fn recent_history(&self) -> &[Turn] {
         let n = self.history.len();
@@ -499,7 +515,7 @@ impl Producer {
     fn recovery_prompt(&self) -> String {
         let mut prompt = self.sent.clone();
         if let Some(job) = &self.job {
-            for (s, _) in job.steering_updates() {
+            for (s, _, _) in job.steering_updates() {
                 prompt.push_str("\n\n");
                 prompt.push_str(&s);
             }
@@ -509,6 +525,7 @@ impl Producer {
     fn fail(&mut self, mut msg: String) {
         if self.sending {
             self.sent = self.recovery_prompt();
+            self.sent_context.clear();
             self.inputs.files = std::mem::take(&mut self.inputs.sent);
             if self.prompt.is_empty() {
                 self.prompt = std::mem::take(&mut self.sent)
@@ -546,12 +563,17 @@ impl Producer {
             Ok(Ok(Output::Reply(mut reply))) => {
                 let attachments = self.inputs.sent.drain(..).map(|f| f.name).collect();
                 let mut boundaries = vec![];
-                for (text, status) in job.steering_updates() {
+                let mut contexts = vec![std::mem::take(&mut self.sent_context)];
+                for (text, status, context) in job.steering_updates() {
                     if status == "Steered" {
                         boundaries.push(self.sent.len());
+                        contexts.push(context);
                         self.sent.push_str("\n\n");
                         self.sent.push_str(&text);
                     }
+                }
+                if contexts.iter().all(String::is_empty) {
+                    contexts.clear();
                 }
                 let generated = conversations::extract_title(&mut reply.message);
                 if self.history.is_empty() && self.chat_name.trim().is_empty() {
@@ -565,6 +587,7 @@ impl Producer {
                 self.history.push(Turn {
                     work: conversations::Work {
                         boundaries,
+                        contexts,
                         attachments,
                         rows: job.rows(true),
                         checks: reply.checks.clone(),
@@ -783,12 +806,19 @@ fn request_error(ui: &mut Ui, a: &mut Producer) {
 }
 
 fn composer_height(a: &Producer) -> f32 {
-    const RUNNING: f32 = 147.;
+    const RUNNING: f32 = 167.;
     const IDLE: f32 = 179.;
     const ATTACHMENTS: f32 = 34.;
-    let waiting = match a.followups.len() {
-        0 => 0.,
-        n => 24. + 32. * n.min(3) as f32 + if n > 3 { 20. } else { 0. },
+    let waiting = if a.followups.is_empty() {
+        0.
+    } else {
+        let rows: f32 = a
+            .followups
+            .iter()
+            .take(3)
+            .map(|(_, f)| if f.label.is_empty() { 32. } else { 48. })
+            .sum();
+        24. + rows + if a.followups.len() > 3 { 20. } else { 0. }
     };
     waiting
         + if a.busy() {
@@ -915,10 +945,11 @@ impl Studio {
                         ui,
                         &a.sent,
                         a.inputs.sent.iter().map(|f| f.name.as_str()),
+                        &a.sent_context,
                     );
                     if let Some(job) = &a.job {
-                        for (text, state) in job.steering_updates() {
-                            conversations::steer_message(ui, &text, state);
+                        for (text, state, context) in job.steering_updates() {
+                            conversations::steer_message(ui, &text, state, &context);
                         }
                     }
                 }
