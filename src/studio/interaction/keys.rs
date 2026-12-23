@@ -34,7 +34,11 @@ fn a_changed_key_shows_wherever_the_command_does() {
     assert_eq!(h.studio.project.tracks[0].clips.len(), 1);
     h.press(Key::J, Modifiers::COMMAND);
     assert_eq!(h.studio.project.tracks[0].clips.len(), 2, "had {clips}");
-    assert!(h.studio.status.contains("+U"), "{}", h.studio.status);
+    assert!(
+        h.studio.last_status.contains("+U"),
+        "{}",
+        h.studio.last_status
+    );
 }
 
 #[test]

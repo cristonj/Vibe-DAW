@@ -364,16 +364,5 @@ impl Studio {
     }
 }
 pub(super) fn dialog(title: &str, ext: &str, name: &str) -> Dialog {
-    let clean: String = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == ' ' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(64)
-        .collect();
-    Dialog::save(format!("{clean}.{ext}")).filter(title, &[ext])
+    Dialog::save(format!("{}.{ext}", files::file_name(name))).filter(title, &[ext])
 }

@@ -19,8 +19,11 @@ impl Studio {
         self.lane = Default::default();
         self.rack = Default::default();
         self.inserts = Default::default();
+        self.edits.take();
+        self.heard.clear();
         self.stop();
-        self.status.clear();
+        self.seek(0.);
+        self.clear_status();
     }
     pub(super) fn changed(&mut self) {
         self.clear_tab_redo();
@@ -148,6 +151,9 @@ impl Studio {
                     if to.is_some() {
                         p.repeat = false
                     }
+                    if !self.playing {
+                        self.play_origin = self.beat;
+                    }
                     self.playing = true;
                     self.producer.audition_end = to;
                     player.update(&p, self.beat, true);
@@ -210,7 +216,7 @@ impl Studio {
                 Export::Mix => self.perform(Action::Wav)?,
                 Export::Midi => self.perform(Action::Midi)?,
                 Export::Stems => {
-                    if self.exporting.is_none() {
+                    if !self.exports.busy() {
                         self.ask_stem_folder()
                     }
                 }

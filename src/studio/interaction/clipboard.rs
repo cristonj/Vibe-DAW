@@ -48,7 +48,11 @@ fn clips_copy_paste_at_the_playhead_and_undo() {
     let before = h.studio.project.clone();
     h.tick(vec![Event::Paste(text.clone())]);
     assert!(h.studio.project == before);
-    assert!(h.studio.status.contains("bar 2"), "{}", h.studio.status);
+    assert!(
+        h.studio.last_status.contains("bar 2"),
+        "{}",
+        h.studio.last_status
+    );
     h.tick(vec![Event::Paste("words from elsewhere".into())]);
     assert!(h.studio.project == before);
     h.studio.perform(Action::Undo).unwrap();

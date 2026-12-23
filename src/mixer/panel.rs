@@ -1,15 +1,11 @@
 use super::*;
-use crate::{audio, dsp::analysis, edit, model::*};
-use std::sync::mpsc::{self, Receiver};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use crate::{
+    audio,
+    dsp::analysis,
+    edit,
+    editor::audio::work::{self, Reads},
+    model::*,
 };
-type Work = anyhow::Result<Output>;
-enum Output {
-    Edit(Box<Project>, String),
-    Spectrum(Option<u64>, [f32; 10], Option<(String, Option<f32>)>),
-}
 #[derive(Default)]
 pub(crate) struct Panel {
     pub(crate) instrument: Option<u64>,
@@ -17,109 +13,59 @@ pub(crate) struct Panel {
     pub(crate) source: usize,
     pub(super) effects: Option<Option<u64>>,
     pub(super) clipboard: Option<ChannelFx>,
-    pub(super) spectrum: Option<[f32; 10]>,
-    pub(super) master_spectrum: Option<[f32; 10]>,
-    pub(super) levels: Option<(String, Option<f32>)>,
+    pub(crate) levels: Option<Loudness>,
     pub(super) target: bool,
-    progress: Arc<AtomicUsize>,
-    job: Option<(String, Project, Receiver<Work>)>,
+}
+/// A measured song and what it measured.
+pub(crate) struct Loudness {
+    pub text: String,
+    pub lufs: Option<f32>,
+    pub song: Project,
+}
+fn render_channel(s: &Studio, id: u64, freeze: bool) {
+    let Some(i) = s.project.tracks.iter().position(|t| t.channel_id() == id) else {
+        return;
+    };
+    let (label, reads) = if freeze {
+        ("Freezing track", Reads::Dry(id))
+    } else {
+        ("Bouncing audio", Reads::Mix(vec![id], None))
+    };
+    let again = work::again(move |s| render_channel(s, id, freeze));
+    work::start(s, label, reads, again, move |p, progress| {
+        let total = p.clock().seconds(p.beats().into()) * f64::from(audio::EXPORT_RATE);
+        let stop = progress.part(0., 0.95).frames(total);
+        if freeze {
+            let frames = audio::render_track(p, i, &stop)?;
+            edit::freeze(p, i, frames)
+        } else {
+            let frames = audio::render_range(p, 0., p.beats(), Some(&[i]), false, &stop)?;
+            let name = format!("{} bounce", p.tracks[i].name);
+            edit::bounce(p, &[i], &name, 0., frames)
+        }
+    });
 }
 impl Studio {
-    fn worker(&mut self, name: &str, f: impl FnOnce(Project) -> Work + Send + 'static) {
-        let panel = &mut self.inserts.panel;
-        if panel.job.is_some() {
-            self.status = "Finish the current render first".into();
-            return;
-        }
-        panel.progress.store(0, Ordering::Relaxed);
-        let p = self.project.clone();
-        let (tx, rx) = mpsc::channel();
-        panel.job = Some((name.into(), p.clone(), rx));
-        std::thread::spawn(move || {
-            let _ = tx.send(f(p));
-        });
-    }
-    pub(crate) fn instrument_job(
-        &mut self,
-        f: impl FnOnce(&mut Project) -> anyhow::Result<String> + Send + 'static,
-    ) {
-        self.worker("Preparing sampler", move |mut p| {
-            let msg = f(&mut p)?;
-            p.validate()?;
-            Ok(Output::Edit(Box::new(p), msg))
-        });
-    }
     pub(super) fn render_channel(&mut self, i: usize, freeze: bool) {
-        let progress = self.inserts.panel.progress.clone();
-        self.worker(
-            if freeze {
-                "Freezing track"
-            } else {
-                "Bouncing audio"
-            },
-            move |mut p| {
-                let report = || {
-                    progress.fetch_add(4096, Ordering::Relaxed);
-                    false
-                };
-                let msg = if freeze {
-                    let frames = audio::render_track(&p, i, &report)?;
-                    edit::freeze(&mut p, i, frames)?
-                } else {
-                    let frames =
-                        audio::render_range(&p, 0., p.beats(), Some(&[i]), false, &report)?;
-                    let name = format!("{} bounce", p.tracks[i].name);
-                    edit::bounce(&mut p, &[i], &name, 0., frames)?
-                };
-                p.validate()?;
-                Ok(Output::Edit(Box::new(p), msg))
-            },
-        );
+        render_channel(self, self.project.tracks[i].channel_id(), freeze);
     }
     pub(super) fn show_effects(&mut self, i: Option<usize>) {
         self.inserts.panel.effects = Some(i.map(|i| self.project.tracks[i].channel_id()));
-        if i.is_some() {
-            self.inserts.panel.spectrum = None;
-        }
-        self.analyze(i, false);
     }
     pub(super) fn measure(&mut self) {
         self.inserts.panel.effects = Some(None);
-        self.analyze(None, true);
-    }
-    pub(super) fn analyze(&mut self, i: Option<usize>, full: bool) {
-        self.worker(
-            if full {
-                "Measuring loudness"
-            } else {
-                "Rendering spectrum"
-            },
-            move |p| {
-                let end = if full { p.beats() } else { p.beats().min(16.) };
-                let frames = audio::render_range(
-                    &p,
-                    0.,
-                    end,
-                    i.as_ref().map(std::slice::from_ref),
-                    i.is_none(),
-                    &|| false,
-                )?;
-                let levels = full.then(|| {
-                    let l = analysis::levels(&frames, 48000);
-                    let fmt =
-                        |v: Option<f32>| v.map_or_else(|| "silent".into(), |v| format!("{v:.1}"));
-                    (
-                        format!("{} LUFS    {} dBTP", fmt(l.lufs), fmt(l.true_peak_dbfs)),
-                        l.lufs,
-                    )
-                });
-                Ok(Output::Spectrum(
-                    i.map(|j| p.tracks[j].channel_id()),
-                    analysis::spectrum(&frames, 48000),
-                    levels,
-                ))
-            },
-        );
+        work::measure(self, |p, progress| {
+            let total = p.clock().seconds(p.beats().into()) * f64::from(audio::EXPORT_RATE);
+            let stop = progress.part(0., 0.9).frames(total);
+            let frames = audio::render_range(&p, 0., p.beats(), None, true, &stop)?;
+            let l = analysis::levels(&frames, audio::EXPORT_RATE);
+            let fmt = |v: Option<f32>| v.map_or_else(|| "silent".into(), |v| format!("{v:.1}"));
+            Ok(Loudness {
+                text: format!("{} LUFS    {} dBTP", fmt(l.lufs), fmt(l.true_peak_dbfs)),
+                lufs: l.lufs,
+                song: p,
+            })
+        });
     }
     pub(crate) fn channel_windows(&mut self, ctx: &Context) {
         if self.capture_target("master-effects") {
@@ -149,7 +95,7 @@ impl Studio {
             if self.capture_target("effects") {
                 self.project.tracks[0].fx = super::effects::preset("Vocal");
                 self.inserts.panel.effects = Some(Some(id));
-                self.inserts.panel.spectrum = Some(analysis::spectrum(&frames, 48000));
+                self.heard.example(0, &frames);
             } else if self.capture_target("slice-sampler") {
                 if edit::bounce(
                     &mut self.project,
@@ -170,67 +116,7 @@ impl Studio {
                 self.inserts.panel.instrument = Some(id);
             }
         }
-        let panel = &mut self.inserts.panel;
-        if let Some((title, original, rx)) = &panel.job {
-            match rx.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => {
-                    Window::new(title)
-                        .resizable(false)
-                        .collapsible(false)
-                        .show(ctx, |ui| {
-                            let frames = panel.progress.load(Ordering::Relaxed);
-                            if frames > 0 {
-                                let total =
-                                    original.clock().seconds(original.beats() as f64) * 48000.;
-                                ui.add(
-                                    ProgressBar::new((frames as f32 / total as f32).min(0.99))
-                                        .show_percentage(),
-                                );
-                            } else {
-                                ui.spinner();
-                            }
-                        });
-                    ctx.request_repaint_after(std::time::Duration::from_millis(60));
-                }
-                result => {
-                    match result.unwrap_or_else(|_| Err(anyhow::anyhow!("Render stopped"))) {
-                        Ok(Output::Edit(p, msg)) => {
-                            if *original == self.project
-                                && original
-                                    .tracks
-                                    .iter()
-                                    .zip(&self.project.tracks)
-                                    .all(|(a, b)| a.same_identity(b))
-                            {
-                                self.project = *p;
-                                self.status = msg;
-                            } else {
-                                self.status = "Project changed during render. Please retry.".into();
-                            }
-                        }
-                        Ok(Output::Spectrum(id, s, l)) => {
-                            if let Some(id) = id {
-                                if self
-                                    .floating
-                                    .effects
-                                    .track(&self.project)
-                                    .is_some_and(|i| self.project.tracks[i].channel_id() == id)
-                                {
-                                    panel.spectrum = Some(s);
-                                }
-                            } else {
-                                panel.master_spectrum = Some(s);
-                            }
-                            if l.is_some() {
-                                panel.levels = l;
-                            }
-                        }
-                        Err(e) => self.status = e.to_string(),
-                    }
-                    panel.job = None;
-                }
-            }
-        }
+        work::poll(ctx, self);
         self.effects_window(ctx);
         self.instrument_window(ctx);
     }
@@ -247,7 +133,7 @@ fn narrow_channel_editors_render_on_their_own_track() {
         app.inserts.panel.effects = Some(Some(id));
         app.project.tracks[1].fx = super::effects::preset("Vocal");
         app.project.tracks.swap(0, 1);
-        for caption in ["Refresh spectrum", "Add files"] {
+        for caption in ["Press Play to see the spectrum", "Add files"] {
             let before = app.project.clone();
             let mut visible = false;
             for _ in 0..3 {
@@ -275,4 +161,13 @@ fn narrow_channel_editors_render_on_their_own_track() {
             app.inserts.panel.instrument = Some(id);
         }
     }
+}
+
+#[test]
+fn opening_effects_renders_nothing() {
+    let ctx = Context::default();
+    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx));
+    s.show_effects(Some(0));
+    s.show_effects(None);
+    assert!(!s.edits.borrow().busy());
 }

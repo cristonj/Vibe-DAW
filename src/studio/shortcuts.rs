@@ -106,7 +106,7 @@ macro_rules! chord {
 }
 commands! {
     Play, "Play or pause", "Play or pause", [Space], Transport, "start listen hear pause";
-    Stop, "Stop and rewind", "Stop and rewind", [Home], Transport, "halt beginning";
+    Stop, "Stop and rewind", "Stop", [Home], Transport, "halt beginning rewind";
     Record, "Record", "Record", [R], Studio, "microphone take audio midi";
     LoopToggle, "Loop on or off", "Loop on or off", [C], Transport, "repeat cycle";
     BarBack, "Back one bar", "Back one bar", [PageUp], Transport, "previous rewind playhead";

@@ -1,4 +1,5 @@
 use super::*;
+use crate::work::{Part, Progress};
 #[allow(dead_code)]
 pub fn render_range(
     p: &Project,
@@ -80,16 +81,31 @@ pub(super) fn wav<W: Write + Seek>(
     max: u64,
     mono: bool,
 ) -> Result<()> {
-    write_pcm(out, p, sr, beat, max, mono, 16)
+    let pcm = Pcm {
+        rate: sr,
+        mono,
+        bits: 16,
+    };
+    write_pcm(out, p, pcm, beat, max, Progress::default().whole())
+}
+/// How a mix is written: samples per second, channels and bits per sample.
+#[derive(Clone, Copy)]
+pub(super) struct Pcm {
+    pub rate: u32,
+    pub mono: bool,
+    pub bits: u16,
 }
 pub(super) fn write_pcm<W: Write + Seek>(
     out: W,
     p: &Project,
-    sr: u32,
+    Pcm {
+        rate: sr,
+        mono,
+        bits,
+    }: Pcm,
     beat: f32,
     max: u64,
-    mono: bool,
-    bits: u16,
+    progress: Part,
 ) -> Result<()> {
     let mut engine = Renderer::new(p, sr, false);
     engine.check_plugins()?;
@@ -98,6 +114,8 @@ pub(super) fn write_pcm<W: Write + Seek>(
         engine.position < engine.end,
         "Place the playhead inside the song"
     );
+    let start = engine.position;
+    let frames = max.min(engine.end + live::tail(p, sr) - start).max(1);
     let mut w = hound::WavWriter::new(
         out,
         hound::WavSpec {
@@ -111,7 +129,10 @@ pub(super) fn write_pcm<W: Write + Seek>(
             },
         },
     )?;
-    for _ in 0..max {
+    for n in 0..max {
+        if n % 4096 == 0 {
+            progress.step(n as f64 / frames as f64)?;
+        }
         let Some([left, right]) = engine.next_offline() else {
             break;
         };
@@ -130,24 +151,16 @@ pub(super) fn write_pcm<W: Write + Seek>(
     }
     engine.check_plugins()?;
     w.finalize()?;
-    Ok(())
+    progress.step(1.)
 }
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Copy)]
 pub struct Stems {
     pub master: bool,
     pub normalize: bool,
     pub tail: f32,
-    pub progress: Arc<AtomicU32>,
-    pub cancel: Arc<AtomicBool>,
 }
 impl Stems {
-    fn write_stem<W: Write + Seek>(
-        &self,
-        out: W,
-        song: &Project,
-        number: usize,
-        total: usize,
-    ) -> Result<()> {
+    fn write_stem<W: Write + Seek>(&self, out: W, song: &Project, progress: Part) -> Result<()> {
         let mut writer = hound::WavWriter::new(
             out,
             hound::WavSpec {
@@ -162,14 +175,6 @@ impl Stems {
         engine.end = (engine.clock.seconds(song.beats() as f64) * engine.rate).round() as u64
             + (self.tail.clamp(0., 10.) * EXPORT_RATE as f32).round() as u64;
         engine.check_plugins()?;
-        let progress = |frac: f64| -> Result<()> {
-            ensure!(!self.cancel.load(Relaxed), "Stem export cancelled");
-            self.progress.store(
-                (100. * (number as f64 + frac) / total as f64) as u32,
-                Relaxed,
-            );
-            Ok(())
-        };
         // Measure and write exactly the same performance, even with an
         // instrument that varies between passes. Spill long takes to disk.
         let mut spool = self
@@ -179,7 +184,7 @@ impl Stems {
         while let Some(frame) = engine.next_offline() {
             if engine.position % 1024 == 1 {
                 let frac = engine.position as f64 / engine.end as f64;
-                progress(if self.normalize { frac * 0.9 } else { frac })?;
+                progress.step(if self.normalize { frac * 0.9 } else { frac })?;
             }
             if let Some(raw) = &mut spool {
                 for v in frame {
@@ -201,7 +206,7 @@ impl Stems {
             let mut reader = std::io::BufReader::new(raw);
             for i in 0..engine.position {
                 if i % 4096 == 0 {
-                    progress(0.9 + 0.1 * i as f64 / engine.position as f64)?;
+                    progress.step(0.9 + 0.1 * i as f64 / engine.position as f64)?;
                 }
                 for _ in 0..2 {
                     let mut bytes = [0; 4];
@@ -216,7 +221,7 @@ impl Stems {
     }
 
     /// Solo each populated track in turn, retaining its bus routing.
-    pub fn export(&self, p: &Project, folder: &Path) -> Result<String> {
+    pub(crate) fn export(&self, p: &Project, folder: &Path, progress: &Progress) -> Result<String> {
         let mut song = p.clone();
         let total = p.tracks.iter().filter(|t| !t.clips.is_empty()).count();
         ensure!(total > 0, "No clips to export");
@@ -233,17 +238,18 @@ impl Stems {
                 // Disabled channels require no score or plug-in preparation.
                 ch.disabled = p.tracks[j].disabled || ch.mute;
             }
-            let name = t
-                .name
-                .replace(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c), "_");
+            let name = files::file_name(&t.name);
             let path = folder.join(format!("{:02} {name}.wav", i + 1));
             files::atomic(&path, |f| {
-                self.write_stem(std::io::BufWriter::new(f), &song, number, total)
+                let step = |n: usize| n as f64 / total as f64;
+                let part = progress.part(step(number), step(number + 1));
+                self.write_stem(std::io::BufWriter::new(f), &song, part)
             })?;
         }
         Ok(format!("Exported {total} stems to {}", folder.display()))
     }
 }
+#[cfg(test)]
 pub fn export(p: &Project, path: &Path) -> Result<()> {
     files::atomic(path, |f| {
         wav(
@@ -300,7 +306,7 @@ fn routing_and_stems() {
         tail: 0.5,
         ..Default::default()
     }
-    .export(&p, dir.path())
+    .export(&p, dir.path(), &Progress::default())
     .unwrap();
     assert_eq!(dir.path().read_dir().unwrap().count(), 2);
     for entry in dir.path().read_dir().unwrap() {
@@ -326,7 +332,7 @@ fn normalized_stem_is_the_original_divided_by_its_peak() -> Result<()> {
             normalize,
             ..Default::default()
         }
-        .write_stem(&mut data, &p, 0, 1)?;
+        .write_stem(&mut data, &p, Progress::default().whole())?;
         data.rewind()?;
         Ok(hound::WavReader::new(data)?
             .into_samples::<f32>()

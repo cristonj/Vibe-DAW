@@ -160,7 +160,7 @@ impl Performance {
         let exp = n.expression;
         let interval = index.interval(n);
         let mut adsr = [0., 0., 1., 0.];
-        let layers = t.sampler.as_ref().map(|s| {
+        let mut layers = t.sampler.as_ref().map(|s| {
             adsr = [s.attack, s.decay, s.sustain, s.release];
             let mut layers = vec![];
             let mut longest = 0.;
@@ -214,6 +214,7 @@ impl Performance {
         // then visit only points actually crossed by this note.
         let mut cursors = [0usize; 8];
         let mut phase = 0.;
+        let mut top = 1f64;
         for i in 0..=length.div_ceil(stride) {
             let age = i * stride;
             let time = age as f64 / sr as f64;
@@ -254,7 +255,12 @@ impl Performance {
                 _ => (),
             }
             table.push((phase, gain));
-            phase += stride as f64 / sr as f64 * 2f64.powf(bend as f64 / 12.);
+            let bent = 2f64.powf(bend as f64 / 12.);
+            top = top.max(bent);
+            phase += stride as f64 / sr as f64 * bent;
+        }
+        for l in layers.iter_mut().flatten() {
+            l.audio.tune(sr, top);
         }
         e.performance = Some(Box::new(Self {
             table,

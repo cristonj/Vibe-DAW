@@ -40,6 +40,7 @@ impl Channel {
             let end = (sample.frames.len() as f64 * sr as f64 / sample.rate as f64).ceil() as u64;
             let mut r = Recording::new(sample, &Clip::new("", 0., 1.));
             r.raw = true;
+            r.tune(sr, 1.);
             return vec![Event {
                 performance: None,
                 touch: None,
@@ -80,6 +81,7 @@ impl Channel {
                         Recording::prepared(crate::dsp::stretch::prepared(&sample, c, &clock), c)
                     }
                 };
+                recording.tune(sr, 1.);
                 recording.equal = overlaps.get(clip_index).copied().unwrap_or(false);
                 events.push(Event {
                     performance: None,

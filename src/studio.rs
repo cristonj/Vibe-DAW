@@ -7,6 +7,7 @@ mod caption;
 mod closed_threads;
 pub(crate) mod controllers;
 mod dialogs;
+mod exports;
 mod feedback;
 pub(crate) mod floating;
 mod footer;

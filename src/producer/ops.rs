@@ -1131,7 +1131,8 @@ fn align(
     let start = k.seconds(c.start.into());
     let beat = |s: f32| k.beat(start + s as f64) as f32;
     let mut markers: Vec<WarpMarker> = vec![];
-    for (from, to) in analysis::align(&take, &lead, audio::EXPORT_RATE, cancel) {
+    for (from, to) in analysis::align(&take, audio::EXPORT_RATE, &lead, audio::EXPORT_RATE, cancel)
+    {
         let m = WarpMarker {
             source: edit::clips::source(&k, &c, beat(from)),
             beat: beat(to) - c.start,

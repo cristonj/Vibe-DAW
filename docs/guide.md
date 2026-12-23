@@ -47,7 +47,7 @@ Vibe checks GitHub for a new release when it starts. When one is out, an **Updat
 
 ## First session
 
-1. **Play the demo.** Press **Space** to play or pause Afterglow. **Home** stops playback.
+1. **Play the demo.** Press **Space** to play or pause Afterglow. **Home** stops and goes back to where playback started. Press it again for bar 1.
 2. **Move around.** Click a ruler to seek immediately. Drag the timeline or piano roll ruler to preview a position while the music keeps playing, then release to jump there. **Loop** repeats the bar range shown above the timeline. Open that range to change it, adjust swing or fit the song.
 3. **Start your own.** **File → New project** opens a blank session. Choose **+ Add track**, drag in files or use **Import**. Several files come in together as one undo step. Audio starts at the playhead. MIDI becomes editable tracks from beat zero.
 4. **Arrange clips.** Double-click an empty bar to create a clip. Hover over a short clip to see its full name. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. **Ctrl+C** and **Ctrl+V** copy clips to the playhead, also into another project. Use separate tracks to layer parts at the same time.
@@ -96,7 +96,7 @@ Move the playhead to the punch-in point and click the round **Record** button be
 
 Enable **Play arrangement while recording** to hear the backing track. Choose a one- or two-bar count-in for a click before capture begins. **Punch** starts at the first bar and stops at the beginning of the end bar. Enable **Loop** for repeated passes. The audio dock lists up to 64 complete passes with the last selected. Play, choose, rate or delete passes there. If you stop during the first pass, Vibe keeps that partial recording. Once a pass completes, the unfinished tail is outside the selected clip.
 
-Use **Record into** to choose an existing audio track with room for the take. Overlapping material goes to a new track. Lyrics appear above the level meter while recording. Use headphones to keep that playback out of the mic. Click **Record**, then **Stop & keep** or press **Space**. **Keep & retry** keeps the take and returns to setup at the same start. Press Record when ready. Watch the recent input peaks and the pass counter during loop recording. By default Vibe places the 24-bit take on a new audio track. Undo removes the take in one step. If a take extends beyond the loop, Vibe turns repeat off so you can hear the whole performance.
+Use **Record into** to choose an existing audio track with room for the take. Takes are numbered after the track, such as **Vocals · take 3**. If something is already there, the take goes to a new track and Vibe says which. Lyrics appear above the level meter while recording. Use headphones to keep that playback out of the mic. Click **Record**, then **Stop & keep** or press **Space**. **Keep & retry** keeps the take and returns to setup at the same start. Press Record when ready. Watch the recent input peaks and the pass counter during loop recording. By default Vibe places the 24-bit take on a new audio track. Undo removes the take in one step. If a take extends beyond the loop, Vibe turns repeat off so you can hear the whole performance.
 
 ![Recording setup with channel selection, meter and backing-track switch](../site/recording.webp)
 
@@ -126,9 +126,9 @@ Select notes to adjust the incoming and outgoing bend, pressure, timbre, pan and
 
 ### Record MIDI
 
-Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **Record MIDI**, then play the computer keys from A through P. A starts on middle C.
+Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **Record MIDI**, then play the computer keys from A through P. A starts on middle C. **Z** and **X** move the keys down or up an octave, **C** and **V** play softer or harder.
 
-Choose a count-in of up to eight beats and optional timing snap to the piano grid. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
+Choose a count-in of up to eight beats and optional timing snap to the piano grid. Snap moves where a note starts and keeps the length you played. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
 
 ![Piano roll with a broken F minor chord and a short answering phrase](../site/piano.webp)
 
@@ -140,11 +140,11 @@ Each channel has level, pan, mute and solo, plus low pass, drive, echo and space
 
 Choose **File → Control sounds…** to adjust the clicks for switches and keys and the ticks as a dial or fader moves. Use **Test click** to hear the level. They start at 42% and stay quiet during playback and auditions unless you enable **Also during playback**. Control sounds go only to your speakers or headphones. They stay out of exports and the audio you attach to a Producer message.
 
-Open **Effects** on a track, bus or master. Start with a preset or double-click the EQ to add a band. Drag a node to change frequency and gain, scroll over it to change Q, or right-click for filter type, reset and removal. **Refresh spectrum** renders up to the first 16 beats. The response line shows the EQ and high pass at the 48 kHz export rate.
+Open **Effects** on a track, bus or master. Start with a preset or double-click the EQ to add a band. Drag a node to change frequency and gain, scroll over it to change Q, or right-click for filter type, reset and removal. Press Play to see the spectrum. It stays after you stop. The response line shows the EQ and high pass at the 48 kHz export rate.
 
 Switch the compressor, gate, echo, reverb or limiter on to reveal its settings. Drag a number or click to type. On tracks, set **Wet** above zero for audible echo or reverb. **Copy** and **Paste** transfer the channel effects. Track wet levels and routing stay local. On the master, choose **Measure loudness** to render the song and compare integrated LUFS against -14 or -9. The peak reading is in dBTP. Measure again after changing the mix.
 
-Right-click a strip name for **Channel** to disable it, label its folder or override swing. **Freeze** renders a track in the background and keeps the original clips for **Unfreeze**. **Bounce to audio** creates an audio track. Wait for the render to finish before editing the song. Vibe discards a render if the source project changes.
+Right-click a strip name for **Channel** to disable it, label its folder or override swing. **Freeze** renders a track in the background and keeps the original clips for **Unfreeze**. **Bounce to audio** creates an audio track. You can keep editing while it renders, and **Cancel** stops it. Fader and pan moves never cost you a freeze. If you change the notes or effects it is made from, Vibe asks whether to use the result anyway or run it again.
 
 ### Build a sampler
 
@@ -208,6 +208,8 @@ Press **L** outside a text field or choose **Prompter** in the lyrics dock. Drag
 
 ### Export
 
+The footer shows the format and percentage of a running export, with **Cancel**. When it is done, **Show in folder** opens the place. You can keep working meanwhile.
+
 - **Export audio** defaults to 48 kHz, 24-bit stereo WAV. Choose mono or stereo, 44.1–96 kHz and 16-bit, 24-bit or 32-bit float for WAV. FLAC, AIFF, MP3, AAC, Opus and Vorbis require an installed FFmpeg with the corresponding encoder on PATH. Rate, depth and bitrate options depend on the format. The window shows about how large the file will be.
 - **Vibe project** writes a separate `.vibe` copy with its audio included. You keep working in the original, unlike **Save as**. In compact windows use **File / Arrangement / Export Vibe project**.
 - **DAWproject** packages arrangement notes and source audio for another compatible editor. Use stems alongside it to preserve the sound of your mix.
@@ -233,7 +235,7 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 
 | Keys | Action |
 | --- | --- |
-| **Space** / **Home** | Play or pause / stop |
+| **Space** / **Home** | Play or pause / stop, twice for bar 1 |
 | **R** / **C** | Record / turn the loop on or off |
 | **PageUp** / **PageDown** | Back / forward one bar |
 | **Shift+PageUp** / **Shift+PageDown** | Previous / next section |
@@ -288,7 +290,7 @@ Select an audio clip and open **Audio**. Use the magnifiers or drag the percenta
 
 **Match song tempo** lets you correct detected BPM, halve or double it, follow tempo changes, or fit a bar count. Stretch preserves pitch. Varispeed changes pitch and speed together. Enable **Keep voice character** to adjust formants independently. While processing, the raw waveform remains visible.
 
-**Audio tools** includes repair, tuning, alignment, estimated stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal. Repair and tuning use the original recording and preserve timing edits. Undo restores the previous recording. Alignment needs recordings with the same sample rate. A background result is discarded if the song changes while it runs.
+**Audio tools** includes repair, tuning, alignment, estimated stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal. Repair and tuning use the original recording and preserve timing edits. Undo restores the previous recording. Alignment works between recordings with different sample rates. You can keep editing while a tool runs. Its result lands next to your edits. If you change the clip it is working on, Vibe asks whether to use the result anyway or run it again.
 
 ### Formats and limits
 

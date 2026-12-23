@@ -87,17 +87,18 @@ impl Studio {
             if item(ui, "Duplicate project", &self.key_hint(Command::Fork), None) {
                 steps.extend([Step::Switch(id), Step::Fork(id)])
             }
-            #[cfg(windows)]
+            let reveal = if cfg!(windows) {
+                "Reveal file in Explorer"
+            } else if cfg!(target_os = "macos") {
+                "Reveal file in Finder"
+            } else {
+                "Show in folder"
+            };
             if let Some(path) = path
-                && item(ui, "Reveal file in Explorer", "", None)
+                && item(ui, reveal, "", None)
             {
-                let _ = std::process::Command::new("explorer.exe")
-                    .arg("/select,")
-                    .arg(path)
-                    .spawn();
+                let _ = crate::studio::exports::reveal(path);
             }
-            #[cfg(not(windows))]
-            let _ = path;
             if !steps.is_empty() {
                 plan(ui.ctx(), steps);
             }

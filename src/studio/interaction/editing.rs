@@ -42,7 +42,7 @@ fn delete_after_a_header_click_removes_the_track_and_undo_restores_it() {
     h.key(Key::Delete);
     assert_eq!(h.studio.project.tracks.len(), before.tracks.len() - 1);
     assert_eq!(h.studio.project.tracks[0], before.tracks[1]);
-    assert!(h.studio.status.contains("Header"));
+    assert!(h.studio.last_status.contains("Header"));
     let left = h.studio.project.clone();
     h.key(Key::Delete);
     assert!(

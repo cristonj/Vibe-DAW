@@ -6,6 +6,7 @@ use crate::{
 use std::sync::{Arc, OnceLock};
 pub(crate) mod jobs;
 mod wave;
+pub(crate) mod work;
 use jobs::Tool;
 
 #[derive(Clone, Default)]
@@ -61,7 +62,7 @@ impl Controls {
 fn tools_menu(ui: &mut Ui, s: &Studio, ids: &[edit::ClipId], v: &mut Controls) {
     let run = |ui: &mut Ui, name: &str, tool| {
         if menu::clicked(ui, name) {
-            jobs::run(ui.ctx(), s, ids.to_vec(), tool)
+            jobs::run(s, ids.to_vec(), tool)
         }
     };
     context::submenu(ui, "Repair", |ui| {
@@ -127,17 +128,15 @@ fn tools_menu(ui: &mut Ui, s: &Studio, ids: &[edit::ClipId], v: &mut Controls) {
         ScrollArea::vertical().max_height(240.).show(ui, |ui| {
             for (i, t) in s.project.tracks.iter().enumerate() {
                 for (j, c) in t.clips.iter().enumerate() {
-                    if let Some(k) = c.sample
-                        && !ids.contains(&(i, j))
-                    {
-                        run(ui, &format!("{} · {}", t.name, c.name), Tool::Align(k))
+                    if c.sample.is_some() && !ids.contains(&(i, j)) {
+                        run(ui, &format!("{} · {}", t.name, c.name), Tool::Align(c.id.0))
                     }
                 }
             }
         });
     });
     if menu::clicked(ui, "Write lyrics from vocal") {
-        jobs::lyrics(ui.ctx(), s, ids.to_vec());
+        jobs::lyrics(s, ids.to_vec());
     }
     run(ui, "Split into stems (estimate)", Tool::Stems);
     run(ui, "Detect key and tempo", Tool::Detect);

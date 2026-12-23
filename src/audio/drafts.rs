@@ -36,6 +36,17 @@ impl Windows {
         }
         [0.; 2]
     }
+    /// The packed frames of `part`, when one window holds all of it.
+    pub(super) fn slice<'a>(&self, frames: &'a [Frame], part: Range<usize>) -> Option<&'a [Frame]> {
+        let mut base = 0;
+        for r in &self.ranges {
+            if r.start <= part.start && r.end >= part.end {
+                return frames.get(base + part.start - r.start..base + part.end - r.start);
+            }
+            base += r.len();
+        }
+        None
+    }
 }
 
 struct Draft {
@@ -232,5 +243,40 @@ fn window_covers_interpolation_and_crossfade_across_loop() {
     for i in 1300..1660 {
         let t = i as f64 / 2000.;
         assert_eq!(draft.frame(t, 1.), full.frame(t, 1.));
+    }
+}
+#[test]
+fn window_covers_a_hard_loop_seam() {
+    let audio = Sample::transient((0..1000).map(|i| [(i as f32).sin(); 2]).collect(), 1000);
+    let mut c = Clip::new("loop", 0., 8.);
+    c.repeat = true;
+    let mut full = Recording::new(audio.clone(), &c);
+    full.offset = 0.4;
+    for looped in [None, Some((100., 700., 0.))] {
+        full.looped = looped;
+        // Just before the seam, across it and just after it.
+        for (from, to) in [
+            (0.6, 0.69),
+            (0.65, 0.75),
+            (0.701, 0.72),
+            (0.98, 0.99),
+            (1.001, 1.01),
+        ] {
+            let ranges = full.heard(from, to);
+            let frames = ranges
+                .iter()
+                .flat_map(|r| audio.frames[r.clone()].iter().copied())
+                .collect();
+            let mut draft = full.clone();
+            draft.sample = Sample::sparse(frames, 1000);
+            draft.windows = Some(Arc::new(Windows {
+                count: 1000,
+                ranges,
+            }));
+            for i in 0..=((to - from) * 3000.) as usize {
+                let t = from + i as f64 / 3000.;
+                assert_eq!(draft.frame(t, 1.), full.frame(t, 1.), "{t}");
+            }
+        }
     }
 }

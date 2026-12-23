@@ -540,16 +540,28 @@ pub fn silences(
 
 /// Warp map aligning `take` to `guide`: (take second, guide second) pairs,
 /// strictly increasing in both, from the shapes of their attacks and energy.
-pub fn align(take: &[Frame], guide: &[Frame], rate: u32, cancel: Cancel) -> Vec<(f32, f32)> {
+/// The recordings can have different sample rates.
+pub fn align(
+    take: &[Frame],
+    rate: u32,
+    guide: &[Frame],
+    guide_rate: u32,
+    cancel: Cancel,
+) -> Vec<(f32, f32)> {
     if take.is_empty() || guide.is_empty() || cancel() {
         return vec![];
     }
-    let hop = (rate as usize / 100)
-        .max(take.len().max(guide.len()).div_ceil(4000))
+    let (rate, guide_rate) = (rate.max(1) as usize, guide_rate.max(1) as usize);
+    // Both are cut into steps of the same duration, counted in frames of the take.
+    let hop = (rate / 100)
+        .max(take.len().div_ceil(4000))
+        .max((guide.len() * rate).div_ceil(guide_rate * 4000))
         .max(1);
-    let features = |x: &[Frame]| {
-        let mut e: Vec<_> = x
-            .chunks(hop)
+    let features = |x: &[Frame], own: usize| {
+        let edge = |i: usize| (i * hop * own / rate).min(x.len());
+        let mut e: Vec<_> = (0..)
+            .map(|i| &x[edge(i)..edge(i + 1).max(edge(i) + 1).min(x.len())])
+            .take_while(|s| !s.is_empty())
             .map(|s| (s.iter().flatten().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt())
             .collect();
         let max = e.iter().copied().fold(1e-9, f32::max);
@@ -563,8 +575,8 @@ pub fn align(take: &[Frame], guide: &[Frame], rate: u32, cancel: Cancel) -> Vec<
             })
             .collect::<Vec<_>>()
     };
-    let x = features(take);
-    let y = features(guide);
+    let x = features(take, rate);
+    let y = features(guide, guide_rate);
     let w = y.len() + 1;
     let mut path = vec![0u8; w * (x.len() + 1)];
     let mut row = vec![f32::INFINITY; w];
@@ -592,7 +604,10 @@ pub fn align(take: &[Frame], guide: &[Frame], rate: u32, cancel: Cancel) -> Vec<
     }
     let (mut i, mut j) = (x.len(), y.len());
     let r = rate as f32;
-    let mut out = vec![(take.len() as f32 / r, guide.len() as f32 / r)];
+    let mut out = vec![(
+        take.len() as f32 / r,
+        guide.len() as f32 / guide_rate as f32,
+    )];
     while i > 0 && j > 0 {
         let dir = path[i * w + j];
         if dir != 2 {
@@ -615,4 +630,29 @@ pub fn align(take: &[Frame], guide: &[Frame], rate: u32, cancel: Cancel) -> Vec<
     out.push((0., 0.));
     out.reverse();
     out
+}
+
+#[test]
+fn align_accepts_different_sample_rates() {
+    let hits = |rate: u32, shift: f32| {
+        let mut x = vec![[0.; 2]; rate as usize * 3];
+        for t in [0.3, 0.8, 1.1, 1.9, 2.4] {
+            let at = ((t + shift) * rate as f32) as usize;
+            for (n, f) in x[at..at + rate as usize / 20].iter_mut().enumerate() {
+                *f = [(n as f32 * 0.3).sin() * (1. - n as f32 * 20. / rate as f32); 2];
+            }
+        }
+        x
+    };
+    for (a, b) in [(44_100, 48_000), (48_000, 44_100), (48_000, 48_000)] {
+        let map = align(&hits(a, 0.05), a, &hits(b, 0.), b, &|| false);
+        for t in [0.3_f32, 0.8, 1.1, 1.9, 2.4] {
+            let near = map
+                .iter()
+                .min_by(|p, q| (p.1 - t).abs().total_cmp(&(q.1 - t).abs()))
+                .unwrap();
+            assert!((near.1 - t).abs() < 0.011, "{near:?}");
+            assert!((near.0 - near.1 - 0.05).abs() < 0.0101, "{near:?}");
+        }
+    }
 }

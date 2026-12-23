@@ -9,26 +9,54 @@ pub(super) fn time_text(clock: &crate::model::Clock, beat: f32) -> String {
     format!("{minutes:02}:{seconds:02}.{}", ms / 100 % 10)
 }
 
+/// What can be done about the message in the footer.
+#[derive(Clone, Copy, PartialEq)]
+enum Tail {
+    Cancel,
+    Show,
+    Dismiss,
+}
+impl Tail {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Cancel => "Cancel",
+            Self::Show => "Show in folder",
+            Self::Dismiss => "Dismiss",
+        }
+    }
+}
+
 impl Studio {
     pub(super) fn show_footer(&mut self, ctx: &Context) -> bool {
-        if self.status != self.last_status {
-            self.last_status.clone_from(&self.status);
-            self.status_until = (!self.status.is_empty())
-                .then(|| std::time::Instant::now() + Duration::from_secs(5));
+        // A message is taken once, so the same words can be shown again later.
+        if !self.status.is_empty() {
+            self.last_status = std::mem::take(&mut self.status);
+            self.exports.announced();
+            // Leave time to go and look at a finished export.
+            let seconds = if self.exports.done.is_some() { 20 } else { 5 };
+            self.status_until = Some(std::time::Instant::now() + Duration::from_secs(seconds));
         }
         if let Some(deadline) = self.status_until {
             if let Some(wait) = deadline.checked_duration_since(std::time::Instant::now()) {
                 ctx.request_repaint_after(wait);
             } else {
                 self.status_until = None;
+                self.exports.done = None;
             }
         }
         self.status_until.is_some()
             || self.projects.saving()
             || self.file_job.is_some()
-            || self.exporting.is_some()
+            || self.exports.busy()
+            || self.failure.is_some()
             || self.playing
             || !self.project.tracks.is_empty()
+    }
+    /// Drop the message on screen, too.
+    pub(super) fn clear_status(&mut self) {
+        self.status.clear();
+        self.last_status.clear();
+        self.status_until = None;
     }
     pub(super) fn footer(&mut self, ui: &mut Ui) {
         fn readout(
@@ -110,10 +138,12 @@ impl Studio {
                 None,
             );
             ui.separator();
+            let mut tail = None;
             let text = if let Some(job) = &self.file_job {
                 job.label.to_owned()
-            } else if self.exporting.is_some() {
-                "Rendering WAV…".to_owned()
+            } else if let Some(export) = self.exports.text() {
+                tail = Some(Tail::Cancel);
+                export
             } else if let Some((track, slot)) = self.project.tracks.iter().find_map(|track| {
                 track
                     .inserts
@@ -126,7 +156,11 @@ impl Studio {
                     track.name, slot.name
                 )
             } else if self.status_until.is_some() {
-                self.status.clone()
+                tail = self.exports.done.is_some().then_some(Tail::Show);
+                self.last_status.clone()
+            } else if let Some(failure) = &self.failure {
+                tail = Some(Tail::Dismiss);
+                failure.lines().collect::<Vec<_>>().join(" ")
             } else if let Some(t) = self.project.tracks.get(self.track) {
                 if let Some(c) = self.clip.and_then(|i| t.clips.get(i)) {
                     format!(
@@ -161,9 +195,38 @@ impl Studio {
             });
             let reserved = if missed > 0 { 390. } else { 224. }
                 + if update { 190. } else { 0. }
+                + if tail.is_some() { 120. } else { 0. }
                 + if plugged.is_some() { 170. } else { 0. };
             let available = (ui.available_width() - reserved).max(32.);
-            readout(ui, text.clone(), body.clone(), DIM, Some(available)).on_hover_text(text);
+            let ink = if tail == Some(Tail::Dismiss) {
+                AMBER
+            } else {
+                DIM
+            };
+            // A button follows its message closely.
+            let width = if tail.is_some() {
+                let g = ui.painter().layout_no_wrap(text.clone(), body.clone(), DIM);
+                available.min(g.size().x.ceil() + 1.)
+            } else {
+                available
+            };
+            readout(ui, text.clone(), body.clone(), ink, Some(width)).on_hover_text(text);
+            if let Some(tail) = tail
+                && ui.ink_small_button(tail.label()).clicked()
+            {
+                match tail {
+                    Tail::Cancel => self.exports.cancel(),
+                    Tail::Dismiss => self.failure = None,
+                    Tail::Show => {
+                        if let Some(path) = self.exports.done.take()
+                            && let Err(e) = super::exports::reveal(&path)
+                        {
+                            self.failure = Some(format!("Could not open the folder. {e}"));
+                        }
+                        self.status_until = None;
+                    }
+                }
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(90., 6.), Sense::hover());
                 let db = 20. * self.peak.max(0.000001).log10();
@@ -206,4 +269,24 @@ impl Studio {
             });
         });
     }
+}
+
+#[test]
+fn messages_return_and_failures_stay_until_dismissed() {
+    let ctx = Context::default();
+    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let later = |s: &mut Studio| {
+        s.status_until = Some(std::time::Instant::now() - Duration::from_secs(1));
+        s.show_footer(&ctx);
+        assert!(s.status_until.is_none());
+    };
+    s.failure = Some("Freezing track: The disk is full".into());
+    for _ in 0..2 {
+        s.status = "Nothing to split here".into();
+        s.show_footer(&ctx);
+        assert!(s.status_until.is_some());
+        assert_eq!(s.last_status, "Nothing to split here");
+        later(&mut s);
+    }
+    assert!(s.failure.is_some());
 }

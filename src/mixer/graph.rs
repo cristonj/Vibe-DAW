@@ -58,12 +58,7 @@ fn response(b: Band, hz: f32) -> f32 {
     let power = |x: f64, y: f64, z: f64| ((x + z) * c + y).powi(2) + ((x - z) * s).powi(2);
     (10. * (power(b0, b1, b2) / power(a0, a1, a2)).max(1e-12).log10()) as f32
 }
-pub(super) fn eq(
-    ui: &mut Ui,
-    fx: &mut ChannelFx,
-    spectrum: Option<[f32; 10]>,
-    live: Option<&crate::dsp::live::Live>,
-) {
+pub(super) fn eq(ui: &mut Ui, fx: &mut ChannelFx, live: Option<&crate::dsp::live::Live>) {
     let (r, hit) =
         ui.allocate_exact_size(vec2(ui.available_width(), 162.), Sense::click_and_drag());
     let p = ui.painter_at(r);
@@ -94,21 +89,15 @@ pub(super) fn eq(
             top,
             Stroke::new(1_f32, MINT.gamma_multiply(0.55)),
         ));
-    } else if let Some(s) = spectrum {
-        for (i, db) in s.iter().enumerate() {
-            let hz = 31.5 * 2f32.powi(i as i32);
-            p.rect_filled(
-                Rect::from_min_max(
-                    pos2(
-                        x(hz / 1.414) + 1.,
-                        r.bottom() - r.height() * ((*db + 90.) / 90.).clamp(0., 1.),
-                    ),
-                    pos2(x(hz * 1.414) - 1., r.bottom()),
-                ),
-                2.,
-                MINT.gamma_multiply(0.18),
-            );
-        }
+    } else {
+        text(
+            &p,
+            r.center_top() + vec2(0., 10.),
+            Align2::CENTER_TOP,
+            "Press Play to see the spectrum",
+            12.,
+            DIM,
+        );
     }
     for (hz, name) in [
         (50., "50"),

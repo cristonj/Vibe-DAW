@@ -463,6 +463,7 @@ impl Studio {
         self.sync();
         let r = &mut self.recording;
         r.start = self.beat;
+        self.play_origin = self.beat;
         let from = self.project.meter.bar_at(r.start);
         r.plan = passes::Plan {
             origin: r.start,
@@ -637,14 +638,12 @@ impl Studio {
     fn insert_take(&mut self, take: Take) {
         let start = self.beat;
         let p = &mut self.project;
-        let mut index = 1;
-        let name = loop {
-            let name = format!("Take {index:02}");
-            if !p.tracks.iter().any(|t| t.name == name) {
-                break name;
-            }
-            index += 1;
-        };
+        let target = self
+            .recording
+            .plan
+            .target
+            .filter(|&i| p.tracks.get(i).is_some_and(|t| t.sound == Sound::Audio));
+        let name = take_name(p, target);
         let duration = take.sample.seconds();
         let clock = p.clock();
         let beats = (clock.beat(clock.seconds(start as f64) + duration as f64) as f32 - start)
@@ -660,24 +659,27 @@ impl Studio {
         clip.sample = Some(p.samples.len());
         self.recording.plan.assign(p, &mut clip, duration);
         p.samples.push(take.sample);
-        let index = self
-            .recording
-            .plan
-            .target
-            .filter(|&i| {
-                p.tracks
-                    .get(i)
-                    .is_some_and(|t| t.sound == Sound::Audio && t.fits(start, clip.length, None))
-            })
+        let mut moved = None;
+        let index = target
+            .filter(|&i| p.tracks[i].fits(start, clip.length, None))
             .unwrap_or_else(|| {
-                p.tracks.push(Track::new(&name, Sound::Audio));
+                let mut title = name.clone();
+                if let Some(i) = target {
+                    let old = &p.tracks[i].name;
+                    title = next_name(p, old);
+                    moved = Some(format!(
+                        "No room on {old} there. Recorded on {title}   ·   {}",
+                        timer(duration)
+                    ));
+                }
+                p.tracks.push(Track::new(&title, Sound::Audio));
                 p.tracks.len() - 1
             });
         let n = p.tracks[index].clips.len();
         p.tracks[index].clips.push(clip);
         self.select(index, Some(n));
         self.dock = Dock::Editor;
-        self.status = format!("Recorded {name}   ·   {}", timer(duration));
+        self.status = moved.unwrap_or_else(|| format!("Recorded {name}   ·   {}", timer(duration)));
         if crossed_loop {
             self.status
                 .push_str("   ·   Loop off to hear the full take");
@@ -763,4 +765,38 @@ impl Studio {
             ctx.request_repaint();
         }
     }
+}
+/// The start of a name, short enough to add a number to.
+fn short_name(name: &str) -> &str {
+    let mut end = name.len().min(200);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
+}
+/// Number takes after their track. A deleted take leaves its number unused.
+fn take_name(p: &Project, target: Option<usize>) -> String {
+    let Some(track) = target.map(|i| &p.tracks[i]) else {
+        return (1..)
+            .map(|n| format!("Take {n:02}"))
+            .find(|name| !p.tracks.iter().any(|t| t.name == *name))
+            .unwrap();
+    };
+    let start = format!("{} · take ", short_name(&track.name));
+    // Takes that found no room are on other tracks and count too.
+    let last = p
+        .tracks
+        .iter()
+        .flat_map(|t| &t.clips)
+        .filter_map(|c| c.name.strip_prefix(&start)?.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("{start}{}", last.saturating_add(1))
+}
+/// "Vocals" becomes "Vocals 2", or the first number that is free.
+fn next_name(p: &Project, name: &str) -> String {
+    (2..)
+        .map(|n| format!("{} {n}", short_name(name)))
+        .find(|name| !p.tracks.iter().any(|t| t.name == *name))
+        .unwrap()
 }

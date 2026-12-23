@@ -350,7 +350,7 @@ impl Studio {
             ui.add(egui::Slider::new(&mut o.tail, 0.0..=10.).text("Tail (s)"));
             if ui
                 .add_enabled(
-                    self.exporting.is_none(),
+                    !self.exports.busy(),
                     egui::Button::new("Choose folder\u{2026}"),
                 )
                 .clicked()
@@ -362,28 +362,14 @@ impl Studio {
     }
     pub(super) fn ask_stem_folder(&mut self) {
         self.ask_path(Dialog::folder(), |s, folder| {
-            anyhow::ensure!(
-                s.exporting.is_none(),
-                "Wait for the current export to finish."
-            );
             s.export_stem_folder(folder);
             Ok(())
         });
     }
     fn export_stem_folder(&mut self, folder: std::path::PathBuf) {
-        let o = &self.stem_options;
-        let job = audio::Stems {
-            master: o.master,
-            normalize: o.normalize,
-            tail: o.tail,
-            ..Default::default()
-        };
-        self.stems = Some(job.clone());
-        let p = self.project.clone();
-        let (tx, rx) = mpsc::channel();
-        self.exporting = Some(rx);
-        std::thread::spawn(move || {
-            let _ = tx.send(job.export(&p, &folder));
+        let stems = self.stem_options;
+        self.start_export("Stems", folder, move |song, folder, progress| {
+            stems.export(song, folder, progress)
         });
     }
     fn midi_menu_row(&self, ui: &mut Ui, title: &str, show_in_capture: bool) -> Response {
@@ -620,7 +606,7 @@ impl Studio {
             && self
                 .selected_range
                 .is_none_or(|range| range == (self.project.loop_start, self.project.loop_end));
-        let stop = format!("Stop · {}", self.key_hint(Hotkey::Stop));
+        let stop = format!("Stop · {}\nAgain for bar 1", self.key_hint(Hotkey::Stop));
         let play = format!("Play or pause · {}", self.key_hint(Hotkey::Play));
         let looping = Hotkey::LoopToggle.tip("Loop selected bars", &self.producer);
         let keys = [

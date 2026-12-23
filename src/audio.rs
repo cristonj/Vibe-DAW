@@ -51,12 +51,12 @@ mod scope;
 mod strip;
 #[cfg(target_os = "macos")]
 use mac_timing::wait as audio_wait;
+#[allow(unused_imports)]
+#[cfg(test)]
+pub use offline::export;
 #[cfg(test)]
 use offline::wav;
-#[allow(unused_imports)]
-pub use offline::{
-    EXPORT_RATE, Stems, export, preview, preview_seconds, render_range, render_track,
-};
+pub use offline::{EXPORT_RATE, Stems, preview, preview_seconds, render_range, render_track};
 #[cfg(not(target_os = "macos"))]
 use std::thread::sleep as audio_wait;
 #[cfg(test)]
@@ -168,6 +168,10 @@ pub struct Recording {
     looped: Option<(f64, f64, f64)>,
     equal: bool,
     raw: bool,
+    /// Reads between samples at the rate this plays at.
+    kernel: Arc<crate::dsp::sinc::Kernel>,
+    /// Source samples per output sample.
+    ratio: f64,
 }
 struct Event {
     performance: Option<Box<performance::Performance>>,

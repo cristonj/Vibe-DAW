@@ -504,7 +504,7 @@ fn duplicate_refuses_overlap_then_undo_restores_free_copy() {
     tick(&mut s, key(false));
     assert_eq!(s.project, baseline);
     assert_eq!(s.clip, Some(0));
-    assert!(s.status.contains("occupied"));
+    assert!(s.last_status.contains("occupied"));
     assert!(!s.project.tracks[0].fits(7., 2., Some(0)));
     assert!(s.project.tracks[0].fits(0., 8., Some(0)));
     let overlapping_clip = r#"{"message":"Hidden","edits":[{"op":"clip","name":"Layer","track":0,"start":8,"length":8,"notes":[]}]}"#;

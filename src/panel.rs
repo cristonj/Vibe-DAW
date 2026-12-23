@@ -86,6 +86,8 @@ pub struct Producer {
     audio: bool,
     audio_beat: f32,
     error: Option<String>,
+    /// Said after the musician stopped a request.
+    note: Option<String>,
     sent: String,
     sent_context: String,
     started: Option<Instant>,
@@ -313,6 +315,7 @@ impl Producer {
         self.queue.clear();
         self.skills.clip_only = false;
         self.error = None;
+        self.note = None;
         self.audio = false;
         self.failed_prompt = None;
         self.library.reset();
@@ -368,6 +371,7 @@ impl Producer {
     }
     fn submit(&mut self, mut request: Request, context_label: String) {
         self.error = None;
+        self.note = None;
         self.failed_prompt = None;
         if self.connection.is_none() {
             self.error = Some("Reconnect before sending.".into());
@@ -538,6 +542,7 @@ impl Producer {
         }
         self.chain = None;
         self.ready = false;
+        self.note = None;
         self.error = Some(msg);
         self.sending = false;
         self.job = None;
@@ -652,6 +657,8 @@ impl Producer {
     }
     fn cancel(&mut self) {
         self.fail("Stopped. Sent data cannot be recalled.".into());
+        // Stopping is not a failure. It is said, not warned about.
+        self.note = self.error.take();
     }
 }
 fn guide_picker(ui: &mut Ui, title: &str, entries: &[Guide], chosen: &mut Option<usize>) {
@@ -778,8 +785,8 @@ fn queued_prompts(ui: &mut Ui, a: &mut Producer, focus: &mut bool) {
 }
 
 fn request_error(ui: &mut Ui, a: &mut Producer) {
-    if let Some(err) = &a.error {
-        ui.colored_label(AMBER, err);
+    if let Some(message) = a.error.as_ref().or(a.note.as_ref()) {
+        ui.colored_label(if a.error.is_some() { AMBER } else { DIM }, message);
         if a.failed_prompt.is_some() {
             let room = a.can_restore();
             if ui
@@ -935,10 +942,12 @@ impl Studio {
             .id_salt(("producer_chat", a.chat_id))
             .auto_shrink([false, false])
             .max_height(h)
-            .stick_to_bottom(!a.history.is_empty() || a.pinned() || a.error.is_some())
+            .stick_to_bottom(
+                !a.history.is_empty() || a.pinned() || a.error.is_some() || a.note.is_some(),
+            )
             .show(ui, |ui| {
                 ui.set_width(w - 10.);
-                if a.history.is_empty() && a.error.is_none() && !a.pinned() {
+                if a.history.is_empty() && a.error.is_none() && a.note.is_none() && !a.pinned() {
                     ui.add_space((h * 0.06).clamp(1., 32.));
                     self.focus_prompt |=
                         a.session_ideas(ui, &self.project, self.track, self.clip, self.note);
@@ -1133,7 +1142,8 @@ mod tests {
             ..Default::default()
         };
         a.cancel();
-        assert!(a.error.unwrap().contains("cannot be recalled"));
+        assert!(a.error.is_none());
+        assert!(a.note.unwrap().contains("cannot be recalled"));
     }
     #[test]
     fn busy_composer_keeps_one_stop_target_and_queues_only_on_request() {
