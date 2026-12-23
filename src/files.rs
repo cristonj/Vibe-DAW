@@ -91,6 +91,32 @@ impl Sample {
     pub(crate) fn encoded_len(&self) -> usize {
         self.source.len()
     }
+    pub(crate) fn source_bytes(&self) -> Arc<[u8]> {
+        self.source.clone()
+    }
+    /// Decoded PCM + waveform peak memory held in RAM by this sample.
+    pub(crate) fn pcm_bytes(&self) -> usize {
+        self.frames.len() * std::mem::size_of::<[f32; 2]>()
+            + self.peaks.len() * std::mem::size_of::<f32>()
+    }
+    /// Empty placeholder kept inside archived undo snapshots while their audio
+    /// lives compressed or spilled in History's vault. Never reaches playback.
+    pub(crate) fn placeholder() -> Arc<Self> {
+        static EMPTY: std::sync::OnceLock<Arc<Sample>> = std::sync::OnceLock::new();
+        EMPTY
+            .get_or_init(|| {
+                Arc::new(Self {
+                    rate: 48_000,
+                    frames: Vec::new(),
+                    source: Arc::new([]),
+                    source_hash: Default::default(),
+                    audio_hash: Default::default(),
+                    peaks: Vec::new(),
+                    top: Default::default(),
+                })
+            })
+            .clone()
+    }
     pub fn peak(&self, start: usize, end: usize) -> f32 {
         if end - start <= 128 {
             return max_abs(&self.frames[start..end]);

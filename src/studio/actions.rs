@@ -26,6 +26,7 @@ impl Studio {
         self.clear_status();
     }
     pub(super) fn changed(&mut self) {
+        self.history.enforce_budget(&self.project.samples);
         self.clear_tab_redo();
         self.projects.edited();
         self.repair_selection();
