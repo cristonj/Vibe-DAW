@@ -1299,7 +1299,7 @@ impl Studio {
                 self.fetch(ctx, item, Some(place));
                 Ok(())
             }
-            Item::File(path) if is_midi(&path) => self.import(vec![path]),
+            Item::File(path) if is_midi(&path) => self.import_at(vec![path], place),
             Item::File(_) => {
                 self.fetch(ctx, item, Some(place));
                 Ok(())

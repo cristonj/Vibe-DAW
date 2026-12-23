@@ -61,14 +61,22 @@ pub(super) fn pick_note(
 }
 
 pub(crate) fn marquee(hit: &Response, p: &Painter) -> Option<Rect> {
+    marquee_in(hit, p, Pos2::ZERO)
+}
+/// The same where the view scrolls under the drag. `origin` is where the
+/// content starts on screen now.
+pub(crate) fn marquee_in(hit: &Response, p: &Painter, origin: Pos2) -> Option<Rect> {
     if !hit.dragged_by(PointerButton::Primary) {
         return None;
     }
-    let rect = Rect::from_two_pos(
-        hit.ctx.input(|i| i.pointer.press_origin())?,
-        hit.interact_pointer_pos()?,
-    )
-    .intersect(p.clip_rect());
+    let press = hit.ctx.input(|i| i.pointer.press_origin())?;
+    let key = hit.id.with("band");
+    if hit.drag_started_by(PointerButton::Primary) {
+        hit.ctx.data_mut(|d| d.insert_temp(key, press - origin));
+    }
+    let from = hit.ctx.data(|d| d.get_temp::<Vec2>(key));
+    let from = from.map_or(press, |at| origin + at);
+    let rect = Rect::from_two_pos(from, hit.interact_pointer_pos()?).intersect(p.clip_rect());
     p.rect(
         rect,
         0.,
@@ -77,6 +85,41 @@ pub(crate) fn marquee(hit: &Response, p: &Painter) -> Option<Rect> {
         StrokeKind::Inside,
     );
     Some(rect)
+}
+
+/// What a selection box adds to. Shift or Ctrl keeps what was picked before.
+pub(crate) fn band_base<K: Clone + Send + Sync + 'static>(
+    hit: &Response,
+    picked: &BTreeSet<K>,
+) -> BTreeSet<K> {
+    let key = hit.id.with("band base");
+    if hit.drag_started_by(PointerButton::Primary) {
+        let keep = hit.ctx.input(|i| {
+            let m = i.modifiers;
+            m.shift || m.command || m.ctrl
+        });
+        let base = if keep {
+            picked.clone()
+        } else {
+            BTreeSet::new()
+        };
+        hit.ctx.data_mut(|d| d.insert_temp(key, base));
+    }
+    let base = hit.ctx.data(|d| d.get_temp::<BTreeSet<K>>(key));
+    base.unwrap_or_default()
+}
+
+/// How far to scroll this frame while something is held near an edge.
+pub(crate) fn edge_pull(at: Pos2, view: Rect) -> Vec2 {
+    let pull = |at: f32, low: f32, high: f32| {
+        const ZONE: f32 = 24.;
+        let past = (at - (high - ZONE)).max(0.) - (low + ZONE - at).max(0.);
+        (past * 0.5).clamp(-24., 24.)
+    };
+    vec2(
+        pull(at.x, view.left(), view.right()),
+        pull(at.y, view.top(), view.bottom()),
+    )
 }
 
 /// The channel controls that several tracks can share.

@@ -452,7 +452,7 @@ impl Studio {
             }
         }
     }
-    pub(super) fn open_recording(&mut self) {
+    pub(crate) fn open_recording(&mut self) {
         if self.file_job.is_some() || self.projects.open || self.pending.is_some() {
             self.status = "Finish opening or saving your project first.".into();
             return;

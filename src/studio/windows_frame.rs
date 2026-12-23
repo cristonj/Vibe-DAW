@@ -39,6 +39,7 @@ struct Header {
 // The root viewport and its subclass run on the same thread. Keep only
 // geometry here, never a pointer to the Rust application or a borrowed UI.
 thread_local! {
+    static WINDOW: std::cell::Cell<HWND> = const { std::cell::Cell::new(ptr::null_mut()) };
     static LAUNCH: std::cell::Cell<Option<Launch>> = const { std::cell::Cell::new(None) };
     static MAXIMIZE_ON_SHOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static HEADER: RefCell<Header> = const { RefCell::new(Header {
@@ -148,6 +149,7 @@ pub(super) fn install(cc: &eframe::CreationContext<'_>) -> bool {
         && let RawWindowHandle::Win32(window) = handle.as_raw()
     {
         let hwnd = window.hwnd.get() as HWND;
+        WINDOW.set(hwnd);
         place_at_launch(hwnd, cc.egui_ctx.zoom_factor());
         // SAFETY: eframe lends the live root HWND on its owning thread. No
         // state is passed through dwRefData. The hook detaches on destruction.
@@ -192,6 +194,18 @@ pub(super) fn update(ctx: &Context, drag: &[Rect], maximize: Rect) -> (bool, boo
         header.maximize = maximize;
         (header.hovered, header.pressed)
     })
+}
+
+/// Where the pointer is now, in points. A file dragged in from another program
+/// reports no position of its own.
+pub(super) fn pointer(ctx: &Context) -> Option<Pos2> {
+    let hwnd = WINDOW.get();
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: the handle was lent on this thread and both calls check it.
+    // The point is an owned output.
+    let found = !hwnd.is_null()
+        && unsafe { GetCursorPos(&mut at) != 0 && ScreenToClient(hwnd, &mut at) != 0 };
+    found.then(|| pos2(at.x as f32, at.y as f32) / ctx.pixels_per_point())
 }
 
 /// Whether Windows, rather than the app, would take a click here.

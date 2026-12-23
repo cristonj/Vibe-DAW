@@ -192,8 +192,16 @@ impl eframe::App for Studio {
         self.window.save(storage);
     }
 
-    fn raw_input_hook(&mut self, _: &Context, raw: &mut RawInput) {
+    fn raw_input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
         self.autoscroll.input(raw);
+        if !raw.hovered_files.is_empty() || !raw.dropped_files.is_empty() {
+            // Files on their way in say nothing about where they are.
+            #[cfg(windows)]
+            if let Some(at) = windows_frame::pointer(ctx) {
+                raw.events.push(Event::PointerMoved(at));
+            }
+            ctx.request_repaint();
+        }
     }
 
     fn update(&mut self, ctx: &Context, native: &mut eframe::Frame) {
@@ -374,9 +382,7 @@ impl eframe::App for Studio {
             }
         }
         // The Producer has already taken what was dropped on its message box.
-        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        self.drops = dropped.into_iter().filter_map(|f| f.path).collect();
-        self.take_drops();
+        self.poll_drops(ctx);
         self.poll_picker(ctx, native);
         if self.pending.is_none()
             && self.error.is_none()

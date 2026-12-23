@@ -448,8 +448,8 @@ impl Studio {
             }
             let band = selection::marquee(&response, &p);
             if band.is_some() {
-                ids.clear();
-                selected = None;
+                ids = selection::band_base(&response, &ids);
+                selected = ids.first().copied();
             }
             let mut command = None;
             let mut drag = self.drag;

@@ -2,6 +2,7 @@
 
 use super::*;
 use anyhow::ensure;
+use library::Place;
 use storage::Finished;
 
 /// Files to add at one position. Every way into the song builds one of these.
@@ -10,6 +11,11 @@ pub(super) struct Request {
     paths: Vec<PathBuf>,
     /// Whether MIDI files bring their tempo. None asks, if it would matter.
     midi_tempo: Option<bool>,
+    beat: f32,
+    /// MIDI files start at the beat too, instead of the start of the song.
+    placed: bool,
+    /// The audio track the first recording goes on, if it has room there.
+    track: Option<u64>,
 }
 /// A question the studio draws itself, so playback goes on.
 pub(super) enum Question {
@@ -17,9 +23,11 @@ pub(super) enum Question {
 }
 pub(super) struct Added {
     song: Project,
-    first: usize,
+    /// The first new clip.
+    first: (usize, usize),
     count: usize,
     midi: bool,
+    placed: bool,
     /// What changed on the way in, such as a skipped time signature.
     notes: Vec<String>,
     /// File names with the reason each one stayed out.
@@ -70,7 +78,7 @@ fn same_tempo(p: &Project, (bpm, tempo): &(f32, Vec<TempoChange>)) -> bool {
     (p.bpm - bpm).abs() < 0.01 && p.tempo[..] == tempo[..]
 }
 
-fn add_file(song: &mut Project, path: &Path, beat: f32) -> Result<Vec<String>> {
+fn add_file(song: &mut Project, path: &Path, request: &Request) -> Result<Vec<String>> {
     ensure!(
         super::library::PLAYABLE.contains(&extension(path).as_str()),
         "Not an audio or MIDI file"
@@ -80,16 +88,35 @@ fn add_file(song: &mut Project, path: &Path, beat: f32) -> Result<Vec<String>> {
         "The song has reached the {MAX_TRACKS}-track limit"
     );
     Ok(if is_midi(path) {
-        let report = midi::import(song, &read_midi(path)?)?;
+        let report = midi::import_at(
+            song,
+            &read_midi(path)?,
+            if request.placed { request.beat } else { 0. },
+        )?;
         report.summary().into_iter().collect()
     } else {
-        let folded = files::add_audio(song, path, beat)?;
+        let folded = files::add_audio(song, path, request.beat)?;
         folded.into_iter().collect()
     })
 }
-fn add_files(mut song: Project, request: Request, beat: f32) -> Result<Finished> {
-    let first = song.tracks.len();
-    if first > 0 && request.midi_tempo != Some(false) {
+/// Moves a recording from its own new track to the one it was dropped on.
+fn join_track(song: &mut Project, id: u64) -> Option<(usize, usize)> {
+    let last = song.tracks.len() - 1;
+    let to = song.tracks.iter().position(|t| t.id.0 == id)?;
+    let clip = song.tracks[last].clips.first()?.clone();
+    let t = &mut song.tracks[to];
+    if to == last || t.sound != Sound::Audio || !t.fits(clip.start, clip.length, None) {
+        return None;
+    }
+    t.clips.push(clip);
+    let at = (to, t.clips.len() - 1);
+    song.tracks.pop();
+    Some(at)
+}
+fn add_files(mut song: Project, mut request: Request) -> Result<Finished> {
+    let tracks = song.tracks.len();
+    let at_start = !request.placed || request.beat == 0.;
+    if tracks > 0 && at_start && request.midi_tempo != Some(false) {
         match file_tempo(&request.paths) {
             Some(tempo) if !same_tempo(&song, &tempo) => {
                 if request.midi_tempo.is_none() {
@@ -102,10 +129,20 @@ fn add_files(mut song: Project, request: Request, beat: f32) -> Result<Finished>
         }
     }
     let (mut count, mut notes, mut failed) = (0, vec![], vec![]);
-    for path in &request.paths {
-        match add_file(&mut song, path, beat) {
+    let mut first = None;
+    let paths = std::mem::take(&mut request.paths);
+    for path in &paths {
+        match add_file(&mut song, path, &request) {
             Ok(changes) => {
                 count += 1;
+                if !is_midi(path)
+                    && let Some(at) = request
+                        .track
+                        .take()
+                        .and_then(|id| join_track(&mut song, id))
+                {
+                    first.get_or_insert(at);
+                }
                 notes.extend(changes);
             }
             Err(e) => failed.push((file_name(path), format!("{e:#}"))),
@@ -113,9 +150,10 @@ fn add_files(mut song: Project, request: Request, beat: f32) -> Result<Finished>
     }
     ensure!(count > 0, "{}", list(&failed));
     Ok(Finished::Imported(Added {
-        midi: request.paths.iter().all(|p| is_midi(p)),
+        placed: request.placed,
+        midi: paths.iter().all(|p| is_midi(p)),
         song,
-        first,
+        first: first.unwrap_or((tracks, 0)),
         count,
         notes,
         failed,
@@ -135,17 +173,34 @@ impl Studio {
         self.import_files(Request {
             paths,
             midi_tempo: None,
+            beat: self.beat,
+            placed: false,
+            track: None,
         })
+    }
+    /// Adds files where they were dropped.
+    pub(crate) fn import_at(&mut self, mut paths: Vec<PathBuf>, place: Place) -> Result<()> {
+        paths.sort_by_cached_key(|p| natural(&file_name(p)));
+        let track = place.track.and_then(|i| self.project.tracks.get(i));
+        self.import_files(Request {
+            paths,
+            midi_tempo: None,
+            beat: place.beat,
+            placed: true,
+            track: track.map(|t| t.id.0),
+        })
+    }
+    /// Asks for files to put at one spot of the arrangement.
+    pub(crate) fn import_here(&mut self, place: Place) {
+        let dialog = Dialog::files().filter("Audio or MIDI", &super::library::PLAYABLE);
+        self.ask(dialog, move |s, paths| s.import_at(paths, place));
     }
     fn import_files(&mut self, request: Request) -> Result<()> {
         ensure!(
             self.file_job.is_none(),
             "Another file is still being processed."
         );
-        let beat = self.beat;
-        self.file_job("Importing…", true, move |song| {
-            add_files(song, request, beat)
-        });
+        self.file_job("Importing…", true, move |song| add_files(song, request));
         Ok(())
     }
     pub(super) fn finish_import(&mut self, added: Added) {
@@ -155,11 +210,12 @@ impl Studio {
         let focus = self.selection();
         let before = std::mem::replace(&mut self.project, added.song);
         self.history.record(before, focus, false);
-        self.select(added.first, Some(0));
+        self.select(added.first.0, Some(added.first.1));
         self.dock = Dock::Editor;
         self.changed();
         self.status = match (added.count, added.midi) {
             (1, true) => "Imported MIDI".into(),
+            (1, false) if added.placed => "Added audio".into(),
             (1, false) => "Added audio at the playhead".into(),
             (n, _) => format!("Imported {n} files"),
         };
@@ -174,6 +230,35 @@ impl Studio {
                 list(&added.failed)
             ));
         }
+    }
+    /// Windows says where the pointer is. Elsewhere the first move after a drop
+    /// does, and without one the files go to the playhead.
+    pub(super) fn poll_drops(&mut self, ctx: &Context) {
+        let (new, now, moved) = ctx.input(|i| {
+            let new: Vec<_> = i
+                .raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect();
+            let moved = i.events.iter().any(|e| matches!(e, Event::PointerMoved(_)));
+            (new, i.time, moved)
+        });
+        if !new.is_empty() {
+            self.drops.extend(new);
+            self.drop_time = now;
+        }
+        if self.drops.is_empty() {
+            return;
+        }
+        if !moved {
+            self.drop_place = None;
+            if now - self.drop_time < 0.15 {
+                ctx.request_repaint();
+                return;
+            }
+        }
+        self.take_drops();
     }
     /// Files dropped anywhere the Producer did not take them.
     pub(super) fn take_drops(&mut self) {
@@ -192,6 +277,7 @@ impl Studio {
             None
         };
         let mut paths = std::mem::take(&mut self.drops);
+        let place = self.drop_place.take();
         if let Some(reason) = reason {
             self.status = reason.into();
             return;
@@ -208,7 +294,10 @@ impl Studio {
         let skipped = all - paths.len();
         if paths.is_empty() {
             self.error = Some("Drop one project at a time to open it.".into());
-        } else if let Err(e) = self.import(paths) {
+        } else if let Err(e) = match place {
+            Some(place) => self.import_at(paths, place),
+            None => self.import(paths),
+        } {
             self.error = Some(e.to_string());
         } else if skipped > 0 {
             self.status = "Skipped the project. Drop it on its own to open it".into();
@@ -295,6 +384,44 @@ mod tests {
         assert!(error.contains("notes.txt"));
         s.perform(Action::Undo)?;
         assert!(s.project == before && !s.history.can_undo());
+        Ok(())
+    }
+
+    #[test]
+    fn midi_dropped_on_a_bar_starts_there() -> Result<()> {
+        let (mut s, ctx, dir) = studio();
+        let path = dir.path().join("words.mid");
+        let mut song = Project::demo();
+        song.cues.clear();
+        song.cues.push(Cue::new(2., "la", true));
+        song.bpm = 150.;
+        midi::export(&song, &path)?;
+        let before = s.project.clone();
+        s.import(vec![path.clone()])?;
+        finish(&mut s, &ctx);
+        if let Some(q) = s.question.take() {
+            drop(q);
+        }
+        let beat = 16.;
+        let mut plain = before.clone();
+        midi::import(&mut plain, &std::fs::read(&path)?)?;
+        s.project = before.clone();
+        s.import_at(vec![path], Place { beat, track: None })?;
+        finish(&mut s, &ctx);
+        assert!(s.question.is_none(), "the song keeps its tempo");
+        assert_eq!(s.project.bpm, before.bpm);
+        assert_eq!(s.project.tracks.len(), plain.tracks.len());
+        let n = before.tracks.len();
+        for (a, b) in s.project.tracks[n..].iter().zip(&plain.tracks[n..]) {
+            for (a, b) in a.clips.iter().zip(&*b.clips) {
+                assert_eq!(a.start, b.start + beat);
+                assert_eq!(a.notes, b.notes);
+            }
+        }
+        for c in &before.cues {
+            assert!(s.project.cues.contains(c));
+        }
+        assert_eq!(s.project.cues.len(), plain.cues.len());
         Ok(())
     }
 

@@ -286,6 +286,49 @@ impl Menus {
         });
     }
 
+    /// Double-clicking a free spot on an audio track offers what can go there.
+    pub(super) fn audio_lane(
+        &mut self,
+        hit: &Response,
+        p: &Project,
+        i: usize,
+        x: f32,
+        scale: f32,
+        snap: Snap,
+    ) {
+        let key = hit.id.with("audio here");
+        let mut open = None;
+        if hit.double_clicked()
+            && let Some(at) = hit.interact_pointer_pos()
+        {
+            hit.ctx.data_mut(|d| d.insert_temp(key, at - vec2(x, 0.)));
+            open = Some(SetOpenCommand::Bool(true));
+        }
+        let Some(at) = hit.ctx.data(|d| d.get_temp::<Pos2>(key)) else {
+            return;
+        };
+        let beat = snap.snap(&p.meter, 0., at.x / scale).clamp(0., MAX_BEATS);
+        Popup::from_response(hit)
+            .id(key)
+            .at_position(at + vec2(x, 0.))
+            .open_memory(open)
+            .close_behavior(PopupCloseBehavior::CloseOnClick)
+            .show(|ui| self.audio_here(ui, i, beat));
+    }
+    fn audio_here(&mut self, ui: &mut Ui, i: usize, beat: f32) {
+        if clicked(ui, "Record here") {
+            self.edit(move |s| {
+                s.show_track(i);
+                s.seek(beat);
+                s.open_recording();
+            })
+        }
+        if clicked(ui, "Import here…") {
+            let track = Some(i);
+            self.edit(move |s| s.import_here(crate::studio::library::Place { beat, track }))
+        }
+    }
+
     pub(super) fn grid(
         &mut self,
         hit: &Response,
@@ -302,6 +345,9 @@ impl Menus {
                 self.edit(slice)
             }
             self.paste(ui, p, i, at, ("Paste here", ""));
+            if t.sound == Sound::Audio {
+                self.audio_here(ui, i, at);
+            }
             let mut c = pattern(&p.meter, at);
             let bar = c.start;
             let end = c.end().min(MAX_BEATS);

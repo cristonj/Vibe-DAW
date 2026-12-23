@@ -220,3 +220,144 @@ fn a_wide_range_of_notes_fits_when_a_clip_opens() {
     assert!(h.studio.panes.pitch_height.is_none());
     assert_eq!(h.studio.pitch_top, 91);
 }
+
+impl Harness {
+    /// Drops a file at a spot, the way Windows reports it.
+    fn drop_file(&mut self, path: &std::path::Path, at: Pos2) {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            events: vec![Event::PointerMoved(at)],
+            dropped_files: vec![DroppedFile {
+                path: Some(path.into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let _ = self
+            .ctx
+            .run(raw, |ctx| self.studio.update(ctx, &mut self.frame));
+        for _ in 0..400 {
+            self.tick(vec![]);
+            if self.studio.file_job.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        self.tick(vec![]);
+        assert!(self.studio.error.is_none(), "{:?}", self.studio.error);
+    }
+    /// How wide a beat is, measured by moving the clip named "Held".
+    fn beat_width(&mut self, at: Pos2) -> f32 {
+        self.studio.project.tracks[0].clips[0].start = 4.;
+        self.tick(vec![]);
+        let moved = Self::spots(&self.tick(vec![]), "Held");
+        self.studio.project.tracks[0].clips[0].start = 0.;
+        self.tick(vec![]);
+        let x = moved.iter().find(|p| (p.y - at.y).abs() < 1.).unwrap().x;
+        (x - at.x) / 4.
+    }
+}
+
+fn wav(path: &std::path::Path) {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(path, spec).unwrap();
+    for i in 0..4800 {
+        w.write_sample((i % 100) as i16 * 100).unwrap();
+    }
+    w.finalize().unwrap();
+}
+
+#[test]
+fn dropped_files_land_under_the_pointer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut h, at) = Harness::one_clip();
+    let to = at + vec2(8. * h.beat_width(at), 0.);
+    h.studio.project.tracks[0].clips.clear();
+    h.studio.project.tracks[0].sound = Sound::Audio;
+    let path = dir.path().join("Take.wav");
+    wav(&path);
+    h.tick(vec![]);
+    h.studio.panes.arrange_grid = Some(Snap::BAR);
+    h.drop_file(&path, to);
+    let first = h.studio.project.tracks[0].clips[0].start;
+    assert_eq!(first, 8.);
+    assert_eq!(h.studio.project.tracks.len(), 2);
+    assert_eq!((h.studio.track, h.studio.clip), (0, Some(0)));
+    // There is no room there now, so it gets its own track.
+    h.drop_file(&path, to);
+    assert_eq!(h.studio.project.tracks.len(), 3);
+    assert_eq!(h.studio.project.tracks[2].clips[0].start, first);
+    h.studio.perform(Action::Undo).unwrap();
+    assert_eq!(h.studio.project.tracks.len(), 2);
+}
+
+#[test]
+fn a_clip_held_at_the_edge_scrolls_and_stays_under_the_pointer() {
+    let (mut h, at) = Harness::one_clip();
+    h.studio.zoom = 4.;
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    let beat = h.beat_width(at);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let edge = pos2(h.size.x - 12., at.y);
+    h.tick(vec![Event::PointerMoved(at)]);
+    h.tick(vec![button(at, true)]);
+    h.tick(vec![Event::PointerMoved(at + vec2(40., 0.))]);
+    h.tick(vec![Event::PointerMoved(edge)]);
+    let before = h.studio.lane.offset;
+    for _ in 0..30 {
+        h.tick(vec![]);
+    }
+    let offset = h.studio.lane.offset;
+    assert!(offset > before + 100., "{offset}");
+    h.tick(vec![button(edge, false)]);
+    h.tick(vec![]);
+    let want = (edge.x - at.x + offset) / beat;
+    assert!((h.start() - want).abs() <= 1., "{} {want}", h.start());
+}
+
+#[test]
+fn a_box_with_shift_adds_to_the_selection() {
+    let (mut h, at) = Harness::one_clip();
+    let mut c = Clip::new("Later", 16., 4.);
+    c.add(60, 0., 1., 0.8);
+    h.studio.project.tracks[1].clips.push(c);
+    h.studio.select(0, Some(0));
+    h.tick(vec![]);
+    let later = Harness::spots(&h.tick(vec![]), "Later")
+        .into_iter()
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .unwrap();
+    let from = later - vec2(30., 0.);
+    assert!(from.x > at.x);
+    h.drag_with(from, later + vec2(10., 4.), Modifiers::NONE);
+    assert_eq!(h.studio.clips_selected, [(1, 0)].into());
+    h.studio.select(0, Some(0));
+    h.held(vec![], Modifiers::SHIFT);
+    h.tick(vec![Event::PointerMoved(from)]);
+    h.held(
+        vec![Event::PointerButton {
+            pos: from,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::SHIFT,
+        }],
+        Modifiers::SHIFT,
+    );
+    for k in 1..=4 {
+        let to = from.lerp(later + vec2(10., 4.), k as f32 / 4.);
+        h.held(vec![Event::PointerMoved(to)], Modifiers::SHIFT);
+    }
+    assert_eq!(h.studio.clips_selected, [(0, 0), (1, 0)].into());
+}

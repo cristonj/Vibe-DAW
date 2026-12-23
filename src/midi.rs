@@ -1,7 +1,7 @@
 //! Import and export beat-based MIDI files using the project meter map.
 
 use crate::{files, model::*};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use midly::{
     Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind, num::*,
 };
@@ -266,6 +266,34 @@ fn fit_tempo(
 
 /// Append tracks atomically, adopting the MIDI meter only for an empty project.
 /// Anything a song cannot hold is left out and listed, and the music comes in.
+/// Imports a file with its first beat at `beat`. The song keeps its tempo map.
+pub fn import_at(project: &mut Project, bytes: &[u8], beat: f32) -> Result<Imported> {
+    if beat <= 0. {
+        return import(project, bytes);
+    }
+    let mut p = project.clone();
+    let old = p.tracks.len();
+    let cues = std::mem::take(&mut p.cues);
+    let report = import(&mut p, bytes)?;
+    for t in &mut p.tracks[old..] {
+        for c in &mut *t.clips {
+            c.start += beat;
+        }
+    }
+    for c in &mut *p.cues {
+        c.start += beat;
+    }
+    // An empty song would have taken the tempo and meter from the file.
+    p.bpm = project.bpm;
+    p.tempo = project.tempo.clone();
+    p.meter = project.meter.clone();
+    p.cues.extend(cues.iter().cloned());
+    p.cues.sort_by(|a, b| a.start.total_cmp(&b.start));
+    p.validate()
+        .context("It does not fit before the end of the timeline")?;
+    *project = p;
+    Ok(report)
+}
 pub fn import(project: &mut Project, bytes: &[u8]) -> Result<Imported> {
     let smf = Smf::parse(bytes)?;
     let Timing::Metrical(ppq) = smf.header.timing else {

@@ -125,7 +125,16 @@ impl Studio {
         let mut bounds = ui.available_rect_before_wrap();
         bounds.min.x -= gutter;
         let ui = &mut ui.new_child(UiBuilder::new().max_rect(bounds));
-        let (left, w, width) = (left + gutter, w + gutter, width + gutter);
+        let (left, mut w, width) = (left + gutter, w + gutter, width + gutter);
+        // A clip can be carried past the end of the song. The rows keep their
+        // height when that brings in a scroll bar.
+        let scrolls = w > width;
+        if self.drag.is_some() || DragAndDrop::has_any_payload(ui.ctx()) {
+            let end = left + MAX_BEATS * ppb;
+            w = w.max((self.lane.offset + width + 48.).min(end));
+        }
+        // The pointer while it holds something that can scroll the view.
+        let mut held = None;
         // Reserve a real gutter so neither the clips nor the pinned divider
         // paint underneath the thumb. Keep both scrollbar margins symmetric.
         let bars = style::ScrollStyle {
@@ -137,15 +146,14 @@ impl Studio {
         let mut rail = ui.available_rect_before_wrap();
         rail.min.x += left;
         rail.max.x -= bars.allocated_width();
-        let height = ui.available_height()
-            - if w > width {
-                bars.allocated_width()
-            } else {
-                4.
-            };
+        let room = |bar| {
+            let gap = if bar { bars.allocated_width() } else { 4. };
+            ui.available_height() - gap
+        };
+        let height = room(w > width);
         let visible = &self.project;
         let cue_h = if visible.cues.is_empty() { 0. } else { 24. };
-        let auto = ((height - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
+        let auto = ((room(scrolls) - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
         let mut row = self.panes.track_height.unwrap_or(auto).clamp(28., 220.);
         if let Some(wheel) = turned {
             let next = (row * wheel.y).clamp(28., 220.);
@@ -347,6 +355,19 @@ impl Studio {
                             Sense::click_and_drag(),
                         );
                         menu.ruler(&cue_hit, self, x0, ppb, Some(index));
+                        if cue_hit.dragged_by(PointerButton::Primary)
+                            && let Some(pos) = cue_hit.interact_pointer_pos()
+                        {
+                            let at = grid
+                                .unless_shift(ui.ctx())
+                                .snap(&meter, 0., (pos.x - x0) / ppb)
+                                .max(0.);
+                            p.vline(
+                                x0 + at * ppb,
+                                strip.top()..=r.bottom(),
+                                Stroke::new(2_f32, ACCENT),
+                            );
+                        }
                         if cue_hit.drag_stopped_by(PointerButton::Primary)
                             && let Some(pos) = cue_hit.interact_pointer_pos()
                         {
@@ -430,6 +451,7 @@ impl Studio {
                 let header = ui.painter().clone();
                 let view = view.intersect(body);
                 let mut band = None;
+                let mut landing = None;
                 let p = header.with_clip_rect(header.clip_rect().intersect(view));
                 rows.paint(ui, self, pinned.x, y0, prev_clip.width());
                 for i in 0..self.project.tracks.len() {
@@ -438,14 +460,19 @@ impl Studio {
                     };
                     let y = y0 + top;
                     let head = Rect::from_min_size(pos2(pinned.x, y), vec2(left, row));
-                    if !ui.is_rect_visible(Rect::from_min_size(head.min, vec2(w, row))) {
+                    let id = ui.id().with(("track", i));
+                    // What is being dragged stays, or the drag would end.
+                    let dragged = ui.ctx().dragged_id().is_some_and(|d| {
+                        d == id || d == id.with("lane") || (self.drag.is_some() && i == self.track)
+                    });
+                    if !dragged && !ui.is_rect_visible(Rect::from_min_size(head.min, vec2(w, row)))
+                    {
                         continue;
                     }
                     let col = tint(self.project.tracks[i].tint, color(i));
                     let hp = &header;
                     let selected = i == self.track;
                     let lit = self.track_lit(i);
-                    let id = ui.id().with(("track", i));
                     if !self.panes.tracks_hidden {
                         hp.rect_filled(head, 0., if lit { shade(col, 0.21) } else { PANEL });
                         hp.rect_filled(
@@ -505,6 +532,14 @@ impl Studio {
                             );
                         }
                         let name_hit = ui.interact(name_rect, id, Sense::click_and_drag());
+                        if name_hit.dragged_by(PointerButton::Primary)
+                            && let Some(pos) = name_hit.interact_pointer_pos()
+                        {
+                            held = Some(pos);
+                            if let Some(to) = rows.target(pos.y - y0, row) {
+                                landing = Some((i, to));
+                            }
+                        }
                         if name_hit.drag_stopped_by(PointerButton::Primary)
                             && let Some(pos) = name_hit.interact_pointer_pos()
                             && let Some(to) = rows.target(pos.y - y0, row)
@@ -584,10 +619,18 @@ impl Studio {
                         id.with("lane"),
                         Sense::click_and_drag(),
                     );
-                    if let Some(rect) = selection::marquee(&empty, &p) {
-                        band = Some(rect);
+                    if let Some(rect) = selection::marquee_in(&empty, &p, pos2(x0, y0)) {
+                        let mut picked = self.clips_selected.clone();
+                        if self.picked == Picked::Clip {
+                            picked.extend(self.clip.map(|j| (self.track, j)));
+                        }
+                        band = Some((rect, selection::band_base(&empty, &picked)));
+                        held = empty.interact_pointer_pos();
                     }
                     menu.grid(&empty, &self.project, i, x0, ppb, grid);
+                    if self.project.tracks[i].sound == Sound::Audio {
+                        menu.audio_lane(&empty, &self.project, i, x0, ppb, grid);
+                    }
                     let t = &mut self.project.tracks[i];
                     if empty.double_clicked()
                         && t.sound != Sound::Audio
@@ -697,17 +740,18 @@ impl Studio {
                             // Ask before data_mut: it holds the lock this question needs.
                             let started = response.drag_started_by(PointerButton::Primary);
                             let origin = ui.ctx().data_mut(|d| {
-                                let v =
-                                    d.get_temp_mut_or_default::<Pos2>(response.id.with("press"));
+                                let v = d.get_temp_mut_or_default::<f32>(response.id.with("press"));
+                                // From the start of the song, so scrolling keeps the grip.
                                 if started {
-                                    *v = press;
+                                    *v = press.x - x0;
                                 }
                                 *v
                             });
+                            held = Some(pos);
                             let base = if edge == 1 { start + len } else { start };
                             let at = grid
                                 .unless_shift(ui.ctx())
-                                .snap(&meter, 0., base + (pos.x - origin.x) / ppb)
+                                .snap(&meter, 0., base + (pos.x - x0 - origin) / ppb)
                                 .max(0.);
                             let to = rows.target(pos.y - y0, row).unwrap_or(i);
                             let drag = commands::ClipDrag {
@@ -725,8 +769,7 @@ impl Studio {
                         }
                     }
                 }
-                if let Some(b) = band {
-                    let mut ids = std::collections::BTreeSet::new();
+                if let Some((b, mut ids)) = band {
                     for (i, t) in self.project.tracks.iter().enumerate() {
                         let Some(top) = rows.positions.get(i).copied().flatten() else {
                             continue;
@@ -741,6 +784,20 @@ impl Studio {
                         }
                     }
                     self.set_clips(ids, None);
+                }
+                if let Some((i, to)) = landing {
+                    // Exactly where a release puts the tracks.
+                    let (order, pos) = commands::landing(self, i, to);
+                    let place = |k: usize| rows.positions.get(k).copied().flatten();
+                    let lifted = context::track_ids(self, i);
+                    let after = order.get(pos + lifted.len()).and_then(|&k| place(k));
+                    let last = order[..pos].last().and_then(|&k| place(k));
+                    let y = after.or(last.map(|top| top + row)).unwrap_or(rows.height);
+                    for top in lifted.iter().filter_map(|&k| place(k)) {
+                        let r = Rect::from_min_size(pos2(pinned.x, y0 + top), vec2(left, row));
+                        header.rect_filled(r, 0., PANEL.gamma_multiply(0.6));
+                    }
+                    header.hline(prev_clip.x_range(), y0 + y, Stroke::new(2_f32, ACCENT));
                 }
                 if let Some(drag) = moving {
                     self.draw_dragged(&p, drag, &rows, pos2(x0, y0), ppb, row);
@@ -789,6 +846,31 @@ impl Studio {
             scroll.inner_rect.max,
         );
         self.receive(ui, lanes, &rows, row, ppb, state.scroll_y);
+        self.receive_files(ui, lanes, &rows, row, ppb, state.scroll_y);
+        let carried = DragAndDrop::has_any_payload(ui.ctx())
+            || self.drop_place.is_some() && ui.input(|i| !i.raw.hovered_files.is_empty());
+        let carried = carried.then(|| ui.ctx().pointer_latest_pos()).flatten();
+        if let Some(at) = held.or(carried.filter(|p| lanes.contains(*p))) {
+            let pull = selection::edge_pull(at, lanes);
+            let offset = vec2(self.lane.offset, state.scroll_y);
+            let next = offset + pull;
+            let end = (MAX_BEATS * ppb - lanes.width()).max(0.);
+            let far = if self.drag.is_some() {
+                end
+            } else {
+                (w - width).max(0.)
+            };
+            let next = next.clamp(Vec2::ZERO, vec2(far, (h - height).max(0.)));
+            // Never pull back a view that is already past these limits.
+            if pull.x != 0. && (next.x - offset.x) * pull.x > 0. {
+                self.lane.offset = next.x;
+                ui.ctx().request_repaint();
+            }
+            if pull.y != 0. && next.y != offset.y {
+                self.lane.reveal = Some(next.y);
+                ui.ctx().request_repaint();
+            }
+        }
         self.point_to_edit(ui, lanes, &rows.positions, row, ppb, &mut state.scroll_y);
         if !self.panes.tracks_hidden {
             let area = scroll.inner_rect;
@@ -910,14 +992,8 @@ impl Studio {
         else {
             return;
         };
-        let at = (pos.x - lanes.left() + self.lane.offset) / ppb;
-        let beat = self
-            .arrange_grid()
-            .snap(&self.project.meter, 0., at)
-            .max(0.);
-        let track = rows
-            .target(pos.y - lanes.top() + scroll_y, row)
-            .filter(|&i| item.suits(&self.project.tracks[i]));
+        let (beat, row_at) = self.drop_spot(ui, pos, lanes, rows, row, ppb, scroll_y);
+        let track = row_at.filter(|&i| item.suits(&self.project.tracks[i]));
         let x = lanes.left() + beat * ppb - self.lane.offset;
         let y = match track {
             Some(i) => {
@@ -932,6 +1008,78 @@ impl Studio {
             DragAndDrop::clear_payload(ui.ctx());
             self.library.drop_on((*item).clone(), Place { beat, track });
         }
+    }
+    /// The snapped beat and the track under the pointer.
+    #[allow(clippy::too_many_arguments)]
+    fn drop_spot(
+        &self,
+        ui: &Ui,
+        pos: Pos2,
+        lanes: Rect,
+        rows: &folders::Rows,
+        row: f32,
+        ppb: f32,
+        scroll_y: f32,
+    ) -> (f32, Option<usize>) {
+        let at = (pos.x - lanes.left() + self.lane.offset) / ppb;
+        let grid = self.arrange_grid().unless_shift(ui.ctx());
+        let beat = grid.snap(&self.project.meter, 0., at).clamp(0., MAX_BEATS);
+        (beat, rows.target(pos.y - lanes.top() + scroll_y, row))
+    }
+    /// Shows where files from another program would land.
+    fn receive_files(
+        &mut self,
+        ui: &Ui,
+        lanes: Rect,
+        rows: &folders::Rows,
+        row: f32,
+        ppb: f32,
+        scroll_y: f32,
+    ) {
+        self.drop_place = None;
+        let (names, dropped) = ui.input(|i| {
+            let names: Vec<_> = (i.raw.hovered_files.iter())
+                .map(|f| f.path.clone().unwrap_or_default())
+                .collect();
+            (names, !i.raw.dropped_files.is_empty())
+        });
+        if names.is_empty() && !dropped && self.drops.is_empty() {
+            return;
+        }
+        let pos = ui.ctx().pointer_latest_pos();
+        let Some(pos) = pos.filter(|p| lanes.contains(*p) && ui.rect_contains_pointer(lanes))
+        else {
+            return;
+        };
+        let (beat, track) = self.drop_spot(ui, pos, lanes, rows, row, ppb, scroll_y);
+        let track = track.filter(|&i| self.project.tracks[i].sound == Sound::Audio);
+        self.drop_place = Some(crate::studio::library::Place { beat, track });
+        let Some(name) = names.first().filter(|_| cfg!(windows)) else {
+            return;
+        };
+        // How long a file is only shows once it is read, so mark one bar.
+        let top = track.and_then(|i| rows.positions[i]).unwrap_or(rows.height);
+        let length = self.project.meter.signature_at(beat).length();
+        let r = Rect::from_min_size(
+            lanes.min + vec2(beat * ppb - self.lane.offset, top - scroll_y + 3.),
+            vec2(length * ppb, row - 6.),
+        );
+        let p = ui.painter_at(lanes);
+        p.rect_filled(r, 4., ACCENT.gamma_multiply(0.25));
+        p.vline(r.left(), r.y_range(), Stroke::new(2_f32, ACCENT));
+        let name = name.file_name().unwrap_or_default().to_string_lossy();
+        let more = match names.len() {
+            0 | 1 => String::new(),
+            n => format!("  +{}", n - 1),
+        };
+        text(
+            &p,
+            r.left_center() + vec2(8., 0.),
+            Align2::LEFT_CENTER,
+            format!("{name}{more}"),
+            12.,
+            FG,
+        );
     }
     /// Offers the way to edits that landed out of view. The view never moves by itself.
     fn point_to_edit(

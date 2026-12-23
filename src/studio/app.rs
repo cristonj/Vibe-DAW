@@ -61,7 +61,10 @@ pub struct Studio {
     pub error: Option<String>,
     pub(super) picker: super::picker::Picker,
     /// Files dropped on the window, waiting for the end of the frame.
-    pub(super) drops: Vec<PathBuf>,
+    pub(crate) drops: Vec<PathBuf>,
+    pub(super) drop_time: f64,
+    /// Where files over the arrangement would land.
+    pub(crate) drop_place: Option<super::library::Place>,
     pub(super) question: Option<super::import::Question>,
     pub(super) file_job: Option<storage::FileJob>,
     pub(super) projects: projects::Projects,
@@ -167,6 +170,8 @@ impl Studio {
             error: None,
             picker: Default::default(),
             drops: vec![],
+            drop_time: 0.,
+            drop_place: None,
             question: None,
             file_job: None,
             projects: projects::Projects::new(capture.is_some()),
