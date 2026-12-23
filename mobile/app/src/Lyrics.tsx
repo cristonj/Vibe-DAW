@@ -598,7 +598,7 @@ function Stage({
             </Key>
           ))}
           {Platform.OS === "ios" && (
-            <Takes id={song.id} busy={lock} playing={playing} toggle={toggle} />
+            <Takes {...{ song, time, playing, toggle }} busy={lock} />
           )}
         </View>
       </View>
