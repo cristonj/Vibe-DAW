@@ -234,3 +234,50 @@ fn record_follows_the_selected_track_and_what_is_plugged_in() {
     s.open_midi();
     assert!(s.plays_notes() && s.recording.open && s.error.is_none());
 }
+
+#[test]
+fn takes_are_numbered_after_their_track() -> Result<()> {
+    let mut s = studio(&Context::default());
+    let mut vocals = Track::new("Vocals", Sound::Audio);
+    let mut guide = Clip::new("Guide", 0., 1.);
+    guide.sample = Some(0);
+    vocals.clips.push(guide);
+    s.reset(
+        Project {
+            tracks: vec![vocals],
+            samples: vec![sample()?.sample],
+            ..Default::default()
+        },
+        None,
+    );
+    let record = |s: &mut Studio, beat: f32| -> Result<()> {
+        s.seek(beat);
+        s.recording.plan.target = Some(0);
+        s.insert_take(sample()?);
+        s.project.validate()
+    };
+    for n in 1..=3 {
+        record(&mut s, 10. * n as f32)?;
+        assert_eq!(
+            s.project.tracks[0].clips[n].name,
+            format!("Vocals · take {n}")
+        );
+    }
+    s.project.tracks[0].clips.remove(2);
+    record(&mut s, 20.)?;
+    assert_eq!(s.project.tracks[0].clips[3].name, "Vocals · take 4");
+    // Something is already there, so the take says where it went.
+    record(&mut s, 20.)?;
+    assert_eq!(s.project.tracks[1].name, "Vocals 2");
+    assert_eq!(s.project.tracks[1].clips[0].name, "Vocals · take 5");
+    assert!(
+        s.status
+            .starts_with("No room on Vocals there. Recorded on Vocals 2")
+    );
+    s.recording.plan.target = None;
+    s.insert_take(sample()?);
+    assert_eq!(s.project.tracks[2].name, "Take 01");
+    s.project.tracks[0].name = "é".repeat(127);
+    record(&mut s, 60.)?;
+    Ok(())
+}
