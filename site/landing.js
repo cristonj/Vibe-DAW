@@ -18,7 +18,7 @@
   let visible = false;
   new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }).observe(text);
   (async () => {
-    for (let i = 1; ; i = (i + 1) % prompts.length) {
+    for (let i = 1; i < prompts.length; i++) {
       await wait(2600);
       while (!visible) await wait(400);
       while (text.textContent.length) {
@@ -44,15 +44,29 @@
     count.textContent = stars >= 1000 ? (stars / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(stars);
     count.hidden = false;
   };
-  const cached = JSON.parse(localStorage.getItem('vibe-stars') || 'null');
+  // Reading storage throws when site data is blocked, and the saved value may be damaged.
+  const readStars = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('vibe-stars'));
+      return Number.isFinite(saved?.stars) && Number.isFinite(saved.at) ? saved : null;
+    } catch {
+      return null;
+    }
+  };
+  const writeStars = stars => {
+    try {
+      localStorage.setItem('vibe-stars', JSON.stringify({stars, at: Date.now()}));
+    } catch {}
+  };
+  const cached = readStars();
   if (cached) show(cached.stars);
-  if (cached && Date.now() - cached.at < 3600e3) return;
+  if (cached && Math.abs(Date.now() - cached.at) < 3600e3) return;
   fetch('https://api.github.com/repos/cristonj/Vibe-DAW', {headers: {Accept: 'application/vnd.github+json'}})
     .then(response => response.ok ? response.json() : null)
     .then(repo => {
       if (!repo) return;
       show(repo.stargazers_count);
-      localStorage.setItem('vibe-stars', JSON.stringify({stars: repo.stargazers_count, at: Date.now()}));
+      writeStars(repo.stargazers_count);
     }, () => {});
 })();
 
@@ -66,7 +80,7 @@ document.querySelectorAll('.copy-address').forEach(button => {
       button.textContent = 'Copied';
     } catch {
       getSelection().selectAllChildren(button.previousElementSibling);
-      button.textContent = 'Press Ctrl+C';
+      button.textContent = 'Select and copy';
     }
     button.classList.add('done');
     clearTimeout(reset);
