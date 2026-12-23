@@ -3,7 +3,13 @@ import { supports } from "./connect";
 import { useReducedMotion } from "./Shimmer";
 import { instrument } from "./icons";
 import { feel, Bevel, edge } from "./Hardware";
-import React, { memo, useEffect, useRef, useState } from "react";
+import React, {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Animated,
   Easing,
@@ -15,6 +21,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { timeline } from "./motion";
+import { anchorScroll, headInView, laneWidth } from "./view";
 import type { Signal } from "./Signal";
 import Svg, { Rect, Path } from "react-native-svg";
 import {
@@ -268,9 +275,11 @@ export function Arrange({
   select,
   mix,
   piano,
+  playing,
   follow,
   setFollow,
 }: Select & {
+  playing: boolean;
   follow: boolean;
   setFollow: (on: boolean) => void;
   piano: (track: number, clip: number) => void;
@@ -281,10 +290,7 @@ export function Arrange({
   const { width } = useWindowDimensions();
   const visible = Math.max(120, width - label);
   const [zoom, setZoom] = useState(1);
-  const length = Math.max(
-    visible,
-    Math.min(14000, Math.max(visible, song.duration * 18) * zoom),
-  );
+  const length = laneWidth(visible, song.duration, zoom);
   const { x, seconds, bars } = React.useMemo(
     () => timeline(song, length),
     [song, length],
@@ -303,8 +309,34 @@ export function Arrange({
   );
   const vertical = useRef<React.ComponentRef<typeof ScrollView>>(null),
     horizontal = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const scale = useRef(1),
-    offset = useRef(0);
+  const offset = useRef(0),
+    labels = useRef<React.ComponentRef<typeof View>>(null),
+    laneLeft = useRef(label);
+  const pinch = useRef<{
+    distance: number;
+    zoom: number;
+    length: number;
+    scroll: number;
+    x: number;
+  } | null>(null);
+  const anchor = useRef<number | null>(null);
+  const [pinching, hold] = useState(false);
+  // Scroll in the same update as the new width, so nothing slides away.
+  useLayoutEffect(() => {
+    if (anchor.current === null) return;
+    offset.current = anchor.current;
+    horizontal.current?.scrollTo({ x: anchor.current, animated: false });
+    anchor.current = null;
+  }, [length]);
+  function letGo(touches: number) {
+    if (touches > 1 || !pinch.current) return;
+    pinch.current = null;
+    hold(false);
+  }
+  // Someone scrolled away from the playhead. Follow itself stays on.
+  const [away, leave] = useState(false),
+    dragging = useRef(false);
+  const following = follow && !away;
   useEffect(() => {
     if (focus != null)
       vertical.current?.scrollTo({
@@ -312,7 +344,7 @@ export function Arrange({
         animated: false,
       });
   }, [focus]);
-  const labels = React.useMemo(
+  const names = React.useMemo(
     () =>
       song.tracks.map((t, i) =>
         !visibleTrack(i) ? (
@@ -510,13 +542,24 @@ export function Arrange({
     return () => move.stop();
   }, [head, reduced, cursor]);
   useEffect(() => {
-    if (!follow) return;
+    if (playing) leave(false);
+  }, [playing]);
+  useEffect(() => {
+    if (
+      away &&
+      !dragging.current &&
+      headInView(head, offset.current, visible)
+    )
+      leave(false);
+  }, [away, head, visible]);
+  useEffect(() => {
+    if (!following || pinch.current) return;
     if (head > offset.current + visible || head < offset.current - 2)
       horizontal.current?.scrollTo({
         x: Math.max(0, head - visible * 0.2),
         animated: false,
       });
-  }, [head, visible, follow]);
+  }, [head, visible, following]);
   return (
     <ScrollView
       ref={vertical}
@@ -537,12 +580,23 @@ export function Arrange({
           minHeight: tall,
         }}
       >
-        <View style={{ width: label, backgroundColor: c.screen }}>
+        <View
+          ref={labels}
+          onLayout={() =>
+            labels.current?.measureInWindow((x, _, w) => {
+              laneLeft.current = x + w;
+            })
+          }
+          style={{ width: label, backgroundColor: c.screen }}
+        >
           <Pressable
             accessibilityRole="switch"
-            accessibilityState={{ checked: follow }}
+            accessibilityState={{ checked: following }}
             accessibilityLabel="Follow playhead"
-            onPress={() => setFollow(!follow)}
+            onPress={() => {
+              setFollow(!following);
+              leave(false);
+            }}
             style={{
               height: ruler,
               flexDirection: "row",
@@ -562,8 +616,8 @@ export function Arrange({
                 height: 13,
                 borderRadius: 8,
                 padding: 2,
-                backgroundColor: follow ? c.emerald : c.border,
-                alignItems: follow ? "flex-end" : "flex-start",
+                backgroundColor: following ? c.emerald : c.border,
+                alignItems: following ? "flex-end" : "flex-start",
               }}
             >
               <View
@@ -571,44 +625,80 @@ export function Arrange({
                   width: 9,
                   height: 9,
                   borderRadius: 5,
-                  backgroundColor: follow ? c.foreground : c.muted,
+                  backgroundColor: following ? c.foreground : c.muted,
                 }}
               />
             </View>
             <Txt
               role="caption"
               weight="medium"
-              color={follow ? c.foreground : c.muted}
+              color={following ? c.foreground : c.muted}
             >
               Follow
             </Txt>
           </Pressable>
-          {labels}
+          {names}
         </View>
         <ScrollView
           ref={horizontal}
           horizontal
           nestedScrollEnabled
           scrollEventThrottle={32}
-          onScrollBeginDrag={() => setFollow(false)}
+          scrollEnabled={!pinching}
+          onScrollBeginDrag={() => {
+            if (pinch.current) return;
+            dragging.current = true;
+            leave(true);
+          }}
+          onScrollEndDrag={() => {
+            dragging.current = false;
+          }}
+          onMomentumScrollBegin={() => {
+            dragging.current = true;
+          }}
+          onMomentumScrollEnd={() => {
+            dragging.current = false;
+          }}
           onScroll={(e) => {
             offset.current = e.nativeEvent.contentOffset.x;
             moveX((Math.floor((offset.current * 2) / visible) * visible) / 2);
           }}
           onTouchStart={(e) => {
             const [a, b] = e.nativeEvent.touches;
-            if (b)
-              scale.current = zoom / Math.max(1, Math.abs(a.pageX - b.pageX));
+            if (!b) return;
+            pinch.current = {
+              distance: Math.max(1, Math.abs(a.pageX - b.pageX)),
+              zoom,
+              length,
+              scroll: offset.current,
+              x: (a.pageX + b.pageX) / 2 - laneLeft.current,
+            };
+            hold(true);
           }}
+          onTouchEnd={(e) => letGo(e.nativeEvent.touches.length)}
+          onTouchCancel={() => letGo(0)}
           onTouchMove={(e) => {
-            const [a, b] = e.nativeEvent.touches;
-            if (b)
-              setZoom(
-                Math.min(
-                  6,
-                  Math.max(0.25, Math.abs(a.pageX - b.pageX) * scale.current),
-                ),
-              );
+            const [a, b] = e.nativeEvent.touches,
+              start = pinch.current;
+            if (!b || !start) return;
+            const next = Math.min(
+              6,
+              Math.max(
+                0.25,
+                (start.zoom * Math.abs(a.pageX - b.pageX)) / start.distance,
+              ),
+            );
+            const wide = laneWidth(visible, song.duration, next);
+            if (wide === length) return;
+            anchor.current = anchorScroll(
+              start.x,
+              start.length,
+              wide,
+              start.scroll,
+              (a.pageX + b.pageX) / 2 - laneLeft.current,
+              visible,
+            );
+            setZoom(next);
           }}
         >
           <Pressable

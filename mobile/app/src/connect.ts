@@ -18,6 +18,7 @@ export function supports(
     : capabilities.includes(feature + ".1");
 }
 import type { Song } from "./state";
+import { forget } from "./savedDrafts";
 
 const recent = new Map<string, Song>();
 export function remember(song: Song) {
@@ -48,6 +49,7 @@ export const pair = async (code: string) => {
 export const unlink = async () => {
   advertised();
   recent.clear();
+  forget();
   if (demo) setDemo(false);
   else await native.unlink();
 };

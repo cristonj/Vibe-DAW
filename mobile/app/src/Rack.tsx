@@ -2,7 +2,14 @@ import React, { useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, View } from "react-native";
 import { call } from "./connect";
 import { Key } from "./Hardware";
-import { flipStep, type Song, type SongEdit, type RackRow } from "./state";
+import type { Song, SongEdit, RackRow } from "./state";
+import {
+  applied,
+  rackChanges,
+  stepOn,
+  toggleStep,
+  type RackEdits,
+} from "./rackEdits";
 import { icons } from "./icons";
 import { IconButton, Button, Sheet, Notice, Txt, explain, s } from "./ui";
 import { c } from "./theme";
@@ -20,13 +27,18 @@ export function Rack({
     [data, set] = useState<{ last: number; rows: RackRow[] }>(),
     [index, pick] = useState(0),
     [error, fail] = useState(""),
-    [changes, edit] = useState<number[]>([]),
+    [lost, lose] = useState(""),
+    [edits, edit] = useState<RackEdits>({}),
     [busy, wait] = useState(false);
   useEffect(() => {
-    let live = true;
     set(undefined);
-    fail("");
-    edit([]);
+    edit({});
+  }, [bar, song.id]);
+  useEffect(() => {
+    // Each saved row makes a new revision. Wait for the last one.
+    if (busy) return;
+    let live = true;
+    lose("");
     call<{ last: number; rows: RackRow[] }>({
       type: "rack",
       id: song.id,
@@ -37,27 +49,32 @@ export function Rack({
         if (live) set(r);
       })
       .catch((e) => {
-        if (live) fail(explain(e));
+        if (live) lose(explain(e));
       });
     return () => {
       live = false;
     };
-  }, [bar, song.id, song.revision, retry]);
-  const row = data?.rows[index],
+  }, [bar, song.id, song.revision, retry, busy]);
+  const row = data?.rows[Math.min(index, data.rows.length - 1)];
+  const instrument = row ? song.tracks[row.track]?.name : "";
+  const changes = data
+      ? rackChanges(
+          edits,
+          data.rows,
+          song.tracks.map((t) => t.name),
+          bar,
+        )
+      : [],
     locked = !!changes.length || busy;
   async function commit() {
-    if (!row) return;
     wait(true);
     fail("");
     try {
-      await save({
-        kind: "rack",
-        bar,
-        track: row.track,
-        pitch: row.pitch,
-        steps: changes,
-      });
-      close();
+      for (const change of changes) {
+        await save(change);
+        set((d) => d && { ...d, rows: applied(d.rows, change) });
+      }
+      edit({});
     } catch (e) {
       fail(explain(e));
     } finally {
@@ -77,9 +94,9 @@ export function Rack({
             disabled={busy}
           />
         </View>
-        {!!error && <Notice message={error} />}
+        {!!(error || lost) && <Notice message={error || lost} />}
         {!data ? (
-          error ? (
+          lost ? (
             <Button label="Retry" on={() => reload(retry + 1)} />
           ) : (
             <ActivityIndicator />
@@ -116,7 +133,7 @@ export function Rack({
                     key={i}
                     label={label}
                     active={i === index}
-                    disabled={locked}
+                    disabled={busy}
                     style={{
                       minHeight: 44,
                       paddingHorizontal: 12,
@@ -136,8 +153,8 @@ export function Rack({
               })}
             </ScrollView>
             <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 8 }}>
-              {row.hits.map((hit, i) => {
-                const active = hit !== changes.includes(i);
+              {row.hits.map((_, i) => {
+                const active = stepOn(edits, row, instrument, i);
                 return (
                   <View key={i} style={{ width: "25%", paddingHorizontal: 3 }}>
                     <Key
@@ -146,7 +163,11 @@ export function Rack({
                       disabled={busy}
                       tone={active ? song.tracks[row.track].color : undefined}
                       style={{ minHeight: 48 }}
-                      on={() => edit((old) => flipStep(old, i))}
+                      on={() =>
+                        edit((old) =>
+                          toggleStep(old, row, instrument, i),
+                        )
+                      }
                     >
                       <Txt weight="bold" color={active ? c.onPrimary : c.muted}>
                         {i + 1}

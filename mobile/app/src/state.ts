@@ -336,11 +336,6 @@ export function usageTotals(rows: UsageRow[]) {
   );
 }
 
-/** Send only steps whose final state differs from the loaded revision. */
-export function flipStep(changes: number[], i: number) {
-  return changes.includes(i) ? changes.filter((n) => n !== i) : [...changes, i];
-}
-
 export function speechProgress(
   stage: "preparing" | "downloading" | "listening",
   progress?: number,

@@ -19,6 +19,8 @@ import { useIsFocused } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { call } from "./connect";
+import { openingText } from "./drafts";
+import * as drafts from "./savedDrafts";
 import Consent from "./Consent";
 import { Parts } from "./Parts";
 import { Microphone } from "./Voice";
@@ -57,12 +59,18 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
     [state, set] = useState<Thread>(),
     [version, bump] = useState(0);
   const [audio, attach] = useState<string>();
-  const [draft, type] = useState(route.params.draft ?? ""),
+  const [draft, type] = useState(
+      () => openingText(drafts.read(id, thread), route.params.draft),
+    ),
     [sending, wait] = useState(false),
     [error, fail] = useState(""),
     [network, offline] = useState(""),
     [dock, measure] = useState(96),
     [typing, keyboard] = useState(false);
+  useEffect(() => {
+    // A mention nobody wrote around isn't worth keeping.
+    drafts.write(id, thread, draft === route.params.draft ? "" : draft);
+  }, [id, thread, draft, route.params.draft]);
   const [away, mark] = useState(false),
     scroll = useRef<React.ComponentRef<typeof ScrollView>>(null),
     previous = useRef<Thread | undefined>(undefined);
@@ -153,6 +161,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           () => {},
         );
         type("");
+        drafts.write(id, thread, "");
         attach(undefined);
         mark(false);
         scroll.current?.scrollToEnd();
