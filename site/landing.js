@@ -405,7 +405,7 @@ const ease = t => t * t * (3 - 2 * t);
         const tag = document.createElement('span');
         tag.className = 'step-tag';
         tag.textContent = `${i + 1} / ${figures.length}`;
-        figure.querySelector('.shot')?.prepend(tag);
+        figure.querySelector('figcaption')?.prepend(tag);
         stack.append(figure);
       });
     }

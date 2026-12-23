@@ -437,8 +437,8 @@ kbd {
 .wipe-pair.flipped .wipe-copy p:first-child {opacity:0;transform:translateY(-6px);pointer-events:none}
 .wipe-pair.flipped .wipe-copy p:last-child {opacity:1;transform:none;pointer-events:auto}
 
-/* Sticky 3D card stack for 3–4 step stories: scroll naturally and watch each
-   step glide up cleanly over the last. */
+/* Sticky 3D card stack for multi-step stories: scroll naturally and watch each
+   step glide up cleanly over the last without covering any app UI. */
 .stack-list {
   display:grid;
   gap:clamp(28px,5svh,52px);
@@ -446,33 +446,38 @@ kbd {
 }
 .stack-list figure {
   position:sticky;
-  top:calc(clamp(68px,11svh,116px) + env(safe-area-inset-top,0px) + var(--step,0) * 14px);
-  margin:0;
-  padding:clamp(12px,1.6vw,18px);
+  top:calc(clamp(56px,9svh,104px) + env(safe-area-inset-top,0px) + var(--step,0) * 14px);
+  width:min(100%,calc(var(--w) * 1.45px + 36px));
+  margin:0 auto;
+  padding:clamp(12px,1.5vw,18px);
   border-radius:20px;
-  background:linear-gradient(180deg,#161425f2,#0d0c18f7);
+  background:#11101d;
   border:1px solid #ffffff1c;
-  box-shadow:0 28px 80px #000c,inset 0 1px 0 #ffffff1a;
+  box-shadow:0 28px 80px #000d,inset 0 1px 0 #ffffff1a;
   transform-origin:50% 0;
 }
-.stack-list figure .shot {margin-top:0;width:100%}
+.stack-list figure .shot {
+  margin:0 auto;
+  width:min(100%,calc(60svh * var(--w) / var(--h)));
+}
 .stack-list figure figcaption {
+  display:flex;
+  align-items:baseline;
+  justify-content:center;
+  gap:10px;
   margin:14px auto 2px;
   font-size:clamp(15.5px,1.35vw,18.5px);
 }
 .step-tag {
-  position:absolute;
-  z-index:4;
-  top:12px;
-  left:12px;
-  padding:4px 10px;
+  flex:none;
+  padding:2px 8px;
   border-radius:999px;
-  background:#0a0914cc;
-  border:1px solid #ffffff26;
-  font-size:12px;
+  background:#ffffff14;
+  border:1px solid #ffffff20;
+  font-size:11.5px;
   font-weight:700;
   letter-spacing:.04em;
-  color:#fff;
+  color:var(--subtle);
   font-variant-numeric:tabular-nums;
 }
 .wires {fill:none;overflow:visible;pointer-events:none}

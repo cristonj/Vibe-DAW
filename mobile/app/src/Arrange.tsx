@@ -210,13 +210,23 @@ type Mix = (
   patch: Partial<Pick<Track, "volumeDb" | "pan" | "muted" | "solo">>,
 ) => void;
 type Select = { select: (i: number) => void; mix: Mix; focus?: number };
-function Flags({ track: t, i, mix }: { track: Track; i: number; mix: Mix }) {
+function Flags({
+  track: t,
+  i,
+  mix,
+  compact = false,
+}: {
+  track: Track;
+  i: number;
+  mix: Mix;
+  compact?: boolean;
+}) {
   return (
-    <View style={{ flexDirection: "row", gap: 5 }}>
+    <View style={{ flexDirection: "row", gap: compact ? 4 : 5 }}>
       {(["muted", "solo"] as const).map((field, k) => (
         <Pressable
           key={field}
-          hitSlop={{ top: 4, bottom: 4 }}
+          hitSlop={{ top: 8, bottom: 8, left: 3, right: 3 }}
           accessibilityRole="button"
           accessibilityLabel={(k ? "Solo " : "Mute ") + t.name}
           accessibilityState={{ selected: t[field] }}
@@ -225,11 +235,11 @@ function Flags({ track: t, i, mix }: { track: Track; i: number; mix: Mix }) {
             mix(i, { [field]: !t[field] });
           }}
           style={({ pressed }) => ({
-            width: 44,
-            height: 36,
+            width: compact ? 28 : 38,
+            height: compact ? 22 : 28,
             alignItems: "center",
             justifyContent: "center",
-            borderRadius: 7,
+            borderRadius: compact ? 5 : 6,
             boxShadow: edge,
             opacity: pressed ? 0.65 : 1,
             backgroundColor: t[field] ? (k ? "#1f4a4c" : "#4b3d33") : c.subtle,
@@ -248,7 +258,7 @@ function Flags({ track: t, i, mix }: { track: Track; i: number; mix: Mix }) {
     </View>
   );
 }
-const label = 104,
+const label = 118,
   row = 68;
 export function Arrange({
   song,
@@ -312,23 +322,30 @@ export function Arrange({
             key={i}
             style={{
               height: row,
-              paddingLeft: 7,
+              paddingLeft: 8,
+              paddingRight: 7,
               justifyContent: "center",
-              gap: 2,
+              gap: 6,
               borderLeftColor: t.color,
               borderLeftWidth: 3,
+              borderRightWidth: 1,
+              borderRightColor: c.border,
               borderBottomWidth: 1,
-              borderBottomColor: "#070912",
-              backgroundColor: i === focus ? t.color + "35" : c.screen,
+              borderBottomColor: "#0b0d17",
+              backgroundColor: i === focus ? t.color + "26" : c.screen,
             }}
           >
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={"Select " + t.name}
-              style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+              style={{ flexDirection: "row", alignItems: "center", gap: 5 }}
               onPress={() => select(i)}
-              hitSlop={{ top: 4, right: 3, left: 4 }}
+              hitSlop={{ top: 6, right: 4, left: 4, bottom: 2 }}
             >
+              {React.createElement(
+                instrument(t.sound ?? (t.kind === "audio" ? t.kind : t.name)),
+                { size: 12, color: t.color },
+              )}
               <Txt
                 style={{ flexShrink: 1 }}
                 numberOfLines={1}
@@ -340,9 +357,21 @@ export function Arrange({
               </Txt>
             </Pressable>
             <View
-              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "space-between",
+              }}
             >
-              <Flags track={t} mix={mix} i={i} />
+              <Flags track={t} mix={mix} i={i} compact />
+              <Txt
+                role="micro"
+                color={c.muted}
+                style={tabular}
+                numberOfLines={1}
+              >
+                {t.volumeDb <= -59 ? "-∞" : t.volumeDb.toFixed(1)}
+              </Txt>
             </View>
           </View>
         ),
@@ -352,8 +381,14 @@ export function Arrange({
   const grid = React.useMemo(
     () => (
       <>
-        {" "}
-        <View style={{ height: ruler, backgroundColor: "#191d2b" }}>
+        <View
+          style={{
+            height: ruler,
+            backgroundColor: "#191d2b",
+            borderBottomWidth: 1,
+            borderBottomColor: c.border,
+          }}
+        >
           {song.sections.map(
             (section, i) =>
               x(section.start) < right &&
@@ -514,7 +549,11 @@ export function Arrange({
               gap: 6,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: c.screen,
+              backgroundColor: "#191d2b",
+              borderBottomWidth: 1,
+              borderBottomColor: c.border,
+              borderRightWidth: 1,
+              borderRightColor: c.border,
             }}
           >
             <View
