@@ -1764,13 +1764,27 @@ fn timelines_follow_the_song_until_scrolled_away() {
         h.studio.lane.offset
     };
     assert_eq!(go(&mut h, 0.), 0.);
-    let turned = go(&mut h, 20.);
-    assert!(turned > 0., "the view stayed behind");
-    assert_eq!(go(&mut h, 20.1), turned, "the view must not creep");
-    assert!(go(&mut h, 0.) < turned, "a loop goes back");
+    let there = go(&mut h, 20.);
+    let on = go(&mut h, 21.);
+    let beat = go(&mut h, 22.) - on;
+    assert!(there > 0., "the view stayed behind");
+    assert!(beat > 1. && (on - there - beat).abs() < 0.01, "it glides");
+    assert!(
+        (there - go(&mut h, 20.)).abs() < 0.01,
+        "the middle is exact"
+    );
+    h.studio.zoom = 8.;
+    assert!(go(&mut h, 20.) > there, "zooming keeps the lock");
+    h.studio.zoom = 6.;
+    assert!((go(&mut h, 20.) - there).abs() < 0.01);
+    assert_eq!(go(&mut h, 0.), 0., "a loop goes back");
     h.studio.lane.offset = 900.;
     go(&mut h, 0.1);
     assert_eq!(go(&mut h, 0.2), 900., "scrolling away lets go");
+    let gone = there + 40.;
+    h.studio.lane.offset = gone;
+    assert_eq!(go(&mut h, 20.), gone, "still let go");
+    assert!(go(&mut h, 24.) > gone, "reaching the middle locks again");
     h.studio.follow = false;
     h.studio.lane.offset = 0.;
     go(&mut h, 0.);

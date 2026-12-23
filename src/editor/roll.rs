@@ -182,7 +182,7 @@ impl Studio {
         let origin = self.selected().unwrap().start;
         let head = self.cursor_beat() - origin;
         if let Some(to) = self.follow(
-            ui.ctx(),
+            ui,
             zoom_id.with("follow"),
             offset,
             width - key,

@@ -15,48 +15,57 @@ pub(super) fn anchored(offset: f32, width: f32, playhead: f32, ratio: f32) -> f3
 #[derive(Clone, Copy, Default)]
 struct Page {
     offset: f32,
-    /// The playhead was in view, so it may take the view along.
-    held: bool,
+    room: f32,
+    content: f32,
+    /// The view moves with the song.
+    locked: bool,
+    /// The playhead was right of the middle.
+    ahead: bool,
     playing: bool,
 }
 
 impl Studio {
-    /// Turns the page when the song runs out of view. Scrolling away lets go
-    /// until the playhead is back in view or playback starts again.
+    /// Holds the playhead in the middle of the view while the song plays, except
+    /// where the view would run past either end. Scrolling away lets go until the
+    /// playhead is back in the middle or playback starts again.
     /// `head` is None while the playhead is not on this timeline at all.
     pub(super) fn follow(
         &self,
-        ctx: &Context,
+        ui: &Ui,
         id: Id,
         offset: f32,
         room: f32,
         content: f32,
         head: Option<f32>,
     ) -> Option<f32> {
-        let last: Page = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
-        if ctx.input(|i| i.pointer.any_down()) {
+        // Keep still under a drag on this timeline, but not under one elsewhere.
+        let area = ui.clip_rect();
+        if ui.input(|i| {
+            i.pointer.any_down() && i.pointer.press_origin().is_none_or(|p| area.contains(p))
+        }) {
             return None;
         }
-        let held = head.is_none_or(|x| (offset..offset + room).contains(&x));
-        let still = (offset - last.offset).abs() < 1.;
-        let mut page = Page {
-            offset,
-            held,
+        let last: Page = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        // Zooming and resizing move the view too. Only scrolling lets go.
+        let resized = (content - last.content).abs() > 0.5 || (room - last.room).abs() > 0.5;
+        let scrolled = !resized && (offset - last.offset).abs() >= 1.;
+        let ahead = head.map_or(last.ahead, |x| x > offset + room * 0.5);
+        let locked = !last.playing || last.locked && !scrolled || ahead != last.ahead;
+        let to = head
+            .filter(|_| self.follow && self.playing && locked && content > room)
+            .map(|x| (x - room * 0.5).clamp(0., content - room));
+        let page = Page {
+            offset: to.unwrap_or(offset),
+            room,
+            content,
+            locked,
+            ahead: match (head, to) {
+                (Some(x), Some(to)) => x > to + room * 0.5,
+                _ => ahead,
+            },
             playing: self.playing,
         };
-        let turn = self.follow
-            && self.playing
-            && !held
-            && (!last.playing || last.held && still)
-            && content > room;
-        let to = head
-            .filter(|_| turn)
-            .map(|x| (x - room * 0.08).clamp(0., content - room));
-        if let Some(to) = to {
-            page.offset = to;
-            page.held = true;
-        }
-        ctx.data_mut(|d| d.insert_temp(id, page));
+        ui.data_mut(|d| d.insert_temp(id, page));
         to
     }
 

@@ -333,7 +333,7 @@ impl Studio {
         flag(
             ui,
             "Follow playhead",
-            "Timelines scroll along while the song plays.",
+            "Keep it in the middle while the song plays.",
             &mut self.follow,
         );
         self.panes.tracks_hidden = !tracks;

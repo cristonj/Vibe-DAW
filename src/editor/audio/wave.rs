@@ -27,14 +27,7 @@ pub(super) fn show(
         .contains(&head)
         .then(|| 7. + (width - 14.) * head as f32 / c.length);
     let id_follow = ui.id().with(("follow", c.id.0));
-    if let Some(to) = s.follow(
-        ui.ctx(),
-        id_follow,
-        v.offset,
-        ui.available_width(),
-        width,
-        head,
-    ) {
+    if let Some(to) = s.follow(ui, id_follow, v.offset, ui.available_width(), width, head) {
         v.offset = to;
     }
     let boost = sample.boost();

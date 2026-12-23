@@ -146,7 +146,7 @@ impl Studio {
             }
         }
         if let Some(to) = self.follow(
-            ui.ctx(),
+            ui,
             ui.id().with("follow"),
             self.lane.offset,
             width - left,
