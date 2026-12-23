@@ -623,7 +623,15 @@ impl Studio {
         );
         // The dock and arrangement have 12pt and 10pt inner margins. Inset
         // the graph by eight more points for the handles on the end knots.
-        let (left, ppb, total) = self.arrangement_scale(row.width() - 6.);
+        let span = row.width() - 6.;
+        let left = self.panes.headers(span);
+        let chart = row.with_min_x(row.left() + left - 2.);
+        if let Some(wheel) = crate::editor::zoom::wheel(ui, chart)
+            && wheel.x != 1.
+        {
+            self.zoom_timeline(span, self.zoom * wheel.x, Some(wheel.at.x));
+        }
+        let (left, ppb, total) = self.arrangement_scale(span);
         let (gutter, chart) = row.split_left_right_at_x(row.left() + left - 10.);
         let axis = ui.painter().clone();
         let available = chart.width() - 16.;

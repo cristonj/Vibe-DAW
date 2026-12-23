@@ -308,6 +308,9 @@ impl eframe::App for Studio {
             .frame(frame(BASE, 0, 0))
             .show(ctx, |ui| {
                 self.editor_panel(ui);
+                if self.panes.editor_full && !self.panes.collapsed {
+                    return;
+                }
                 CentralPanel::default()
                     .frame(frame(BASE, 10, 9))
                     .show_inside(ui, |ui| {

@@ -95,8 +95,10 @@ pub struct Studio {
     pub(crate) inserts: inserts::Inserts,
     pub(crate) snap: crate::editor::Snap,
     pub zoom: f32,
-    /// A zoom step from the keyboard, for the next arrangement frame.
+    /// A zoom step from the keyboard, for the next arrangement frame. Zero fits.
     pub(crate) zoom_by: Option<f32>,
+    /// Beats to fill the arrangement with, next frame.
+    pub(crate) zoom_range: Option<(f32, f32)>,
     pub pitch_top: i32,
     pub velocity: f32,
     pub length: f32,
@@ -196,6 +198,7 @@ impl Studio {
             snap: crate::editor::Snap::SIXTEENTH,
             zoom: 1.,
             zoom_by: None,
+            zoom_range: None,
             pitch_top: 65,
             velocity: 0.76,
             length: 0.5,

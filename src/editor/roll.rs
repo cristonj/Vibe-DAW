@@ -24,6 +24,7 @@ impl Studio {
             .unwrap_or((1., 0.));
         let mut scale = old;
         let mut lane = lane::Lane::load(ui);
+        let mut fit_notes = false;
         ui.horizontal_wrapped(|ui| {
             if ui.available_width() < 580. {
                 ui.spacing_mut().item_spacing.x = 5.;
@@ -71,6 +72,14 @@ impl Studio {
                 lane.open = !lane.open;
             }
             zoom::clip_zoom(ui, &mut scale, ZOOM_MIN);
+            if !drums
+                && ui
+                    .ink_button("Fit notes")
+                    .on_hover_text("Show every pitch in this clip")
+                    .clicked()
+            {
+                fit_notes = true;
+            }
             if !drums && !lane.open && self.note.is_some() {
                 if ui.available_size_before_wrap().x > 525. {
                     expression::inspector(ui, self);
@@ -160,7 +169,15 @@ impl Studio {
         } else {
             7. / self.snap.step()
         });
-        let ppb = (base * scale).max(fit);
+        let rail = ui.available_rect_before_wrap();
+        let rail = rail
+            .with_min_x(rail.left() + key)
+            .with_max_x(rail.left() + width);
+        let wheel = zoom::wheel(ui, rail);
+        if let Some(wheel) = &wheel {
+            scale *= wheel.x;
+        }
+        let ppb = (base * scale).clamp(fit, (base * ZOOM_MAX).max(fit));
         scale = ppb / base;
         let w = key + ppb * length;
         let reserve = if !drums && lane.open {
@@ -169,20 +186,55 @@ impl Studio {
             0.
         };
         let h = ui.available_height() - reserve - if w > width + 1. { 12. } else { 1. };
-        let row = if drums {
+        // The height that fits this clip, until the rows get one of their own.
+        let fitted = zoom_id.with("fitted");
+        let mut row = if drums {
             ((h - 19.) / rows as f32).max(15.)
         } else {
-            ((h - 19.) / 14.).clamp(15., 23.)
+            let auto = ((h - 19.) / 14.).clamp(15., 23.);
+            let opened = ui.data(|d| d.get_temp::<f32>(fitted)).is_none();
+            if fit_notes || opened {
+                let mut pitches = self.selected().unwrap().notes.iter().map(|n| n.pitch);
+                let first = pitches.next();
+                let (low, high) = first.map_or((60, 60), |p| {
+                    pitches.fold((p, p), |(a, b), p| (a.min(p), b.max(p)))
+                });
+                let whole = (h - 19.) / (f32::from(high - low) + 3.);
+                ui.data_mut(|d| d.insert_temp(fitted, whole));
+                if fit_notes {
+                    self.panes.pitch_height = None;
+                }
+                if fit_notes || self.panes.pitch_height.is_none() && whole < auto {
+                    self.pitch_top = (i32::from(high) + 1).min(127);
+                    self.roll_focus = true;
+                }
+            }
+            let whole = ui.data(|d| d.get_temp::<f32>(fitted)).unwrap_or(auto);
+            let height = self.panes.pitch_height.unwrap_or(whole.min(auto));
+            height.clamp(7., 40.)
         };
         let mut scroll = ScrollArea::both().id_salt(("roll", self.track, self.clip, drums));
         if scale != old {
             let before = base * old;
-            scroll = scroll.horizontal_scroll_offset(zoom::anchored(
-                offset,
-                width - key,
-                (self.beat - self.selected().unwrap().start) * before,
-                ppb / before,
-            ));
+            let ratio = ppb / before;
+            scroll = scroll.horizontal_scroll_offset(match &wheel {
+                Some(wheel) => zoom::under(offset, wheel.at.x, ratio),
+                None => zoom::anchored(
+                    offset,
+                    width - key,
+                    (self.beat - self.selected().unwrap().start) * before,
+                    ratio,
+                ),
+            });
+        }
+        if let Some(wheel) = wheel.filter(|w| w.y != 1. && !drums) {
+            let next = (row * wheel.y).clamp(7., 40.);
+            let top = ui.data(|d| d.get_temp::<f32>(zoom_id.with("top")));
+            let top = top.unwrap_or((127 - self.pitch_top) as f32 * row);
+            let to = zoom::under(top, (wheel.at.y - 19.).max(0.), next / row);
+            scroll = scroll.vertical_scroll_offset(to);
+            self.panes.pitch_height = Some(next);
+            row = next;
         }
         let origin = self.selected().unwrap().start;
         let head = self.cursor_beat() - origin;
@@ -193,8 +245,7 @@ impl Studio {
             width - key,
             w - key,
             (0.0..length).contains(&head).then_some(head * ppb),
-        ) && scale == old
-        {
+        ) {
             scroll = scroll.horizontal_scroll_offset(to);
         }
         if self.roll_focus {
@@ -290,18 +341,21 @@ impl Studio {
                 } else {
                     pitch_name_in(n, &shown_key)
                 };
-                anchored_text(
-                    &keys,
-                    k.left_center() + vec2(8., 0.),
-                    Align::Min,
-                    &name,
-                    bold(11.5),
-                    if (dark || drums) && !hit.hovered() {
-                        FG
-                    } else {
-                        BASE
-                    },
-                );
+                // Low rows only have room for the octaves.
+                if row >= 11. || n % 12 == 0 {
+                    anchored_text(
+                        &keys,
+                        k.left_center() + vec2(8., 0.),
+                        Align::Min,
+                        &name,
+                        bold(if row < 11. { 9.5 } else { 11.5 }),
+                        if (dark || drums) && !hit.hovered() {
+                            FG
+                        } else {
+                            BASE
+                        },
+                    );
+                }
                 p.rect_filled(
                     Rect::from_min_size(pos2(x0, y), vec2(w - key, row - 0.7)),
                     0.,
@@ -766,7 +820,10 @@ impl Studio {
                 .on_hover_cursor(CursorIcon::PointingHand);
             self.ruler_input(&hit, x0, ppb, origin, self.snap);
         });
-        ui.data_mut(|d| d.insert_temp(zoom_id, (scale, result.state.offset.x)));
+        ui.data_mut(|d| {
+            d.insert_temp(zoom_id, (scale, result.state.offset.x));
+            d.insert_temp(zoom_id.with("top"), result.state.offset.y);
+        });
         if !drums {
             if reserve > 12. {
                 lane.draw(

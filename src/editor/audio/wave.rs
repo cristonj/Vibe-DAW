@@ -20,6 +20,11 @@ pub(super) fn show(
         }),
         c,
     );
+    if let Some(wheel) = zoom::wheel(ui, ui.available_rect_before_wrap()) {
+        let next = (v.zoom * wheel.x).clamp(1., ZOOM_MAX);
+        v.offset = zoom::under(v.offset, wheel.at.x, next / v.zoom);
+        v.zoom = next;
+    }
     let width = ui.available_width() * v.zoom;
     let height = (ui.available_height() - 65.).clamp(80., 330.);
     let head = f64::from(s.cursor_beat() - c.start);

@@ -51,6 +51,12 @@ impl Studio {
     // below its clip through zoom, meter changes and scrolling.
     pub(crate) fn arrangement_scale(&self, width: f32) -> (f32, f32, f32) {
         let left = self.panes.headers(width);
+        let quarters = self.timeline_beats();
+        let ppb = ((width - left) / quarters).max(12.) * self.zoom;
+        (left, ppb, (left + quarters * ppb).max(width))
+    }
+    /// How far the timeline reaches, in whole bars.
+    pub(crate) fn timeline_beats(&self) -> f32 {
         let visible = &self.project;
         let meter = self.transport_meter();
         let end = visible
@@ -63,9 +69,7 @@ impl Studio {
             .bar_before(end)
             .max(meter.changes().last().map_or(1, |m| m.bar))
             .max(8);
-        let quarters = meter.bar_end(last);
-        let ppb = ((width - left) / quarters).max(12.) * self.zoom;
-        (left, ppb, (left + quarters * ppb).max(width))
+        meter.bar_end(last)
     }
 
     pub fn arrangement(&mut self, ui: &mut Ui) {
@@ -85,6 +89,7 @@ impl Studio {
             state.draw(ui, self, left, ppb);
         }
         let mut drop_track = None;
+        let mut tall = None;
         let mut drop_clip = None;
         let mut moving = None;
         let lifted = self.lifted_clips(ui);
@@ -93,7 +98,25 @@ impl Studio {
         let mut picked = None;
         let width = ui.available_width() - 10.;
         if let Some(by) = self.zoom_by.take() {
-            self.zoom_timeline(width, self.zoom * by);
+            if by == 0. {
+                self.zoom_to_fit(width);
+            } else {
+                self.zoom_timeline(width, self.zoom * by, None);
+            }
+        }
+        if let Some(range) = self.zoom_range.take() {
+            self.zoom_to(width, range);
+        }
+        let mut turned = None;
+        {
+            let area = ui.available_rect_before_wrap();
+            let area = area.with_min_x(area.left() + self.panes.headers(width));
+            if let Some(wheel) = zoom::wheel(ui, area) {
+                if wheel.x != 1. {
+                    self.zoom_timeline(width, self.zoom * wheel.x, Some(wheel.at.x));
+                }
+                turned = (wheel.y != 1.).then_some(wheel);
+            }
         }
         let (left, ppb, w) = self.arrangement_scale(width);
         // Let row backgrounds meet the panel divider without moving beat zero
@@ -122,7 +145,16 @@ impl Studio {
             };
         let visible = &self.project;
         let cue_h = if visible.cues.is_empty() { 0. } else { 24. };
-        let row = ((height - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
+        let auto = ((height - 32. - cue_h) / visible.tracks.len().max(5) as f32).clamp(42., 88.);
+        let mut row = self.panes.track_height.unwrap_or(auto).clamp(28., 220.);
+        if let Some(wheel) = turned {
+            let next = (row * wheel.y).clamp(28., 220.);
+            // Keep the track under the pointer where it is.
+            let at = (wheel.at.y - 31. - cue_h).max(0.);
+            self.lane.reveal = Some(zoom::under(state.scroll_y, at, next / row));
+            self.panes.track_height = Some(next);
+            row = next;
+        }
         let rows = folders::Rows::new(ui.ctx(), visible, row);
         let h = height.max(32. + cue_h + rows.height);
         let previous = std::mem::replace(&mut ui.spacing_mut().scroll, bars);
@@ -437,10 +469,15 @@ impl Studio {
                             let pos = head.left_center() + vec2(22., 0.);
                             icon(hp, pos, Icon::Instrument(t.sound), track_ink(col));
                         }
+                        // A low row has room for the name only.
+                        let low = row < 42.;
                         for (label, dy, font, ink) in [
-                            (t.name.as_str(), -9., bold(13.5), FG),
+                            (t.name.as_str(), if low { 0. } else { -9. }, bold(13.5), FG),
                             (t.sound.name(), 10., FontId::proportional(11.6), DIM),
                         ] {
+                            if low && dy > 0. {
+                                continue;
+                            }
                             let mut job = eframe::egui::text::LayoutJob::simple_singleline(
                                 label.into(),
                                 font,
@@ -493,7 +530,35 @@ impl Studio {
                                 *on = !*on
                             }
                         }
+                        if row >= 70. {
+                            let slot = Rect::from_min_max(
+                                pos2(name_rect.left() + 5., head.bottom() - 17.),
+                                pos2(head.right() - 66., head.bottom() - 5.),
+                            );
+                            volume(ui, id.with("volume"), slot, &mut t.volume_db, col);
+                        }
                         self.share_mix(i, old);
+                        let edge = ui
+                            .interact(
+                                Rect::from_x_y_ranges(
+                                    head.left()..=head.right() - 8.,
+                                    head.bottom() - 4. ..=head.bottom() + 1.,
+                                ),
+                                id.with("height"),
+                                Sense::click_and_drag(),
+                            )
+                            .on_hover_cursor(CursorIcon::ResizeVertical)
+                            .on_hover_text(
+                                "Drag to resize the tracks · Alt+wheel · Double-click to reset",
+                            );
+                        if edge.double_clicked() {
+                            tall = Some(None);
+                        } else if edge.dragged_by(PointerButton::Primary) {
+                            // Every row above grows too, so share the way.
+                            let above = rows.positions[..=i].iter().flatten().count() as f32;
+                            let next = row + edge.drag_delta().y / above;
+                            tall = Some(Some(next.clamp(28., 220.)));
+                        }
                     } else {
                         line(
                             hp,
@@ -771,6 +836,10 @@ impl Studio {
         if pan.is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         }
+        if let Some(height) = tall {
+            self.panes.track_height = height;
+            ui.ctx().request_repaint();
+        }
         menu.apply(self);
         if let Some((id, at)) = cut {
             self.arrange_edit(|p| crate::edit::split_clips(p, &[id], true, &[at]));
@@ -929,4 +998,21 @@ impl Studio {
         self.glow.arrive();
         ui.ctx().request_repaint();
     }
+}
+
+/// A thin fader for the track headers.
+fn volume(ui: &Ui, id: Id, r: Rect, db: &mut f32, col: Color32) {
+    const VOLUME: AutomationTarget = AutomationTarget::Volume;
+    let hit = ui
+        .interact(r, id, Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+    let at = VOLUME.normalize(*db).clamp(0., 1.);
+    let zero = VOLUME.normalize(0.);
+    let next = travel(&hit, at, r.left(), r.width(), false, zero);
+    if next != at {
+        *db = VOLUME.value(next);
+    }
+    let active = hit.hovered() || hit.dragged();
+    slider_thumb(ui.painter(), r, next, col, active, false);
+    hit.on_hover_text(format!("Volume {db:.1} dB · Double-click for 0 dB"));
 }

@@ -24,7 +24,7 @@ mod tests;
 mod timeline;
 pub(crate) mod tools;
 mod tools_ui;
-mod zoom;
+pub(crate) mod zoom;
 
 pub(crate) use grid::Snap;
 pub(crate) use timeline::timeline_grid;

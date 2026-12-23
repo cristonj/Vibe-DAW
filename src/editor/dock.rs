@@ -64,7 +64,10 @@ impl Studio {
                     for (d, name) in tabs {
                         let active = !folded && self.dock == d;
                         let response = tab(ui, name, active);
-                        if response.clicked() {
+                        if active && response.double_clicked() {
+                            self.panes.editor_full = !self.panes.editor_full;
+                            ui.ctx().request_repaint();
+                        } else if response.clicked() {
                             self.dock = d;
                             self.panes.collapsed = false;
                             ui.ctx().request_repaint();
@@ -79,6 +82,7 @@ impl Studio {
                     };
                     if tool(ui, glyph, hint).clicked() {
                         self.panes.collapsed = !folded;
+                        self.panes.editor_full = false;
                         toggle_sound(ui.ctx(), folded);
                         ui.ctx().request_repaint();
                     }

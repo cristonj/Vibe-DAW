@@ -73,7 +73,7 @@ Open or drop a DAWproject, REAPER RPP, Ableton Live ALS or LMMS MMP/MMPZ arrange
 
 On Windows 11, if the pointer catches where two displays don’t line up, try **Settings → System → Display → Multiple displays → [Ease cursor movement between displays](https://blogs.windows.com/windows-insider/2022/02/16/announcing-windows-11-insider-preview-build-22557/)**. This setting applies to all apps.
 
-Use the magnifiers in **Arrangement** or **Automation** for the shared timeline, from 1% to 6,400%. The piano roll, step grid and waveform have independent zoom controls. Drag the percentage left or right for continuous zoom, hold **Shift** for fine adjustments or click it to reset to 100%. **Ctrl+=** and **Ctrl+-** zoom the shared timeline and **Ctrl+0** fits the song. To make text and buttons larger, open **Settings → General → Interface size**.
+Use the magnifiers in **Arrangement** or **Automation** for the shared timeline, from 1% to 6,400%. The piano roll, step grid and waveform have independent zoom controls. Drag the percentage left or right for continuous zoom, hold **Shift** for fine adjustments or click it to fit the song or clip. **Ctrl+=** and **Ctrl+-** zoom the shared timeline, **Ctrl+0** fits the song and **Z** zooms to the selection. **Ctrl+wheel** or a pinch zooms around the pointer in any timeline. **Alt+wheel** changes the height of the tracks or piano keys. You can also drag the lower edge of a track name. **Fit notes** shows every pitch in the clip. Double-click an editor tab to fill the window with it, and again to go back. To make text and buttons larger, open **Settings → General → Interface size**.
 
 Drag the divider beside the track names, above the editor or beside Producer. Right-click the Producer button in the top bar to dock it on the left or right. Hide the track names with the button beside **Arrangement**. The arrow at the far right of the editor tabs folds the editor down to a strip. Click any tab to bring it back. The tabs share one height, so switching editors keeps the divider in place.
 
@@ -252,7 +252,8 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | **S** | Split selected clips at the playhead |
 | **M** / **Shift+S** | Mute / solo the selected tracks |
 | **Ctrl+Shift+T** | Add a track |
-| **Ctrl+=** / **Ctrl+-** / **Ctrl+0** | Zoom in / out / to fit |
+| **Ctrl+=** / **Ctrl+-** / **Ctrl+0** / **Z** | Zoom in / out / to fit / to the selection |
+| **Ctrl+wheel** / **Alt+wheel** | Zoom the timeline / change row height |
 | **Alt+1** to **Alt+5** | Notes, rack, mixer, automation, lyrics |
 | **L** | Teleprompter |
 | **Ctrl+F** | Find and replace names, lyrics or pitches |
