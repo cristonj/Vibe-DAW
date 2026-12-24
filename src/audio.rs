@@ -39,6 +39,8 @@ mod drafts;
 mod engine_tests;
 mod feedback;
 mod hands;
+#[cfg(target_os = "linux")]
+mod linux_timing;
 mod live;
 #[cfg(target_os = "macos")]
 mod mac_timing;
@@ -857,16 +859,19 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
     let mut current = None::<Block>;
     let mut index = 0;
     let mut clicks = feedback::Monitor::new(&meter.feedback);
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let mut pinned = false;
     // The last frame heard and how far back in the music is after a gap.
     let mut last = [0f32; 2];
     let mut entry = 1f32;
     let glide = 1. / (rate as f32 * 0.003);
     move |buf: &mut [T], info| {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         if !std::mem::replace(&mut pinned, true) {
+            #[cfg(windows)]
             live::AudioTask::pin();
+            #[cfg(target_os = "linux")]
+            linux_timing::playback();
         }
         clicks.begin(&meter.feedback);
         let generation = meter.generation.load(Relaxed);
