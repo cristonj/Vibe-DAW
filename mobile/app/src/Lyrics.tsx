@@ -326,7 +326,7 @@ function Stage({
           fontFamily: font.medium,
           textAlign: "center",
           fontSize: size * 0.6,
-          color: i === index + 1 ? "#b2bad3" : "#72788d",
+          color: i === index + 1 ? "#bababa" : "#797979",
         }}
       >
         {lines[i].text}
@@ -344,7 +344,7 @@ function Stage({
       <View
         style={{
           flex: 1,
-          backgroundColor: "#06080e",
+          backgroundColor: "#080808",
           paddingTop: safe.top + 4,
           paddingBottom: safe.bottom + 4,
           paddingHorizontal: Math.max(12, safe.left, safe.right),
@@ -508,7 +508,7 @@ function Stage({
                                 height: 2,
                                 marginTop: 4,
                                 backgroundColor:
-                                  now >= w.end ? color : "#34394a",
+                                  now >= w.end ? color : "#393939",
                               }}
                             >
                               {active && (
@@ -566,7 +566,7 @@ function Stage({
                         backgroundColor:
                           i <= song.meter[0] - 1 - ((rest - 1) % song.meter[0])
                             ? live
-                            : "#383d52",
+                            : "#3e3e3e",
                       }}
                     />
                   ))}
@@ -918,7 +918,7 @@ export default function Lyrics({
                 >
                   <Drift />
                   <Bevel />
-                  <Text style={[s.title, { fontSize: 30, color: "#100b18" }]}>
+                  <Text style={[s.title, { fontSize: 30, color: "#0e0e0e" }]}>
                     {draft.words[tap]?.text ??
                       (single && tap === draft.words.length
                         ? "End"

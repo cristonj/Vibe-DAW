@@ -476,7 +476,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
                     key={i}
                     style={{
                       height: row,
-                      backgroundColor: black ? "#20232e" : "#303441",
+                      backgroundColor: black ? "#232323" : "#343434",
                       borderBottomColor: c.screen,
                       borderBottomWidth: 1,
                     }}
@@ -492,7 +492,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
                         flex: 1,
                         borderRadius: 3,
                         justifyContent: "center",
-                        backgroundColor: black ? "#0b0c14" : "#c4c8d8",
+                        backgroundColor: black ? "#0d0d0d" : "#c9c9c9",
                       }}
                     >
                       <Text
@@ -500,7 +500,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
                           s.small,
                           {
                             paddingLeft: 5,
-                            color: black ? c.foreground : "#171a27",
+                            color: black ? c.foreground : "#1b1b1b",
                           },
                         ]}
                       >
@@ -541,7 +541,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
                         width: col,
                         borderLeftWidth: 1,
                         borderLeftColor:
-                          (from + i * step) % 1 === 0 ? "#535970" : "#191b28",
+                          (from + i * step) % 1 === 0 ? "#5a5a5a" : "#1c1c1c",
                       }}
                     />
                   ))}
@@ -552,7 +552,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
                       right: 0,
                       top: 0,
                       bottom: 0,
-                      backgroundColor: "#090b14cc",
+                      backgroundColor: "#0b0b0bcc",
                     }}
                   />
                   {visible.map(({ n, i }) => (
@@ -604,7 +604,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
                     >
                       <Text
                         numberOfLines={1}
-                        style={[s.small, { color: "#151123", paddingLeft: 3 }]}
+                        style={[s.small, { color: "#141414", paddingLeft: 3 }]}
                       >
                         {pitchName(n.pitch, flat)}
                       </Text>

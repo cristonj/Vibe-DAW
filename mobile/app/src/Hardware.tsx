@@ -44,8 +44,8 @@ export function feel(kind: "tap" | "pick" | "success" | "error" = "tap") {
 }
 const palettes = [
   ["#a567ff", "#ff3d93", "#ffa119"],
-  ["#748fff", "#44e1fa", "#0deba5"],
-  ["#f6f8ff", "#f6f8ff", "#f6f8ff"],
+  ["#748fff", "#44e1fa", "#00f09c"],
+  ["#f8f8f8", "#f8f8f8", "#f8f8f8"],
 ];
 function idOf(id: string) {
   return "cap" + id.replace(/[^a-zA-Z0-9]/g, "");
@@ -183,7 +183,7 @@ export function Ink({
   );
 }
 /** The desktop key's lower edge. Uneven borders draw as a clipped strip on iOS. */
-export const edge = "0 2px 0 #090a11";
+export const edge = "0 2px 0 #0a0a0a";
 export function Bevel() {
   const id = idOf(useId());
   // Native layout sizes an absolute child's percentages without the parent's
@@ -241,7 +241,7 @@ export function Key({
       style={{
         borderRadius: 8,
         opacity: disabled ? 0.46 : 1,
-        backgroundColor: brand ? "#642e53" : "#0a0c15",
+        backgroundColor: brand ? "#642e53" : "#0c0c0c",
         paddingBottom: 2,
         boxShadow: brand ? "0 1px 7px #ad67ff48" : "0 2px 4px #00000060",
       }}

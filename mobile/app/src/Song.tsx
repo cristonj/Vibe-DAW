@@ -638,7 +638,7 @@ const Threads = React.memo(function Threads({
                         ? c.sky
                         : r.unread
                           ? c.emerald
-                          : "#444854",
+                          : "#484848",
                   }}
                 />
                 {r.pinned && <icons.Bookmark size={16} color={c.muted} />}

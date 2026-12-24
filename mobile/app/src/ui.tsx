@@ -225,7 +225,7 @@ export function Glass({
     return (
       <GlassView
         glassEffectStyle="regular"
-        tintColor="#24294444"
+        tintColor="#2b2b2b44"
         colorScheme="dark"
         style={style}
       >
