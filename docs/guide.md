@@ -43,7 +43,7 @@ On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS m
 
 ### Updates
 
-Vibe checks GitHub for a new release when it starts. When one is out, an **Update to Vibe** button appears in the footer. Click it to download the update, then **Restart to update**. Vibe checks the download against the release's published SHA-256 checksums, saves your work, installs the new version and reopens. A Debian package install copies the package to your Downloads folder and opens it in your software installer instead. Restart Vibe when it has finished.
+Vibe checks GitHub for a new release when it starts. When one is out, an **Update to** button with its number appears in the footer. Click it to download the update, then **Restart to update**. Vibe checks the download against the release's published SHA-256 checksums, saves your work, installs the new version and reopens. A Debian package install copies the package to your Downloads folder and opens it in your software installer instead. Restart Vibe when it has finished.
 
 **Settings → Updates & about** shows the same controls. Codex, Antigravity and Claude Code update from **Settings → Providers**. Each card shows the installed version and its **Update** button runs the client's own updater, or npm if you installed it that way. If Vibe only found a copy of Antigravity that belongs to another app, updating gives you your own copy and leaves the other one alone. Turn off **Check for Vibe updates at launch** to check only when you press **Check now**. Update checks contact only GitHub and the npm registry and send nothing about you or your songs.
 

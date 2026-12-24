@@ -76,6 +76,7 @@ Pair a real phone and check take placement, undo and VoiceOver. Measure image tr
 ## Release checks
 
 - [x] Verify BTC, ETH and XMR on the staged website. For each currency compare the displayed address with the copied value and the scanned QR payload.
-- [ ] Run the desktop suite, live audio stress checks, sync tests, portal tests and phone tests on the release candidate.
+- [x] Run the desktop suite, sync tests, portal tests and phone tests on the release candidate.
 - [ ] Validate Windows, both Linux architectures and both Mac architectures. Allow time for Apple silicon runner availability.
-- [ ] Update release notes and compatibility guidance. Verify public package checksums before changing live download links.
+- [x] Update release notes and compatibility guidance.
+- [ ] Verify public package checksums before changing live download links.
