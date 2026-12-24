@@ -57,6 +57,8 @@ struct Target {
 }
 /// Lights on their targets.
 struct Lit {
+    /// Where it was looked for. A track is in the arrangement and in the mixer.
+    place: Place,
     targets: Vec<Target>,
     since: f64,
     from: Pos2,
@@ -494,6 +496,7 @@ impl Studio {
         let from = self.light_from(ctx);
         if !targets.is_empty() {
             self.guide.lit = Some(Lit {
+                place,
                 targets,
                 since: now,
                 from,
@@ -594,8 +597,7 @@ impl Studio {
         let Some(mut lit) = self.guide.lit.take() else {
             return;
         };
-        let place = self.guide.tour.as_ref().and_then(|w| w.step().go.place);
-        let place = place.unwrap_or_else(|| place_of(self.dock));
+        let place = lit.place;
         let mut any = false;
         for t in &mut lit.targets {
             let still = t.id.and_then(|id| ctx.read_response(id));

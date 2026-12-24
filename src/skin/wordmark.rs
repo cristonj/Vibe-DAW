@@ -45,6 +45,10 @@ pub(crate) fn motion_allowed() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
+    // Tests turn motion off in Vibe's own settings, whatever Windows says.
+    if cfg!(test) {
+        return true;
+    }
     let mut enabled = 0i32;
     // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to the supplied pointer.
     unsafe {

@@ -190,6 +190,14 @@ fn long(width: f32, height: f32, scale: f32) -> Harness {
     }
     h
 }
+/// Turns motion off in Vibe's settings.
+fn calm(h: &mut Harness) {
+    let mut prefs = h.studio.producer.studio_prefs();
+    prefs.calm = true;
+    h.studio.producer.set_studio_prefs(prefs);
+    h.tick(vec![]);
+    assert_eq!(h.ctx.style().animation_time, 0.);
+}
 /// A song and everything that says it was edited.
 fn state(h: &Harness) -> (Project, bool, bool) {
     let s = &h.studio;
@@ -197,8 +205,16 @@ fn state(h: &Harness) -> (Project, bool, bool) {
 }
 #[test]
 fn moves_reach_what_they_name_in_any_window_and_edit_nothing() {
-    for (width, height, scale) in [(1440., 900., 1.), (960., 680., 1.), (1100., 700., 2.)] {
+    for (width, height, scale, motion) in [
+        (1440., 900., 1., true),
+        (1440., 900., 1., false),
+        (960., 680., 1., true),
+        (1100., 700., 2., true),
+    ] {
         let mut h = long(width, height, scale);
+        if !motion {
+            calm(&mut h);
+        }
         let was = state(&h);
         let screen = Rect::from_min_size(Pos2::ZERO, h.size);
         for show in [
@@ -219,6 +235,11 @@ fn moves_reach_what_they_name_in_any_window_and_edit_nothing() {
             h.tick(vec![]);
             let lit = h.studio.guide_lit();
             assert!(!lit.is_empty(), "{width} {show}: nothing lit");
+            if show["place"] == "arrangement" {
+                // Not on the track's strip in the mixer.
+                let area = h.studio.guide_area(Place::Arrangement).unwrap();
+                assert!(area.contains(lit[0].center()), "{lit:?} {area:?}");
+            }
             for r in lit {
                 let shown = r.intersect(screen);
                 assert!(
@@ -511,11 +532,7 @@ fn guidance_rests_when_nothing_moves() {
 #[test]
 fn with_less_motion_everything_is_simply_there() {
     let mut h = long(1200., 760., 1.);
-    h.ctx.style_mut(|s| s.animation_time = 0.);
-    let mut prefs = h.studio.producer.studio_prefs();
-    prefs.calm = true;
-    h.studio.producer.set_studio_prefs(prefs);
-    h.tick(vec![]);
+    calm(&mut h);
     let show: places::Show = serde_json::from_value(json!({"track":"Layer 12","clip":0})).unwrap();
     let go = show.resolve(&h.studio.project).unwrap();
     let (reply, answer) = std::sync::mpsc::channel();
