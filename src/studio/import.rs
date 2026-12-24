@@ -275,6 +275,8 @@ impl Studio {
             || self.file_job.is_some()
             || self.action.is_some()
             || self.projects.saving()
+            || self.workspace.recovery.waiting()
+            || self.picker.active()
         {
             return;
         }
@@ -489,6 +491,9 @@ mod tests {
         s.recording.open = true;
         assert!(!open(&mut s) && s.arriving.len() == 2, "a take goes on");
         s.recording.open = false;
+        s.ask(Dialog::file(), |_, _| Ok(()));
+        assert!(!open(&mut s), "a file dialog is answered first");
+        s.picker = Default::default();
         for path in &paths {
             assert!(open(&mut s));
             assert_eq!(s.path.as_ref(), Some(path));

@@ -630,12 +630,11 @@ Start-Process -FilePath $Vibe
                 r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
 mount=$(mktemp -d) && hdiutil attach -nobrowse -readonly -quiet -mountpoint "$mount" "$2" || { open "$3"; exit 1; }
 app=$(find "$mount" -maxdepth 1 -name '*.app' | head -n 1)
-staged="$3.new"
-old="$3.old"
-rm -rf "$staged" "$old"
-if ditto "$app" "$staged" && mv "$3" "$old"; then
-  if mv "$staged" "$3"; then rm -rf "$old"; else mv "$old" "$3"; fi
+work=$(mktemp -d "$(dirname "$3")/.vibe-update.XXXXXX")
+if [ -d "$work" ] && ditto "$app" "$work/new.app" && mv "$3" "$work/old.app"; then
+  mv "$work/new.app" "$3" || mv "$work/old.app" "$3"
 fi
+if [ -d "$work" ] && [ -d "$3" ]; then rm -rf "$work"; fi
 hdiutil detach -quiet "$mount"
 open "$3""#,
             )

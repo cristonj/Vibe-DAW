@@ -8,6 +8,7 @@ import plistlib
 import shutil
 import struct
 import subprocess
+import sys
 import time
 import tarfile
 from tempfile import TemporaryDirectory
@@ -44,7 +45,10 @@ def quits(app):
                                    capture_output=True, text=True, timeout=30)
             # Vibe answers "not yet" to the system, then closes its own window.
             print(f"Quit answered: {asked.returncode} {asked.stderr.strip()}")
-            print(f"Vibe closed with {vibe.wait(timeout=30)}")
+            code = vibe.wait(timeout=30)
+            print(f"Vibe closed with {code}")
+            if code:
+                sys.exit("Vibe crashed when it was asked to quit")
         finally:
             if vibe.poll() is None:
                 vibe.kill()

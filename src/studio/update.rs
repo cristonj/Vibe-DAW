@@ -165,18 +165,26 @@ impl Studio {
 }
 /// A Mac has one button on its trackpad, and Control makes it the other one.
 fn control_click(held: &mut bool, raw: &mut RawInput) {
-    for event in &mut raw.events {
+    for mut event in std::mem::take(&mut raw.events) {
         if let Event::PointerButton {
+            pos,
             button,
             pressed,
             modifiers,
-            ..
-        } = event
+        } = &mut event
             && *button == PointerButton::Primary
         {
             // Control may come up before the button does, and a press may never
             // see its release.
             if *pressed {
+                if *held {
+                    raw.events.push(Event::PointerButton {
+                        pos: *pos,
+                        button: PointerButton::Secondary,
+                        pressed: false,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
                 *held = modifiers.ctrl;
             }
             if *held {
@@ -185,6 +193,7 @@ fn control_click(held: &mut bool, raw: &mut RawInput) {
                 modifiers.ctrl = false;
             }
         }
+        raw.events.push(event);
     }
 }
 #[test]
@@ -211,13 +220,25 @@ fn control_click_is_a_right_click_until_it_is_let_go() {
             ..Default::default()
         };
         control_click(&mut held, &mut raw);
-        if let Event::PointerButton { button, .. } = raw.events[0] {
-            seen.push(button);
+        for event in raw.events {
+            if let Event::PointerButton {
+                button, pressed, ..
+            } = event
+            {
+                seen.push((button, pressed));
+            }
         }
     }
     use PointerButton::{Primary, Secondary};
-    assert_eq!(seen[..4], [Secondary, Secondary, Primary, Primary]);
-    assert_eq!(seen[4..], [Secondary, Primary, Primary]);
+    let first = [Secondary, Secondary, Primary, Primary];
+    assert!(seen[..4].iter().map(|s| s.0).eq(first));
+    let then = [
+        (Secondary, true),
+        (Secondary, false),
+        (Primary, true),
+        (Primary, false),
+    ];
+    assert_eq!(seen[4..], then);
 }
 impl eframe::App for Studio {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

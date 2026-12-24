@@ -1493,7 +1493,7 @@ fn autocomplete_partial_bar_then_escape() {
         physical_key: None,
         pressed: true,
         repeat: false,
-        modifiers: Modifiers::CTRL,
+        modifiers: super::ghost::PART,
     }]);
     // The rest of this bar's kick lane, and nothing from the bars after it.
     let bar = h.studio.selected().unwrap().notes.clone();
@@ -1516,12 +1516,13 @@ fn history_shortcut_preview_restore_and_undo() {
         .history
         .versions
         .edit(&before, &h.studio.project, None);
+    let (key, modifiers) = Command::History.default_keys();
     h.tick(vec![Event::Key {
-        key: Key::H,
+        key,
         physical_key: None,
         pressed: true,
         repeat: false,
-        modifiers: Modifiers::COMMAND,
+        modifiers,
     }]);
     assert!(h.studio.history.versions.open);
     crate::versions::drain();

@@ -7,7 +7,7 @@ use shortcuts::Command;
 use std::{cell::Cell, sync::mpsc, time::Duration};
 
 /// Held with Right to take part of a suggestion. A Mac switches desktops with Control.
-const PART: Modifiers = if cfg!(target_os = "macos") {
+pub(super) const PART: Modifiers = if cfg!(target_os = "macos") {
     Modifiers::COMMAND
 } else {
     Modifiers::CTRL
