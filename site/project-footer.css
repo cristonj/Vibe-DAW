@@ -13,7 +13,7 @@
    uneven padding offsets the blank space above the letters in the SVG's viewBox. */
 .cj-projects .cj-projects__asset--lacuna { box-sizing:border-box; padding:3px 9px 5px; border-radius:6px; background:#f4f2ed; }
 .cj-projects .cj-projects__logo svg,.cj-projects .cj-projects__logo img { display:block; width:100%; height:auto; max-width:100%; overflow:visible; }
-.cj-projects .cj-projects__project--vibe { --cj-logo-width:var(--cj-vibe-width,76px); }
+.cj-projects .cj-projects__project--vibe { --cj-logo-width:var(--cj-vibe-width,77.5px); }
 .cj-projects .cj-projects__project--mtw { --cj-logo-width:var(--cj-mtw-width,202px); }
 .cj-projects .cj-projects__project--chatrpe { --cj-logo-width:var(--cj-chatrpe-width,128px); }
 .cj-projects .cj-projects__project--lacuna { --cj-logo-width:var(--cj-lacuna-width,106px); }

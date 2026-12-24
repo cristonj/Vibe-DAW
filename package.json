@@ -12,7 +12,7 @@
     "jose": "6.2.13"
   },
   "devDependencies": {
-    "@cristonj/project-footer": "file:vendor/cristonj-project-footer-0.3.0.tgz",
+    "@cristonj/project-footer": "file:vendor/cristonj-project-footer-0.3.1.tgz",
     "esbuild": "0.28.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
