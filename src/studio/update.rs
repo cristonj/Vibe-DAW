@@ -33,6 +33,9 @@ impl Studio {
         #[cfg(windows)]
         self.pin.poll(ctx, &mut self.status);
         self.poll_files(ctx);
+        if let Some(why) = self.updates.trouble() {
+            self.error = Some(why);
+        }
         if let Some(err) =
             ctx.data_mut(|d| d.remove_temp::<String>(Id::new("settings launch error")))
         {
@@ -226,6 +229,8 @@ impl eframe::App for Studio {
             control_click(&mut self.control_click, raw);
             self.option_text(ctx, raw);
         }
+        #[cfg(target_os = "linux")]
+        caption::let_go(ctx, raw);
         self.autoscroll.input(raw);
         if !raw.hovered_files.is_empty() || !raw.dropped_files.is_empty() {
             // Files on their way in say nothing about where they are.

@@ -769,6 +769,8 @@ fn render(
     let _priority = priority::AudioTask::register();
     #[cfg(target_os = "macos")]
     mac_timing::playback();
+    #[cfg(target_os = "linux")]
+    linux_timing::playback();
     #[cfg(any(windows, target_os = "macos"))]
     let mut activity = None;
     let mut renderer = None;

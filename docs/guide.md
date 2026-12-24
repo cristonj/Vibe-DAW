@@ -31,7 +31,7 @@ To pin Vibe, choose **File → Pin to taskbar…** and confirm with Windows. The
 | Intel or AMD (`x86_64`) | [x64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.11.0/Vibe-Linux-x64.deb) | [x64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.11.0/Vibe-Linux-x64.tar.gz) |
 | ARM (`aarch64`) | [ARM64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.11.0/Vibe-Linux-arm64.deb) | [ARM64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.11.0/Vibe-Linux-arm64.tar.gz) |
 
-Open the DEB with your software installer. For a portable copy, extract the archive and run `./Vibe/vibe` from the directory where you extracted it. Linux requires glibc 2.35 or newer, ALSA, OpenGL, an X11 or Wayland desktop and a desktop portal for file pickers.
+Open the DEB with your software installer, or run `sudo apt install ./Vibe-Linux-x64.deb` in the folder it is in. For a portable copy, extract the archive and run `./Vibe/vibe` from the directory where you extracted it. Linux requires glibc 2.35 or newer, ALSA, OpenGL, an X11 or Wayland desktop and a desktop portal for file pickers.
 
 On Mac use **Command** in place of **Ctrl** and **Option** in place of **Alt** for the shortcuts below, with a few exceptions that macOS keeps for itself. **Option+Space** suggests what comes next, **Command+Shift+H** opens the history, and **Command+Shift+]** and **Command+Shift+[** switch projects. **Command+Shift+Z** redoes an edit. **Control+click** is a right-click.
 
@@ -43,7 +43,7 @@ On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS m
 
 ### Updates
 
-Vibe checks GitHub for a new release when it starts. When one is out, an **Update to Vibe** button appears in the footer. Click it to download the update, then **Restart to update**. Vibe checks the download against the release's published SHA-256 checksums, saves your work, installs the new version and reopens. A Debian package install opens the downloaded package in your software installer instead.
+Vibe checks GitHub for a new release when it starts. When one is out, an **Update to Vibe** button appears in the footer. Click it to download the update, then **Restart to update**. Vibe checks the download against the release's published SHA-256 checksums, saves your work, installs the new version and reopens. A Debian package install copies the package to your Downloads folder and opens it in your software installer instead. Restart Vibe when it has finished.
 
 **Settings → Updates & about** shows the same controls. Codex, Antigravity and Claude Code update from **Settings → Providers**. Each card shows the installed version and its **Update** button runs the client's own updater, or npm if you installed it that way. If Vibe only found a copy of Antigravity that belongs to another app, updating gives you your own copy and leaves the other one alone. Turn off **Check for Vibe updates at launch** to check only when you press **Check now**. Update checks contact only GitHub and the npm registry and send nothing about you or your songs.
 
@@ -130,7 +130,7 @@ Select notes to adjust the incoming and outgoing bend, pressure, timbre, pan and
 
 ### Record MIDI
 
-Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **Record MIDI**, then play the computer keys from A through P. A starts on middle C. **Z** and **X** move the keys down or up an octave, **C** and **V** play softer or harder.
+Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **Record MIDI**, then play the computer keys from A through P. A starts on middle C. **Z** and **X** move the keys down or up an octave, **C** and **V** play softer or harder. On Linux, if Vibe says that MIDI devices are blocked, run `sudo usermod -aG audio $USER` and restart the computer.
 
 Choose a one- or two-bar count-in and optional timing snap to the piano grid. Snap moves where a note starts and keeps the length you played. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
 
@@ -186,7 +186,7 @@ Click to add a point. Drag it to change the value or timing, holding **Shift** f
 
 Vibe hosts VST® 3 instruments and effects. VST is a registered trademark of Steinberg Media Technologies GmbH.
 
-Select a track and open **Mixer → VST 3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. **Load** checks a bundle and adds its plug-in to the track. If the bundle holds several, choose one with **Add**. **Load all** checks every bundle in a separate process and adds the ones that work to your library. A plug-in that crashes or hangs is listed with the reason, and the rest continue.
+Select a track and open **Mixer → VST 3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. On Linux, choose the bundle’s folder. **Load** checks a bundle and adds its plug-in to the track. If the bundle holds several, choose one with **Add**. **Load all** checks every bundle in a separate process and adds the ones that work to your library. A plug-in that crashes or hangs is listed with the reason, and the rest continue.
 
 - A MIDI track can start with one instrument in place of its built-in sound. MIDI and audio tracks can both host effects. The rack holds up to 16 inserts in total and feeds the built-in mixer.
 - Pick a slot to search its controls, drag a slider, or double-click to restore its starting value. Use the switch to bypass it. Drag the dots beside an effect to change the order, or select them and press **Up** or **Down**.
