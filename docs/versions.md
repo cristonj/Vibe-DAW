@@ -199,9 +199,9 @@ This is the main reason for the design.
 
 ## Interface
 
-- **History** (Ctrl+H) lists checkpoints with their graph, author, time and version
-  names. Automatic saves and restore points are dimmed so musical edits stand
-  out. Search covers summaries, authors, times and names. Double-click a row to
+- **History** (Ctrl+H, or Cmd+Shift+H on Mac) lists checkpoints with their graph,
+  author, time and version names. Automatic saves and restore points are dimmed so
+  musical edits stand out. Search covers summaries, authors, times and names. Double-click a row to
   restore it, or select it for the other commands.
 - **Version** switches, creates, renames, combines, deletes and recovers versions.
 - **Compare** outlines additions in green, removals as hollow ghosts and moves as a

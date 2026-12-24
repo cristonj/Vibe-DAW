@@ -6,6 +6,13 @@ use crate::suggest::{self, Suggestion};
 use shortcuts::Command;
 use std::{cell::Cell, sync::mpsc, time::Duration};
 
+/// Held with Right to take part of a suggestion. A Mac switches desktops with Control.
+const PART: Modifiers = if cfg!(target_os = "macos") {
+    Modifiers::COMMAND
+} else {
+    Modifiers::CTRL
+};
+
 mod apply;
 mod listen;
 mod paint;
@@ -268,7 +275,7 @@ impl Studio {
             self.cycle_idea(-1);
         } else if plain && press(Modifiers::NONE, Key::Tab) {
             self.ghost_accept(ctx, false);
-        } else if press(Modifiers::CTRL, Key::ArrowRight) {
+        } else if press(PART, Key::ArrowRight) {
             self.ghost_accept(ctx, true);
         }
     }
@@ -550,19 +557,21 @@ impl Studio {
         let v = self.ghost.preview.as_mut().unwrap();
         if let Some(idea) = v.current() {
             if !v.announced && self.ghost.visible.get() {
-                let more = if v.ideas.len() > 1 {
-                    format!(" · Alt+] for {}/{}", v.index + 1, v.ideas.len())
+                let next = Command::IdeaOn.hint(&self.producer);
+                let more = if v.ideas.len() > 1 && !next.is_empty() {
+                    format!(" · {next} for {}/{}", v.index + 1, v.ideas.len())
                 } else {
                     String::new()
                 };
                 self.status = format!(
-                    "{} · Tab accepts, Ctrl+Right takes {}{more}, Esc dismisses",
+                    shortcut!("{} · Tab accepts, ", "Right", " takes {}{}, Esc dismisses"),
                     idea.title,
                     if idea.text.is_empty() {
                         "one bar"
                     } else {
                         "one word"
-                    }
+                    },
+                    more
                 );
                 v.announced = true;
             }
@@ -604,7 +613,6 @@ impl Studio {
     }
 }
 
-#[cfg(test)]
 impl Ghost {
     pub(super) fn active(&self) -> bool {
         self.preview.is_some()

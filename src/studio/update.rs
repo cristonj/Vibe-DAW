@@ -170,12 +170,17 @@ fn control_click(held: &mut bool, raw: &mut RawInput) {
             ..
         } = event
             && *button == PointerButton::Primary
-            && (*held || (*pressed && modifiers.ctrl))
         {
-            // Control may come up before the button does.
-            *held = *pressed;
-            *button = PointerButton::Secondary;
-            modifiers.ctrl = false;
+            // Control may come up before the button does, and a press may never
+            // see its release.
+            if *pressed {
+                *held = modifiers.ctrl;
+            }
+            if *held {
+                *held = *pressed;
+                *button = PointerButton::Secondary;
+                modifiers.ctrl = false;
+            }
         }
     }
 }
@@ -193,6 +198,10 @@ fn control_click_is_a_right_click_until_it_is_let_go() {
         (false, Modifiers::NONE),
         (true, Modifiers::NONE),
         (false, Modifiers::CTRL),
+        // The release went to another window.
+        (true, Modifiers::CTRL),
+        (true, Modifiers::NONE),
+        (false, Modifiers::NONE),
     ] {
         let mut raw = RawInput {
             events: vec![press(pressed, modifiers)],
@@ -204,7 +213,8 @@ fn control_click_is_a_right_click_until_it_is_let_go() {
         }
     }
     use PointerButton::{Primary, Secondary};
-    assert_eq!(seen, [Secondary, Secondary, Primary, Primary]);
+    assert_eq!(seen[..4], [Secondary, Secondary, Primary, Primary]);
+    assert_eq!(seen[4..], [Secondary, Primary, Primary]);
 }
 impl eframe::App for Studio {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

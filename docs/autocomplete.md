@@ -10,6 +10,8 @@ Write a two-bar piano part and pause. Vibe can sketch several more bars in the s
 | Esc | Dismiss |
 | Ctrl+Space | Ask for a suggestion at the current position |
 
+On Mac use **Option** in place of **Alt**, **Command+Right** to take a part and **Option+Space** to ask.
+
 Vibe suggests changes where you edit. Simply playing a song, switching tracks or moving the pointer won't trigger a suggestion. Turn suggestions off together or per editor in **Settings → Editing → Suggestions**. Change the shortcut for requesting one in **Settings → Shortcuts**.
 
 ## What Vibe can suggest
@@ -17,7 +19,7 @@ Vibe suggests changes where you edit. Simply playing a song, switching tracks or
 - **Drums** — Continue the groove with accents, variations and fills.
 - **Piano roll** — Complete a chord or extend a phrase using the song’s rhythm and harmony.
 - **Notes & lyrics** — Type at the end of a lyric to see an ending or several lines with their bar positions. Longer passages wrap into a scrollable preview when space is tight. Play runs the backing track so you can sing the lines yourself.
-- **Arrangement** — Extend the tracks you just edited. To request a section explicitly, select a bar range and press Ctrl+Space.
+- **Arrangement** — Extend the tracks you just edited. To request a section explicitly, select a bar range and press Ctrl+Space (Option+Space on Mac).
 
 ## What changes
 
