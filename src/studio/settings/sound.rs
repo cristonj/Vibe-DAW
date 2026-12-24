@@ -193,7 +193,9 @@ impl Studio {
                 },
             );
         }
-        if none {
+        if let Some(why) = self.plugged.refusal() {
+            ui.colored_label(AMBER, why);
+        } else if none {
             label(
                 ui,
                 "Plug in a MIDI keyboard, pad or controller. It connects by itself.",

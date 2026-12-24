@@ -565,7 +565,9 @@ impl Studio {
         for name in &k.busy {
             label(ui, &format!("{name} is in use by another program."));
         }
-        if !k.any() {
+        if let Some(why) = k.refusal() {
+            ui.colored_label(AMBER, why);
+        } else if !k.any() {
             label(
                 ui,
                 "Plug in a keyboard or pads. They connect by themselves.",
