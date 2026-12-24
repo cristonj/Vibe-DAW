@@ -20,6 +20,25 @@ mod strip_menu;
 pub(crate) use effects::{PRESETS, preset};
 pub(crate) use meters::{Meters, Reading, decibels};
 pub(crate) use panel::{Loudness, Panel};
+/// A small lane curve beside a value that follows automation.
+fn automated_mark(p: &Painter, at: Pos2) {
+    let points = [
+        vec2(-4., 2.5),
+        vec2(-1., 2.5),
+        vec2(2., -2.5),
+        vec2(4., -2.5),
+    ];
+    let points = points.map(|v| at + v).to_vec();
+    p.add(Shape::line(points, Stroke::new(1.5_f32, MINT)));
+}
+/// A control's value, with the mark at its left while automation moves it.
+fn value_text(p: &Painter, at: Pos2, text: &str, ink: Color32, automated: bool) {
+    centered_text(p, at, text, bold(12.), ink);
+    if automated {
+        let half = p.layout_no_wrap(text.into(), bold(12.), ink).size().x * 0.5;
+        automated_mark(p, at - vec2(half + 8., 0.));
+    }
+}
 fn toggle(
     ui: &mut Ui,
     id: Id,
@@ -88,11 +107,14 @@ fn pan(
             (r.left_center() - vec2(12., 0.), "L"),
             (r.right_center() + vec2(12., 0.), "R"),
         ] {
+            if automated && label == "L" {
+                continue;
+            }
             centered_text(p, pos, label, FontId::proportional(10.), DIM);
         }
     }
     if automated {
-        p.circle_filled(r.right_center() + vec2(6., -6.), 2., MINT);
+        automated_mark(p, r.left_center() - vec2(10., 0.));
         return ask.or(hit.clicked().then_some(Ask::Automation));
     }
     hit.on_hover_text(format!(
@@ -163,7 +185,7 @@ fn fader(
             p,
             pos2(x - 19., a),
             pos2(x - 13., a),
-            if tick == 0. { FG } else { BORDER },
+            if tick == 0. { FG } else { DIM },
         );
         if [0., -12., -36.].contains(&tick) {
             anchored_text(
@@ -219,8 +241,7 @@ fn knob(
     }
     let radius = (r.height() * 0.5 - 21.5).clamp(13., 30.);
     if automated {
-        ui.painter()
-            .circle_filled(r.center() - vec2(31., radius + 12.), 2., MINT);
+        // The lane decides.
     } else if hit.double_clicked() {
         *value = if filter { 18000. } else { 0. };
         norm = if filter {
@@ -269,7 +290,7 @@ fn knob(
     } else {
         format!("{:.0}%", *value * 100.)
     };
-    centered_text(p, c + vec2(0., radius + 10.), &v, bold(12.), col);
+    value_text(p, c + vec2(0., radius + 10.), &v, FG, automated);
     control_menu(
         &hit,
         value,
@@ -305,21 +326,26 @@ impl Studio {
         } else if on {
             format!("VST 3 · {}", t.inserts.len())
         } else {
-            "+ VST 3".into()
+            "VST 3".into()
         };
+        let ink = if failure {
+            AMBER
+        } else if on {
+            MINT
+        } else {
+            FG
+        };
+        let shift = if on { 0. } else { 7. };
         centered_text(
             p,
-            face.center(),
+            face.center() + vec2(shift, 0.),
             &caption,
             bold(11.5),
-            if failure {
-                AMBER
-            } else if on {
-                MINT
-            } else {
-                FG
-            },
+            ink,
         );
+        if !on {
+            icon(p, face.center() - vec2(18., 0.), Icon::Plus, ink);
+        }
         hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "VST 3 plug-ins"));
         if hit
             .on_hover_cursor(CursorIcon::PointingHand)
@@ -328,47 +354,39 @@ impl Studio {
         {
             self.inserts.open(t);
         }
-        let mut heading = text::LayoutJob::simple_singleline(
-            if fx.width() < 208. {
-                "Effects".into()
-            } else {
-                t.name.clone()
-            },
-            bold(13.),
-            FG,
-        );
-        heading.wrap = text::TextWrapping::truncate_at_width(fx.width() - 108.);
-        let g = p.layout_job(heading);
-        p.galley(ink_origin(&g, fx.min + vec2(37., 17.), Align::Min), g, FG);
+        for (y, name, font, ink) in [
+            (11., "Effects", bold(12.5), FG),
+            (25., t.name.as_str(), FontId::proportional(11.5), DIM),
+        ] {
+            let mut line = text::LayoutJob::simple_singleline(name.into(), font, ink);
+            line.wrap = text::TextWrapping::truncate_at_width(fx.width() - 108.);
+            let g = p.layout_job(line);
+            p.galley(ink_origin(&g, fx.min + vec2(37., y), Align::Min), g, ink);
+        }
         line(
             p,
-            fx.left_top() + vec2(10., 34.),
-            fx.right_top() + vec2(-10., 34.),
+            fx.left_top() + vec2(10., 35.),
+            fx.right_top() + vec2(-10., 35.),
             RAISED,
         );
         let size = vec2(fx.width() / 2., (h - 36.) / 2.);
-        for (n, (name, val, target, accent)) in [
-            ("Low pass", &mut t.cutoff, Target::Cutoff, ACCENT),
-            (
-                "Drive",
-                &mut t.drive,
-                Target::Drive,
-                VIOLET.lerp_to_gamma(FG, 0.28),
-            ),
-            ("Echo", &mut t.delay, Target::Delay, color(3)),
-            ("Space", &mut t.space, Target::Space, MINT),
+        for (n, (name, val, target)) in [
+            ("Low pass", &mut t.cutoff, Target::Cutoff),
+            ("Drive", &mut t.drive, Target::Drive),
+            ("Echo", &mut t.delay, Target::Delay),
+            ("Space", &mut t.space, Target::Space),
         ]
         .into_iter()
         .enumerate()
         {
             let r = Rect::from_min_size(
-                fx.min + vec2((n % 2) as f32 * size.x, 35. + (n / 2) as f32 * size.y),
+                fx.min + vec2((n % 2) as f32 * size.x, 36. + (n / 2) as f32 * size.y),
                 size,
             );
 
             let lane = t.automation.read(target, live.beat);
             let ask = live.run((Some(t.id.0), target), val, lane, |v, auto, link| {
-                knob(ui, r, ui.id().with(("fx", n)), name, v, accent, auto, link)
+                knob(ui, r, ui.id().with(("fx", n)), name, v, ACCENT, auto, link)
             });
             if let Some(ask) = ask {
                 edit = Some((Some(self.track), target, ask));
@@ -408,7 +426,7 @@ impl Studio {
         let mut moving = None;
         let strip_at = |min: Pos2| Rect::from_min_size(min + vec2(3., 0.), vec2(width - 6., tall));
         ui.horizontal_top(|ui| {
-            edit = self.mixer_effects(ui, fx_width, h, &live);
+            edit = self.mixer_effects(ui, fx_width, tall, &live);
             let mut scroll = ScrollArea::horizontal()
                 .id_salt("channels")
                 .max_width(view)
@@ -545,7 +563,7 @@ impl Studio {
             .interact(header, id, Sense::click_and_drag())
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(name);
-        let ink = if selected || hit.hovered() { c } else { FG };
+        let ink = if hit.hovered() { c } else { FG };
         let mut title = text::LayoutJob::simple_singleline(
             name.to_owned(),
             bold(if r.width() < 89. { 11.5 } else { 13. }),
@@ -656,21 +674,18 @@ impl Studio {
             edit = Some((idx, Target::Volume, ask));
         }
         let value = live.shown(handle, *value, lane);
-        if lane.is_some() {
-            ui.painter()
-                .circle_filled(pos2(center - 28., end + 19.), 2., MINT);
-        }
         let db = if value <= -60. {
             "Off".into()
         } else {
             format!("{value:.1} dB")
         };
-        centered_text(
+        let ink = if master { c } else { FG };
+        value_text(
             ui.painter(),
             pos2(center, end + 19.),
             &db,
-            bold(12.),
-            if master || selected { c } else { FG },
+            ink,
+            lane.is_some(),
         );
         if let Some(before) = before
             && i < self.project.tracks.len()

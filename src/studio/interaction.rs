@@ -478,7 +478,7 @@ fn vst3_browser_and_rack_keep_the_title_clear_and_edits_undoable() {
     plugins::authorize(gain.clone()).unwrap();
     for scale in [1., 1.25, 1.5, 2.] {
         let mut h = Harness::new(1000., scale);
-        h.click("+ VST 3");
+        h.click("VST 3");
         for _ in 0..3 {
             h.tick(vec![]);
         }

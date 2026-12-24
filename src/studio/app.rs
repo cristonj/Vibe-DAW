@@ -312,6 +312,13 @@ impl Studio {
                 }
                 Ok("mix") => s.mix.open = true,
                 Ok("effects") => {
+                    for target in [AutomationTarget::Volume, AutomationTarget::Pan] {
+                        let points = vec![AutomationPoint::new(0., 0.)];
+                        s.project.tracks[2].automation.lane_mut(target).points = points.into();
+                    }
+                    let t = &mut s.project.tracks[0];
+                    let points = vec![AutomationPoint::new(0., 0.5)];
+                    t.automation.lane_mut(AutomationTarget::Space).points = points.into();
                     let fx = &mut s.project.tracks[0].fx;
                     *fx = crate::mixer::preset("Vocal");
                     fx.eq[1].kind = BandKind::Notch;

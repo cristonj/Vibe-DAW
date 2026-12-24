@@ -178,7 +178,7 @@ Click to add a point. Drag it to change the value or timing, holding **Shift** f
 
 Vibe hosts VST® 3 instruments and effects. VST is a registered trademark of Steinberg Media Technologies GmbH.
 
-Select a track and open **Mixer → + VST 3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. **Load** inspects a bundle. **Add** places the chosen instrument or effect on the track.
+Select a track and open **Mixer → VST 3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. **Load** inspects a bundle. **Add** places the chosen instrument or effect on the track.
 
 - A MIDI track can start with one instrument in place of its built-in sound. MIDI and audio tracks can both host effects. The rack holds up to 16 inserts in total and feeds the built-in mixer.
 - Pick a slot to search its controls, drag a slider, or double-click to restore its starting value. Use the switch to bypass it. **Earlier** changes the order of the effects.
