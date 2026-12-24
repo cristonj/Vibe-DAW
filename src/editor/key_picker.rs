@@ -23,8 +23,8 @@ pub(crate) fn key_picker(ui: &mut Ui, id: Id, now: &str, p: &Project) -> Option<
             from: now.into(),
             heard: None,
         });
-    ui.set_width(250.);
-    let typed = field(ui, &mut draft.text, 236., 24).on_hover_text("Type a key");
+    ui.set_width(262.);
+    let typed = field(ui, &mut draft.text, 248., 24).on_hover_text("Type a key");
     if typed.changed() && SongKey::parse(&draft.text).is_some() {
         chosen = Some(draft.text.trim().to_owned());
     }
@@ -33,7 +33,7 @@ pub(crate) fn key_picker(ui: &mut Ui, id: Id, now: &str, p: &Project) -> Option<
     }
     ui.add_space(4.);
     let mode = key.map_or(KeyMode::Major, |k| k.mode);
-    let size = vec2((236. - 5. * 4.) / 6., 26.);
+    let size = vec2((248. - 5. * 4.) / 6., 26.);
     for row in 0..2u8 {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
@@ -50,7 +50,7 @@ pub(crate) fn key_picker(ui: &mut Ui, id: Id, now: &str, p: &Project) -> Option<
         });
     }
     ui.add_space(4.);
-    let half = vec2(116., 24.);
+    let half = vec2(122., 24.);
     for pair in KeyMode::ALL.chunks(2) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
@@ -96,7 +96,7 @@ pub(crate) fn key_picker(ui: &mut Ui, id: Id, now: &str, p: &Project) -> Option<
 /// Unlike a menu row, this leaves the menu open to show the result.
 fn row(ui: &mut Ui, name: String) -> bool {
     let row = InkButton::selectable(false, name).right_text("");
-    ui.add(row.min_size(vec2(236., 24.))).clicked()
+    ui.add(row.min_size(vec2(248., 24.))).clicked()
 }
 
 /// The short form that fits beside the arrangement controls.

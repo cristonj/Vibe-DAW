@@ -20,6 +20,7 @@ mod inserts;
 mod interaction;
 pub(crate) mod library;
 mod link;
+pub(crate) mod metronome;
 mod mix;
 mod palette;
 mod panes;

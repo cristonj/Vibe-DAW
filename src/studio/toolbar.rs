@@ -2,8 +2,8 @@
 use super::shortcuts::Command as Hotkey;
 use super::*;
 
-const STRIP: f32 = 450.;
-const SHORT_STRIP: f32 = 392.;
+const STRIP: f32 = 488.;
+const SHORT_STRIP: f32 = 424.;
 const STACKED_STRIP: f32 = 312.;
 const ACTION_HEIGHT: f32 = 32.;
 const GAP: f32 = 4.;
@@ -326,6 +326,17 @@ impl Studio {
                         ui.set_width(238.);
                         if crate::editor::context::item(ui, "Record MIDI…", "", None) {
                             self.open_midi();
+                            ui.close();
+                        }
+                        let on = self.metronome.on;
+                        let name = if on {
+                            "Turn off metronome"
+                        } else {
+                            "Turn on metronome"
+                        };
+                        let keys = self.key_hint(Hotkey::Metronome);
+                        if crate::editor::context::item(ui, name, &keys, None) {
+                            self.metronome.on = !on;
                             ui.close();
                         }
                         if export {
@@ -765,6 +776,11 @@ impl Studio {
             }
         }
         let stacked = r.width() < SHORT_STRIP - 1.;
+        // The narrowest strip leaves it to its shortcut and File > Arrangement.
+        let last = if stacked { 4 } else { 5 };
+        if !stacked {
+            self.metronome_key(ui, slot(5));
+        }
         let meter_left = r.right() - if compact { 56. } else { 58. };
         // Distance from the strip's center to each stacked line.
         let line_offset = if stacked { 7.5 } else { 0. };
@@ -772,7 +788,7 @@ impl Studio {
             // Keep the entire lower row draggable for tempo and time signature
             // accessible at the right.
             let readout = r
-                .with_min_x(slot(4).right() + 4.)
+                .with_min_x(slot(last).right() + 4.)
                 .with_max_x(meter_left - 3.);
             (
                 readout.with_max_y(c.y),
@@ -780,10 +796,10 @@ impl Studio {
             )
         } else {
             let clock_right = r.right() - if compact { 148. } else { 158. };
-            divider(&p, pos2(slot(4).right() + 5., c.y));
+            divider(&p, pos2(slot(last).right() + 5., c.y));
             divider(&p, pos2(clock_right, c.y));
             (
-                r.with_min_x(slot(4).right() + 5.)
+                r.with_min_x(slot(last).right() + 5.)
                     .with_max_x(clock_right)
                     .shrink2(vec2(0., 4.)),
                 Rect::from_center_size(
@@ -861,7 +877,7 @@ impl Studio {
             - if export_menu { EXPORT_WIDTH + GAP } else { 0. };
         let width = if room < 746. {
             STACKED_STRIP
-        } else if room < 930. {
+        } else if room < 990. {
             SHORT_STRIP
         } else {
             STRIP

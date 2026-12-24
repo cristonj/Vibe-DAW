@@ -434,6 +434,8 @@ impl Preview {
         self.song.tracks[0].clips[0].length
     }
     fn transport(&mut self, player: &audio::Player, play: bool) {
+        // The song's metronome has no part in a sound on its own.
+        player.click(0., 0.);
         let end = self.duration();
         if play && self.cursor >= end {
             self.cursor = 0.;
@@ -571,6 +573,9 @@ struct Fetch {
 }
 
 impl Library {
+    pub(super) fn previewing(&self) -> bool {
+        self.preview.as_ref().is_some_and(|p| p.playing)
+    }
     pub(super) fn example(&mut self) {
         self.open = true;
         let index = RECORDINGS.iter().position(|r| r.id == "guitar-e3").unwrap();

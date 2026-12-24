@@ -109,6 +109,7 @@ commands! {
     Stop, "Stop and rewind", "Stop", [Home], Transport, "halt beginning rewind";
     Record, "Record", "Record", [R], Studio, "microphone take audio midi";
     LoopToggle, "Loop on or off", "Loop on or off", [C], Transport, "repeat cycle";
+    Metronome, "Metronome on or off", "Metronome on or off", [K], Transport, "click beat tempo count";
     BarBack, "Back one bar", "Back one bar", [PageUp], Transport, "previous rewind playhead";
     BarOn, "Forward one bar", "Forward one bar", [PageDown], Transport, "next playhead";
     CueBack, "Previous section", "Previous section", [Shift PageUp], Transport, "cue marker back playhead";
@@ -536,6 +537,7 @@ impl Studio {
             Record if self.plays_notes() => self.open_midi(),
             Record => self.open_recording(),
             LoopToggle => self.project.repeat ^= true,
+            Metronome => self.metronome.on ^= true,
             BarBack | BarOn => {
                 let meter = &self.project.meter;
                 let bar = meter.bar_at(self.beat);

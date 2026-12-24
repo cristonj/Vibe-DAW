@@ -94,6 +94,7 @@ pub struct Studio {
     /// Timelines scroll along while the song plays.
     pub(crate) follow: bool,
     pub(crate) follow_mode: crate::editor::FollowMode,
+    pub(crate) metronome: metronome::Metronome,
     pub(super) autoscroll: super::autoscroll::Autoscroll,
     pub lane: crate::automation::LaneEditor,
     pub(crate) rack: crate::editor::rack::Rack,
@@ -210,6 +211,7 @@ impl Studio {
             panes: panes::Panes::default(),
             follow: true,
             follow_mode: crate::editor::FollowMode::Center,
+            metronome: Default::default(),
             autoscroll: Default::default(),
             lane: Default::default(),
             rack: Default::default(),

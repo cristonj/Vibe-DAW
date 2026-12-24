@@ -85,6 +85,7 @@ pub(crate) struct StudioPrefs {
     /// Timelines scroll along while the song plays.
     pub follow: bool,
     pub follow_mode: crate::editor::FollowMode,
+    pub metronome: crate::studio::metronome::Metronome,
     pub producer_listen: bool,
     pub expand_work: bool,
     pub web_research: bool,
@@ -110,6 +111,7 @@ impl Default for StudioPrefs {
             editor_collapsed: false,
             follow: true,
             follow_mode: crate::editor::FollowMode::Center,
+            metronome: Default::default(),
             producer_listen: true,
             expand_work: false,
             web_research: true,
@@ -132,6 +134,7 @@ impl StudioPrefs {
         );
         self.velocity = fix(self.velocity, 0.05, 1., d.velocity);
         self.length = fix(self.length, 1. / 64., 16., d.length);
+        self.metronome.level = fix(self.metronome.level, 0.05, 1., d.metronome.level);
         self.interface = fix(self.interface, 0.75, 3., d.interface);
         self
     }

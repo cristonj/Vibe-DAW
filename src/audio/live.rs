@@ -239,6 +239,7 @@ mod tests {
             control
                 .send(Command {
                     exact_end: None,
+                    count: None,
                     project: Project::default(),
                     beat,
                     jump,
@@ -553,6 +554,7 @@ struct Ready {
     generation: u32,
     epoch: u32,
     update: Update,
+    clicks: Option<click::Plan>,
 }
 
 /// False once the renderer is gone.
@@ -617,9 +619,9 @@ pub(super) fn launch(
                     c.exact_end
                         .map(|b| (c.project.clock().seconds(b as f64) * rate as f64).round() as u64)
                 };
-                let heard = f32::from_bits(position.beat.load(Relaxed));
+                let heard = f32::from_bits(position.beat.load(Relaxed)).max(0.);
                 let command = pending.lock().unwrap().take();
-                let Some(command) = command else {
+                let Some(mut command) = command else {
                     // No edit is waiting. Swap in whatever finished rendering.
                     let Some(old) = &previous else { continue };
                     compiler.aim(heard, &old.project);
@@ -634,6 +636,7 @@ pub(super) fn launch(
                         generation: old.generation,
                         epoch: old.epoch,
                         update: Update::Change(edit, None),
+                        clicks: None,
                     };
                     if !hand_over(refined, &mut incoming, &mut returned, &render_thread) {
                         return;
@@ -642,6 +645,7 @@ pub(super) fn launch(
                 };
                 let exact_end = exact_end(&command);
                 let beat = if command.jump { command.beat } else { heard };
+                let mut clicks = None;
                 let update = if !command.playing {
                     compiler = Compiler::default();
                     Update::Replace(None)
@@ -649,6 +653,13 @@ pub(super) fn launch(
                     && old.generation == command.generation
                     && old.playing
                 {
+                    // A count-in lasts through edits, unless the playhead moves.
+                    command.count = command.count.or(old.count.filter(|_| !command.jump));
+                    if click::Plan::moved(&old.project, &command.project)
+                        || old.count.is_some() != command.count.is_some()
+                    {
+                        clicks = Some(click::Plan::new(&command.project, command.count, rate));
+                    }
                     Update::Change(
                         {
                             compiler.aim(beat, &command.project);
@@ -659,6 +670,7 @@ pub(super) fn launch(
                         command.jump.then_some(command.beat),
                     )
                 } else {
+                    clicks = Some(click::Plan::new(&command.project, command.count, rate));
                     compiler = Compiler::live(command.beat);
                     compiler.aim(command.beat, &command.project);
                     let drafts = compiler.drafts.as_mut();
@@ -677,6 +689,7 @@ pub(super) fn launch(
                     generation,
                     epoch,
                     update,
+                    clicks,
                 };
                 if !hand_over(ready, &mut incoming, &mut returned, &render_thread) {
                     return;
@@ -744,6 +757,9 @@ fn render(
     let mut activity = None;
     let mut renderer = None;
     let mut blend = SeekBlend::new();
+    let mut click = click::Click::new(rate);
+    // Frames of the count-in left before the song begins.
+    let mut count = 0;
     let mut lead = RenderLead::new(rate);
     let normal_limit = max_render_lead(rate).min(output.buffer().capacity());
     let mut pace = DevicePace::default();
@@ -777,6 +793,13 @@ fn render(
             if job.generation == meter.generation.load(Relaxed) {
                 generation = job.generation;
                 epoch = job.epoch;
+                if let Some(plan) = &mut job.clicks {
+                    if matches!(job.update, Update::Replace(_)) {
+                        count = plan.lead;
+                        click.silence();
+                    }
+                    click.install(plan);
+                }
                 match &mut job.update {
                     Update::Replace(next) => {
                         std::mem::swap(&mut renderer, next);
@@ -792,6 +815,7 @@ fn render(
                             update.apply(r);
                             if let Some(beat) = jump {
                                 r.seek(*beat);
+                                count = 0;
                                 ended = false;
                             }
                         }
@@ -830,7 +854,11 @@ fn render(
         lead.last = Some(std::time::Instant::now());
         let mut b = Block {
             frames: [[0.; 2]; BLOCK],
-            beat: engine.beat(),
+            beat: if count > 0 {
+                (-(count as f64) / engine.rate * engine.clock.bpm_at(0.) / 60.) as f32
+            } else {
+                engine.beat()
+            },
             generation,
             epoch,
             peak: 0.,
@@ -839,7 +867,13 @@ fn render(
         };
         engine.tap = meter.scope.channel.load(Relaxed) as usize;
         let mut followed = [[0.; 2]; BLOCK];
-        for (f, tap) in b.frames.iter_mut().zip(&mut followed) {
+        let mut at = [None; BLOCK];
+        for ((f, tap), at) in b.frames.iter_mut().zip(&mut followed).zip(&mut at) {
+            if count > 0 {
+                *at = Some(-(count as i64));
+                count -= 1;
+                continue;
+            }
             let Some(frame) = engine.next() else {
                 b.finished = true;
                 break;
@@ -847,9 +881,17 @@ fn render(
             b.peak = b.peak.max(frame[0].abs()).max(frame[1].abs());
             *f = frame;
             *tap = engine.tapped;
+            *at = Some(engine.position as i64 - 1);
         }
         blend.apply(&mut b.frames);
         meter.scope.write(&b.frames, &followed);
+        // From here on, only the speakers hear it.
+        let levels = [0, 1].map(|i| f32::from_bits(meter.click[i].load(Relaxed)));
+        for (f, at) in b.frames.iter_mut().zip(at) {
+            if let Some(at) = at {
+                click.mix(at, f, levels);
+            }
+        }
         b.levels = engine.peaks;
         engine.peaks.fill(0.);
         ended = b.finished;

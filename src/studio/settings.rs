@@ -214,6 +214,7 @@ impl Studio {
         self.panes.collapsed = p.editor_collapsed;
         self.follow = p.follow;
         self.follow_mode = p.follow_mode;
+        self.metronome = p.metronome;
     }
 
     /// Persist whatever the musician changed anywhere in the studio. Writes only on change.
@@ -234,6 +235,7 @@ impl Studio {
             editor_collapsed: self.panes.collapsed,
             follow: self.follow,
             follow_mode: self.follow_mode,
+            metronome: self.metronome,
             ..old
         }
         .sanitized();

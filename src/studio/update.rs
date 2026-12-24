@@ -85,13 +85,14 @@ impl Studio {
             self.playhead = Playhead::default();
         }
         self.poll_export(ctx);
+        self.tell_metronome();
         if self.playing
             && let Some(p) = &self.player
         {
             let (beat, peak, ended, failed) = p.status();
             let dt = f64::from(ctx.input(|i| i.unstable_dt).clamp(0., 0.25));
             let song = &self.project;
-            self.beat = p.audible_position().map_or(beat, |(beat, elapsed)| {
+            let heard = p.audible_position().map_or(beat, |(beat, elapsed)| {
                 let clock = song.clock();
                 let heard = clock.seconds(f64::from(beat)) + elapsed;
                 let now = clock.beat(self.playhead.follow(heard, dt)) as f32;
@@ -102,6 +103,8 @@ impl Studio {
                     now
                 }
             });
+            // A count-in before bar 1 has nowhere to show the playhead.
+            self.beat = heard.max(0.);
             // Release is time-based so a faster monitor does not shorten the meter tail.
             let release = (-7.67 * ctx.input(|i| i.unstable_dt).clamp(0., 0.25)).exp();
             self.peak = peak.max(self.peak * release);

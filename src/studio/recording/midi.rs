@@ -193,12 +193,11 @@ pub(super) struct InputState {
     replace: bool,
     quantize: bool,
     count: u32,
-    tick: u32,
     notice: String,
     performance: Performance,
     start: f32,
     recording: bool,
-    deadline: Option<f64>,
+    counting: bool,
 }
 impl InputState {
     /// Notes from the letter keys, in the order they were pressed.
@@ -257,6 +256,16 @@ impl InputState {
     }
 }
 
+/// How many beats before the start a note still counts as the first.
+const EARLY: f32 = 0.25;
+
+impl InputState {
+    /// Counting in or recording.
+    pub(super) fn running(&self) -> bool {
+        self.counting || self.recording
+    }
+}
+
 impl Studio {
     /// The selected track can be played, so Record means its notes.
     pub(in crate::studio) fn plays_notes(&self) -> bool {
@@ -308,31 +317,36 @@ impl Studio {
             return false;
         }
         let mut m = std::mem::take(&mut self.recording.midi);
-        let now = ctx.input(|i| i.time);
-        ctx.request_repaint_after(Duration::from_millis(
-            if m.recording || m.deadline.is_some() {
-                8
-            } else {
-                100
-            },
-        ));
+        ctx.request_repaint_after(Duration::from_millis(if m.running() { 8 } else { 100 }));
         let mut events = std::mem::take(&mut self.plugged.fresh);
         let velocity = (self.velocity * 127.).round().clamp(1., 127.) as u8;
         for typed in m.typing(ctx, velocity) {
             self.plugged.play(typed.1);
             events.push(typed);
         }
-        if m.recording && !events.is_empty() {
+        let clock = self.project.clock();
+        let (beat, since) = self
+            .player
+            .as_ref()
+            .and_then(audio::Player::audible_position)
+            .unwrap_or((self.beat, 0.));
+        let heard = clock.seconds(f64::from(beat)) + since;
+        if m.counting && !self.playing {
+            m.counting = false;
+            m.notice = self.error.take().unwrap_or_default();
+        }
+        if m.counting && heard >= clock.seconds(f64::from(m.start)) {
+            m.counting = false;
+            m.recording = true;
+        }
+        if m.running() && !events.is_empty() {
             // A key belongs to the beat that could be heard when it went down.
-            let clock = self.project.clock();
-            let (beat, since) = self
-                .player
-                .as_ref()
-                .and_then(audio::Player::audible_position)
-                .unwrap_or((self.beat, 0.));
-            let heard = clock.seconds(f64::from(beat)) + since;
             for (time, message) in events {
                 let b = clock.beat(heard - time.elapsed().as_secs_f64()) as f32;
+                // A first note played a touch early is part of the take.
+                if b < m.start - EARLY {
+                    continue;
+                }
                 m.performance.feed(
                     &message,
                     (b - m.start).max(0.),
@@ -343,7 +357,8 @@ impl Studio {
         let mut close = false;
         let mut save = false;
         let mut audio = false;
-        let idle = !m.recording && m.deadline.is_none();
+        let mut begin = false;
+        let idle = !m.running();
         let modal = Modal::new("midi input".into())
             .frame(Frame::window(&ctx.style()).fill(PANEL).inner_margin(18.))
             .show(ctx, |ui| {
@@ -351,9 +366,9 @@ impl Studio {
                 ui.spacing_mut().item_spacing = vec2(8., 11.);
                 let position = if m.recording {
                     self.project.meter.position(self.beat)
-                } else if let Some(deadline) = m.deadline {
-                    let beat = self.project.clock().bpm_at(f64::from(m.start)) / 60.;
-                    format!("In {:.0}", ((deadline - now).max(0.) * beat).ceil())
+                } else if m.counting {
+                    let unit = self.project.meter.signature_at(m.start).unit();
+                    format!("In {:.0}", ((m.start - beat) / unit).ceil().max(1.))
                 } else {
                     format!("Start   {}", self.project.meter.position(m.start))
                 };
@@ -453,10 +468,7 @@ impl Studio {
                             )
                             .clicked()
                     {
-                        let clock = self.project.clock();
-                        let bar = self.project.meter.signature_at(m.start).length();
-                        let beats = f64::from(m.count as f32 * bar);
-                        m.deadline = Some(now + 60. * beats / clock.bpm_at(f64::from(m.start)));
+                        begin = true;
                     }
                     close = ui
                         .ink_button(if m.recording { "Discard" } else { "Cancel" })
@@ -467,33 +479,21 @@ impl Studio {
             && modal.is_top_modal
             && !modal.any_popup_open
             && ctx.input(|i| i.key_pressed(Key::Escape));
-        if let Some(deadline) = m.deadline
-            && now < deadline
-        {
-            let beat = self.project.clock().bpm_at(f64::from(m.start)) / 60.;
-            let remaining = ((deadline - now) * beat).ceil() as u32;
-            if m.tick != remaining {
-                m.tick = remaining;
-                self.open_player();
-                if let Some(player) = &self.player {
-                    player.feedback(audio::Feedback::Tick, 0.7);
-                }
-            }
-        }
-        if m.deadline.is_some_and(|t| now >= t) {
-            m.deadline = None;
+        if begin {
             self.open_player();
             if let Some(player) = &self.player {
                 let mut backing = self.project.clone();
                 backing.repeat = false;
-                backing.tracks[self.track].clips.push(Clip::new(
-                    "Recording",
-                    m.start,
-                    MAX_BEATS - m.start,
-                ));
-                player.update(&backing, m.start, true);
+                let count = audio::CountIn {
+                    start: m.start,
+                    bars: m.count,
+                };
+                let sound = self.metronome;
+                player.click(if sound.on { sound.level } else { 0. }, sound.level);
+                player.record_along(backing, count);
                 self.playing = true;
-                m.recording = true;
+                m.recording = m.count == 0;
+                m.counting = !m.recording;
             } else {
                 m.notice = self.error.take().unwrap_or_default();
             }

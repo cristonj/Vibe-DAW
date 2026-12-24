@@ -29,6 +29,7 @@ use std::{
 mod allocation_tests;
 mod automation;
 mod channel;
+mod click;
 #[cfg(test)]
 mod continuity_tests;
 mod delivery;
@@ -42,6 +43,7 @@ mod live;
 #[cfg(target_os = "macos")]
 mod mac_timing;
 mod offline;
+pub use click::CountIn;
 pub(crate) use delivery::{Format, Mix as MixOptions, ffmpeg};
 mod performance;
 mod rack;
@@ -429,6 +431,8 @@ struct Meter {
     started_ns: AtomicU64,
     started_generation: AtomicU32,
     levels: [AtomicU32; MAX_TRACKS],
+    /// How loud the metronome and the count-in are. Zero is off.
+    click: [AtomicU32; 2],
     generation: AtomicU32,
     beat: AtomicU32,
     peak: AtomicU32,
@@ -458,6 +462,7 @@ impl Default for Meter {
             started_ns: 0.into(),
             started_generation: u32::MAX.into(),
             levels: std::array::from_fn(|_| 0.into()),
+            click: [0.into(), 0.into()],
             generation: 0.into(),
             beat: 0.into(),
             peak: 0.into(),
@@ -483,6 +488,7 @@ struct Command {
     exact_end: Option<f32>,
     project: Project,
     beat: f32,
+    count: Option<CountIn>,
     generation: u32,
     epoch: u32,
     playing: bool,
@@ -556,12 +562,34 @@ impl Player {
             None,
         )
     }
+    /// Sets how loud the metronome and the count-in are, from 0 to 1.
+    pub fn click(&self, song: f32, count: f32) {
+        for (to, level) in self.meter.click.iter().zip([song, count]) {
+            to.store(level.to_bits(), Relaxed);
+        }
+    }
+    /// Play from before `count.start`, counting up to it, and keep going past
+    /// the end of the song. A loop still repeats.
+    pub(crate) fn record_along(&self, project: Project, count: CountIn) {
+        let (beat, _) = count.lead(&project);
+        self.start(project, beat, true, Some(MAX_BEATS), Some(count));
+    }
     pub(crate) fn start_song(
         &self,
         project: Project,
         beat: f32,
         playing: bool,
         exact_end: Option<f32>,
+    ) {
+        self.start(project, beat, playing, exact_end, None);
+    }
+    fn start(
+        &self,
+        project: Project,
+        beat: f32,
+        playing: bool,
+        exact_end: Option<f32>,
+        count: Option<CountIn>,
     ) {
         let m = &self.meter;
         let generation = m.generation.fetch_add(1, Relaxed) + 1;
@@ -573,6 +601,7 @@ impl Player {
         let _ = self.tx.send(Command {
             project,
             exact_end,
+            count,
             jump: true,
             epoch,
             beat,
@@ -602,6 +631,7 @@ impl Player {
             epoch,
             project,
             exact_end,
+            count: None,
             jump,
             beat,
             generation: self.meter.generation.load(Relaxed),

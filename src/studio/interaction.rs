@@ -8,6 +8,7 @@ mod editing;
 mod find;
 mod grid;
 mod keys;
+mod metronome;
 mod song_key;
 mod tempo;
 
