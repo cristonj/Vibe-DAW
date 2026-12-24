@@ -1,6 +1,7 @@
 //! Studio palette and egui style for both desktop color schemes.
 
 use super::*;
+use crate::model::{Project, Track};
 
 /// Window background and recessed surfaces.
 pub const BASE: Color32 = Color32::from_rgb(6, 7, 13);
@@ -64,17 +65,56 @@ pub fn track_ink(c: Color32) -> Color32 {
     text_on(c, RAISED)
 }
 
+const TRACK_COLORS: [Color32; 6] = [
+    VIOLET,
+    MINT,
+    AMBER,
+    Color32::from_rgb(16, 193, 255),
+    PINK,
+    Color32::from_rgb(174, 245, 51),
+];
+
 /// Cycle through track colors in project order.
 pub fn color(i: usize) -> Color32 {
-    const TRACK_COLORS: [Color32; 6] = [
-        VIOLET,
-        MINT,
-        AMBER,
-        Color32::from_rgb(16, 193, 255),
-        PINK,
-        Color32::from_rgb(174, 245, 51),
-    ];
     TRACK_COLORS[i % TRACK_COLORS.len()]
+}
+
+/// The color a track shows in this place in the song.
+pub fn track_color(t: &Track, i: usize) -> Color32 {
+    tint(t.tint, color(i))
+}
+
+/// Once tracks are added, removed or moved, save the colors that came from
+/// their old places so none changes. New tracks avoid their neighbors' colors.
+pub fn settle_colors(before: &Project, after: &mut Project) {
+    let ids = |p: &Project| p.tracks.iter().map(|t| t.id.0).collect::<Vec<_>>();
+    let old = ids(before);
+    if old == ids(after) {
+        return;
+    }
+    let rgb = |c: Color32| [c.r(), c.g(), c.b()];
+    for t in after.tracks.iter_mut().filter(|t| t.tint.is_none()) {
+        t.tint = old
+            .iter()
+            .position(|&id| id == t.id.0)
+            .map(|i| rgb(color(i)));
+    }
+    for i in 0..after.tracks.len() {
+        if after.tracks[i].tint.is_some() {
+            continue;
+        }
+        // The palette color whose nearest use is farthest away, in palette order.
+        let distance = |c: [u8; 3]| {
+            let near = after.tracks.iter().enumerate();
+            near.filter(|(_, t)| t.tint == Some(c))
+                .map(|(j, _)| j.abs_diff(i))
+                .min()
+                .unwrap_or(usize::MAX)
+        };
+        let farthest = TRACK_COLORS.map(rgb).into_iter().rev();
+        let pick = farthest.max_by_key(|&c| distance(c));
+        after.tracks[i].tint = pick;
+    }
 }
 
 pub(crate) fn theme(ctx: &Context) {

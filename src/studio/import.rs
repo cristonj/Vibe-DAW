@@ -203,7 +203,8 @@ impl Studio {
         self.file_job("Importing…", true, move |song| add_files(song, request));
         Ok(())
     }
-    pub(super) fn finish_import(&mut self, added: Added) {
+    pub(super) fn finish_import(&mut self, mut added: Added) {
+        settle_colors(&self.project, &mut added.song);
         self.history
             .versions
             .edit(&self.project, &added.song, Some("import"));

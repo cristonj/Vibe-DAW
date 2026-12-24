@@ -527,6 +527,7 @@ impl Studio {
         let live = self.live();
         let rack = &mut self.inserts;
         let t = &mut self.project.tracks[index];
+        let ink = track_color(t, index);
         rack.poll(ctx);
         let mut open = true;
         let heading = format!("{}  /  VST 3", t.name.chars().take(22).collect::<String>());
@@ -534,7 +535,7 @@ impl Studio {
             if t.inserts.is_empty() || rack.browsing {
                 rack.browser(ui, t);
             } else {
-                rack.rack(ui, t, color(index), &live);
+                rack.rack(ui, t, ink, &live);
             }
             if let Some(note) = &rack.note {
                 ui.add_space(4.);

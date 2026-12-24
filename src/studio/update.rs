@@ -336,6 +336,7 @@ impl eframe::App for Studio {
             match self.project.validate() {
                 Ok(()) => {
                     files::compact(&mut self.project);
+                    settle_colors(&before, &mut self.project);
                     self.history.versions.edit(&before, &self.project, None);
                     let held = self.group_typing(ctx, field) || held;
                     self.history.record(before, focus, held);

@@ -153,12 +153,13 @@ impl Studio {
                     let target = Target::send(k);
                     let auto = self.project.tracks[i].automation.read(target, live.beat);
                     let on = (Some(self.project.tracks[i].id.0), target);
+                    let ink = track_color(&self.project.tracks[i], i);
                     let send = &mut self.project.tracks[i].routing.sends[k];
                     if send.0.is_some() {
                         let (rect, _) = ui.allocate_exact_size(vec2(90., 72.), Sense::hover());
                         let id = ui.id().with(("send", k));
                         let ask = live.run(on, &mut send.1, auto, |v, auto, link| {
-                            knob(ui, rect, id, target.label(), v, color(i), auto, link)
+                            knob(ui, rect, id, target.label(), v, ink, auto, link)
                         });
                         if let Some(ask) = ask {
                             lane = Some((target, ask));
