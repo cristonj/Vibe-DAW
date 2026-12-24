@@ -396,6 +396,15 @@ impl Timeline {
             .find(|(_, cp)| matches!(&cp.author,Author::Producer{turn,..} if *turn==key))
             .map(|(h, _)| h.clone())
     }
+    /// Returns `(before_hash, after_hash)` for a Producer turn once recorded.
+    pub fn turn_pair(&self, id: u64) -> Option<(String, String)> {
+        let key = format!("{id:016x}");
+        self.rows.iter().find_map(|(h, cp)| {
+            matches!(&cp.author, Author::Producer { turn, .. } if *turn == key)
+                .then(|| Some((cp.parents.first()?.clone(), h.clone())))
+                .flatten()
+        })
+    }
     pub fn poll(&mut self, ctx: &Context, can_restore: bool) -> Result<Option<Project>> {
         if let Some(b) = &self.pending {
             let remaining = EDIT_IDLE.saturating_sub(b.at.elapsed());

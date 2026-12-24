@@ -1,5 +1,65 @@
 use super::places::{Show, Tour};
-use serde::Deserialize;
+use crate::model::{MAX_BEATS, Project};
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_LISTEN_SPOTS: usize = 4;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListenSpot {
+    pub name: String,
+    pub from: f32,
+    pub to: f32,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub before: Option<String>,
+    #[serde(default)]
+    pub after: Option<String>,
+}
+
+impl ListenSpot {
+    pub fn validate(&self, project: &Project) -> Result<()> {
+        let name = self.name.trim();
+        ensure!(
+            !name.is_empty() && name.chars().count() <= 80,
+            "Give each listen spot a short name (up to 80 characters)"
+        );
+        ensure!(
+            self.note.chars().count() <= 180,
+            "Keep listen spot notes under 180 characters"
+        );
+        ensure!(
+            self.from.is_finite()
+                && self.to.is_finite()
+                && self.from >= 0.
+                && self.to > self.from
+                && self.to <= MAX_BEATS,
+            "Invalid listen spot range"
+        );
+        let first_bar = project.meter.bar_at(self.from);
+        let last_bar = project.meter.bar_before(self.to).max(first_bar);
+        ensure!(
+            last_bar - first_bar < 16,
+            "Listen spots may cover at most 16 bars"
+        );
+        let seconds = project.clock().span(self.from.into(), self.to.into());
+        ensure!(
+            seconds > 0. && seconds <= 30.5,
+            "Listen spots may last at most 30 seconds"
+        );
+        for reference in [&self.before, &self.after].into_iter().flatten() {
+            let r = reference.trim();
+            ensure!(
+                !r.is_empty() && r.chars().count() <= 128,
+                "Invalid checkpoint or version reference in listen spot"
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
@@ -7,6 +67,9 @@ pub enum Action {
         from: Option<f32>,
         to: Option<f32>,
         tracks: Option<Vec<usize>>,
+    },
+    Listen {
+        spots: Vec<ListenSpot>,
     },
     Stop,
     Seek {
@@ -73,12 +136,25 @@ impl Action {
         matches!(
             self,
             Self::Play { .. }
+                | Self::Listen { .. }
                 | Self::Stop
                 | Self::Seek { .. }
                 | Self::Show(_)
                 | Self::Tour(_)
                 | Self::Select { .. }
         )
+    }
+    pub fn validate(&self, project: &Project) -> Result<()> {
+        if let Self::Listen { spots } = self {
+            ensure!(
+                (1..=MAX_LISTEN_SPOTS).contains(&spots.len()),
+                "Attach between 1 and {MAX_LISTEN_SPOTS} listen spots"
+            );
+            for spot in spots {
+                spot.validate(project)?;
+            }
+        }
+        Ok(())
     }
 }
 

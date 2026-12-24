@@ -596,6 +596,7 @@ impl Workspace<'_> {
                 }
                 other => other,
             };
+            action.validate(&self.draft.project)?;
             let allowed = !self.request.ask || action.read_only();
             let name = a["action"].as_str().unwrap_or_default().replace('_', " ");
             let did = if allowed { "Queued" } else { "Skipped" };

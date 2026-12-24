@@ -613,6 +613,9 @@ impl Proposal {
         }
         sampler.credit(&mut p);
         p.validate()?;
+        for action in &reply.actions {
+            action.validate(&p)?;
+        }
         Ok(Self {
             base: source.clone(),
             project: p,
