@@ -222,10 +222,9 @@ impl eframe::App for Studio {
     }
 
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
-        #[cfg(target_os = "macos")]
-        mac_quit::guard(ctx);
         if cfg!(target_os = "macos") {
             control_click(&mut self.control_click, raw);
+            self.option_text(ctx, raw);
         }
         self.autoscroll.input(raw);
         if !raw.hovered_files.is_empty() || !raw.dropped_files.is_empty() {
@@ -420,6 +419,9 @@ impl eframe::App for Studio {
         }
         // The Producer has already taken what was dropped on its message box.
         self.poll_drops(ctx);
+        #[cfg(target_os = "macos")]
+        self.arriving.extend(mac_app::files());
+        self.open_arriving(ctx);
         self.poll_picker(ctx, native);
         if self.pending.is_none()
             && self.error.is_none()

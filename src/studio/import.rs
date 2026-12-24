@@ -261,6 +261,29 @@ impl Studio {
         }
         self.take_drops();
     }
+    /// Files opened from outside, one after another. Each gets its own tab, so
+    /// it can wait for a take, a question or a save to finish.
+    pub(super) fn open_arriving(&mut self, ctx: &Context) {
+        if self.arriving.is_empty() {
+            return;
+        }
+        ctx.request_repaint_after(Duration::from_millis(200));
+        if self.recording.open
+            || self.pending.is_some()
+            || self.error.is_some()
+            || self.question.is_some()
+            || self.file_job.is_some()
+            || self.action.is_some()
+            || self.projects.saving()
+        {
+            return;
+        }
+        if self.window.minimized {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+        }
+        self.dropped = Some(self.arriving.remove(0));
+        self.queue(Action::Open);
+    }
     /// Files dropped anywhere the Producer did not take them.
     pub(super) fn take_drops(&mut self) {
         if self.drops.is_empty() {
@@ -442,6 +465,42 @@ mod tests {
         s.drops = vec!["song.vibe".into()];
         s.take_drops();
         assert!(s.dropped.is_some() && matches!(s.action, Some(Action::Open)));
+    }
+
+    #[test]
+    fn files_from_outside_wait_their_turn_and_keep_the_open_song() -> Result<()> {
+        let (mut s, ctx, dir) = studio();
+        let paths = ["one", "two"].map(|name| dir.path().join(name).with_extension("vibe"));
+        for path in &paths {
+            files::save(&Project::demo(), path)?;
+        }
+        s.project.bpm = 97.;
+        s.changed();
+        let open = |s: &mut Studio| {
+            s.open_arriving(&ctx);
+            let Some(action) = s.action.take() else {
+                return false;
+            };
+            s.perform(action).unwrap();
+            finish(s, &ctx);
+            true
+        };
+        s.arriving = paths.to_vec();
+        s.recording.open = true;
+        assert!(!open(&mut s) && s.arriving.len() == 2, "a take goes on");
+        s.recording.open = false;
+        for path in &paths {
+            assert!(open(&mut s));
+            assert_eq!(s.path.as_ref(), Some(path));
+        }
+        assert!(!open(&mut s) && s.project_count() == 3);
+        let (kept, _, dirty) = s.project_at(0);
+        assert!(kept.bpm == 97. && dirty, "the unsaved song is still there");
+        // A song that is already open comes to the front.
+        s.arriving = vec![paths[0].clone()];
+        assert!(open(&mut s) && s.project_count() == 3);
+        assert_eq!(s.path.as_ref(), Some(&paths[0]));
+        Ok(())
     }
 
     #[test]
