@@ -1,6 +1,7 @@
 use super::*;
 fn zone(sample: usize, root: u8) -> Zone {
     Zone {
+        name: String::new(),
         sample,
         root,
         low: root,

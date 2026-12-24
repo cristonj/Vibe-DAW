@@ -12,6 +12,7 @@ mod meter;
 mod routing;
 mod shared;
 mod tempo;
+mod tone;
 mod track;
 mod treatment;
 
@@ -28,6 +29,7 @@ pub use meter::*;
 pub use routing::{Routing, SENDS};
 pub use shared::SharedList;
 pub use tempo::*;
+pub use tone::Tone;
 pub use track::*;
 pub use treatment::*;
 
@@ -249,6 +251,9 @@ impl Project {
                 "Invalid effect setting"
             );
             track.fx.validate()?;
+            if let Some(tone) = &track.tone {
+                tone.validate()?;
+            }
             if let Some(s) = &track.sampler {
                 ensure!(
                     track.sound != Sound::Audio,
@@ -377,6 +382,10 @@ impl Project {
             || !self.patterns.is_empty()
             || self.tracks.iter().any(|t| {
                 t.routing.modern()
+                    || t.tone.is_some()
+                    || t.sampler
+                        .as_ref()
+                        .is_some_and(|s| s.zones.iter().any(|z| !z.name.is_empty()))
                     || t.inserts.iter().any(|slot| {
                         slot.preset.is_some() || slot.bends != crate::plugins::Bends::Auto
                     })

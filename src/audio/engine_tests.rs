@@ -99,6 +99,7 @@ fn sampler_pitch_loop_and_bend() -> Result<()> {
     )?);
     p.tracks[0].sampler = Some(Box::new(Sampler {
         zones: vec![Zone {
+            name: String::new(),
             sample: 0,
             root: 57,
             low: 0,

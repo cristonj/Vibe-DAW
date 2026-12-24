@@ -51,6 +51,7 @@ mod recording;
 mod renderer;
 mod scope;
 mod strip;
+mod timbre;
 #[cfg(target_os = "macos")]
 use mac_timing::wait as audio_wait;
 #[allow(unused_imports)]

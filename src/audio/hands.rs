@@ -435,6 +435,9 @@ impl Board {
         let t = &self.song.tracks[0];
         let fade = match &t.sampler {
             Some(s) if !s.one_shot => s.release.max(0.01),
+            None if t.tone.is_some_and(|_| t.sound != Sound::Drums) => {
+                t.tone.map_or(0., |tone| tone.release.max(0.01))
+            }
             _ if t.sound == Sound::Pad => 0.24,
             _ => 0.028,
         };
@@ -592,6 +595,7 @@ mod tests {
         let mut t = Track::new("Bells", Sound::Keys);
         t.sampler = Some(Box::new(Sampler {
             zones: vec![Zone {
+                name: String::new(),
                 sample: 0,
                 root: 60,
                 low: 0,

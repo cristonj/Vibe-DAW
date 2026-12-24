@@ -152,7 +152,9 @@ Right-click a strip name for **Channel** to disable it, label its folder or over
 
 ### Build a sampler
 
-Right-click a MIDI strip name and choose **Instrument**. Pick a built-in voice or load recordings with **Add files** or **Project samples**. To use a clip, select it in the arrangement and right-click the destination MIDI strip without changing the selection. Choose **Selected clip**. For a VST 3 instrument, expand **VST 3 keyswitches** to map articulations to MIDI pitches. Bypass the plug-in to hear the sampler.
+Right-click a MIDI strip name and choose **Instrument**. Pick a built-in voice. **Sound** has starting points for it, and **Attack**, **Decay**, **Release**, **Brightness** and **Detune** adjust it. Click the keys below to hear it. **Original** brings the plain voice back. The drum machine has no sound controls.
+
+You can also load recordings with **Add files** or **Project samples**. To use a clip, select it in the arrangement and right-click the destination MIDI strip without changing the selection. Choose **Selected clip**. For a VST 3 instrument, expand **VST 3 keyswitches** to map articulations to MIDI pitches. Bypass the plug-in to hear the sampler.
 
 Vibe estimates each root from the first two seconds of audio and falls back to middle C for unpitched material. **Map by root** splits the keyboard between roots and assigns velocity layers to repeated roots. Choose a zone, drag its white key limits and amber root, then click a key to audition while stopped. Adjust velocity, gain, pan, tuning and the envelope. Drag the top waveform handles to trim the slice. Enable **Loop** for the lower loop boundaries and drag the white handle near the loop end to set crossfade.
 
@@ -192,7 +194,7 @@ Select a track and open **Mixer → VST 3**. **Scan installed** lists bundles in
 - **Slides** sets how an instrument hears slides and bends. **Automatic** bends each note by itself when the plug-in can. Otherwise it turns the pitch wheel, two semitones each way. For longer slides choose **Pitch wheel** and set the same range in the plug-in, or choose **MPE** if the plug-in has it switched on.
 - Vibe remembers your module locations locally in `~/.vibe/vst3.json`. A project carries the class IDs, rack order, bypass settings, normalized parameter edits and the name of a preset. The preset itself stays in `~/.vibe/plug-in-sounds` on this computer. On a different computer, install and locate the same plug-ins or bypass missing ones, and choose the preset again. An unavailable insert silences its track during playback and blocks an affected WAV render.
 
-Vibe opens earlier projects directly. Songs with tempo maps, timed words, sampler instruments or frozen tracks need 0.6.0 or newer. Note colors, plug-in presets, custom slide settings, extra sends, controller bindings and stored patterns use [format 5](vibe-format.md) and require the 0.10.0 release or newer. Songs with more than 48 tracks, more than eight inserts per track, more than ten minutes of audio or gaps in frozen tracks use format 6 and require Vibe 0.11.0 or newer. Use **File → Save as** before editing if you need to keep a copy for an older installation. Songs that only use earlier features still save in the corresponding older format.
+Vibe opens earlier projects directly. Songs with tempo maps, timed words, sampler instruments or frozen tracks need 0.6.0 or newer. Note colors, plug-in presets, custom slide settings, changed instrument sounds, extra sends, controller bindings and stored patterns use [format 5](vibe-format.md) and require the 0.10.0 release or newer. Songs with more than 48 tracks, more than eight inserts per track, more than ten minutes of audio or gaps in frozen tracks use format 6 and require Vibe 0.11.0 or newer. Use **File → Save as** before editing if you need to keep a copy for an older installation. Songs that only use earlier features still save in the corresponding older format.
 
 ### Notes & lyrics
 

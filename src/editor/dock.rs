@@ -243,7 +243,7 @@ impl Studio {
                                             .ink_selectable(t.sound == sound, sound.name())
                                             .clicked()
                                         {
-                                            t.sound = sound;
+                                            t.play(sound);
                                             ui.close()
                                         }
                                     }

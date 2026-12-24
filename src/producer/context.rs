@@ -211,6 +211,7 @@ pub(super) fn channel(p: &Project, i: usize) -> Value {
     set("bus", t.bus, json!(true));
     set("fx", !t.fx.is_default(), json!(t.fx));
     set("sampler", t.sampler.is_some(), json!(t.sampler));
+    set("tone", t.tone.is_some(), json!(t.tone));
     set("frozen", t.frozen.is_some(), json!(true));
     set("disabled", t.disabled, json!(true));
     set("swing", t.swing.is_some(), json!(t.swing));

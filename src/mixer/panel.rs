@@ -85,6 +85,11 @@ impl Studio {
                 self.inserts.panel.instrument = Some(t.channel_id());
             }
         }
+        if self.capture_target("tone") {
+            let t = &mut self.project.tracks[0];
+            t.tone = Tone::presets(t.sound).nth(2).map(|p| p.1);
+            self.inserts.panel.instrument = Some(t.channel_id());
+        }
         // Demonstrate both editors with audio from the built-in capture song.
         if (self.capture_target("effects")
             || self.capture_target("instrument")

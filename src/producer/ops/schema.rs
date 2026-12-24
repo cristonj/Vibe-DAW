@@ -239,6 +239,9 @@ pub(in crate::producer) enum Op {
         tracks: Vec<usize>,
         name: Option<String>,
         sound: Option<Sound>,
+        /// A preset's name, or the fields to change. Null is the plain voice.
+        #[serde(default, deserialize_with = "some")]
+        tone: Option<Option<Value>>,
         mute: Option<bool>,
         solo: Option<bool>,
         disabled: Option<bool>,

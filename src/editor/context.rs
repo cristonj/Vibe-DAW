@@ -414,7 +414,7 @@ impl Menus {
                             self.edit(move |s| {
                                 for k in track_ids(s, i) {
                                     if s.project.tracks[k].sound != Sound::Audio {
-                                        s.project.tracks[k].sound = sound
+                                        s.project.tracks[k].play(sound)
                                     }
                                 }
                             });

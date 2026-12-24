@@ -283,13 +283,24 @@ pub fn keyswitches(p: &mut Project, i: usize, keys: Vec<Keyswitch>) -> Result<St
     p.tracks[i].keyswitches = keys;
     done(p, "Set keyswitches", 0.)
 }
+/// Sets how a built-in instrument plays. None is the voice as it is.
+pub fn tone(p: &mut Project, i: usize, tone: Option<Tone>) -> Result<String> {
+    let t = track(p, i)?;
+    let plain = Tone::of(t.sound);
+    ensure!(
+        plain.is_some() && t.sampler.is_none(),
+        "{} has no sound controls. Choose keys, bass, pad, pluck, lead or bell",
+        t.name
+    );
+    p.tracks[i].tone = tone.filter(|_| tone != plain);
+    done(p, "Changed the sound", 0.)
+}
 /// Switch from a sampler or synth to another built-in instrument.
 pub fn sound(p: &mut Project, i: usize, sound: Sound) -> Result<String> {
     ensure!(
         track(p, i)?.sound != Sound::Audio && sound != Sound::Audio,
         "Choose a MIDI track and instrument"
     );
-    p.tracks[i].sound = sound;
-    p.tracks[i].sampler = None;
+    p.tracks[i].play(sound);
     done(p, "Changed instrument", 0.)
 }

@@ -127,6 +127,8 @@ fn musical_edits_apply() -> Result<()> {
             {"op":"song","name":"Night drive","key":"F# minor","swing":0.2,"loop":[0,8],"repeat":true},
             {"op":"tempo_change","start":8,"bpm":100,"ramp":true},
             {"op":"key_change","start":8,"key":"A minor"},
+            {"op":"track_set","tracks":[0],"tone":"soft keys"},
+            {"op":"track_set","tracks":[0],"tone":{"detune":4}},
             {"op":"track_set","tracks":[0,1],"folder":"Synths","color":[80,140,200],"swing":0.3},
             {"op":"track_duplicate","tracks":[0],"clips":false},
             {"op":"route","track":0,"output":3,"send_a":3,"send_a_level":0.4,"duck":1},

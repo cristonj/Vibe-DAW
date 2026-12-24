@@ -72,6 +72,9 @@ pub struct Track {
     /// A sampled instrument that replaces the built-in voice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sampler: Option<Box<Sampler>>,
+    /// Changes to the built-in voice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frozen: Option<Frozen>,
     /// Switched off: no sound and no processing, regardless of solo.
@@ -112,6 +115,12 @@ impl Track {
                         .iter()
                         .any(|n| !n.expression.is_default() || n.color != 0)
             })
+    }
+    /// Changes the instrument. What was set up for the one before goes.
+    pub(crate) fn play(&mut self, sound: Sound) {
+        self.sound = sound;
+        self.sampler = None;
+        self.tone = None;
     }
     pub(crate) fn duplicate_channel(&self) -> Self {
         let mut t = self.clone();
@@ -168,6 +177,7 @@ impl Track {
             inserts: SharedList::default(),
             fx: ChannelFx::default(),
             sampler: None,
+            tone: None,
             frozen: None,
             disabled: false,
             swing: None,

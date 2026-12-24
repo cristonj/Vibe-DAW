@@ -375,6 +375,7 @@ impl Compiler {
                 || old.inserts.iter().any(|s| s.instrument && !s.bypass)
                     != t.inserts.iter().any(|s| s.instrument && !s.bypass)
                 || old.sampler != t.sampler
+                || old.tone != t.tone
                 || old.frozen != t.frozen
                 || old.disabled != t.disabled
                 || old.sound != t.sound

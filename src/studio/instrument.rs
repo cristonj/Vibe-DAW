@@ -29,13 +29,21 @@ fn detect(s: &Sample, start: f32, end: f32) -> u8 {
         .round()
         .clamp(0., 127.) as u8
 }
-fn add_zone(p: &mut Project, i: usize, index: usize, start: f32, end: f32) -> Result<()> {
+fn add_zone(
+    p: &mut Project,
+    i: usize,
+    index: usize,
+    start: f32,
+    end: f32,
+    name: &str,
+) -> Result<()> {
     let root = detect(&p.samples[index], start, end);
     let mut prev = p.tracks[i].sampler.take().unwrap_or_default();
     edit::sampler(p, i, "Sampler", &[(index, root)])?;
     let mut z = p.tracks[i].sampler.take().unwrap().zones.remove(0);
     z.start = start;
     z.end = end;
+    z.name = name.chars().take(60).collect();
     prev.zones.push(z);
     p.tracks[i].sampler = Some(prev);
     remap_zones(p, i)
@@ -58,8 +66,13 @@ fn remap_zones(p: &mut Project, i: usize) -> Result<()> {
     p.tracks[i].sampler = Some(prev);
     Ok(())
 }
-fn keys(ui: &mut Ui, zones: &mut [Zone], selected: &mut usize) -> Option<u8> {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 100.), Sense::hover());
+fn keys(ui: &mut Ui, zones: &mut [Zone], selected: &mut usize, key_name: &str) -> Option<u8> {
+    let (r, above) = {
+        // The zones, when there are any, are above the keys.
+        let above = if zones.is_empty() { 4. } else { 53. };
+        let size = vec2(ui.available_width(), above + 47.);
+        (ui.allocate_exact_size(size, Sense::hover()).0, above)
+    };
     let p = ui.painter_at(r);
     let r = r.shrink2(vec2(6., 0.));
     p.rect_filled(r, 4., BASE);
@@ -93,14 +106,21 @@ fn keys(ui: &mut Ui, zones: &mut [Zone], selected: &mut usize) -> Option<u8> {
             .enumerate()
         {
             let at = pos2(x(*n) + w * 0.5, r.top() + [17., 6., 43.][i]);
-            p.circle_filled(at, 5., if i == 1 { AMBER } else { FG });
             let hit = ui
                 .interact(
-                    Rect::from_center_size(at, Vec2::splat(12.)),
+                    Rect::from_center_size(at, vec2(22., 18.)),
                     ui.id().with(("key handle", i)),
                     Sense::drag(),
                 )
                 .on_hover_cursor(CursorIcon::ResizeHorizontal);
+            let size = if hit.hovered() || hit.dragged() {
+                7.
+            } else {
+                6.
+            };
+            p.circle_filled(at, size, if i == 1 { AMBER } else { FG });
+            let name = ["Lowest key", "Root", "Highest key"][i];
+            let hit = hit.on_hover_text(format!("{name} · {}", pitch_name_in(*n, key_name)));
             if hit.dragged()
                 && let Some(pos) = hit.interact_pointer_pos()
             {
@@ -109,7 +129,7 @@ fn keys(ui: &mut Ui, zones: &mut [Zone], selected: &mut usize) -> Option<u8> {
         }
         z.high = z.high.max(z.low);
     }
-    let kb = Rect::from_min_max(r.left_top() + vec2(0., 53.), r.max);
+    let kb = Rect::from_min_max(r.left_top() + vec2(0., above), r.max);
     for n in 0..128 {
         let dark = matches!(n % 12, 1 | 3 | 6 | 8 | 10);
         let rect = Rect::from_min_size(pos2(x(n), kb.top()), vec2(w - 0.5, kb.height() - 14.));
@@ -155,15 +175,15 @@ fn wave(ui: &mut Ui, s: &Sample, z: &mut Zone) {
     let handle = |name: &str, v: &mut f32, y: f32, c: Color32| {
         let at = pos2(x(*v), r.top() + y);
         line(&p, pos2(at.x, r.top()), pos2(at.x, r.bottom()), c);
-        p.circle_filled(at, 5., c);
         let h = ui
             .interact(
-                Rect::from_center_size(at, vec2(15., 20.)),
+                Rect::from_center_size(at, vec2(22., 24.)),
                 ui.id().with(name),
                 Sense::drag(),
             )
             .on_hover_cursor(CursorIcon::ResizeHorizontal)
             .on_hover_text(name);
+        p.circle_filled(at, if h.hovered() || h.dragged() { 7. } else { 6. }, c);
         if h.dragged()
             && let Some(pos) = h.interact_pointer_pos()
         {
@@ -207,7 +227,82 @@ fn wave(ui: &mut Ui, s: &Sample, z: &mut Zone) {
 fn values(ui: &mut Ui, fields: &mut [(&str, &mut f32, f32, f32)]) {
     parameter_grid(ui, |span| (span / 1000.).min(0.05), fields);
 }
-fn switches(ui: &mut Ui, t: &mut Track) {
+/// A pitch shown and typed as a note, such as F#3.
+fn pitch_drag<'a>(pitch: &'a mut u8, key: &'a str) -> DragValue<'a> {
+    DragValue::new(pitch)
+        .speed(0.1)
+        .custom_formatter(|n, _| pitch_name_in(n as u8, key))
+        .custom_parser(|text| parse_pitch(text).map(f64::from))
+}
+/// What a recording is called: by its first clip, or else by its number.
+fn sample_names(p: &Project) -> Vec<String> {
+    let mut names = vec![String::new(); p.samples.len()];
+    for c in p.tracks.iter().flat_map(|t| &t.clips) {
+        if let Some(name) = c.sample.and_then(|j| names.get_mut(j))
+            && name.is_empty()
+        {
+            name.clone_from(&c.name);
+        }
+    }
+    let zones = p.tracks.iter().filter_map(|t| t.sampler.as_ref());
+    for z in zones.flat_map(|s| &s.zones) {
+        if let Some(name) = names.get_mut(z.sample)
+            && name.is_empty()
+        {
+            name.clone_from(&z.name);
+        }
+    }
+    for (j, name) in names.iter_mut().enumerate() {
+        if name.is_empty() {
+            *name = format!("Sample {}", j + 1);
+        }
+    }
+    names
+}
+/// The built-in voice's presets and controls.
+fn tone_controls(ui: &mut Ui, t: &mut Track) {
+    let Some(plain) = Tone::of(t.sound) else {
+        return;
+    };
+    let mut tone = t.tone.unwrap_or(plain);
+    let named = Tone::presets(t.sound).find(|p| p.1 == tone);
+    let now = match named {
+        Some((name, _)) => name,
+        None if tone == plain => "Original",
+        None => "Your own",
+    };
+    ui.separator();
+    ui.horizontal(|ui| {
+        label(ui, "Sound");
+        crate::mixer::chooser(ui, now, 150., |ui| {
+            let all = std::iter::once(("Original", plain)).chain(Tone::presets(t.sound));
+            for (name, preset) in all {
+                if ui.ink_selectable(name == now, name).clicked() {
+                    tone = preset;
+                    ui.close();
+                }
+            }
+        });
+    });
+    let (mut bright, time) = (tone.brightness * 100., Tone::TIME);
+    values(
+        ui,
+        &mut [
+            ("Attack s", &mut tone.attack, 0., time),
+            ("Decay s", &mut tone.decay, 0.01, Tone::FALL),
+            ("Release s", &mut tone.release, 0., time),
+            ("Brightness %", &mut bright, 0., 100.),
+            ("Detune cents", &mut tone.detune, 0., Tone::DETUNE),
+        ],
+    );
+    if bright != tone.brightness * 100. {
+        tone.brightness = bright / 100.;
+    }
+    if tone != t.tone.unwrap_or(plain) {
+        t.tone = (tone != plain).then_some(tone);
+    }
+}
+fn switches(ui: &mut Ui, t: &mut Track, key: &str) {
     use Articulation::*;
     CollapsingHeader::new("VST 3 keyswitches")
         .default_open(true)
@@ -227,7 +322,7 @@ fn switches(ui: &mut Ui, t: &mut Track) {
                         }
                     }
                     if let Some(k) = t.keyswitches.iter_mut().find(|k| k.articulation == a) {
-                        ui.add(DragValue::new(&mut k.pitch).range(0..=127));
+                        ui.add(pitch_drag(&mut k.pitch, key).range(0..=127));
                     }
                 });
             }
@@ -279,12 +374,18 @@ impl Studio {
                 .and_then(|t| t.clips.get(b))
                 .is_some_and(|c| c.sample.is_some())
         });
+        let names = sample_names(&self.project);
+        let song_key = self.project.key.clone();
         let t = &mut self.project.tracks[i];
         let title = format!(
             "Instrument   /   {}",
             t.name.chars().take(32).collect::<String>()
         );
-        let height = if t.sound == Sound::Audio { 165. } else { 460. };
+        let height = match (t.sound, &t.sampler) {
+            (Sound::Audio, _) => 165.,
+            (_, None) if t.inserts.is_empty() => 270.,
+            _ => 460.,
+        };
         let window_id = Id::new(("instrument", t.channel_id()));
         let content = |ui: &mut Ui| {
             if t.sound == Sound::Audio {
@@ -347,8 +448,9 @@ impl Studio {
                                 )
                                 .clicked()
                             {
-                                t.sound = sound;
-                                t.sampler = None;
+                                if t.sampler.is_some() || t.sound != sound {
+                                    t.play(sound);
+                                }
                                 ui.close();
                             }
                         }
@@ -367,11 +469,8 @@ impl Studio {
                             ui.label("No project samples yet");
                         }
                         for (j, s) in self.project.samples.iter().enumerate() {
-                            if menu_item(
-                                ui,
-                                &format!("Sample {}    {:.2} s", j + 1, s.seconds()),
-                                None,
-                            ) {
+                            if menu_item(ui, &format!("{}    {:.2} s", names[j], s.seconds()), None)
+                            {
                                 op = Some(Operation::Pool(j));
                             }
                         }
@@ -385,7 +484,7 @@ impl Studio {
                 }
             });
             if t.inserts.iter().any(|s| s.instrument) {
-                switches(ui, t);
+                switches(ui, t, &song_key);
                 if let Some(slot) = t.inserts.iter_mut().find(|s| s.instrument) {
                     ui.add(switch(
                         &mut slot.bypass,
@@ -394,10 +493,17 @@ impl Studio {
                     ));
                 }
             }
-            let Some(inst) = &mut t.sampler else {
-                ui.label("Add a recording to create a sampler. Roots are detected automatically.");
+            if t.sampler.is_none() {
+                tone_controls(ui, t);
+                audition = keys(ui, &mut [], &mut panel.zone, &song_key);
+                ui.add_space(6.);
+                label(
+                    ui,
+                    "Add a recording to play it instead. Its pitch is detected for you.",
+                );
                 return;
-            };
+            }
+            let Some(inst) = &mut t.sampler else { return };
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 ui.add(switch(&mut inst.one_shot, "One-shot", MINT));
@@ -426,7 +532,12 @@ impl Studio {
                             ui.selectable_value(
                                 &mut panel.zone,
                                 j,
-                                format!("{}    Sample {}    Root {}", j + 1, z.sample + 1, z.root),
+                                format!(
+                                    "{}    {}    {}",
+                                    j + 1,
+                                    names[z.sample],
+                                    pitch_name_in(z.root, &song_key)
+                                ),
                             );
                         }
                     },
@@ -442,15 +553,19 @@ impl Studio {
             if inst.zones.is_empty() {
                 return;
             }
-            audition = keys(ui, &mut inst.zones, &mut panel.zone);
+            ui.horizontal(|ui| {
+                let z = &inst.zones[panel.zone];
+                ui.add(Label::new(RichText::new(&names[z.sample]).strong()).truncate());
+            });
+            audition = keys(ui, &mut inst.zones, &mut panel.zone, &song_key);
             let z = &mut inst.zones[panel.zone];
             ui.horizontal_wrapped(|ui| {
                 ui.label("Low");
-                ui.add(DragValue::new(&mut z.low).range(0..=z.high));
+                ui.add(pitch_drag(&mut z.low, &song_key).range(0..=z.high));
                 ui.label("Root");
-                ui.add(DragValue::new(&mut z.root).range(0..=127));
+                ui.add(pitch_drag(&mut z.root, &song_key).range(0..=127));
                 ui.label("High");
-                ui.add(DragValue::new(&mut z.high).range(z.low..=127));
+                ui.add(pitch_drag(&mut z.high, &song_key).range(z.low..=127));
             });
             let high = z.velocity_high;
             let low = z.velocity_low;
@@ -506,10 +621,11 @@ impl Studio {
                                 remaining,
                             )?;
                             let n = files::push_or_reuse(p, s);
-                            add_zone(p, i, n, 0., 0.)?;
+                            let name = path.file_stem().unwrap_or_default();
+                            add_zone(p, i, n, 0., 0., &name.to_string_lossy())?;
                         }
                     }
-                    Operation::Pool(j) => add_zone(p, i, j, 0., 0.)?,
+                    Operation::Pool(j) => add_zone(p, i, j, 0., 0., "")?,
                     Operation::Map => remap_zones(p, i)?,
                     Operation::Slice(id, grid) => {
                         return edit::slice_sampler(
@@ -523,7 +639,7 @@ impl Studio {
                         edit::slice_sampler(p, id, edit::Slices::Grid(length))?;
                         let track = p.tracks.pop().unwrap();
                         let z = &track.sampler.unwrap().zones[0];
-                        add_zone(p, i, z.sample, z.start, z.end)?;
+                        add_zone(p, i, z.sample, z.start, z.end, "")?;
                     }
                 }
                 Ok("Sampler updated".into())
@@ -570,11 +686,15 @@ mod tests {
             .collect();
         let j = p.samples.len();
         p.samples.push(Sample::from_frames(frames, 48000).unwrap());
-        add_zone(&mut p, 0, j, 0.05, 0.4).unwrap();
+        add_zone(&mut p, 0, j, 0.05, 0.4, "").unwrap();
+        assert_eq!(sample_names(&p)[j], format!("Sample {}", j + 1));
+        assert!(!p.needs_v5());
         let z = &mut p.tracks[0].sampler.as_mut().unwrap().zones[0];
         assert_eq!(z.root, 69);
         z.pan = 0.25;
-        add_zone(&mut p, 0, j, 0., 0.).unwrap();
+        add_zone(&mut p, 0, j, 0., 0., "Kick 808").unwrap();
+        assert_eq!(sample_names(&p)[j], "Kick 808");
+        assert!(p.needs_v5(), "an older Vibe would refuse the name");
         let zones = &p.tracks[0].sampler.as_ref().unwrap().zones;
         assert_eq!(
             (zones[0].start, zones[0].end, zones[0].pan),
