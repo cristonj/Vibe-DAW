@@ -12,6 +12,12 @@ pub(super) struct Plan {
 }
 impl Plan {
     pub fn setup(&mut self, ui: &mut Ui, p: &Project) {
+        if crate::audio::muted() {
+            ui.colored_label(
+                AMBER,
+                "Speakers muted. You won’t hear the song or the count-in.",
+            );
+        }
         ui.horizontal(|ui| {
             ui.label("Count-in");
             for (n, label) in ["Off", "1 bar", "2 bars"].iter().enumerate() {

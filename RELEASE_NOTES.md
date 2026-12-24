@@ -50,7 +50,7 @@ Vibe has a new look, a metronome, sound controls for its own instruments and a m
 
 ### Before sharing a project
 
-Songs that use the new instrument sounds, master volume automation or named sampler recordings need Vibe 0.11.1. Older versions refuse to open them and leave the file alone. Other songs save as before.
+Songs that use the new instrument sounds or master volume automation need Vibe 0.11.1. Older versions refuse to open them and leave the file alone. Other songs save as before.
 
 [Installation and platform notes](https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/Vibe-DAW/blob/main/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/Vibe-DAW/compare/v0.11.0...v0.11.1)
 

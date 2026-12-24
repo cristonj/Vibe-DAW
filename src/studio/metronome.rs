@@ -43,10 +43,9 @@ fn line_in(p: &Painter, a: Pos2, b: Pos2, stroke: Stroke) {
 }
 
 impl Studio {
-    /// Sets what only the speakers get: how loud clicks are, and silence.
-    pub(super) fn tell_speakers(&self) {
+    /// Sets how loud clicks are before and while the player runs.
+    pub(super) fn tell_metronome(&self) {
         let Some(player) = &self.player else { return };
-        player.mute(self.speakers.muted);
         let m = self.metronome;
         // A sound previewed in the browser is not the song.
         let alone = self.library.previewing() && !self.playing;

@@ -84,7 +84,7 @@ impl Studio {
             self.playhead = Playhead::default();
         }
         self.poll_export(ctx);
-        self.tell_speakers();
+        self.tell_metronome();
         if self.playing
             && let Some(p) = &self.player
         {

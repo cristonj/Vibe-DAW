@@ -146,7 +146,7 @@ impl Studio {
         };
         if hit.on_hover_text(tip).clicked() {
             self.speakers.muted = !muted;
-            self.tell_speakers();
+            audio::mute(!muted);
         }
     }
 

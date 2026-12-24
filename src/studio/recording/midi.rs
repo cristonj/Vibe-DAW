@@ -405,6 +405,9 @@ impl Studio {
                         }
                     });
                     ui.horizontal(|ui| {
+                        if crate::audio::muted() {
+                            ui.colored_label(AMBER, "Speakers muted");
+                        }
                         ui.label("Count-in");
                         for (n, label) in ["Off", "1 bar", "2 bars"].iter().enumerate() {
                             if choice_key(ui, label, m.count == n as u32).clicked() {

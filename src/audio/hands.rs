@@ -128,6 +128,7 @@ fn output<T: SizedSample + FromSample<f32> + 'static>(
 ) -> Result<cpal::Stream> {
     let channels = cfg.channels as usize;
     let fail = gauge.clone();
+    let mut mute = Mute::new(cfg.sample_rate.0);
     Ok(device.build_output_stream(
         cfg,
         move |buf: &mut [T], _| {
@@ -144,6 +145,7 @@ fn output<T: SizedSample + FromSample<f32> + 'static>(
                     });
                 }
             }
+            mute.apply(buf, channels, muted());
             wake.unpark();
         },
         move |_| fail.failed.store(true, Relaxed),

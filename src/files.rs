@@ -524,6 +524,49 @@ struct Document {
     insert_ids: Vec<Vec<crate::model::ObjectId>>,
     samples: Vec<String>,
 }
+/// Where the names of sampler recordings go. Zones refuse fields they don't
+/// know, so an older Vibe could not open a song that keeps them there.
+const NAMES: &str = "org.vibedaw.recording-names";
+fn pack_names(p: &mut Project) {
+    let mut kept = serde_json::Map::new();
+    for t in p.tracks.iter_mut() {
+        let named = |s: &crate::model::Sampler| s.zones.iter().any(|z| !z.name.is_empty());
+        if !t.sampler.as_deref().is_some_and(named) {
+            continue;
+        }
+        let id = format!("{:016x}", t.id.0);
+        let zones = t.sampler.iter_mut().flat_map(|s| &mut s.zones);
+        let names = zones.map(|z| std::mem::take(&mut z.name).into()).collect();
+        kept.insert(id, Value::Array(names));
+    }
+    if !kept.is_empty() {
+        Arc::make_mut(p.extensions.get_or_insert_default()).insert(NAMES.into(), kept.into());
+    }
+}
+fn unpack_names(p: &mut Project) {
+    let Some(all) = &mut p.extensions else { return };
+    let Some(kept) = all.get(NAMES).cloned() else {
+        return;
+    };
+    Arc::make_mut(all).remove(NAMES);
+    if all.is_empty() {
+        p.extensions = None;
+    }
+    for t in p.tracks.iter_mut() {
+        let names = kept
+            .get(format!("{:016x}", t.id.0))
+            .and_then(Value::as_array);
+        // An older Vibe may have added or removed a recording since.
+        if let (Some(names), true) = (names, t.sampler.is_some())
+            && let Some(s) = &mut t.sampler
+            && s.zones.len() == names.len()
+        {
+            for (z, name) in s.zones.iter_mut().zip(names) {
+                z.name = name.as_str().unwrap_or_default().chars().take(60).collect();
+            }
+        }
+    }
+}
 fn header(p: &Project) -> Result<Document> {
     p.validate()?;
     let version = if p.needs_v6() {
@@ -541,6 +584,8 @@ fn header(p: &Project) -> Result<Document> {
     } else {
         DESKTOP
     };
+    let mut project = p.clone();
+    pack_names(&mut project);
     Ok(Document {
         format: FORMAT.into(),
         version,
@@ -553,7 +598,7 @@ fn header(p: &Project) -> Result<Document> {
         } else {
             vec![]
         },
-        project: p.clone(),
+        project,
         samples: Vec::new(),
     })
 }
@@ -857,6 +902,7 @@ fn restore<'de>(
 
 fn restore_document(d: Document) -> Result<Project> {
     let mut p = d.project;
+    unpack_names(&mut p);
     if d.version >= COMPATIBLE && !d.insert_ids.is_empty() {
         ensure!(
             d.insert_ids.len() == p.tracks.len()
@@ -1147,6 +1193,30 @@ mod tests {
         assert_eq!(header(&restored)?.version, baseline);
         restored.tracks[0].routing.sends[7].1 = 0.4;
         assert_eq!(header(&restored)?.version, COMPATIBLE);
+        Ok(())
+    }
+
+    #[test]
+    fn recording_names_never_stop_an_older_vibe() -> Result<()> {
+        let mut song = Project::demo();
+        let frames = vec![[0.1; 2]; 4800];
+        song.samples = vec![Sample::from_frames(frames, 48000)?].into();
+        crate::edit::sampler(&mut song, 0, "Kit", &[(0, 60)])?;
+        let zone = |p: &mut Project, name: &str| {
+            p.tracks[0].sampler.as_mut().unwrap().zones[0].name = name.into();
+        };
+        zone(&mut song, "Kick 808");
+        let file = cloud_file(&song)?;
+        let saved = &file["project"]["tracks"][0]["sampler"]["zones"][0];
+        assert!(saved.get("name").is_none(), "0.11.0 refuses it there");
+        let (mut again, _) = from_cloud(file)?;
+        let zones = &again.tracks[0].sampler.as_ref().unwrap().zones;
+        assert_eq!(
+            (zones[0].name.as_str(), &again.extensions),
+            ("Kick 808", &None)
+        );
+        zone(&mut again, "");
+        assert!(header(&again)?.version < COMPATIBLE);
         Ok(())
     }
 

@@ -507,8 +507,6 @@ struct Meter {
     levels: Peaks,
     /// How loud the metronome and the count-in are. Zero is off.
     click: [AtomicU32; 2],
-    /// Nothing reaches the speakers. The song still plays and its meters move.
-    muted: AtomicBool,
     generation: AtomicU32,
     beat: AtomicU32,
     epoch: AtomicU32,
@@ -538,7 +536,6 @@ impl Default for Meter {
             started_generation: u32::MAX.into(),
             levels: Default::default(),
             click: [0.into(), 0.into()],
-            muted: false.into(),
             generation: 0.into(),
             beat: 0.into(),
             epoch: 0.into(),
@@ -642,10 +639,6 @@ impl Player {
         for (to, level) in self.meter.click.iter().zip([song, count]) {
             to.store(level.to_bits(), Relaxed);
         }
-    }
-    /// Silences the speakers and nothing else.
-    pub fn mute(&self, muted: bool) {
-        self.meter.muted.store(muted, Relaxed);
     }
     /// Play from before `count.start`, counting up to it, and keep going past
     /// the end of the song. A loop still repeats.
@@ -768,18 +761,27 @@ fn stream<T: SizedSample + FromSample<f32> + 'static>(
     let channels = cfg.channels as usize;
     let fail = meter.clone();
     let rate = cfg.sample_rate.0;
-    let mut mute = Mute::new(rate, meter.muted.load(Relaxed));
-    let heard = meter.clone();
+    let mut mute = Mute::new(rate);
     let mut fill = timed_device_writer(channels, rate, rx, meter);
     Ok(device.build_output_stream(
         cfg,
         move |buf: &mut [T], info| {
             fill(buf, Some(info));
-            mute.apply(buf, channels, heard.muted.load(Relaxed));
+            mute.apply(buf, channels, muted());
         },
         move |_| fail.failed.store(true, Relaxed),
         None,
     )?)
+}
+static MUTED: AtomicBool = AtomicBool::new(false);
+/// Silences the speakers and nothing else. The song still plays, its meters
+/// move, and keys and pads that sound on their own are silent too.
+pub fn mute(on: bool) {
+    // Tests share one process, and none of them has speakers.
+    MUTED.store(on && !cfg!(test), Relaxed);
+}
+pub fn muted() -> bool {
+    MUTED.load(Relaxed)
 }
 /// The speaker switch, last before the device. It fades over 5 ms, so it never
 /// clicks, and leaves every sample alone while the sound is on.
@@ -788,9 +790,9 @@ struct Mute {
     step: f32,
 }
 impl Mute {
-    fn new(rate: u32, muted: bool) -> Self {
+    fn new(rate: u32) -> Self {
         Self {
-            open: if muted { 0. } else { 1. },
+            open: if muted() { 0. } else { 1. },
             step: 1. / (rate as f32 * 0.005),
         }
     }
@@ -819,7 +821,10 @@ impl Mute {
 #[test]
 fn the_speaker_switch_fades_and_never_touches_a_sample_while_on() {
     let song: Vec<i16> = (0..2000).map(|i| 9000 + i).collect();
-    let mut mute = Mute::new(48_000, false);
+    let mut mute = Mute {
+        open: 1.,
+        step: 1. / 240.,
+    };
     let mut heard = song.clone();
     mute.apply(&mut heard, 2, false);
     assert_eq!(heard, song);

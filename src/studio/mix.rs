@@ -199,9 +199,16 @@ impl Studio {
                     } else {
                         ui.label("Bit depth");
                         for (bits, s) in [(16, "16-bit"), (24, "24-bit"), (32, "32-bit float")] {
-                            if (bits != 32 || m.format == Format::Wav)
-                                && tab(ui, s, m.bits == bits).clicked()
-                            {
+                            if bits == 32 && m.format != Format::Wav {
+                                continue;
+                            }
+                            let mut hit = tab(ui, s, m.bits == bits);
+                            if bits == 16 {
+                                hit = hit.on_hover_text(
+                                    "With a little dither, so quiet fades stay smooth",
+                                );
+                            }
+                            if hit.clicked() {
                                 m.bits = bits;
                             }
                         }

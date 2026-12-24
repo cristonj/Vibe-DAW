@@ -694,7 +694,7 @@ mod tests {
         z.pan = 0.25;
         add_zone(&mut p, 0, j, 0., 0., "Kick 808").unwrap();
         assert_eq!(sample_names(&p)[j], "Kick 808");
-        assert!(p.needs_v5(), "an older Vibe would refuse the name");
+        assert!(p.needs_v5(), "older readers would drop the name");
         let zones = &p.tracks[0].sampler.as_ref().unwrap().zones;
         assert_eq!(
             (zones[0].start, zones[0].end, zones[0].pan),

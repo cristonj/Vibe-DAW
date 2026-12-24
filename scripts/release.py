@@ -92,7 +92,7 @@ def stage_links(tag):
         if path.name == "portal.py":
             text = text.replace(f'VERSION = "{portal.VERSION}"', f'VERSION = "{version}"')
         else:
-            text = text.replace(f"v{portal.VERSION}", tag).replace(f"Vibe {portal.VERSION}", f"Vibe {version}")
+            text = text.replace(f"v{portal.VERSION}", tag).replace(f"[Vibe {portal.VERSION}]", f"[Vibe {version}]")
         path.write_text(text, encoding="utf-8")
 
 
