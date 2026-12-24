@@ -77,7 +77,7 @@ impl Rows {
                 if latch(
                     ui,
                     id.with(label),
-                    Rect::from_center_size(r.right_center() - vec2(dx, 0.), vec2(24., 22.)),
+                    Rect::from_center_size(r.right_center() - vec2(dx, 0.), vec2(24., 24.)),
                     label,
                     on,
                     if solo { MINT } else { AMBER },

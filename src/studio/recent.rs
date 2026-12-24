@@ -62,7 +62,30 @@ fn saved_title(path: &Path) -> Option<String> {
         .filter(|s| !s.trim().is_empty())
 }
 
+/// New songs are saved as "Name - 82307770". Nobody needs to read the code.
+pub(super) fn spoken(stem: &str) -> &str {
+    match stem.rsplit_once(" - ") {
+        Some((name, code)) if code.len() == 8 && code.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            name
+        }
+        _ => stem,
+    }
+}
+
 impl Recent {
+    /// The title inside the song once it was read, else the file's name.
+    pub(super) fn name<'a>(&'a self, path: &'a Path) -> &'a str {
+        self.titles
+            .get(path)
+            .map(String::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| path.file_stem()?.to_str().map(spoken))
+            .unwrap_or("Project")
+    }
+    /// When it was last saved, such as "today, 4:50 PM".
+    pub(super) fn edited(&self, path: &Path) -> Option<String> {
+        self.edited.get(path).cloned()
+    }
     pub(super) fn refresh_titles(&mut self, ctx: &eframe::egui::Context) {
         if !self.refreshed && !self.paths.is_empty() {
             self.refreshed = true;

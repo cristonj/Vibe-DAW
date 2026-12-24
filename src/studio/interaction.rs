@@ -3,6 +3,7 @@
 use super::*;
 use eframe::App;
 
+mod arrows;
 mod clipboard;
 mod editing;
 mod find;
@@ -853,7 +854,7 @@ fn meter_popup_targets_the_selected_bar_at_desktop_scales() {
         let out = h.tick(vec![]);
         let title = Harness::ink(&out, "Time signature");
         let from = Harness::ink(&out, "From bar");
-        assert!(title.right() < from.left() && title.top() > 40.);
+        assert!(title.bottom() < from.top() && title.top() > 40.);
         let mut right = 0.;
         let mid = Harness::ink(&out, "7/8").center().y;
         for label in ["3/4", "5/4", "6/8", "7/8", "12/8"] {

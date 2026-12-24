@@ -527,6 +527,54 @@ impl Studio {
         }
     }
 
+    /// Arrows move the picked points, or with `walk` pick the next one.
+    pub(crate) fn nudge_automation(&mut self, x: i16, y: i16, walk: bool, fine: bool) -> bool {
+        let mut t = if self.lane.master {
+            self.project.master_track()
+        } else if let Some(t) = self.project.tracks.get(self.track) {
+            t.clone()
+        } else {
+            return false;
+        };
+        let target = self.lane.target;
+        let Some(points) = t.automation.lane(target).map(|l| l.points.clone()) else {
+            return false;
+        };
+        let picked = self.lane.selected(&t);
+        if walk || picked.is_none() {
+            if x == 0 || points.is_empty() {
+                return picked.is_some();
+            }
+            let beat = self.cursor_beat();
+            let next = match picked {
+                Some(i) => {
+                    (i as isize + isize::from(x)).clamp(0, points.len() as isize - 1) as usize
+                }
+                None => points
+                    .partition_point(|p| p.beat < beat)
+                    .min(points.len() - 1),
+            };
+            self.lane.select(&t, points[next]);
+            return true;
+        }
+        let mut to = points[picked.unwrap()];
+        to.beat = (to.beat + f32::from(x) * self.snap.nudge(&self.project.meter, to.beat))
+            .clamp(0., MAX_BEATS);
+        if y != 0 {
+            let step = if fine { 0.002 } else { 0.02 };
+            let level = target.normalize(to.value) + f32::from(y) * step;
+            to.value = target.value(level.clamp(0., 1.));
+        }
+        self.lane.move_group(&mut t, to);
+        if self.lane.master {
+            self.project.master_automation = t.automation.clone();
+            self.master_lanes = t;
+        } else {
+            self.project.tracks[self.track] = t;
+        }
+        true
+    }
+
     pub fn select_automation(&mut self) {
         if self.lane.master {
             self.lane.select_all(&self.project.master_track());

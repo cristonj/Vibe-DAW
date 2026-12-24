@@ -524,9 +524,9 @@ impl Studio {
         let id = ui.id().with(("channel", i));
         let master = i == self.project.tracks.len();
         // A short strip gives the row of the effects key to the fader.
-        const KEYS: f32 = 23.;
+        const KEYS: f32 = 25.;
         let low = r.height() < 250.;
-        let key = if low { 21. } else { 27. };
+        let key = if low { 24. } else { 27. };
         let c = if master {
             AMBER
         } else {
@@ -610,11 +610,11 @@ impl Studio {
         let idx = (!master).then_some(i);
         let effects = if low {
             let x = if master { center } else { center + KEYS };
-            Rect::from_center_size(pos2(x, bot - 16.), vec2(21., 21.))
+            Rect::from_center_size(pos2(x, bot - 16.), vec2(key, key))
         } else {
             Rect::from_center_size(
                 pos2(center, top + 65.),
-                vec2((r.width() - 10.).min(84.), 22.),
+                vec2((r.width() - 10.).min(84.), 24.),
             )
         };
         if latch(

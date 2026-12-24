@@ -4,7 +4,11 @@ use std::path::Path;
 
 /// The shortest folder that sets each tab apart from others with its name.
 /// Names that are already unique get nothing.
-pub(super) fn places(tabs: &[(String, Option<&Path>)]) -> Vec<Option<String>> {
+/// `edited` says when a file was last saved, if that is known.
+pub(in crate::studio) fn places(
+    tabs: &[(String, Option<&Path>)],
+    edited: impl Fn(&Path) -> Option<String>,
+) -> Vec<Option<String>> {
     // The folders above a file, nearest first.
     let folders = |path: &Path| -> Vec<String> {
         path.ancestors()
@@ -32,7 +36,8 @@ pub(super) fn places(tabs: &[(String, Option<&Path>)]) -> Vec<Option<String>> {
                 (0..mine.len())
                     .find(|&k| others.iter().all(|o| o.get(k) != Some(&mine[k])))
                     .map(|k| mine[k].clone())
-                    // In one folder, only the file name is left.
+                    // In one folder the date says more than the file name.
+                    .or_else(|| edited(path))
                     .or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))
                     .unwrap_or_default()
             }
@@ -58,7 +63,7 @@ pub(super) fn places(tabs: &[(String, Option<&Path>)]) -> Vec<Option<String>> {
 fn tabs_with_one_name_get_different_labels() {
     let tab = |name: &str, path: Option<&'static str>| (name.to_string(), path.map(Path::new));
     let at = |tabs: &[(String, Option<&Path>)]| {
-        let all = places(tabs);
+        let all = places(tabs, |_| None);
         all.into_iter()
             .map(|p| p.unwrap_or_default())
             .collect::<Vec<_>>()

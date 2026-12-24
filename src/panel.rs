@@ -858,7 +858,7 @@ impl Studio {
         let w = ui.available_width();
         ui.horizontal(|ui| {
             ui.label(title("Producer", 16.));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            trailing(ui, |ui| {
                 if tool(ui, Icon::Close, "Hide Producer").clicked() {
                     self.show_producer = false;
                 }
@@ -867,72 +867,74 @@ impl Studio {
                 let threads = ui.add(
                     InkButton::new(title("Threads", 13.).color(DIM)).frame_when_inactive(false),
                 );
-                if let Some(col) = a.indicator() {
-                    ui.painter()
-                        .circle_filled(threads.rect.right_top() + vec2(-2., 5.), 3., col);
+                let mut hint = Command::Threads.tip("Browse all threads", a);
+                if let Some(state) = a.indicator() {
+                    let (at, _) = ui.allocate_exact_size(vec2(10., 30.), Sense::hover());
+                    state.paint(ui.painter(), at.center());
+                    hint += &format!("\nOne {}", state.name());
                 }
-                browse = threads
-                    .on_hover_text(Command::Threads.tip("Browse all threads", a))
-                    .clicked();
+                browse = threads.on_hover_text(hint).clicked();
             });
         });
         // Lay out the pencil first. Even a tiny overrun here feeds into the
         // resizable side panel's saved width on every repaint.
-        ui.allocate_ui_with_layout(vec2(w, 30.), Layout::right_to_left(Align::Center), |ui| {
-            let chats = tool(ui, Icon::More, "Rename, pin or manage threads");
-            show_history = tool(
-                ui,
-                Icon::History,
-                &Command::History.tip("Project history", a),
-            )
-            .clicked();
-            toggle_column = tool(
-                ui,
-                Icon::ThreadColumn,
-                &Command::Sidebar.tip("Toggle thread column", a),
-            )
-            .clicked();
-            let name = if !a.chat_name.trim().is_empty() {
-                a.chat_name.as_str()
-            } else if self.project.name.trim().is_empty() {
-                "Untitled"
-            } else {
-                self.project.name.as_str()
-            };
-            let (row, details) =
-                ui.allocate_exact_size(vec2(ui.available_width().max(1.), 30.), Sense::click());
-            let face = quiet_face(ui.painter(), row, &details, false);
-            let text = RichText::new(name).size(13.).color(FG);
-            let label = WidgetText::from(text).into_galley(
-                ui,
-                Some(TextWrapMode::Truncate),
-                (row.width() - 27.).max(1.),
-                TextStyle::Body,
-            );
-            icon(
-                ui.painter(),
-                face.left_center() + vec2(9., 0.),
-                Icon::Producer,
-                DIM,
-            );
-            ui.painter().galley(
-                ink_origin(&label, face.left_center() + vec2(25., 0.), Align::Min),
-                label,
-                FG,
-            );
-            let details = details
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(name);
-            browse |= details
-                .on_hover_text(Command::Threads.tip("Browse all threads", a))
+        ui.allocate_ui_with_layout(vec2(w, 30.), Layout::left_to_right(Align::Center), |ui| {
+            trailing(ui, |ui| {
+                let chats = tool(ui, Icon::More, "Rename, pin or manage threads");
+                show_history = tool(
+                    ui,
+                    Icon::History,
+                    &Command::History.tip("Project history", a),
+                )
                 .clicked();
-            Popup::menu(&chats)
-                .gap(4.)
-                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| a.thread_picker(ui));
-            if capture_threads {
-                Popup::open_id(ui.ctx(), Popup::default_response_id(&chats));
-            }
+                toggle_column = tool(
+                    ui,
+                    Icon::ThreadColumn,
+                    &Command::Sidebar.tip("Toggle thread column", a),
+                )
+                .clicked();
+                let name = if !a.chat_name.trim().is_empty() {
+                    a.chat_name.as_str()
+                } else if self.project.name.trim().is_empty() {
+                    "Untitled"
+                } else {
+                    self.project.name.as_str()
+                };
+                let (row, details) =
+                    ui.allocate_exact_size(vec2(ui.available_width().max(1.), 30.), Sense::click());
+                let face = quiet_face(ui.painter(), row, &details, false);
+                let text = RichText::new(name).size(13.).color(FG);
+                let label = WidgetText::from(text).into_galley(
+                    ui,
+                    Some(TextWrapMode::Truncate),
+                    (row.width() - 27.).max(1.),
+                    TextStyle::Body,
+                );
+                icon(
+                    ui.painter(),
+                    face.left_center() + vec2(9., 0.),
+                    Icon::Producer,
+                    DIM,
+                );
+                ui.painter().galley(
+                    ink_origin(&label, face.left_center() + vec2(25., 0.), Align::Min),
+                    label,
+                    FG,
+                );
+                let details = details
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(name);
+                browse |= details
+                    .on_hover_text(Command::Threads.tip("Browse all threads", a))
+                    .clicked();
+                Popup::menu(&chats)
+                    .gap(4.)
+                    .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| a.thread_picker(ui));
+                if capture_threads {
+                    Popup::open_id(ui.ctx(), Popup::default_response_id(&chats));
+                }
+            });
         });
         ui.separator();
         let reserve = composer_height(a);
@@ -944,49 +946,50 @@ impl Studio {
             .max_height(h)
             .stick_to_bottom(
                 !a.history.is_empty() || a.pinned() || a.error.is_some() || a.note.is_some(),
-            )
-            .show(ui, |ui| {
-                ui.set_width(w - 10.);
-                if a.history.is_empty() && a.error.is_none() && a.note.is_none() && !a.pinned() {
-                    ui.add_space((h * 0.06).clamp(1., 32.));
-                    self.focus_prompt |=
-                        a.session_ideas(ui, &self.project, self.track, self.clip, self.note);
-                }
+            );
+        let chat = list(ui, chat, |ui| {
+            if a.history.is_empty() && a.error.is_none() && a.note.is_none() && !a.pinned() {
+                let gap = (h * 0.06).clamp(1., 32.);
+                ui.add_space(gap);
+                let room = h - gap - 14.;
+                self.focus_prompt |=
+                    a.session_ideas(ui, &self.project, self.track, self.clip, self.note, room);
+            }
 
-                if a.transcript(ui, &self.project, &self.history, &mut revert) {
-                    self.focus_prompt = true;
-                }
-                if a.sending {
-                    conversations::user_message(
-                        ui,
-                        &a.sent,
-                        a.inputs.sent.iter().map(|f| f.name.as_str()),
-                        &a.sent_context,
-                    );
-                    if let Some(job) = &a.job {
-                        for (text, state, context) in job.steering_updates() {
-                            conversations::steer_message(ui, &text, state, &context);
-                        }
+            if a.transcript(ui, &self.project, &self.history, &mut revert) {
+                self.focus_prompt = true;
+            }
+            if a.sending {
+                conversations::user_message(
+                    ui,
+                    &a.sent,
+                    a.inputs.sent.iter().map(|f| f.name.as_str()),
+                    &a.sent_context,
+                );
+                if let Some(job) = &a.job {
+                    for (text, state, context) in job.steering_updates() {
+                        conversations::steer_message(ui, &text, state, &context);
                     }
                 }
-                if a.busy() {
-                    activity::show(ui, a);
-                }
-                queued_prompts(ui, a, &mut self.focus_prompt);
-                request_error(ui, a);
-                if ui
-                    .data_mut(|d| d.remove_temp::<bool>(stick))
-                    .unwrap_or(false)
-                {
-                    ui.scroll_to_cursor(Some(Align::BOTTOM));
-                }
-                // The last message ends clear of the edge.
-                ui.add_space(14.);
-            });
+            }
+            if a.busy() {
+                activity::show(ui, a);
+            }
+            queued_prompts(ui, a, &mut self.focus_prompt);
+            request_error(ui, a);
+            if ui
+                .data_mut(|d| d.remove_temp::<bool>(stick))
+                .unwrap_or(false)
+            {
+                ui.scroll_to_cursor(Some(Align::BOTTOM));
+            }
+            // The last message ends clear of the edge.
+            ui.add_space(14.);
+        });
         // Scrolled content draws slightly past the view, so the fades reach as far.
         let view = chat
             .inner_rect
-            .with_max_x(chat.inner_rect.left() + w - 10.)
+            .with_max_x(chat.inner_rect.left() + w)
             .expand(ui.visuals().clip_rect_margin);
         let above = chat.state.offset.y;
         let below = chat.content_size.y - chat.inner_rect.height() - above;

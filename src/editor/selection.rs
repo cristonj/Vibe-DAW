@@ -141,6 +141,17 @@ impl Mix {
     }
 }
 
+/// The arrow keys pressed in this frame, right and up counting forward.
+fn arrows(ctx: &Context) -> (i16, i16) {
+    ctx.input(|i| {
+        let key = |k| i16::from(i.key_pressed(k));
+        (
+            key(Key::ArrowRight) - key(Key::ArrowLeft),
+            key(Key::ArrowUp) - key(Key::ArrowDown),
+        )
+    })
+}
+
 impl Studio {
     pub(super) fn note_indices(&self) -> Vec<usize> {
         let len = self.selected().map_or(0, |c| c.notes.len());
@@ -172,6 +183,10 @@ impl Studio {
                 self.select_automation();
                 return true;
             }
+            Dock::Automation if !m.command && !m.ctrl => {
+                let (x, y) = arrows(ctx);
+                return (x, y) != (0, 0) && self.nudge_automation(x, y, m.alt, m.shift);
+            }
             Dock::Cues if all => {
                 self.cues_selected = (0..self.project.cues.len()).collect();
                 return true;
@@ -199,18 +214,143 @@ impl Studio {
             self.picked = Picked::Nothing;
             return true;
         }
-        if self.note.is_none() || m.command || m.ctrl {
+        if m.command || m.ctrl {
             return false;
         }
-        let dt = (key(Key::ArrowRight) as i16 - key(Key::ArrowLeft) as i16) as f32;
+        let (x, y) = arrows(ctx);
+        if (x, y) == (0, 0) {
+            return false;
+        }
+        if self.note.is_none() {
+            return self.picked == Picked::Clip && self.clip_arrows(x, y, m);
+        }
+        if m.alt {
+            self.next_note(x, y);
+            return true;
+        }
         let at = self.selected().map_or(0., |c| c.start);
-        let dt = dt * self.snap.nudge(&self.project.meter, at);
-        let dp =
-            (key(Key::ArrowUp) as i16 - key(Key::ArrowDown) as i16) * if m.shift { 12 } else { 1 };
-        if dt == 0. && dp == 0 {
-            return false;
+        let step = self.snap.nudge(&self.project.meter, at);
+        if m.shift && y == 0 {
+            self.shift_notes(0., 0, f32::from(x) * step);
+        } else {
+            self.shift_notes(f32::from(x) * step, y * if m.shift { 12 } else { 1 }, 0.);
         }
-        self.shift_notes(dt, dp, 0.);
+        true
+    }
+
+    /// Alt and an arrow go to the next note in that direction.
+    fn next_note(&mut self, x: i16, y: i16) {
+        let Some(c) = self.selected() else { return };
+        let Some(from) = self.note.and_then(|i| c.notes.get(i)).copied() else {
+            return;
+        };
+        let place = |n: &crate::model::Note| (n.start, i16::from(n.pitch));
+        let (start, pitch) = place(&from);
+        let ahead = |n: &crate::model::Note| {
+            let (s, p) = place(n);
+            if x != 0 {
+                // In time order, and through a chord from the bottom up.
+                let later = (s, p) > (start, pitch);
+                let earlier = (s, p) < (start, pitch);
+                if x > 0 { later } else { earlier }
+            } else {
+                (p - pitch) * y > 0
+            }
+        };
+        let far = |n: &crate::model::Note| {
+            let (s, p) = place(n);
+            if x != 0 {
+                ((s - start).abs(), (p - pitch).abs())
+            } else {
+                ((s - start).abs() + f32::from((p - pitch).abs()) * 0.25, 0)
+            }
+        };
+        let next = (0..c.notes.len())
+            .filter(|&i| ahead(&c.notes[i]))
+            .min_by(|&a, &b| far(&c.notes[a]).partial_cmp(&far(&c.notes[b])).unwrap());
+        if let Some(i) = next {
+            self.note = Some(i);
+            self.notes_selected = BTreeSet::from([i]);
+        }
+    }
+
+    /// Arrows move the picked clips, with Shift they change the length and with
+    /// Alt they pick the next clip.
+    fn clip_arrows(&mut self, x: i16, y: i16, m: Modifiers) -> bool {
+        let (i, Some(j)) = (self.track, self.clip) else {
+            return false;
+        };
+        let Some(c) = self.project.tracks.get(i).and_then(|t| t.clips.get(j)) else {
+            return false;
+        };
+        let (start, end) = (c.start, c.end());
+        let step = self.snap.nudge(&self.project.meter, start) * f32::from(x);
+        if m.alt {
+            let near = |t: usize, ok: &dyn Fn(f32) -> bool| {
+                let clips = &self.project.tracks[t].clips;
+                (0..clips.len())
+                    .filter(|&k| ok(clips[k].start))
+                    .min_by(|&a, &b| {
+                        let off = |k: usize| (clips[k].start - start).abs();
+                        off(a).total_cmp(&off(b))
+                    })
+                    .map(|k| (t, k))
+            };
+            let count = self.project.tracks.len();
+            let next = if x > 0 {
+                near(i, &|s| s > start)
+            } else if x < 0 {
+                near(i, &|s| s < start)
+            } else if y > 0 {
+                (0..i).rev().find_map(|t| near(t, &|_| true))
+            } else {
+                (i + 1..count).find_map(|t| near(t, &|_| true))
+            };
+            if let Some(id) = next {
+                self.set_clips(BTreeSet::from([id]), Some(id));
+                self.picked = Picked::Clip;
+            }
+            return true;
+        }
+        let mut drag = arrangement::commands::ClipDrag {
+            anchor: (i, j),
+            to: i,
+            at: start,
+            edge: 0,
+            delta: 0.,
+            copy: false,
+        };
+        if m.shift && x != 0 {
+            drag.edge = 1;
+            drag.delta = step.max(self.snap.nudge(&self.project.meter, start) - (end - start));
+        } else if x != 0 {
+            // The first of the picked clips stops at the start of the song.
+            let ids = self.clip_ids(i, j);
+            let first = ids
+                .iter()
+                .map(|&(t, k)| self.project.tracks[t].clips[k].start)
+                .fold(f32::MAX, f32::min);
+            drag.delta = step.max(-first);
+            drag.at = start + drag.delta;
+        } else {
+            // The next track that can hold it.
+            let audio = self.project.tracks[i].sound == Sound::Audio;
+            let fits = |t: &usize| {
+                let t = &self.project.tracks[*t];
+                !t.bus && (t.sound == Sound::Audio) == audio
+            };
+            let to = if y > 0 {
+                (0..i).rev().find(fits)
+            } else {
+                (i + 1..self.project.tracks.len()).find(fits)
+            };
+            let Some(to) = to else { return true };
+            drag.to = to;
+        }
+        if drag.changes() {
+            arrangement::commands::drop_clips(self, drag);
+            self.picked = Picked::Clip;
+        }
         true
     }
 
@@ -277,7 +417,7 @@ impl Studio {
         }
     }
 
-    pub(super) fn set_clips(
+    pub(crate) fn set_clips(
         &mut self,
         ids: BTreeSet<(usize, usize)>,
         primary: Option<(usize, usize)>,

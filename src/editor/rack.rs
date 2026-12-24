@@ -353,7 +353,7 @@ impl Studio {
             }
         });
         if lead {
-            let key = Rect::from_center_size(r.right_center() - vec2(20., 0.), vec2(24., 21.));
+            let key = Rect::from_center_size(r.right_center() - vec2(20., 0.), vec2(24., 24.));
             let t = &mut self.project.tracks[row.track];
             if latch(ui, id.with("mute"), key, "M", t.mute, AMBER).clicked() {
                 t.mute ^= true;

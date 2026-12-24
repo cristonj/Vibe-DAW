@@ -26,7 +26,8 @@ impl Studio {
             .show(ctx, |ui| {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
-                    let width = ui.available_width() - 108.;
+                    // The last button stands above the ones in the Producer panel.
+                    let width = ui.available_width() - 99.;
                     ui.allocate_ui(vec2(width, 36.), |ui| {
                         ScrollArea::horizontal()
                             .id_salt("tab-scroll")
@@ -130,12 +131,8 @@ impl Studio {
                                         } else if over || pick.has_focus() {
                                             p.rect_filled(slot, 5., RAISED.gamma_multiply(0.58));
                                         }
-                                        if let Some(col) = indicator {
-                                            p.circle_filled(
-                                                rect.left_center() + vec2(12., 0.),
-                                                3.5,
-                                                col,
-                                            );
+                                        if let Some(state) = indicator {
+                                            state.paint(p, rect.left_center() + vec2(13., 0.));
                                         }
                                         let pos = rect.left_center() + vec2(left, 0.);
                                         let origin = ink_origin(&g, pos, Align::Min);
@@ -155,8 +152,9 @@ impl Studio {
                                         self.tab_menu(&pick, i);
                                         pick.on_hover_cursor(CursorIcon::PointingHand)
                                             .on_hover_text(format!(
-                                                "{name} · {} threads{} · Drag to reorder · Double-click to rename{}",
+                                                "{name} · {} threads{}{} · Drag to reorder · Double-click to rename{}",
                                                 a.all().count(),
+                                                indicator.map_or(String::new(), |s| format!(" · One {}", s.name())),
                                                 if dirty { " · Unsaved" } else { "" },
                                                 path.map(|p| format!("\n{}", p.display()))
                                                     .unwrap_or_default()

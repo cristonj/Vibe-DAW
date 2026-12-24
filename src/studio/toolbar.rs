@@ -570,7 +570,10 @@ impl Studio {
         self.capture_menu(&hit, "meter");
         Popup::menu(&hit)
             .gap(18.)
-            .frame(Frame::popup(ui.style()).inner_margin(11))
+            .frame(Frame::popup(ui.style()).inner_margin(Margin {
+                top: 0,
+                ..Margin::same(11)
+            }))
             .style(|style: &mut Style| {
                 style.spacing.button_padding = vec2(9., 4.);
                 style.spacing.interact_size = vec2(44., 28.);
@@ -582,9 +585,12 @@ impl Studio {
                 let meter = &self.project.meter;
                 ui.set_width(276.);
                 ui.spacing_mut().item_spacing = vec2(5., 8.);
+                if dialogs::title_row(ui, "Time signature", 11.) {
+                    ui.close();
+                }
                 ui.horizontal(|ui| {
-                    meter_label(ui, "Time signature", true);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    meter_label(ui, "From bar", false);
+                    {
                         if ui
                             .add(
                                 DragValue::new(&mut bar)
@@ -597,8 +603,7 @@ impl Studio {
                         {
                             sig = meter.signature_at(meter.bar_start(bar));
                         }
-                        meter_label(ui, "From bar", false);
-                    });
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().button_padding.x = 4.;
