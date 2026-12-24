@@ -76,7 +76,7 @@ document.querySelectorAll('.copy-address').forEach(button => {
   let reset;
   button.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(button.dataset.copy);
+      await navigator.clipboard.writeText(button.previousElementSibling.textContent);
       button.textContent = 'Copied';
     } catch {
       getSelection().selectAllChildren(button.previousElementSibling);
