@@ -62,7 +62,7 @@ use std::thread::sleep as audio_wait;
 #[cfg(test)]
 mod stress;
 pub use feedback::Feedback;
-pub use hands::{Hands, Touch, instrument};
+pub use hands::{Hands, Touch, instrument, voice};
 use live::{Control, Mix};
 pub use scope::Listener;
 
