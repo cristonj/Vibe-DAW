@@ -112,6 +112,22 @@ impl Project {
     pub fn clock(&self) -> Clock {
         Clock::new(self.bpm, &self.tempo)
     }
+    /// Which point sets the tempo heard at a beat: an index into `tempo`, or
+    /// `None` for the opening. On the way into a ramp, that is where it leads.
+    pub fn tempo_source(&self, beat: f32) -> Option<usize> {
+        let next = self.tempo.partition_point(|t| t.beat <= beat);
+        if self.tempo.get(next).is_some_and(|t| t.ramp) {
+            Some(next)
+        } else {
+            next.checked_sub(1)
+        }
+    }
+    pub fn tempo_mut(&mut self, source: Option<usize>) -> &mut f32 {
+        match source {
+            Some(i) if i < self.tempo.len() => &mut self.tempo[i].bpm,
+            _ => &mut self.bpm,
+        }
+    }
     pub fn key_at(&self, beat: f32) -> &str {
         self.keys
             .iter()
@@ -155,4 +171,23 @@ fn clock_round_trips_jumps_and_ramps() {
         assert!((c.beat(c.seconds(b)) - b).abs() < 1e-6, "{b}");
     }
     assert!(Clock::new(90., &[]).constant());
+}
+
+#[test]
+fn tempo_edits_reach_the_point_in_force() {
+    let mut p = Project {
+        bpm: 120.,
+        ..Project::default()
+    };
+    let at = |beat, bpm, ramp| TempoChange { beat, bpm, ramp };
+    p.tempo = vec![at(32., 90., false), at(48., 140., true)].into();
+    assert_eq!(p.tempo_source(0.), None);
+    assert_eq!(p.tempo_source(31.9), None);
+    // From beat 32 the song is already on its way to 140.
+    assert_eq!(p.tempo_source(32.), Some(1));
+    assert_eq!(p.tempo_source(60.), Some(1));
+    p.tempo[1].ramp = false;
+    assert_eq!(p.tempo_source(40.), Some(0));
+    *p.tempo_mut(Some(0)) = 100.;
+    assert_eq!((p.bpm, p.tempo[0].bpm, p.tempo[1].bpm), (120., 100., 140.));
 }

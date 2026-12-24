@@ -104,7 +104,7 @@ Use **Record into** to choose an existing audio track with room for the take. Ta
 
 Click the signature beside the tempo. For a verse in 7/8 and a chorus in 4/4, apply **7/8** from bar 1, then **4/4** from the first bar of the chorus. Click an existing marker to edit it or choose **Remove change** for any marker after bar 1.
 
-Changing the meter redraws the bar lines. Clips, automation points and lyrics stay at their musical positions. A loop aligned to whole bars follows those bar numbers. The tempo is measured in quarter notes per minute throughout.
+Changing the meter redraws the bar lines. Clips, automation points and lyrics stay at their musical positions. A loop aligned to whole bars follows those bar numbers. The tempo is measured in quarter notes per minute throughout. The BPM in the toolbar is the tempo at the playhead. Right-click it to tap a tempo, halve or double it, or add a change at this bar.
 
 ### Notes and drums
 
@@ -282,7 +282,7 @@ Drag a marquee across clips, then drag their bodies to move them together or eit
 
 Drag along the bottom edge of the ruler to set and enable a loop. Shift-drag anywhere on the ruler to select whole bars without changing playback. Choose **Bars → Loop selected bars** to loop that range or **Clear selection** to remove the highlight. Producer receives the selected bars, tracks, clips and notes as context and can still work on the whole song. For more actions, open **Bars > Time selection and song tools**. Cut, copy, duplicate, delete, insert empty bars, loop or export the range as a WAV. Paste starts at the playhead. Enable **Ripple** to move later material with the edit. Without a time selection these commands use the loop bounds.
 
-In the same menu, enable **Tempo and key lane**. Double-click to add tempo, drag a point to change time and BPM, or right-click for a ramp or deletion. Right-click the lane to set a key. Drag a cue to move it, double-click to jump, or right-click to rename or delete it. **Check song** lists possible problems. Click a result to jump to its track and bar.
+In the same menu, enable **Tempo and key lane**. Double-click to add a tempo and type its BPM, or double-click a point to type a new one. Drag a point to change its time and BPM, holding **Shift** for tenths. Right-click it for a ramp or deletion. Right-click the lane to set a key. Drag a cue to move it, double-click to jump, or right-click to rename or delete it. **Check song** lists possible problems. Click a result to jump to its track and bar.
 
 Click a track name to select the track. **Delete** then removes it, and Undo brings it back. Drag a track name to reorder. A line shows where it will land. Right-click it for color, playback and duplication controls. Give consecutive tracks the same folder in **Track settings**. Click the folder header to fold it or use its mute and solo buttons.
 

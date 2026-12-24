@@ -10,6 +10,19 @@ pub(super) struct Range {
     pub lane: bool,
     anchor: Option<f32>,
     key: String,
+    /// The tempos the lane spans, kept still while a point is dragged.
+    scale: Option<(f32, f32)>,
+    /// Where a tempo point was picked up.
+    grip: f32,
+    /// The tempo being typed in, by its beat, and whether it has the cursor yet.
+    typing: Option<(f32, bool)>,
+}
+/// The tempos in a song with room above and below, at least 40 BPM in all.
+fn tempo_scale(p: &Project) -> (f32, f32) {
+    let all = p.tempo.iter().map(|t| t.bpm).chain([p.bpm]);
+    let (low, high) = all.fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)));
+    let room = ((40. - (high - low)) / 2.).max(5.);
+    (low - room, high + room)
 }
 fn bar_range(m: &MeterMap, a: f32, b: f32) -> (f32, f32) {
     let first = m.bar_at(a.min(b)).min(m.bar_before(MAX_BEATS));
@@ -152,11 +165,16 @@ impl Range {
                 .snap(&s.project.meter, 0., (pos.x - x0) / ppb)
                 .clamp(0., MAX_BEATS)
         };
-        let y = |bpm: f32| r.top() + 37. - (bpm - 30.) * 32. / 270.;
+        let (low, high) = self.scale.unwrap_or_else(|| tempo_scale(&s.project));
+        let y = |bpm: f32| r.top() + 37. - (bpm - low) * 32. / (high - low);
         let tempo = |pos: Pos2| {
-            (30. + (r.top() + 37. - pos.y) * 270. / 32.)
+            (low + (r.top() + 37. - pos.y) * (high - low) / 32.)
                 .clamp(30., 300.)
                 .round()
+        };
+        let now = |beat: f32| {
+            let bpm = s.project.clock().bpm_at(beat.into()) as f32;
+            (bpm * 100.).round() / 100.
         };
         if left > 75. {
             text(
@@ -171,7 +189,7 @@ impl Range {
                 ui.painter(),
                 r.min + vec2(9., 34.),
                 Align2::LEFT_CENTER,
-                format!("{} BPM", s.project.bpm),
+                format!("{} BPM", now(s.cursor_beat())),
                 11.,
                 FG,
             );
@@ -182,7 +200,9 @@ impl Range {
         if hit.double_clicked()
             && let Some(pos) = hit.interact_pointer_pos()
         {
-            change = Some((None, at(pos), Some(tempo(pos)), false))
+            let beat = at(pos);
+            change = Some((None, beat, Some(now(beat)), false));
+            self.typing = Some((beat, true));
         }
         crate::skin::context_menu(&hit, |ui| {
             let opening = menu::opening_position(&hit);
@@ -194,12 +214,7 @@ impl Range {
                 *b
             });
             if menu::clicked(ui, "Add tempo point") {
-                change = Some((
-                    None,
-                    b,
-                    Some(s.project.clock().bpm_at(b.into()) as f32),
-                    false,
-                ))
+                change = Some((None, b, Some(now(b)), false))
             }
             field(ui, &mut self.key, 130., 24);
             if menu::clicked(ui, "Set key here") {
@@ -207,7 +222,16 @@ impl Range {
             }
         });
         let mut prev = pos2(x0, y(s.project.bpm));
-        for (i, t) in s.project.tempo.iter().enumerate() {
+        let mut dragging = false;
+        let opening = crate::model::TempoChange {
+            beat: 0.,
+            bpm: s.project.bpm,
+            ramp: false,
+        };
+        // A change on the first beat replaces the opening, so it has no point.
+        let points = [opening].into_iter().chain(s.project.tempo.iter().cloned());
+        for (i, t) in points.enumerate() {
+            let first = i == 0;
             let pos = pos2(x(t.beat), y(t.bpm));
             if !t.ramp {
                 line(&p, prev, pos2(pos.x, prev.y), DIM);
@@ -233,14 +257,49 @@ impl Range {
                 Sense::click_and_drag(),
             );
             if (h.dragged() || h.drag_stopped())
-                && let Some(dest) = h.interact_pointer_pos()
+                && let Some(mut dest) = h.interact_pointer_pos()
             {
+                dragging = true;
+                if first {
+                    dest.x = x0;
+                }
+                let fine = ui.input(|i| i.modifiers.shift);
+                if h.drag_started() {
+                    self.grip = ui.input(|i| i.pointer.press_origin()).unwrap_or(dest).y;
+                }
+                let bpm = if fine {
+                    ((t.bpm + (self.grip - dest.y) * 0.1) * 10.)
+                        .round()
+                        .clamp(300., 3000.)
+                        / 10.
+                } else {
+                    tempo(dest)
+                };
+                dest.y = y(bpm).clamp(r.top() + 5., r.top() + 37.);
                 p.circle_filled(dest, 4., AMBER);
+                text(
+                    ui.painter(),
+                    dest + vec2(9., 0.),
+                    Align2::LEFT_CENTER,
+                    format!("{bpm} BPM"),
+                    12.,
+                    AMBER,
+                );
                 if h.drag_stopped() {
-                    change = Some((Some(t.beat), at(dest), Some(tempo(dest)), t.ramp))
+                    let beat = if first { 0. } else { at(dest) };
+                    change = Some(((!first).then_some(t.beat), beat, Some(bpm), t.ramp))
                 }
             }
-            h.context_menu(|ui| {
+            if h.double_clicked() {
+                self.typing = Some((t.beat, true));
+            }
+            crate::skin::context_menu(&h, |ui| {
+                if menu::clicked(ui, "Type a tempo") {
+                    self.typing = Some((t.beat, true));
+                }
+                if first {
+                    return;
+                }
                 if menu::clicked(ui, if t.ramp { "Step" } else { "Ramp here" }) {
                     change = Some((None, t.beat, Some(t.bpm), !t.ramp))
                 }
@@ -250,6 +309,40 @@ impl Range {
             });
         }
         line(&p, prev, pos2(body.right(), prev.y), MINT);
+        self.scale = dragging.then_some((low, high));
+        if let Some((beat, fresh)) = self.typing {
+            let point = s.project.tempo.iter().find(|t| t.beat == beat);
+            let mut bpm = point.map_or(s.project.bpm, |t| t.bpm);
+            if beat > 0. && point.is_none() {
+                // A new point arrives with the next frame.
+                self.typing = change.as_ref().map(|_| (beat, true));
+            } else {
+                let at = pos2(
+                    x(beat).clamp(body.left(), (body.right() - 64.).max(body.left())),
+                    r.top() + 8.,
+                );
+                let mut cell = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt("type tempo")
+                        .max_rect(Rect::from_min_size(at, vec2(64., 24.))),
+                );
+                let ramp = point.is_some_and(|t| t.ramp);
+                if fresh {
+                    let field = cell.next_auto_id();
+                    cell.memory_mut(|m| m.request_focus(field));
+                }
+                let field = cell.add(
+                    DragValue::new(&mut bpm)
+                        .range(crate::model::BPM)
+                        .max_decimals(2)
+                        .update_while_editing(false),
+                );
+                if field.changed() {
+                    change = Some((None, beat, Some(bpm), ramp));
+                }
+                self.typing = (fresh || field.has_focus()).then_some((beat, false));
+            }
+        }
         for (i, t) in s.project.keys.iter().enumerate() {
             let pos = pos2(x(t.beat), r.bottom() - 10.);
             text(&p, pos, Align2::LEFT_CENTER, &t.key, 12., AMBER);

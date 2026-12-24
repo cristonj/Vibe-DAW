@@ -7,6 +7,7 @@ mod clipboard;
 mod editing;
 mod grid;
 mod keys;
+mod tempo;
 
 struct Harness {
     ctx: Context,

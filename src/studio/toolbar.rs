@@ -112,7 +112,7 @@ fn action_item(ui: &mut Ui, title: &str, shortcut: &str) -> bool {
 
 /// `axis` is the line the digits sit on. It can be off the middle of `r`, so
 /// stacked readouts read as a pair while each keeps a tall target.
-fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) {
+fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) -> Response {
     let mut cell = ui.new_child(
         UiBuilder::new()
             .id_salt("tempo")
@@ -151,10 +151,94 @@ fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) {
             p.galley(ink_origin(&g, pos2(x, r.center().y), Align::Min), g, ink);
         }
     }
-    hit.on_hover_text("Tempo in BPM · Drag or click to type");
+    hit
 }
 
 impl Studio {
+    /// Shows and edits the tempo at the playhead.
+    fn tempo_field(&mut self, ui: &mut Ui, r: Rect, axis: f32) {
+        let key = Id::new(("tempo in hand", self.workspace.id));
+        let beat = self.cursor_beat();
+        // While a value is dragged or typed, playback moving on to another
+        // tempo must not redirect the edit.
+        let held = ui.data(|d| d.get_temp::<Option<usize>>(key));
+        let source = held.unwrap_or_else(|| self.project.tempo_source(beat));
+        let gliding = source
+            .and_then(|i| self.project.tempo.get(i))
+            .is_some_and(|t| t.beat > beat);
+        let mut bpm = if gliding && held.is_none() {
+            self.project.clock().bpm_at(beat.into()) as f32
+        } else {
+            *self.project.tempo_mut(source)
+        };
+        let hit = tempo(ui, r, axis, &mut bpm);
+        if hit.changed() && (held.is_some() || !gliding) {
+            *self.project.tempo_mut(source) = bpm;
+        }
+        let in_hand = hit.dragged() || hit.has_focus() || hit.is_pointer_button_down_on();
+        ui.data_mut(|d| {
+            if in_hand {
+                d.insert_temp(key, source);
+            } else {
+                d.remove::<Option<usize>>(key);
+            }
+        });
+        let place = match source.and_then(|i| self.project.tempo.get(i)) {
+            Some(t) if gliding => format!(
+                "Changing to {} by bar {}",
+                t.bpm,
+                self.project.meter.bar_at(t.beat)
+            ),
+            Some(t) => format!("From bar {}", self.project.meter.bar_at(t.beat)),
+            None if !self.project.tempo.is_empty() => "From the start".into(),
+            None => String::new(),
+        };
+        context_menu(&hit, |ui| {
+            ui.set_width(210.);
+            if !place.is_empty() {
+                ui.weak(&place);
+            }
+            if action_item(ui, "Tap tempo", "") {
+                self.tap_tempo(ui.ctx(), beat);
+            }
+            for (label, by) in [("Half", 0.5), ("Double", 2.)] {
+                let value = *self.project.tempo_mut(source) * by;
+                ui.add_enabled_ui(crate::model::BPM.contains(&value), |ui| {
+                    if action_item(ui, label, "") {
+                        *self.project.tempo_mut(source) = value;
+                        ui.close();
+                    }
+                });
+            }
+            let bar = self.project.meter.bar_at(beat);
+            let start = self.project.meter.bar_start(bar);
+            let free = start > 0. && self.project.tempo.iter().all(|t| t.beat != start);
+            if free && action_item(ui, &format!("Add a change at bar {bar}"), "") {
+                let now = self.project.clock().bpm_at(start.into()) as f32;
+                self.arrange_edit(|p| crate::edit::tempo(p, start, Some(now), false, false));
+                ui.close();
+            }
+        });
+        let hint = "Tempo in BPM · Drag or click to type · Right-click for Tap tempo";
+        hit.on_hover_text(if place.is_empty() {
+            hint.into()
+        } else {
+            format!("{hint}\n{place}")
+        });
+    }
+    /// Each call is one tap. From the second on, they set the tempo at `beat`.
+    pub(crate) fn tap_tempo(&mut self, ctx: &Context, beat: f32) {
+        let now = ctx.input(|i| i.time);
+        let taps = Id::new("tempo taps");
+        let bpm = ctx.data_mut(|d| {
+            d.get_temp_mut_or_default::<crate::editor::tools::Taps>(taps)
+                .tap(now)
+        });
+        if let Some(bpm) = bpm {
+            let source = self.project.tempo_source(beat);
+            *self.project.tempo_mut(source) = (bpm * 10.).round() / 10.;
+        }
+    }
     fn file_menu(&mut self, ui: &mut Ui, history: bool, export: bool) {
         let width = if ui.available_width() < 214. {
             50.
@@ -739,7 +823,7 @@ impl Studio {
         if hit.on_hover_text(hint).clicked() {
             self.count_time ^= true;
         }
-        tempo(ui, bpm, c.y + line_offset, &mut self.project.bpm);
+        self.tempo_field(ui, bpm, c.y + line_offset);
         light(&p, bpm, 5., self.glow.level(Mark::Tempo));
         divider(&p, pos2(meter_left, c.y));
         let meter = Rect::from_center_size(r.right_center() - vec2(30., 0.), vec2(50., 30.));

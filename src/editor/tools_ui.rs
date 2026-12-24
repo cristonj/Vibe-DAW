@@ -154,7 +154,7 @@ impl Studio {
     }
 }
 
-use tools::{Direction, Edit, Taps};
+use tools::{Direction, Edit};
 
 const GHOST_NOTES_ID: &str = "roll-ghost-notes";
 
@@ -168,7 +168,6 @@ struct Settings {
     direction: Direction,
     rate: f32,
     parts: u8,
-    taps: Taps,
     grid: f32,
     ends: bool,
     swing: f32,
@@ -193,7 +192,6 @@ impl Default for Settings {
             direction: Direction::Up,
             rate: 0.25,
             parts: 2,
-            taps: Taps::default(),
             grid: 0.,
             ends: false,
             swing: 0.,
@@ -537,11 +535,13 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
     }
     ui.separator();
     if ui
-        .ink_button(format!("Tap tempo · {:.1} BPM", studio.project.bpm))
+        .ink_button(format!(
+            "Tap tempo · {:.1} BPM",
+            studio.project.clock().bpm_at(studio.cursor_beat().into())
+        ))
         .clicked()
-        && let Some(bpm) = s.taps.tap(ui.input(|i| i.time))
     {
-        *out = Some(Command::Tempo(bpm));
+        *out = Some(Command::Tap);
     }
     ui.data_mut(|d| d.insert_temp(id, s));
     if let Some(edit) = action {
