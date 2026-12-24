@@ -1516,7 +1516,7 @@ fn history_shortcut_preview_restore_and_undo() {
         .history
         .versions
         .edit(&before, &h.studio.project, None);
-    let (key, modifiers) = Command::History.default_keys();
+    let (key, modifiers) = shortcuts::Command::History.default_keys();
     h.tick(vec![Event::Key {
         key,
         physical_key: None,

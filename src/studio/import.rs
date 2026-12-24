@@ -275,7 +275,7 @@ impl Studio {
             || self.file_job.is_some()
             || self.action.is_some()
             || self.projects.saving()
-            || self.workspace.recovery.waiting()
+            || self.workspace.recovering()
             || self.picker.active()
         {
             return;

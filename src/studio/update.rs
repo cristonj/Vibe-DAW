@@ -251,7 +251,10 @@ impl eframe::App for Studio {
             self.option_text(ctx, raw);
         }
         #[cfg(target_os = "linux")]
-        caption::let_go(ctx, raw);
+        {
+            caption::let_go(ctx, raw);
+            caption::grab_edges(ctx, raw);
+        }
         self.autoscroll.input(raw);
         if !raw.hovered_files.is_empty() || !raw.dropped_files.is_empty() {
             // Files on their way in say nothing about where they are.
@@ -545,6 +548,8 @@ impl eframe::App for Studio {
             self.flush_threads();
             ctx.send_viewport_cmd(ViewportCommand::Close)
         }
+        #[cfg(target_os = "linux")]
+        caption::show_edges(ctx);
     }
 }
 

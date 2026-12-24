@@ -62,6 +62,7 @@ pub fn install_fonts(ctx: &Context) {
             "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/DejaVuSans.ttf",
+            "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
         ];
         if let Some(data) = known.iter().find_map(|path| std::fs::read(path).ok()) {
             fallback.insert(0, faces("system", FontData::from_owned(data)));

@@ -75,6 +75,10 @@ pub(super) struct Workspace {
     pub(super) switched: bool,
 }
 impl Workspace {
+    /// A close or save is waiting for the recovery copies.
+    pub(super) fn recovering(&self) -> bool {
+        self.recovery.waiting()
+    }
     pub(super) fn new(capture: bool) -> Self {
         Self {
             recovery: recovery::Recovery::default(),

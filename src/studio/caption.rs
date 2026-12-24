@@ -211,7 +211,12 @@ fn drag(ui: &mut Ui, mut areas: [Rect; 4], maximized: bool, _buttons: Rect) {
     }
     #[cfg(target_os = "linux")]
     if !maximized {
-        resize_edges(ui, _buttons);
+        let layer = ui.layer_id();
+        Edges {
+            buttons: _buttons,
+            layer,
+        }
+        .keep(ui.ctx());
     }
 }
 
@@ -257,46 +262,88 @@ fn edge_at(pos: Pos2, bounds: Rect, buttons: Rect) -> Option<(ResizeDirection, C
     })
 }
 
-#[cfg(target_os = "linux")]
-fn resize_edges(ui: &Ui, buttons: Rect) {
-    let ctx = ui.ctx();
-    let bounds = ctx.screen_rect();
+/// Where a window without the system's frame can be resized. Kept from one
+/// frame to the next, as a press has to be caught before the studio sees it.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Clone, Copy)]
+struct Edges {
+    buttons: Rect,
+    layer: LayerId,
+}
+#[cfg(any(target_os = "linux", test))]
+impl Edges {
+    fn id() -> Id {
+        Id::new("window edges")
+    }
+    fn keep(self, ctx: &Context) {
+        ctx.data_mut(|d| d.insert_temp(Self::id(), self));
+    }
+    fn at(self, ctx: &Context, pos: Pos2) -> Option<(ResizeDirection, CursorIcon)> {
+        // A menu or a window of the studio can lie over an edge.
+        let covered = ctx
+            .layer_id_at(pos)
+            .is_some_and(|layer| layer != self.layer && layer.order != Order::Background);
+        (!covered)
+            .then(|| edge_at(pos, ctx.screen_rect(), self.buttons))
+            .flatten()
+    }
+}
+
+/// Draws the end of the window and shows which way an edge moves. Runs last, or
+/// a button near the edge would put its own cursor there.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn show_edges(ctx: &Context) {
+    let Some(edges) = ctx.data(|d| d.get_temp::<Edges>(Edges::id())) else {
+        return;
+    };
     // Without the system's frame a dark window has no visible end.
     ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("window edge")))
-        .rect_stroke(bounds, 0., Stroke::new(1_f32, BORDER), StrokeKind::Inside);
-    let Some(pos) = ctx.pointer_hover_pos() else {
-        return;
-    };
-    // A menu or a window of the studio can lie over an edge.
-    if ctx
-        .layer_id_at(pos)
-        .is_some_and(|layer| layer != ui.layer_id() && layer.order != Order::Background)
-    {
-        return;
-    }
-    let (down, pressed, focused) = ctx.input(|i| {
-        let p = &i.pointer;
-        (p.any_down(), p.primary_pressed(), i.focused)
-    });
+        .rect_stroke(
+            ctx.screen_rect(),
+            0.,
+            Stroke::new(1_f32, BORDER),
+            StrokeKind::Inside,
+        );
     // Something on its way across the window is not after the edge.
-    if down && !pressed {
-        return;
+    if !ctx.input(|i| i.pointer.any_down())
+        && let Some((_, cursor)) = ctx.pointer_hover_pos().and_then(|pos| edges.at(ctx, pos))
+    {
+        ctx.set_cursor_icon(cursor);
     }
-    let Some((direction, cursor)) = edge_at(pos, bounds, buttons) else {
+}
+
+/// A press on an edge goes to the window manager and never to what is under it.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn grab_edges(ctx: &Context, raw: &mut RawInput) {
+    let Some(edges) = ctx.data(|d| d.get_temp::<Edges>(Edges::id())) else {
         return;
     };
-    ctx.set_cursor_icon(cursor);
+    // Kept again by every frame that still has them.
+    ctx.data_mut(|d| d.remove::<Edges>(Edges::id()));
     // X11 can hold on to the pointer when the window is not the active one.
-    if pressed && focused {
-        ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
-        taken(ctx);
+    if !raw.focused || ctx.input(|i| i.pointer.any_down()) {
+        return;
     }
+    raw.events.retain(|event| {
+        if let Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            ..
+        } = event
+            && let Some((direction, _)) = edges.at(ctx, *pos)
+        {
+            ctx.send_viewport_cmd(ViewportCommand::BeginResize(direction));
+            return false;
+        }
+        true
+    });
 }
 
 #[cfg(any(target_os = "linux", test))]
 const TAKEN: &str = "pointer with the window manager";
 
-/// The window manager moves or resizes the window from here on.
+/// The window manager moves the window from here on.
 #[cfg(any(target_os = "linux", test))]
 fn taken(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(Id::new(TAKEN), true));
@@ -314,13 +361,14 @@ pub(super) fn let_go(ctx: &Context, raw: &mut RawInput) {
         return;
     }
     let pos = ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default();
-    raw.events.push(Event::PointerButton {
+    let release = Event::PointerButton {
         pos,
         button: PointerButton::Primary,
         pressed: false,
         modifiers: Modifiers::NONE,
-    });
-    raw.events.push(Event::PointerGone);
+    };
+    // What came in since then happened after it.
+    raw.events.splice(0..0, [release, Event::PointerGone]);
 }
 
 #[test]
@@ -354,6 +402,52 @@ fn every_edge_resizes_and_the_buttons_keep_their_clicks() {
     ] {
         assert_eq!(at(x, y), None, "{x} {y}");
     }
+}
+
+#[test]
+fn a_press_on_an_edge_never_reaches_the_button_under_it() {
+    let press = |y: f32| {
+        let ctx = Context::default();
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(400., 300.));
+        let pos = pos2(200., y);
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let (mut clicked, mut resized) = (false, false);
+        for events in [
+            vec![Event::PointerMoved(pos)],
+            vec![],
+            vec![button(true)],
+            vec![button(false)],
+            vec![],
+        ] {
+            let mut raw = RawInput {
+                screen_rect: Some(bounds),
+                events,
+                ..Default::default()
+            };
+            grab_edges(&ctx, &mut raw);
+            let out = ctx.run(raw, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let key = Rect::from_min_max(pos2(150., 270.), pos2(250., 298.));
+                    clicked |= ui.interact(key, Id::new("key"), Sense::click()).clicked();
+                    let (buttons, layer) = (Rect::NOTHING, ui.layer_id());
+                    Edges { buttons, layer }.keep(ctx);
+                });
+                show_edges(ctx);
+            });
+            resized |= out.viewport_output[&ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::BeginResize(ResizeDirection::South));
+        }
+        assert!(!ctx.input(|i| i.pointer.any_down()));
+        (clicked, resized)
+    };
+    assert_eq!(press(297.), (false, true));
+    assert_eq!(press(285.), (true, false));
 }
 
 #[test]
