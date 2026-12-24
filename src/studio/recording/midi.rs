@@ -259,6 +259,21 @@ impl InputState {
 /// How many beats before the start a note still counts as the first.
 const EARLY: f32 = 0.25;
 
+/// Whether the count-in has been heard to its end.
+fn counted(sounding: Option<(f32, f64)>, clock: &Clock, start: f32) -> bool {
+    sounding.is_some_and(|(beat, since)| {
+        clock.seconds(f64::from(beat)) + since >= clock.seconds(f64::from(start))
+    })
+}
+#[test]
+fn a_count_in_at_bar_1_waits_for_the_device() {
+    let clock = Project::default().clock();
+    // Before the device plays there is no position, though the playhead is at 0.
+    assert!(!counted(None, &clock, 0.));
+    assert!(!counted(Some((-4., 0.)), &clock, 0.));
+    assert!(!counted(Some((-0.1, 0.)), &clock, 0.) && counted(Some((0., 0.)), &clock, 0.));
+}
+
 impl InputState {
     /// Counting in or recording.
     pub(super) fn running(&self) -> bool {
@@ -325,17 +340,18 @@ impl Studio {
             events.push(typed);
         }
         let clock = self.project.clock();
-        let (beat, since) = self
+        let sounding = self
             .player
             .as_ref()
-            .and_then(audio::Player::audible_position)
-            .unwrap_or((self.beat, 0.));
+            .and_then(audio::Player::audible_position);
+        let (beat, since) = sounding.unwrap_or((self.beat, 0.));
         let heard = clock.seconds(f64::from(beat)) + since;
         if m.counting && !self.playing {
             m.counting = false;
             m.notice = self.error.take().unwrap_or_default();
         }
-        if m.counting && heard >= clock.seconds(f64::from(m.start)) {
+        // Nothing has sounded while the device starts, so the count is not over.
+        if m.counting && counted(sounding, &clock, m.start) {
             m.counting = false;
             m.recording = true;
         }
@@ -509,6 +525,7 @@ impl Studio {
             self.sync();
             self.recording.open = false;
             m.open = false;
+            (m.counting, m.recording) = (false, false);
             if save
                 && let Some(j) = std::mem::take(&mut m.performance).commit(
                     &mut self.project.tracks[self.track],

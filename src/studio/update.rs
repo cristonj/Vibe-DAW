@@ -160,12 +160,63 @@ impl Studio {
         });
     }
 }
+/// A Mac has one button on its trackpad, and Control makes it the other one.
+fn control_click(held: &mut bool, raw: &mut RawInput) {
+    for event in &mut raw.events {
+        if let Event::PointerButton {
+            button,
+            pressed,
+            modifiers,
+            ..
+        } = event
+            && *button == PointerButton::Primary
+            && (*held || (*pressed && modifiers.ctrl))
+        {
+            // Control may come up before the button does.
+            *held = *pressed;
+            *button = PointerButton::Secondary;
+            modifiers.ctrl = false;
+        }
+    }
+}
+#[test]
+fn control_click_is_a_right_click_until_it_is_let_go() {
+    let press = |pressed, modifiers| Event::PointerButton {
+        pos: pos2(1., 1.),
+        button: PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    let (mut held, mut seen) = (false, vec![]);
+    for (pressed, modifiers) in [
+        (true, Modifiers::CTRL),
+        (false, Modifiers::NONE),
+        (true, Modifiers::NONE),
+        (false, Modifiers::CTRL),
+    ] {
+        let mut raw = RawInput {
+            events: vec![press(pressed, modifiers)],
+            ..Default::default()
+        };
+        control_click(&mut held, &mut raw);
+        if let Event::PointerButton { button, .. } = raw.events[0] {
+            seen.push(button);
+        }
+    }
+    use PointerButton::{Primary, Secondary};
+    assert_eq!(seen, [Secondary, Secondary, Primary, Primary]);
+}
 impl eframe::App for Studio {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.window.save(storage);
     }
 
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
+        #[cfg(target_os = "macos")]
+        mac_quit::guard(ctx);
+        if cfg!(target_os = "macos") {
+            control_click(&mut self.control_click, raw);
+        }
         self.autoscroll.input(raw);
         if !raw.hovered_files.is_empty() || !raw.dropped_files.is_empty() {
             // Files on their way in say nothing about where they are.

@@ -67,6 +67,9 @@ impl Hands {
             SampleFormat::I16 => output::<i16>(&device, &config, recv, gauge.clone(), wake),
             SampleFormat::U16 => output::<u16>(&device, &config, recv, gauge.clone(), wake),
             SampleFormat::I32 => output::<i32>(&device, &config, recv, gauge.clone(), wake),
+            SampleFormat::I24 => output::<cpal::I24>(&device, &config, recv, gauge.clone(), wake),
+            SampleFormat::U32 => output::<u32>(&device, &config, recv, gauge.clone(), wake),
+            SampleFormat::F64 => output::<f64>(&device, &config, recv, gauge.clone(), wake),
             _ => bail!("Unsupported audio device format"),
         }?;
         stream.play()?;

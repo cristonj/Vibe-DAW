@@ -81,7 +81,7 @@ impl Caption {
             windows_frame::update(ui.ctx(), &areas, self.button(1));
         #[cfg(not(windows))]
         let (native_hover, native_pressed) = {
-            drag(ui, areas, maximized);
+            drag(ui, areas, maximized, self.button(0).union(self.button(2)));
             (false, false)
         };
         if self.width == 0. {
@@ -173,7 +173,11 @@ fn glyph(p: &Painter, at: Pos2, index: usize, maximized: bool, ink: Color32) {
 }
 
 #[cfg(not(windows))]
-fn drag(ui: &mut Ui, areas: [Rect; 4], maximized: bool) {
+fn drag(ui: &mut Ui, mut areas: [Rect; 4], maximized: bool, _buttons: Rect) {
+    if cfg!(target_os = "linux") && !maximized {
+        // The edge above it resizes the window.
+        areas[0].min.y += EDGE;
+    }
     for (i, rect) in areas.into_iter().enumerate() {
         if !rect.is_positive() {
             continue;
@@ -192,21 +196,36 @@ fn drag(ui: &mut Ui, areas: [Rect; 4], maximized: bool) {
     }
     #[cfg(target_os = "linux")]
     if !maximized {
-        resize_edges(ui.ctx());
+        resize_edges(ui.ctx(), _buttons);
     }
 }
 
+/// How far inside the window its edges can be dragged.
+#[cfg(not(windows))]
+const EDGE: f32 = 5.;
+
 #[cfg(target_os = "linux")]
-fn resize_edges(ctx: &Context) {
+fn resize_edges(ctx: &Context, buttons: Rect) {
     use ResizeDirection::*;
+    let bounds = ctx.screen_rect();
+    // Without the system's frame a dark window has no visible end.
+    ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("window edge")))
+        .rect_stroke(bounds, 0., Stroke::new(1_f32, BORDER), StrokeKind::Inside);
     let Some(pos) = ctx.pointer_hover_pos() else {
         return;
     };
-    let bounds = ctx.screen_rect();
+    // Close and its neighbors reach the corner, and a menu can lie over an edge.
+    if buttons.contains(pos)
+        || ctx
+            .layer_id_at(pos)
+            .is_some_and(|layer| layer.order != Order::Background)
+    {
+        return;
+    }
     let side = |p: f32, lo: f32, hi: f32| {
-        if p < lo + 5. {
+        if p < lo + EDGE {
             -1
-        } else if p > hi - 5. {
+        } else if p > hi - EDGE {
             1
         } else {
             0

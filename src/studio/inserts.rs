@@ -191,7 +191,9 @@ impl Inserts {
                 if primary(ui, "Scan installed").clicked() {
                     self.work(|| Ok(Loaded::Paths(plugins::scan(None)?)));
                 }
-                if ui.add(InkButton::new("Choose file…")).clicked() {
+                // Bundles are folders on Linux, and some are plain files elsewhere.
+                if !cfg!(target_os = "linux") && ui.add(InkButton::new("Choose file…")).clicked()
+                {
                     let dialog = Dialog::file().filter("VST 3", &["vst3"]);
                     picker::ask(ui.ctx(), dialog, |s, paths| {
                         s.inserts.chosen = paths.into_iter().next();
@@ -356,7 +358,17 @@ impl Inserts {
             self.work(move || Ok(Loaded::Survey(plugins::survey(&paths, &progress)?)));
         }
         if let Some(path) = file {
-            self.work(move || Ok(Loaded::Classes(plugins::inspect(&path)?)));
+            // A crash there names the plug-in and leaves the song open.
+            let progress = Arc::new(Progress::default());
+            self.failed.retain(|f| f.0 != path);
+            self.survey = Some((progress.clone(), 1));
+            self.work(move || {
+                let (found, mut failed) = plugins::survey(&[path], &progress)?;
+                match failed.pop() {
+                    Some((_, why)) => anyhow::bail!("{why}"),
+                    None => Ok(Loaded::Classes(found)),
+                }
+            });
         }
         if let Some(entry) = selected
             && let Err(e) = self.select(t, entry)

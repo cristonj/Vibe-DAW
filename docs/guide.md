@@ -33,7 +33,7 @@ To pin Vibe, choose **File → Pin to taskbar…** and confirm with Windows. The
 
 Open the DEB with your software installer. For a portable copy, extract the archive and run `./Vibe/vibe` from the directory where you extracted it. Linux requires glibc 2.35 or newer, ALSA, OpenGL, an X11 or Wayland desktop and a desktop portal for file pickers.
 
-On Mac use **Command** in place of **Ctrl** for the shortcuts below. **Command+Shift+Z** redoes an edit.
+On Mac use **Command** in place of **Ctrl** for the shortcuts below, with a few exceptions that macOS keeps for itself. **Option+Space** suggests what comes next, **Command+Shift+H** opens the history, and **Command+Shift+]** and **Command+Shift+[** switch projects. **Command+Shift+Z** redoes an edit. **Control+click** is a right-click.
 
 ### Uninstall and local data
 
@@ -546,7 +546,7 @@ Vibe does not merge simultaneous edits. The cloud limit is about 900 KB of proje
 
 ## History
 
-Choose the clock beside **Undo** and **Redo**, open **File → History**, or press **Ctrl+H** (**Cmd+H** on macOS) to browse checkpoints. Select a row to read the full summary. Double-click to restore, or right-click for **Restore** and **Copy summary**. Restore keeps later work in the timeline and takes one undo step. **Revert to here** in a Producer work log restores the song as it sounded just after that turn.
+Choose the clock beside **Undo** and **Redo**, open **File → History**, or press **Ctrl+H** (**Cmd+Shift+H** on macOS) to browse checkpoints. Select a row to read the full summary. Double-click to restore, or right-click for **Restore** and **Copy summary**. Restore keeps later work in the timeline and takes one undo step. **Revert to here** in a Producer work log restores the song as it sounded just after that turn.
 
 Type `/variations` for independent alternatives, or `/compare` to ask what changed. Producer stages alternatives privately until the turn is accepted. Each starts from the original mix. Each song owns its versions. Threads share the current arrangement. In **History**, choose **Compare with thread start** to hear the song before that thread’s first applied edit. Use the **Version** menu to create, switch or combine versions. Alternate version names appear on the song tab. Select **More → New version from here** to start from an earlier checkpoint. **Name this** gives a checkpoint a permanent label. Switch away from a draft before deleting it. **Recently deleted** can recover it for 30 days.
 

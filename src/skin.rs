@@ -53,6 +53,18 @@ pub fn install_fonts(ctx: &Context) {
                 .insert(0, digits);
         }
     }
+    #[cfg(not(windows))]
+    {
+        let known = [
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        ];
+        if let Some(data) = known.iter().find_map(|path| std::fs::read(path).ok()) {
+            fallback.insert(0, faces("system", FontData::from_owned(data)));
+        }
+    }
     let family = |first| {
         std::iter::once(first)
             .chain(fallback.clone())

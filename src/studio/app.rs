@@ -97,6 +97,8 @@ pub struct Studio {
     pub(super) volume_above: bool,
     pub(crate) metronome: metronome::Metronome,
     pub(crate) speakers: loudness::Speakers,
+    /// A click that began with Control held, which is a right-click on a Mac.
+    pub(super) control_click: bool,
     pub(super) autoscroll: super::autoscroll::Autoscroll,
     pub lane: crate::automation::LaneEditor,
     /// The master in the shape of a track while its lane is edited.
@@ -216,6 +218,7 @@ impl Studio {
             volume_above: true,
             metronome: Default::default(),
             speakers: Default::default(),
+            control_click: false,
             autoscroll: Default::default(),
             lane: Default::default(),
             master_lanes: Project::default().master_track(),

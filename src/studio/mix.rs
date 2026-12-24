@@ -21,6 +21,8 @@ pub(super) struct MixDialog {
     custom: bool,
     ffmpeg: Option<bool>,
     check: Option<Receiver<bool>>,
+    /// The song this was opened for. Its title and cover are not another's.
+    song: Option<u64>,
     was_open: bool,
 }
 impl Studio {
@@ -58,8 +60,14 @@ impl Studio {
             self.mix.check = None;
             return;
         }
+        let song = Some(self.workspace.id);
+        if self.mix.was_open && self.mix.song != song {
+            self.mix.was_open = false;
+            self.mix.range = Range::Song;
+        }
         if !self.mix.was_open {
             self.mix.was_open = true;
+            self.mix.song = song;
             self.mix.options = self.producer.studio_prefs().mix;
             self.mix.options.title.clone_from(&self.project.name);
             self.mix.custom = self

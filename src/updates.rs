@@ -124,7 +124,8 @@ impl Kind {
         } else if cfg!(target_os = "macos") {
             Some(Self::MacDisk)
         } else if cfg!(target_os = "linux") {
-            Some(if exe.starts_with("/usr") {
+            // Only the package manager puts Vibe here. Others use /usr/local.
+            Some(if exe == Path::new("/usr/bin/vibe") {
                 Self::LinuxDebian
             } else {
                 Self::LinuxPortable
@@ -287,7 +288,7 @@ impl Updates {
         let exe = std::env::current_exe()?;
         match package.kind {
             Kind::LinuxDebian => {
-                webbrowser::open(&package.path.to_string_lossy())?;
+                hand_over(&package.path)?;
                 let version = match self.app() {
                     AppUpdate::Ready(v) => v,
                     _ => String::new(),
@@ -466,6 +467,26 @@ fn folder() -> Result<PathBuf> {
         .join("updates"))
 }
 
+/// Opens a package in the system's installer. Sandboxed ones cannot see hidden
+/// folders, so it goes to Downloads first.
+fn hand_over(package: &Path) -> Result<()> {
+    let name = package.file_name().context("No update file")?;
+    let visible = std::env::home_dir()
+        .map(|home| home.join("Downloads"))
+        .filter(|folder| folder.is_dir())
+        .map(|folder| folder.join(name))
+        .filter(|to| fs::copy(package, to).is_ok());
+    let path = visible.as_deref().unwrap_or(package);
+    Command::new("xdg-open")
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("Open {} to install it", path.display()))?;
+    Ok(())
+}
+
 fn old_copy(exe: &Path) -> PathBuf {
     exe.with_extension("old")
 }
@@ -558,7 +579,11 @@ mount=$(mktemp -d) || exit 1
 hdiutil attach -nobrowse -readonly -quiet -mountpoint "$mount" "$2" || exit 1
 app=$(find "$mount" -maxdepth 1 -name '*.app' | head -n 1)
 staged="$3.new"
-rm -rf "$staged" && ditto "$app" "$staged" && rm -rf "$3" && mv "$staged" "$3"
+old="$3.old"
+rm -rf "$staged" "$old"
+if ditto "$app" "$staged" && mv "$3" "$old"; then
+  if mv "$staged" "$3"; then rm -rf "$old"; else mv "$old" "$3"; fi
+fi
 hdiutil detach -quiet "$mount"
 open "$3""#,
             )

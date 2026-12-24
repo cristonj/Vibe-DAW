@@ -110,7 +110,9 @@ fn main() -> eframe::Result {
             .with_titlebar_shown(false)
             .with_title_shown(false)
             .with_fullsize_content_view(true)
-            .with_icon(icon),
+            .with_icon(icon)
+            // Linux desktops find the icon by the name of the desktop file.
+            .with_app_id("org.vibedaw.Vibe"),
         ..Default::default()
     };
     if scratch.is_some() {

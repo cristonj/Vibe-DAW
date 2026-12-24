@@ -27,7 +27,13 @@ impl Chord {
         // Plus is Shift and Equals on many keyboards, and has its own number key.
         let plus = command && key == Key::Plus;
         Self {
-            key: if plus { Key::Equals } else { key },
+            key: match key {
+                Key::Plus if plus => Key::Equals,
+                // What Shift makes of the brackets.
+                Key::OpenCurlyBracket => Key::OpenBracket,
+                Key::CloseCurlyBracket => Key::CloseBracket,
+                key => key,
+            },
             command,
             shift: m.shift && !plus,
             alt: m.alt,
@@ -162,6 +168,26 @@ commands! {
     Settings, "Settings", "Settings", [Ctrl Comma], Global, "preferences options";
     Palette, "Find any action", "Find any action", [Ctrl Shift P], Global, "";
 }
+impl Row {
+    /// The keys a command starts with on this system.
+    fn preset(&self) -> Chord {
+        if cfg!(target_os = "macos") {
+            mac(self.command).unwrap_or(self.keys)
+        } else {
+            self.keys
+        }
+    }
+}
+/// Command with Space, H and Tab belong to macOS, which never passes them on.
+fn mac(command: Command) -> Option<Chord> {
+    Some(match command {
+        Command::Suggest => chord!(Alt Space),
+        Command::History => chord!(Ctrl Shift H),
+        Command::Next => chord!(Ctrl Shift CloseBracket),
+        Command::Previous => chord!(Ctrl Shift OpenBracket),
+        _ => return None,
+    })
+}
 /// Keys that always do the same thing, for the list in Settings.
 const FIXED: &[(&str, &str)] = &[
     ("Copy", "Ctrl+C"),
@@ -190,14 +216,14 @@ impl Command {
         self.row().words
     }
     fn custom(self, producer: &crate::panel::Producer) -> Option<Chord> {
-        let keys = self.row().keys;
+        let keys = self.row().preset();
         let set = producer.key_binding(self.row().id, keys);
         (set != keys).then_some(set)
     }
     /// The keys in use. A key someone chose wins over another command's default.
     fn keys(self, producer: &crate::panel::Producer) -> Option<Chord> {
         self.custom(producer).or_else(|| {
-            let keys = self.row().keys;
+            let keys = self.row().preset();
             let taken = Self::all().any(|c| c != self && c.custom(producer) == Some(keys));
             (!taken).then_some(keys)
         })
@@ -242,7 +268,7 @@ impl Studio {
     pub(super) fn rebind(&mut self, command: Command, key: Key, modifiers: Modifiers) {
         let row = command.row();
         self.producer
-            .set_key(row.id, Chord::of(key, modifiers), row.keys);
+            .set_key(row.id, Chord::of(key, modifiers), row.preset());
     }
     fn binding(&self, chord: Chord) -> Option<Command> {
         Command::all().find(|c| c.keys(&self.producer) == Some(chord))
@@ -276,12 +302,7 @@ impl Studio {
         if let Some(i) = self.keys.recording
             && let Some(chord) = ui.input(|input| Chord::read(&input.events))
         {
-            let Row {
-                command: cmd,
-                id,
-                keys: default,
-                ..
-            } = ALL[i];
+            let (cmd, id, default) = (ALL[i].command, ALL[i].id, ALL[i].preset());
             if chord.key == Key::Escape {
                 self.keys.recording = None;
                 self.keys.error.clear();
@@ -307,7 +328,7 @@ impl Studio {
         }
         let query = self.keys.search.trim().to_lowercase();
         for (i, row) in ALL.iter().enumerate() {
-            let (id, name, default) = (row.id, row.label, row.keys);
+            let (id, name, default) = (row.id, row.label, row.preset());
             let value = row.command.keys(&self.producer);
             let text = value.map_or_else(|| "None".into(), Chord::display);
             if super::palette::rank(name, &[&text, row.words], &query).is_none() {
@@ -613,6 +634,21 @@ fn every_command_has_its_own_name_and_keys() {
         for b in &ALL[i + 1..] {
             assert!(a.id != b.id && a.keys != b.keys, "{} and {}", a.id, b.id);
         }
+    }
+    let on_mac = |row: &Row| mac(row.command).unwrap_or(row.keys);
+    for (i, a) in ALL.iter().enumerate() {
+        assert!(
+            ALL[i + 1..].iter().all(|b| on_mac(a) != on_mac(b)),
+            "{}",
+            a.id
+        );
+        let keys = on_mac(a);
+        let system = [Key::Space, Key::H, Key::Tab, Key::Q, Key::M].contains(&keys.key);
+        assert!(
+            !(system && keys.command && !keys.shift),
+            "{} is taken",
+            a.id
+        );
     }
     // Names that saved key bindings already use.
     for id in [

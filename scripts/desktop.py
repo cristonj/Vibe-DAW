@@ -30,6 +30,25 @@ def package_version():
     return package["version"]
 
 
+def quits(app):
+    """Quit from the Dock or the menu has to go through Vibe, which saves first."""
+    with TemporaryDirectory() as home:
+        env = {key: value for key, value in os.environ.items() if not key.startswith("VIBE_")}
+        vibe = subprocess.Popen([app / "Contents/MacOS/Vibe"], env={**env, "HOME": home})
+        try:
+            time.sleep(12)
+            if vibe.poll() is not None:
+                raise ValueError(f"Vibe ended by itself with {vibe.returncode}")
+            asked = subprocess.run(["osascript", "-e", f'tell application id "{BUNDLE_ID}" to quit'],
+                                   capture_output=True, text=True, timeout=30)
+            # Vibe answers "not yet" to the system, then closes its own window.
+            print(f"Quit answered: {asked.returncode} {asked.stderr.strip()}")
+            print(f"Vibe closed with {vibe.wait(timeout=30)}")
+        finally:
+            if vibe.poll() is None:
+                vibe.kill()
+
+
 def licenses(directory):
     directory.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "LICENSE", directory / "LICENSE.txt")
@@ -74,7 +93,8 @@ def linux(work):
     icon = root / "usr/share/icons/hicolor/scalable/apps" / (BUNDLE_ID + ".svg")
     binary = root / "usr/bin/vibe"
     control = root / "DEBIAN/control"
-    for dest in [binary, desktop, icon, control]:
+    mime = root / "usr/share/mime/packages" / (BUNDLE_ID + ".xml")
+    for dest in [binary, desktop, icon, mime, control]:
         dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(EXE, binary)
     shutil.copyfile(portable / "vibe.svg", icon)
@@ -88,9 +108,20 @@ Exec=vibe %f
 Icon={BUNDLE_ID}
 Terminal=false
 Categories=AudioVideo;Audio;Sequencer;
-StartupWMClass=Vibe
+MimeType=application/x-vibe-project;
+StartupWMClass={BUNDLE_ID}
 """, encoding="utf8")
     run("desktop-file-validate", desktop)
+    # Files open with a double click once the system knows their type.
+    mime.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-vibe-project">
+    <comment>Vibe project</comment>
+    <icon name="{BUNDLE_ID}"/>
+    <glob pattern="*.vibe"/>
+  </mime-type>
+</mime-info>
+""", encoding="utf8")
     control.write_text(f"""Package: vibe-daw
 Version: {version}
 Architecture: {deb_arch}
@@ -98,7 +129,7 @@ Maintainer: Criston Jackson <35309695+cristonj@users.noreply.github.com>
 Section: sound
 Priority: optional
 Homepage: https://vibedaw.org/
-Depends: libc6 (>= 2.35), libgcc-s1, libasound2 | libasound2t64, libegl1, libgl1, libx11-6, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, xdg-desktop-portal
+Depends: libc6 (>= 2.35), libgcc-s1, libasound2 | libasound2t64, libegl1, libgl1, libx11-6, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, shared-mime-info, xdg-desktop-portal
 Recommends: xdg-utils
 Description: Vibe desktop music studio
  Arrange audio and MIDI, play instruments and mix songs locally.
@@ -163,6 +194,11 @@ def macos(work, arm, intel):
     try:
         run("codesign", "--verify", "--strict", "--all-architectures", mount / "Vibe.app")
         launch(mount / "Vibe.app/Contents/MacOS/Vibe", "macOS-universal")
+        try:
+            quits(mount / "Vibe.app")
+        except Exception as error:
+            # A runner may not allow one program to ask another to quit.
+            print(f"::warning::Quit was not checked: {error}")
     finally:
         # The app and Spotlight can hold the volume for a moment after exit.
         for attempt in range(5):

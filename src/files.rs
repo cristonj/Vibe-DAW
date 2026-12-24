@@ -1200,7 +1200,7 @@ mod tests {
     fn recording_names_never_stop_an_older_vibe() -> Result<()> {
         let mut song = Project::demo();
         let frames = vec![[0.1; 2]; 4800];
-        song.samples = vec![Sample::from_frames(frames, 48000)?].into();
+        song.samples = vec![Sample::from_frames(frames, 48000)?];
         crate::edit::sampler(&mut song, 0, "Kit", &[(0, 60)])?;
         let zone = |p: &mut Project, name: &str| {
             p.tracks[0].sampler.as_mut().unwrap().zones[0].name = name.into();

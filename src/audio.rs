@@ -609,6 +609,9 @@ impl Player {
             SampleFormat::I16 => stream::<i16>(&device, &cfg, recv, meter.clone()),
             SampleFormat::U16 => stream::<u16>(&device, &cfg, recv, meter.clone()),
             SampleFormat::I32 => stream::<i32>(&device, &cfg, recv, meter.clone()),
+            SampleFormat::I24 => stream::<cpal::I24>(&device, &cfg, recv, meter.clone()),
+            SampleFormat::U32 => stream::<u32>(&device, &cfg, recv, meter.clone()),
+            SampleFormat::F64 => stream::<f64>(&device, &cfg, recv, meter.clone()),
             _ => bail!("Unsupported audio device format"),
         }?;
         stream.play()?;
