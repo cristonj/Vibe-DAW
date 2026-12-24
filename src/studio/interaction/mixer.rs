@@ -156,3 +156,56 @@ fn the_pencil_draws_in_one_undo_step_and_other_lanes_open_by_name() {
     assert_eq!(h.studio.lane.target(), AutomationTarget::Pan);
     assert!(h.studio.project == before);
 }
+/// An effect as a song has it, on a computer without the plug-in.
+fn effect(name: &str, instrument: bool) -> crate::plugins::Slot {
+    crate::plugins::Entry {
+        path: "C:/none.vst3".into(),
+        uid: "a".repeat(32),
+        name: name.into(),
+        instrument,
+        controls: vec![],
+        programs: None,
+    }
+    .slot()
+}
+
+#[test]
+fn dragging_an_effect_in_the_rack_matches_the_menu_and_undoes_once() {
+    let mut h = mixer(1440., 2);
+    let rack = [
+        ("Keys", true),
+        ("Echo", false),
+        ("Drive", false),
+        ("Reverb", false),
+    ];
+    h.studio.project.tracks[0].sound = Sound::Keys;
+    h.studio.project.tracks[0].inserts = rack.map(|(n, i)| effect(n, i)).to_vec().into();
+    let track = h.studio.project.tracks[0].clone();
+    h.studio.inserts.open(&track);
+    h.tick(vec![]);
+    let names = |h: &Harness| {
+        let slots = h.studio.project.tracks[0].inserts.iter();
+        slots.map(|s| s.name.clone()).collect::<Vec<_>>()
+    };
+    let row = |h: &mut Harness, name: &str| {
+        for _ in 0..3 {
+            h.tick(vec![]);
+        }
+        let ink = Harness::ink(&h.tick(vec![]), name);
+        // The handle is left of the switch.
+        let left = Harness::ink(&h.tick(vec![]), "1   Keys").left();
+        pos2(left - 54., ink.center().y)
+    };
+    let from = row(&mut h, "4   Reverb");
+    let to = row(&mut h, "2   Echo") - vec2(0., 12.);
+    h.drag(from, to);
+    assert_eq!(names(&h), ["Keys", "Reverb", "Echo", "Drive"]);
+    h.tick(vec![]);
+    h.undo();
+    assert_eq!(names(&h), ["Keys", "Echo", "Drive", "Reverb"]);
+    // Above the instrument is still after it.
+    let from = row(&mut h, "3   Drive");
+    let to = row(&mut h, "1   Keys") - vec2(0., 20.);
+    h.drag(from, to);
+    assert_eq!(names(&h), ["Keys", "Drive", "Echo", "Reverb"]);
+}

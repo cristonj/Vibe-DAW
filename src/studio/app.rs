@@ -332,6 +332,22 @@ impl Studio {
                     crate::edit::fade_out(&mut s.project, 4).expect("the demo has clips");
                     s.open_automation(MASTER, AutomationTarget::Volume);
                 }
+                Ok("vst") => {
+                    let slot = |name: &str| -> crate::plugins::Slot {
+                        serde_json::from_value(serde_json::json!({
+                            "uid": "a".repeat(32), "name": name, "instrument": false,
+                            "bypass": false, "settings": []
+                        }))
+                        .expect("a plain slot")
+                    };
+                    let names = [
+                        "Air EQ", "Tape", "Room", "Glue", "Width", "De-ess", "Slap", "Tilt",
+                        "Limiter",
+                    ];
+                    s.project.tracks[0].inserts = names.map(slot).to_vec().into();
+                    let track = s.project.tracks[0].clone();
+                    s.inserts.open(&track);
+                }
                 Ok("effects") => {
                     for target in [AutomationTarget::Volume, AutomationTarget::Pan] {
                         let points = vec![AutomationPoint::new(0., 0.)];

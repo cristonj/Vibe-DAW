@@ -42,7 +42,7 @@ Compare live playback with offline renders. Reopen saved songs to check automati
 - [x] [#80](https://github.com/cristonj/Vibe-DAW/issues/80) Mixer meters: stereo bars, peak hold, a clip light that stays on, and gain reduction
 - [x] [#81](https://github.com/cristonj/Vibe-DAW/issues/81) Mixer: keep the master visible, reorder strips and show the dB scale
 - [ ] [#88](https://github.com/cristonj/Vibe-DAW/issues/88) Built-in instruments have no sound controls or presets
-- [ ] [#92](https://github.com/cristonj/Vibe-DAW/issues/92) VST3 rack: move a plug-in later, load scan results and raise the limit
+- [x] [#92](https://github.com/cristonj/Vibe-DAW/issues/92) VST3 rack: move a plug-in later, load scan results and raise the limit
 - [ ] [#91](https://github.com/cristonj/Vibe-DAW/issues/91) Browser: sample preview volume, favorites and tags
 
 ## Score and desktop layout

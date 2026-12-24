@@ -180,10 +180,10 @@ Click to add a point. Drag it to change the value or timing, holding **Shift** f
 
 Vibe hosts VST® 3 instruments and effects. VST is a registered trademark of Steinberg Media Technologies GmbH.
 
-Select a track and open **Mixer → VST 3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. **Load** inspects a bundle. **Add** places the chosen instrument or effect on the track.
+Select a track and open **Mixer → VST 3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. **Load** checks a bundle and adds its plug-in to the track. If the bundle holds several, choose one with **Add**. **Load all** checks every bundle in a separate process and adds the ones that work to your library. A plug-in that crashes or hangs is listed with the reason, and the rest continue.
 
 - A MIDI track can start with one instrument in place of its built-in sound. MIDI and audio tracks can both host effects. The rack holds up to 16 inserts in total and feeds the built-in mixer.
-- Pick a slot to search its controls, drag a slider, or double-click to restore its starting value. Use the switch to bypass it. **Earlier** changes the order of the effects.
+- Pick a slot to search its controls, drag a slider, or double-click to restore its starting value. Use the switch to bypass it. Drag the dots beside an effect to change the order, or select them and press **Up** or **Down**.
 - Load only trusted plug-ins. They run inside Vibe and a faulty plug-in can interrupt the app. Wait for the saved check before trying a new plug-in. Vibe hosts them in stereo.
 - **Open window** shows the plug-in's own window. Moves there reach the song as you make them and can be undone. The window runs on a silent copy, so keys and meters in it make no sound.
 - **Presets** opens the plug-in's sounds in the **Browser**: its built-in programs and the `.vstpreset` files in the standard folders. Click one to hear it on the selected track. Many plug-ins keep sounds in a format of their own. Choose those in the plug-in's window.

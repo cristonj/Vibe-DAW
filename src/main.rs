@@ -67,6 +67,14 @@ fn main() -> eframe::Result {
         speech::listen();
         return Ok(());
     }
+    // One plug-in, loaded here so that a crash cannot reach the open song.
+    if std::env::args().nth(1).as_deref() == Some(plugins::SURVEY) {
+        if let Err(e) = plugins::check() {
+            eprintln!("{e:#}");
+            std::process::exit(1)
+        }
+        return Ok(());
+    }
     // Test captures never read or update the musician's window and panel layout.
     let scratch = std::env::var_os("VIBE_SCREENSHOT")
         .map(|_| tempfile::tempdir().expect("isolated screenshot layout"));
