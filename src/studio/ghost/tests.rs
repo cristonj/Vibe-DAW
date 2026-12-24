@@ -301,7 +301,7 @@ fn switched_off_means_off_even_when_asked() {
     assert!(!d.studio.ghost.active());
     assert!(d.studio.last_status.contains("Settings"));
     // The choice is stored with the other studio preferences.
-    let saved = serde_json::to_string(&prefs).unwrap();
+    let saved = serde_json::to_string(&d.studio.producer.studio_prefs()).unwrap();
     assert!(saved.contains("\"autocomplete\":[false,false,false,false]"));
 }
 

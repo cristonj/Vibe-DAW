@@ -955,6 +955,27 @@ fn lyrics_accept_multiline_input_and_empty_delete_is_safe() {
 // Arrangement ruler, automation and clip menus
 
 #[test]
+fn export_selection_opens_on_the_selected_bars() {
+    let mut h = Harness::new(1440., 1.);
+    h.studio.dock = Dock::Mixer;
+    h.studio.selected_range = Some((4., 12.));
+    h.tick(vec![]);
+    h.click("Selected 2 – 3");
+    let tools = Harness::ink(&h.tick(vec![]), "Time selection and song tools").center();
+    for _ in 0..4 {
+        h.tick(vec![Event::PointerMoved(tools)]);
+    }
+    h.click("Export selection…");
+    h.size = vec2(800., 620.);
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    assert!(h.studio.mix.open);
+    Harness::ink(&out, "Bars 2 – 3");
+    Harness::ink(&out, "Let the ending ring");
+    assert!(Harness::ink(&out, "Choose file…").bottom() < 620.);
+}
+
+#[test]
 fn dragging_the_loop_strip_uses_whole_bars_and_leaves_the_playhead_alone() {
     let mut h = Harness::new(1440., 1.25);
     h.studio.dock = Dock::Mixer;

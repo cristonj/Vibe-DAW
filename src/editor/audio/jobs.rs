@@ -80,32 +80,6 @@ pub(crate) fn render(s: &Studio, ids: Vec<edit::ClipId>, bounce: bool) {
         edit::bounce(p, &tracks, "Bounce", a, frames)
     });
 }
-pub(crate) fn export(s: &mut Studio, a: f32, b: f32) {
-    let dialog = picker::Dialog::save("Selection.wav").filter("WAV", &["wav"]);
-    s.ask_path(dialog, move |s, path| {
-        export_to(s, path, a, b);
-        Ok(())
-    });
-}
-fn export_to(s: &Studio, path: std::path::PathBuf, a: f32, b: f32) {
-    let target = path.clone();
-    let again = again(move |s| export_to(s, target.clone(), a, b));
-    start(
-        s,
-        "Exporting selection",
-        Reads::Nothing,
-        again,
-        move |p, progress| {
-            let stop = progress.part(0., 0.9).frames(length(p, a, b));
-            let frames = crate::audio::render_range(p, a, b, None, true, &stop)?;
-            progress.check()?;
-            crate::files::atomic(&path, |file| {
-                crate::files::write_wav_24(&frames, 48_000, std::io::BufWriter::new(file))
-            })?;
-            Ok(format!("Exported {}", path.display()))
-        },
-    );
-}
 /// Writes what is sung in these clips as timed lyrics.
 pub(crate) fn lyrics(s: &Studio, ids: Vec<edit::ClipId>) {
     if ids.is_empty() {

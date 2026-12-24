@@ -64,9 +64,11 @@ pub(crate) struct Account {
 }
 /// Studio-wide defaults. Every field is optional on disk, so older files load
 /// and newer fields are ignored rather than rejected.
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub(crate) struct StudioPrefs {
+    pub mix: crate::audio::MixOptions,
+    pub export_folder: Option<std::path::PathBuf>,
     /// Open and pin master, lyrics and find in newly opened projects.
     pub auto_panels: [bool; 3],
     pub prompt: crate::studio::prompter::Options,
@@ -99,6 +101,8 @@ pub(crate) struct StudioPrefs {
 impl Default for StudioPrefs {
     fn default() -> Self {
         Self {
+            mix: Default::default(),
+            export_folder: None,
             auto_panels: [false; 3],
             prompt: Default::default(),
             snap: crate::editor::Snap::SIXTEENTH,
@@ -129,6 +133,18 @@ impl StudioPrefs {
         let d = Self::default();
         let fix =
             |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        if !self.mix.format.rates().contains(&self.mix.rate) {
+            self.mix.rate = d.mix.rate;
+        }
+        if !matches!(self.mix.bits, 16 | 24)
+            && !(self.mix.bits == 32 && self.mix.format == crate::audio::Format::Wav)
+        {
+            self.mix.bits = d.mix.bits;
+        }
+        if ![96, 128, 192, 256, 320].contains(&self.mix.kbps) {
+            self.mix.kbps = d.mix.kbps;
+        }
+        self.mix.target = self.mix.target.map(|value| fix(value, -70., 0., -14.));
         self.zoom = fix(
             self.zoom,
             crate::studio::ZOOM_MIN,
@@ -441,7 +457,7 @@ impl Producer {
         self.remember();
     }
     pub(crate) fn studio_prefs(&self) -> StudioPrefs {
-        self.prefs.studio.sanitized()
+        self.prefs.studio.clone().sanitized()
     }
     pub(crate) fn set_studio_prefs(&mut self, prefs: StudioPrefs) {
         if self.prefs.studio != prefs {
@@ -607,5 +623,23 @@ mod tests {
         assert!(!saved.select(Provider::Google, &mut Connected::default()));
         fs::write(&path, b"{broken").unwrap();
         assert_eq!(Preferences::read(&path), Preferences::default());
+    }
+
+    #[test]
+    fn export_preferences_load_old_files_and_keep_song_details_private() {
+        let mut prefs: StudioPrefs = serde_json::from_str(r#"{"zoom":2.0}"#).unwrap();
+        assert_eq!(prefs.mix, crate::audio::MixOptions::default());
+        assert!(prefs.export_folder.is_none());
+        prefs.mix.format = crate::audio::Format::Flac;
+        prefs.mix.bits = 16;
+        prefs.mix.artist = "Artist".into();
+        prefs.export_folder = Some("Exports".into());
+        let mut saved = prefs.clone();
+        saved.mix.title = "Only this song".into();
+        saved.mix.cover = Some("photo.jpg".into());
+        saved.mix.range = Some((4., 8.));
+        let restored: StudioPrefs =
+            serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        assert_eq!(prefs, restored);
     }
 }

@@ -31,7 +31,7 @@ Exercise real input and output hardware, including device changes and monitoring
 - [ ] [#85](https://github.com/cristonj/Vibe-DAW/issues/85) Audio settings need buffer size, sample rate, output pair and ASIO
 - [ ] [#86](https://github.com/cristonj/Vibe-DAW/issues/86) Recording: input monitoring, more than one input, and recording without a dialog
 - [ ] [#89](https://github.com/cristonj/Vibe-DAW/issues/89) Audio tools: adjustable strength and a before/after preview
-- [ ] [#87](https://github.com/cristonj/Vibe-DAW/issues/87) Export: dither, loudness target, a range, fades and tags
+- [x] [#87](https://github.com/cristonj/Vibe-DAW/issues/87) Export: dither, loudness target, a range, fades and tags
 
 ## Mixer, instruments and automation
 

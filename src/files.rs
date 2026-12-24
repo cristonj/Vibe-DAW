@@ -568,27 +568,20 @@ pub fn cloud_file(p: &Project) -> Result<Value> {
     Ok(serde_json::to_value(doc)?)
 }
 
-/// Writes stereo audio as uncompressed 24-bit integer WAV.
-pub(crate) fn write_wav_24(
-    frames: &[[f32; 2]],
-    rate: u32,
-    out: impl Write + std::io::Seek,
-) -> Result<()> {
-    ensure!(!frames.is_empty(), "No audio frames");
-    let mut writer = hound::WavWriter::new(
-        out,
-        hound::WavSpec {
-            channels: 2,
-            sample_rate: rate,
-            bits_per_sample: 24,
-            sample_format: hound::SampleFormat::Int,
-        },
-    )?;
-    for value in frames.iter().flatten() {
-        writer.write_sample((value.clamp(-1., 1.) * 8_388_607.).round() as i32)?;
-    }
-    writer.finalize()?;
-    Ok(())
+pub(crate) fn read_cover(path: &Path) -> Result<(&'static str, Vec<u8>)> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    File::open(path)?.take(1 << 24).read_to_end(&mut data)?;
+    ensure!(
+        data.len() < (1 << 24) - 64,
+        "Choose a cover smaller than 16 MB"
+    );
+    let mime = match image::guess_format(&data)? {
+        image::ImageFormat::Png => "image/png",
+        image::ImageFormat::Jpeg => "image/jpeg",
+        _ => anyhow::bail!("Choose a PNG or JPEG cover"),
+    };
+    Ok((mime, data))
 }
 
 /// Deduplicates recordings with identical decoded audio (preferring the smaller
