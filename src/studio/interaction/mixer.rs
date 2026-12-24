@@ -310,3 +310,35 @@ fn the_master_volume_is_in_view_at_every_width_and_the_loop_resets_in_one_click(
     assert_eq!((p.loop_start, p.loop_end), whole);
     assert!(h.studio.selected_range.is_none() && !shown(&h.tick(vec![])));
 }
+
+#[test]
+fn the_highest_level_stays_clear_of_the_keys_above_it() {
+    for (height, tall) in [(680., false), (1100., true)] {
+        let mut h = mixer(1440., 3);
+        h.size.y = height;
+        h.tick(vec![]);
+        if tall {
+            let key = Id::new(("dock", h.studio.workspace.id, h.studio.panes.collapsed));
+            let dock = containers::panel::PanelState::load(&h.ctx, key).unwrap();
+            let edge = dock.rect.center_top();
+            h.drag(edge, edge - vec2(0., 200.));
+        }
+        let mut levels = crate::audio::Levels::default();
+        levels.tracks[..3].fill([0.5; 2]);
+        (levels.mix, levels.over) = ([0.5; 2], 0.5);
+        let ids: Vec<_> = h.studio.project.tracks.iter().map(|t| t.id.0).collect();
+        h.studio.meters.hear(ids.into_iter(), &levels, 0.02);
+        h.tick(vec![]);
+        let out = h.tick(vec![]);
+        let all = |text: &str| Harness::spots(&out, text);
+        let numbers = all("−6.0");
+        assert_eq!(numbers.len(), 4, "{height}");
+        // The face behind a number over 0 dB is 13 points high.
+        let top = numbers.iter().map(|at| at.y).fold(f32::MAX, f32::min) - 6.5;
+        let keys = all("Effects");
+        let keys = keys.iter().filter(|at| at.x > 330.).map(|at| at.y + 12.);
+        assert_eq!(keys.clone().count() > 1, tall, "{height}");
+        let above = keys.fold(all("STEREO")[0].y + 5., f32::max);
+        assert!(top - above > 3., "{height}: {above} to {top}");
+    }
+}

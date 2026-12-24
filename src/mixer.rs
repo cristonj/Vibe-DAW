@@ -693,10 +693,11 @@ impl Studio {
             );
             (&mut t.volume_db, self.meters.track(t.id.0))
         };
+        // The highest level has a row of its own under the pan or the effects key.
         // The same gain must land on the same row, including Master.
         let end = bot - 60.;
         let at = Rect::from_min_max(
-            pos2(r.left(), top + if low { 65. } else { 90. }),
+            pos2(r.left(), top + if low { 69. } else { 98. }),
             pos2(r.right(), end),
         );
         let ask = live.run(handle, value, lane, |v, auto, link| {
