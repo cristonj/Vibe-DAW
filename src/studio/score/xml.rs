@@ -25,12 +25,33 @@ pub(in crate::studio) fn save(path: &Path, p: &Project, o: &Score) -> Result<()>
     })
 }
 pub(in crate::studio) fn write_score(w: &mut impl Write, p: &Project, o: &Score) -> Result<()> {
+    let words = sheet::Words::of(p);
     writeln!(
         w,
         r#"<?xml version="1.0" encoding="UTF-8"?>
-<score-partwise version="4.0"><work><work-title>{}</work-title></work><part-list>"#,
-        escape(&p.name)
+<score-partwise version="4.0"><work><work-title>{}</work-title></work>"#,
+        escape(words.heading(p))
     )?;
+    let (composer, rights) = (words.composer.trim(), words.footer.trim());
+    if !composer.is_empty() || !rights.is_empty() {
+        write!(w, "<identification>")?;
+        if !composer.is_empty() {
+            let name = escape(composer);
+            write!(w, r#"<creator type="composer">{name}</creator>"#)?;
+        }
+        if !rights.is_empty() {
+            write!(w, "<rights>{}</rights>", escape(rights))?;
+        }
+        writeln!(w, "</identification>")?;
+    }
+    if !words.subtitle.trim().is_empty() {
+        writeln!(
+            w,
+            r#"<credit page="1"><credit-type>subtitle</credit-type><credit-words>{}</credit-words></credit>"#,
+            escape(words.subtitle.trim())
+        )?;
+    }
+    writeln!(w, "<part-list>")?;
     for (i, (part, t)) in o.active(p).enumerate() {
         writeln!(
             w,

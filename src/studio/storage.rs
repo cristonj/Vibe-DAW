@@ -6,6 +6,8 @@ use anyhow::ensure;
 
 pub(super) enum Finished {
     Exported(PathBuf),
+    /// Pages for the program that prints them.
+    Printed(PathBuf),
     Opened(Project, PathBuf, bool, Option<Stamp>, Option<String>),
     Imported(import::Added),
     MidiTempo(import::Request),
@@ -42,6 +44,20 @@ impl Studio {
         self.file_job("Exporting sheet music…", false, move |p| {
             score::save(&path, &p, &options)?;
             Ok(Finished::Exported(path))
+        })
+    }
+    /// Writes the pages, then opens them to print unless they were saved to keep.
+    pub(super) fn export_pages(&mut self, path: PathBuf, options: score::Score, print: bool) {
+        self.file_job("Exporting sheet music…", false, move |p| {
+            if let Some(folder) = path.parent().filter(|_| print) {
+                std::fs::create_dir_all(folder)?;
+            }
+            score::save_pdf(&path, &p, &options)?;
+            Ok(if print {
+                Finished::Printed(path)
+            } else {
+                Finished::Exported(path)
+            })
         })
     }
     /// Writes a separate copy. The open song keeps its own file, link and unsaved state.
@@ -177,6 +193,10 @@ impl Studio {
                 self.error = Some(format!("{} {e:#}", job.label))
             }
             Ok(Finished::Exported(path)) => self.status = format!("Exported · {}", path.display()),
+            Ok(Finished::Printed(path)) => match exports::launch(&path) {
+                Ok(()) => self.status = "Opened the pages to print".into(),
+                Err(e) => self.error = Some(format!("Vibe couldn’t open the pages. {e}")),
+            },
             Ok(Finished::Saved(path, then, stamp_at_save, optimized)) => {
                 let mut snapshot = job.snapshot;
                 if let Some(saved) = optimized {

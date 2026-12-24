@@ -340,15 +340,19 @@ The logo responds to the pointer and follows the beat during playback. It stays 
 
 ## Sheet music
 
-Open **File → Sheet music** or use the button in **Notes & lyrics**. In a compact File menu, look under **Arrangement**. Select clips in the arrangement and choose **Selected** to see just their tracks. **Only current** isolates one staff. Switch individual parts on or off and select the part name to edit its notation.
+Open **File → Sheet music** or use the button in **Notes & lyrics**. In a compact File menu, look under **Arrangement**. Select clips in the arrangement and choose **Selected** to see just their tracks. **Current** isolates one staff. Switch individual parts on or off and select the part name to edit its notation.
 
 Vibe can also write down recordings. Audio tracks are on from the start. Vibe listens to them in the background, then adds their notes to the page. Switch off any you do not want written down. The notes follow the clip's trim, loop, stretch and pitch, and the recording stays unchanged. It works best on one voice or instrument at a time, playing a line or simple chords. A recorded drum kit is written on a percussion staff: kick, snare, hats, toms and cymbals. Noise and full mixes have no clear notes to write. Vibe leaves out what it is not sure about. Check fast runs, dense chords and quiet notes by ear.
 
-**Section** offers the whole song, current clip, loop, selected bars and named markers. You can also enter inclusive start and end bars. Click a bar to seek. Display options control paper color, note labels, playback following, markers and muted clips. During playback the marker glides from note to note while the page stays still, then the page moves ahead when the next bar needs room. The clef, key and meter stay at the left edge. Zoom from 25% to 200%.
+**Section** offers the whole song, current clip, loop, selected bars and named markers. You can also enter inclusive start and end bars. Click a bar to seek. Display options control paper color, note labels, playback following, markers and muted clips. During playback the marker glides from note to note while the page stays still, then the page moves ahead when the next bar needs room. The clef, key and meter stay at the left edge. **Display → Even timing** gives every beat the same room instead, so the music slides past at one speed. Zoom from 25% to 200% with the buttons, a pinch or Ctrl+wheel.
+
+**Pages** shows the music as it prints, with the marker moving from line to line. Click a bar to seek. **Title & paper** sets the title, subtitle, composer and a footer, which are saved with the song. Choose A4 or Letter, the size of the notes, and whether each part gets its own pages to hand out.
+
+**Export** has three choices for the chosen parts and bars. **PDF** saves the pages with sharp lines and text you can search. **Print** opens those pages in your PDF viewer, ready to print. **MusicXML** is for editing the notes in another notation program.
 
 **Grid** sets the shortest note Vibe writes. With **Triplets** on, beats played in thirds are written as triplets.
 
-Pick an instrument to set the clef and written transposition, or supply your own name, clef and offset. Turn off **Concert pitch** to see transposed parts. Piano parts get two staves, with the notes shared between the hands.
+Pick an instrument to set the clef and written transposition, or supply your own name, clef and offset. Turn off **Concert pitch** to see transposed parts. **Written pitch** shows how far above or below the sound the player reads, such as +2 semitones for a trumpet in B♭. Piano parts get two staves, with the notes shared between the hands.
 
 Guitar and bass guitar show tablature under the notes. Lines are strings with the lowest at the bottom, and numbers are frets. A number in brackets is still ringing from before. **Show** switches between notes, tab or both. **Tuning** picks the simplest tuning that reaches every note, or you can choose one, such as drop D or five strings. Vibe places the frets so the hand moves as little as it can.
 
@@ -356,7 +360,7 @@ Guitar and bass guitar show tablature under the notes. Lines are strings with th
 
 **Fingering** adds finger numbers for piano, violin, viola, cello and double bass, valves for trumpet and tuba, and slide positions for trombone. The line under the switch explains the numbers. They are a starting point. Check them against the phrase and your own hands.
 
-**Export MusicXML** writes the chosen parts and bars with the displayed rhythm grid, key and meter. The grid rounds performance timing for reading. Sustained notes crossing other attacks are tied. Tab, tuning, triplets and fingering are included. Use a notation editor for final engraving and printing. Score settings leave the arrangement and playback unchanged.
+A MusicXML file has the chosen parts and bars with the displayed rhythm grid, key and meter, and the title, composer and footer. The grid rounds performance timing for reading. Sustained notes crossing other attacks are tied. Tab, tuning, triplets and fingering are included. Score settings leave the arrangement and playback unchanged.
 
 ## Producer setup
 

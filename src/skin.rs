@@ -15,6 +15,10 @@ pub use theme::*;
 pub use widgets::*;
 
 pub fn install_fonts(ctx: &Context) {
+    ctx.set_fonts(fonts());
+}
+/// Every face Vibe writes with, on screen and in a PDF.
+pub fn fonts() -> FontDefinitions {
     let mut f = FontDefinitions::default();
     // Medium for words and Bold for names, so small labels stay strong on black.
     // The same faces on every system keep each label's width independent of the
@@ -99,7 +103,7 @@ pub fn install_fonts(ctx: &Context) {
     );
     f.families
         .insert(FontFamily::Name("notation".into()), vec!["notation".into()]);
-    ctx.set_fonts(f);
+    f
 }
 #[test]
 fn letters_of_other_languages_and_lines_have_a_shape() {

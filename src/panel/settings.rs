@@ -150,6 +150,8 @@ pub(crate) struct StudioPrefs {
     /// Master volumes to come back to, loudest first.
     pub volumes: Vec<f32>,
     pub record: RecordPrefs,
+    /// The paper that sheet music prints on.
+    pub sheet: crate::studio::SheetSetup,
     /// Look for a new Vibe release at launch.
     pub check_updates: bool,
 }
@@ -181,6 +183,7 @@ impl Default for StudioPrefs {
             preview: 0.,
             volumes: Vec::new(),
             record: Default::default(),
+            sheet: Default::default(),
             check_updates: true,
         }
     }

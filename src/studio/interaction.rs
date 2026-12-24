@@ -817,7 +817,8 @@ fn sheet_music_keeps_notation_inside_the_page() {
                     .all(|g| g.clip_rect.right() <= sheet.right() - 8.),
                 "notation exceeds right inset at {width}"
             );
-            h.click("+");
+            // A pinch over the music makes it larger.
+            h.tick(vec![Event::PointerMoved(sheet.center()), Event::Zoom(1.12)]);
         }
     }
 }
@@ -1989,20 +1990,44 @@ fn right_click_track_rename_text_box_stays_open_on_click() {
     );
 }
 
+#[test]
+fn a_title_for_the_sheet_music_stays_with_the_song_and_can_be_undone() {
+    let mut h = Harness::new(1440., 1.);
+    let ctx = h.ctx.clone();
+    h.studio.open_score(&ctx);
+    h.tick(vec![]);
+    h.click("Title & paper");
+    let out = h.tick(vec![]);
+    // The box shows the name of the song until it has a title of its own.
+    let label = Harness::ink(&out, "Title");
+    h.click_at(pos2(label.left() + 130., label.center().y));
+    h.tick(vec![Event::Text("Lento".into())]);
+    let saved = |h: &Harness| {
+        let all = h.studio.project.extensions.as_ref()?;
+        Some(all.get("sheet")?.get("title")?.as_str()?.to_owned())
+    };
+    assert_eq!(saved(&h).as_deref(), Some("Lento"));
+    h.click("Parts");
+    h.tick(vec![]);
+    h.studio.queue(Action::Undo);
+    h.tick(vec![]);
+    assert_eq!(saved(&h), None);
+}
+
 #[cfg(windows)]
 #[test]
 fn a_panel_over_the_top_bar_keeps_its_clicks() {
     let mut h = Harness::new(1440., 1.);
     let ctx = h.ctx.clone();
-    h.studio.open_score(&ctx);
+    h.studio.floating.lyrics.open = true;
     h.tick(vec![]);
-    let title = Harness::ink(&h.tick(vec![]), "Sheet music").center();
+    let title = Harness::ink(&h.tick(vec![]), "Paste lyrics").center();
     h.drag(title, pos2(title.x - 90., 22.));
     for _ in 0..2 {
         h.tick(vec![]);
     }
     let out = h.tick(vec![]);
-    let title = Harness::ink(&out, "Sheet music").center();
+    let title = Harness::ink(&out, "Paste lyrics").center();
     assert!(title.y < 60., "the panel is not over the bar: {title:?}");
     let floating = ctx.layer_id_at(title).unwrap();
     assert_eq!(floating.order, Order::Middle);

@@ -11,6 +11,7 @@ pub(crate) mod aiff;
 pub(crate) mod exchange;
 pub(crate) mod flac;
 mod name;
+pub(crate) mod pdf;
 use crate::model::*;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};

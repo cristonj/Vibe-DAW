@@ -36,7 +36,7 @@ mod recent;
 mod recording;
 pub(crate) use recording::{RECORD_SECONDS, Route, dictate, record};
 mod score;
-pub(crate) use score::inspect_score;
+pub(crate) use score::{inspect_score, sheet::Setup as SheetSetup};
 mod selection;
 pub(crate) use selection::EditTarget;
 mod settings;

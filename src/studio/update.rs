@@ -403,6 +403,7 @@ impl eframe::App for Studio {
             self.plugin_ui(ctx);
             self.lyric_files(ctx);
         }
+        self.score_window(ctx);
         history::show(ctx, self);
         self.palette_window(ctx);
         self.prompter_ui(ctx);
@@ -520,7 +521,6 @@ impl eframe::App for Studio {
             self.history.versions.github_open = true;
         }
         self.history.versions.github_window(ctx, &self.project);
-        self.score_window(ctx);
         self.mix_window(ctx);
         self.store_prefs();
         self.dialogs(ctx);
