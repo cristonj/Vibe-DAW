@@ -129,8 +129,8 @@ Maintainer: Criston Jackson <35309695+cristonj@users.noreply.github.com>
 Section: sound
 Priority: optional
 Homepage: https://vibedaw.org/
-Depends: libc6 (>= 2.35), libgcc-s1, libasound2 | libasound2t64, libegl1, libgl1, libx11-6, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, shared-mime-info, xdg-desktop-portal
-Recommends: xdg-utils
+Depends: libc6 (>= 2.35), libgcc-s1, libasound2 | libasound2t64, libegl1, libgl1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, shared-mime-info, xdg-desktop-portal
+Recommends: xdg-utils, desktop-file-utils, fonts-dejavu-core, rtkit
 Description: Vibe desktop music studio
  Arrange audio and MIDI, play instruments and mix songs locally.
 """, encoding="utf8")
