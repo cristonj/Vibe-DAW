@@ -861,8 +861,7 @@ fn render(
             },
             generation,
             epoch,
-            peak: 0.,
-            levels: [0.; MAX_TRACKS],
+            levels: Levels::default(),
             finished: false,
         };
         engine.tap = meter.scope.channel.load(Relaxed) as usize;
@@ -878,7 +877,7 @@ fn render(
                 b.finished = true;
                 break;
             };
-            b.peak = b.peak.max(frame[0].abs()).max(frame[1].abs());
+            renderer::raise(&mut b.levels.mix, frame);
             *f = frame;
             *tap = engine.tapped;
             *at = Some(engine.position as i64 - 1);
@@ -892,8 +891,10 @@ fn render(
                 click.mix(at, f, levels);
             }
         }
-        b.levels = engine.peaks;
-        engine.peaks.fill(0.);
+        b.levels.tracks = engine.peaks;
+        b.levels.over = std::mem::take(&mut engine.over);
+        b.levels.cut = engine.cut();
+        engine.peaks.fill([0.; 2]);
         ended = b.finished;
         if output.push(b).is_err() {
             return;

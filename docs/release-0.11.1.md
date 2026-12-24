@@ -7,7 +7,7 @@ The 37 issues open on 2026-12-23 are the starting scope. Each issue links to its
 - #59 and #95 share key handling. Check the piano roll, status text and suggestions in F minor before changing spelling rules.
 - #92 already has a higher insert limit. Check scan results and reordering separately.
 - #121 already has a smoother score marker. Use the measurements in the report to check speed and backward motion.
-- #99?101 include work beyond local take management, mixer feedback and the first accessibility pass.
+- #99–101 include work beyond local take management, mixer feedback and the first accessibility pass.
 - #105 now defaults to an unchecked box. Check session lifetime and the separate account deletion request.
 - #106 needs a fresh comparison after the shortcut and import documentation updates.
 
@@ -15,14 +15,14 @@ The 37 issues open on 2026-12-23 are the starting scope. Each issue links to its
 
 Record from bar 1 with a count-in across tempo, key, meter and automation changes. Compare playback and export against the same song without a count-in. Check sampler audition during playback and track colors after a reorder.
 
-- [ ] [#56](https://github.com/cristonj/Vibe-DAW/issues/56) Recording with a count-in at the start of the song plays automation, meter and key changes early
-- [ ] [#60](https://github.com/cristonj/Vibe-DAW/issues/60) Tempo controls ignore tempo changes: the toolbar and Tap tempo only edit the opening tempo
-- [ ] [#61](https://github.com/cristonj/Vibe-DAW/issues/61) Clicking a piano key plays the wrong sound on sampler tracks, and nothing during playback
-- [ ] [#77](https://github.com/cristonj/Vibe-DAW/issues/77) Add a metronome
-- [ ] [#58](https://github.com/cristonj/Vibe-DAW/issues/58) Track colors change when you add, delete or reorder tracks
-- [ ] [#76](https://github.com/cristonj/Vibe-DAW/issues/76) Find is case-sensitive, shows no count and asks for raw MIDI numbers
-- [ ] [#95](https://github.com/cristonj/Vibe-DAW/issues/95) Song key should be a picker, not free text
-- [ ] [#59](https://github.com/cristonj/Vibe-DAW/issues/59) Piano roll spells every black key as a sharp, even in flat keys
+- [x] [#56](https://github.com/cristonj/Vibe-DAW/issues/56) Recording with a count-in at the start of the song plays automation, meter and key changes early
+- [x] [#60](https://github.com/cristonj/Vibe-DAW/issues/60) Tempo controls ignore tempo changes: the toolbar and Tap tempo only edit the opening tempo
+- [x] [#61](https://github.com/cristonj/Vibe-DAW/issues/61) Clicking a piano key plays the wrong sound on sampler tracks, and nothing during playback
+- [x] [#77](https://github.com/cristonj/Vibe-DAW/issues/77) Add a metronome
+- [x] [#58](https://github.com/cristonj/Vibe-DAW/issues/58) Track colors change when you add, delete or reorder tracks
+- [x] [#76](https://github.com/cristonj/Vibe-DAW/issues/76) Find is case-sensitive, shows no count and asks for raw MIDI numbers
+- [x] [#95](https://github.com/cristonj/Vibe-DAW/issues/95) Song key should be a picker, not free text
+- [x] [#59](https://github.com/cristonj/Vibe-DAW/issues/59) Piano roll spells every black key as a sharp, even in flat keys
 
 ## Audio devices, recording and export
 
@@ -39,8 +39,8 @@ Compare live playback with offline renders. Reopen saved songs to check automati
 
 - [ ] [#79](https://github.com/cristonj/Vibe-DAW/issues/79) Automate the master volume, so a song can fade out
 - [ ] [#90](https://github.com/cristonj/Vibe-DAW/issues/90) Automation: several lanes at once, bars instead of beats, and freehand drawing
-- [ ] [#80](https://github.com/cristonj/Vibe-DAW/issues/80) Mixer meters: stereo bars, peak hold, a clip light that stays on, and gain reduction
-- [ ] [#81](https://github.com/cristonj/Vibe-DAW/issues/81) Mixer: keep the master visible, reorder strips and show the dB scale
+- [x] [#80](https://github.com/cristonj/Vibe-DAW/issues/80) Mixer meters: stereo bars, peak hold, a clip light that stays on, and gain reduction
+- [x] [#81](https://github.com/cristonj/Vibe-DAW/issues/81) Mixer: keep the master visible, reorder strips and show the dB scale
 - [ ] [#88](https://github.com/cristonj/Vibe-DAW/issues/88) Built-in instruments have no sound controls or presets
 - [ ] [#92](https://github.com/cristonj/Vibe-DAW/issues/92) VST3 rack: move a plug-in later, load scan results and raise the limit
 - [ ] [#91](https://github.com/cristonj/Vibe-DAW/issues/91) Browser: sample preview volume, favorites and tags
@@ -71,7 +71,7 @@ Pair a real phone and check take placement, undo and VoiceOver. Measure image tr
 - [ ] [#101](https://github.com/cristonj/Vibe-DAW/issues/101) Phone app accessibility: missing labels, small text and small targets
 - [ ] [#104](https://github.com/cristonj/Vibe-DAW/issues/104) Landing page sends 2880-pixel screenshots to phones
 - [ ] [#105](https://github.com/cristonj/Vibe-DAW/issues/105) Web sign-in remembers the computer by default
-- [ ] [#106](https://github.com/cristonj/Vibe-DAW/issues/106) Guide and docs: mistakes and outdated statements
+- [x] [#106](https://github.com/cristonj/Vibe-DAW/issues/106) Guide and docs: mistakes and outdated statements
 
 ## Release checks
 

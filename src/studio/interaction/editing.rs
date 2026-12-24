@@ -26,7 +26,7 @@ impl Harness {
             self.tick(vec![Event::Text(c.into())]);
         }
     }
-    fn undo(&mut self) {
+    pub(super) fn undo(&mut self) {
         self.studio.perform(Action::Undo).unwrap();
         self.tick(vec![]);
     }

@@ -80,8 +80,7 @@ impl Studio {
             }
         }
         if !self.playing {
-            self.levels.fill(0.);
-            self.levels_master = 0.;
+            self.meters.stop();
             self.playhead = Playhead::default();
         }
         self.poll_export(ctx);
@@ -89,7 +88,7 @@ impl Studio {
         if self.playing
             && let Some(p) = &self.player
         {
-            let (beat, peak, ended, failed) = p.status();
+            let (beat, ended, failed) = p.status();
             let dt = f64::from(ctx.input(|i| i.unstable_dt).clamp(0., 0.25));
             let song = &self.project;
             let heard = p.audible_position().map_or(beat, |(beat, elapsed)| {
@@ -105,18 +104,13 @@ impl Studio {
             });
             // A count-in before bar 1 has nowhere to show the playhead.
             self.beat = heard.max(0.);
-            // Release is time-based so a faster monitor does not shorten the meter tail.
-            let release = (-7.67 * ctx.input(|i| i.unstable_dt).clamp(0., 0.25)).exp();
-            self.peak = peak.max(self.peak * release);
-            self.levels_master = self.peak;
+            let ids = song.tracks.iter().map(|t| t.id.0);
+            self.meters.hear(ids, &p.take_levels(), dt as f32);
             // Measuring costs a transform per frame. Skip it while nothing shows it.
             let effects = &self.floating.effects;
             let followed = effects.open.then(|| effects.track(song)).flatten();
             if followed.is_some() || self.floating.master.open {
                 p.listen(&mut self.heard, followed);
-            }
-            for (l, n) in self.levels.iter_mut().zip(p.levels()) {
-                *l = n.max(*l * release)
             }
             if failed {
                 self.player = None;
@@ -198,7 +192,7 @@ impl eframe::App for Studio {
         }
         self.poll(ctx);
         if self.capture.is_some() {
-            showcase::meters(&mut self.levels, &mut self.levels_master);
+            self.showcase_meters();
         }
         if !self.playing {
             self.producer.audition_end = None;

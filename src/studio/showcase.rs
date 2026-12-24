@@ -42,16 +42,32 @@ pub(super) fn heard() -> bool {
 }
 
 /// `VIBE_LEVELS` lights the meters, which are dark while nothing plays.
-pub(super) fn meters(tracks: &mut [f32], master: &mut f32) {
-    if asked("VIBE_LEVELS") {
-        for (i, level) in tracks.iter_mut().enumerate() {
-            *level = 0.08 + 0.62 * (i as f32 * 2.4).sin().powi(2);
-        }
-        *master = 0.6;
+fn meters() -> audio::Levels {
+    let mut l = audio::Levels::default();
+    for (i, level) in l.tracks.iter_mut().enumerate() {
+        let v = 0.08 + 0.62 * (i as f32 * 2.4).sin().powi(2);
+        *level = [v, v * 0.84];
     }
+    (l.mix, l.over) = ([0.6, 0.56], 0.71);
+    l.cut = [[0., 4.2, 0.], [0., 2.1, 1.3]];
+    l
 }
 
 impl Studio {
+    pub(super) fn showcase_meters(&mut self) {
+        // "over" also shows what passing 0 dB looks like.
+        let over = std::env::var("VIBE_LEVELS").is_ok_and(|v| v == "over");
+        if over || asked("VIBE_LEVELS") {
+            let mut levels = meters();
+            if over {
+                (levels.tracks[1], levels.over) = ([1.1, 0.8], 1.15);
+            }
+            let ids = self.project.tracks.iter().map(|t| t.id.0);
+            self.meters.clear();
+            self.meters.hear(ids, &levels, 0.02);
+        }
+    }
+
     /// The verse sung over the first eight bars, one syllable at a time.
     pub(super) fn showcase_lyrics(&mut self) {
         self.project.cues = vec![

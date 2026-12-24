@@ -142,7 +142,7 @@ impl Monitor {
 mod tests {
     use super::{Feedback::*, Monitor, Trigger};
     use crate::audio::{
-        Arc, BLOCK, Block, Cursor, MAX_TRACKS, Meter, Project, Relaxed, device_writer, wav,
+        Arc, BLOCK, Block, Cursor, Levels, Meter, Project, Relaxed, device_writer, wav,
     };
 
     #[test]
@@ -206,8 +206,10 @@ mod tests {
                 beat: 1.,
                 generation: 0,
                 epoch: 0,
-                peak: 0.25,
-                levels: [0.25; MAX_TRACKS],
+                levels: Levels {
+                    mix: [0.25; 2],
+                    ..Default::default()
+                },
                 finished: true,
             })
             .is_ok()
@@ -218,7 +220,7 @@ mod tests {
         assert!(out[BLOCK * 2..].iter().any(|&s| s != 0.));
         assert!(out.as_chunks::<2>().0.iter().all(|s| s[0] == s[1]));
         assert_eq!(meter.played_frames.load(Relaxed), BLOCK as u32);
-        assert_eq!(meter.peak.load(Relaxed), 0.25_f32.to_bits());
+        assert_eq!(meter.levels.take().mix, [0.25; 2]);
         assert_eq!(meter.missing.load(Relaxed), 0);
 
         for (rate, mono) in [(48_000, false), (24_000, true)] {

@@ -11,8 +11,9 @@ pub(crate) struct Panel {
     pub(crate) instrument: Option<u64>,
     pub(crate) zone: usize,
     pub(crate) source: usize,
-    pub(super) effects: Option<Option<u64>>,
+    pub(crate) effects: Option<Option<u64>>,
     pub(super) clipboard: Option<ChannelFx>,
+    pub(super) compare: std::collections::HashMap<Option<u64>, compare::Compare>,
     pub(crate) levels: Option<Loudness>,
     pub(super) target: bool,
 }

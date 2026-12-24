@@ -136,6 +136,10 @@ impl LaneEditor {
                     }
                 }
                 for (i, b) in t.fx.eq.iter().enumerate() {
+                    // A pass filter ignores gain. Keep only a lane it already has.
+                    if !b.kind.uses_gain() && t.automation.lane(Target::EqGain(i as u8)).is_none() {
+                        continue;
+                    }
                     options.push((
                         Target::EqGain(i as u8),
                         format!("EQ {}  {}  {:.0} Hz", i + 1, b.kind.display_name(), b.freq),

@@ -557,7 +557,7 @@ fn insert(s: &mut Studio, i: usize, c: Clip) {
     open(s, i, j)
 }
 
-pub(super) fn track_ids(s: &Studio, i: usize) -> Vec<usize> {
+pub(crate) fn track_ids(s: &Studio, i: usize) -> Vec<usize> {
     if s.tracks_selected.len() > 1 {
         return s.tracks_with(i);
     }

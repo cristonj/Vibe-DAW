@@ -852,7 +852,7 @@ impl Studio {
             let meter = self.transport_meter();
             (
                 self.beat - meter.bar_start(meter.bar_at(self.beat)),
-                self.peak,
+                self.meters.master.level(),
             )
         })
     }

@@ -37,7 +37,7 @@ fn rendering_tracks_side_by_side_changes_nothing() {
     for i in 0..40_000 {
         assert_eq!(alone.next(), together.next_offline(), "frame {i}");
     }
-    assert!(alone.peaks[2] > 0. && alone.peaks[last] > 0.);
+    assert!(alone.peaks[2][0] > 0. && alone.peaks[last][1] > 0.);
 }
 #[test]
 fn ramp_swing_and_disabled() {

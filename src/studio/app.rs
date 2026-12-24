@@ -56,7 +56,6 @@ pub struct Studio {
     /// Where playback started. Stop goes back there.
     pub(super) play_origin: f32,
     pub scrubbing: Option<f32>,
-    pub(super) peak: f32,
     pub status: String,
     pub(crate) last_status: String,
     pub(super) status_until: Option<std::time::Instant>,
@@ -131,12 +130,11 @@ pub struct Studio {
     pub(crate) updates: crate::updates::Updates,
     pub(super) sounds: feedback::Sounds,
     pub focus_prompt: bool,
-    pub levels: [f32; MAX_TRACKS],
+    pub(crate) meters: crate::mixer::Meters,
     pub(crate) section: Option<super::playback::Section>,
     pub(crate) glow: super::glow::Glow,
     pub roll_focus: bool,
     pub drum_lanes: Vec<(u8, String)>,
-    pub levels_master: f32,
     /// The song as it plays, for the spectrum and loudness displays.
     pub(crate) heard: audio::Listener,
     pub(super) playhead: update::Playhead,
@@ -179,7 +177,6 @@ impl Studio {
             beat: 0.,
             play_origin: 0.,
             scrubbing: None,
-            peak: 0.,
             status: String::new(),
             last_status: String::new(),
             status_until: None,
@@ -247,13 +244,12 @@ impl Studio {
             updates: Default::default(),
             sounds: feedback::Sounds::default(),
             focus_prompt: false,
-            levels: [0.; MAX_TRACKS],
+            meters: Default::default(),
             prompt: Default::default(),
             section: None,
             glow: Default::default(),
             roll_focus: true,
             drum_lanes: vec![],
-            levels_master: 0.,
             heard: Default::default(),
             playhead: Default::default(),
             dropped: None,
@@ -315,6 +311,17 @@ impl Studio {
                     }
                 }
                 Ok("mix") => s.mix.open = true,
+                Ok("effects") => {
+                    let fx = &mut s.project.tracks[0].fx;
+                    *fx = crate::mixer::preset("Vocal");
+                    fx.eq[1].kind = BandKind::Notch;
+                    fx.gate = Some(Default::default());
+                    fx.limiter_db = Some(-1.);
+                    let channel = s.project.tracks[0].channel_id();
+                    s.inserts.panel.effects = Some(Some(channel));
+                    s.floating.effects.size = Some([620., 760.]);
+                    s.floating.effects.position = Some([300., 60.]);
+                }
                 Ok("key") => cc
                     .egui_ctx
                     .data_mut(|d| d.insert_temp(Id::new("song key"), true)),

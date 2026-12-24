@@ -451,7 +451,7 @@ impl Preview {
         if !self.playing {
             return;
         }
-        let (beat, _, ended, failed) = player.status();
+        let (beat, ended, failed) = player.status();
         let end = self.duration();
         self.cursor = player
             .audible_position()

@@ -1,0 +1,91 @@
+//! Channel strips: the pinned master, dragging a strip and the clip light.
+
+use super::*;
+
+fn mixer(width: f32, tracks: usize) -> Harness {
+    let mut h = Harness::new(width, 1.);
+    let first = h.studio.project.tracks[0].clone();
+    h.studio.project.tracks = (0..tracks)
+        .map(|i| {
+            let mut t = first.duplicate_channel();
+            t.clips.clear();
+            t.name = format!("Strip {i}");
+            t
+        })
+        .collect::<Vec<_>>();
+    h.studio.select(0, None);
+    h.studio.dock = Dock::Mixer;
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    h
+}
+/// Where a strip's name is, not the track header's.
+fn strip(out: &FullOutput, name: &str) -> Rect {
+    let named = |s: &egui::epaint::ClippedShape| match &s.shape {
+        Shape::Text(t) if t.galley.text() == name && t.pos.y > 360. => {
+            Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()))
+        }
+        _ => None,
+    };
+    let found = out.shapes.iter().filter_map(named).next_back();
+    found.unwrap_or_else(|| panic!("no strip named {name}"))
+}
+
+#[test]
+fn the_master_stays_in_view_with_many_tracks() {
+    for width in [800., 1100., 1440.] {
+        let mut h = mixer(width, 12);
+        h.studio.show_producer = false;
+        h.tick(vec![]);
+        let out = h.tick(vec![]);
+        let master = strip(&out, "Master");
+        assert!(
+            master.right() < width && master.left() > width - 170.,
+            "{width}"
+        );
+        // The first strip starts at the left of the scrolled part.
+        assert!(strip(&out, "Strip 0").right() < master.left());
+    }
+}
+
+#[test]
+fn dragging_a_strip_by_its_name_reorders_once_and_undoes_once() {
+    let mut h = mixer(1440., 4);
+    h.studio.show_producer = false;
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let from = strip(&out, "Strip 2").center();
+    let to = strip(&out, "Strip 0").center() - vec2(40., 0.);
+    let names = |h: &Harness| {
+        let tracks = h.studio.project.tracks.iter();
+        tracks.map(|t| t.name.clone()).collect::<Vec<_>>()
+    };
+    let ids: Vec<_> = h.studio.project.tracks.iter().map(|t| t.id.0).collect();
+    h.drag(from, to);
+    assert_eq!(names(&h), ["Strip 2", "Strip 0", "Strip 1", "Strip 3"]);
+    assert_eq!(h.studio.project.tracks[0].id.0, ids[2]);
+    // A click still only selects.
+    let out = h.tick(vec![]);
+    h.click_at(strip(&out, "Strip 3").center());
+    assert_eq!(h.studio.track, 3);
+    h.undo();
+    assert_eq!(names(&h), ["Strip 0", "Strip 1", "Strip 2", "Strip 3"]);
+}
+
+#[test]
+fn the_clip_light_stays_on_until_it_is_clicked() {
+    let mut h = mixer(1440., 3);
+    h.studio.show_producer = false;
+    let mut l = crate::audio::Levels::default();
+    l.tracks[1] = [1.2, 0.3];
+    let ids: Vec<_> = h.studio.project.tracks.iter().map(|t| t.id.0).collect();
+    h.studio.meters.hear(ids.iter().copied(), &l, 0.02);
+    for _ in 0..200 {
+        h.tick(vec![]);
+    }
+    let out = h.tick(vec![]);
+    let number = strip(&out, "+1.6").center();
+    h.click_at(number);
+    assert!(!h.studio.meters.track(ids[1]).over());
+}

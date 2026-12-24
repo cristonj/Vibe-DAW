@@ -332,7 +332,9 @@ pub struct Renderer {
     env: [f32; MAX_TRACKS],
     dry: bool,
     tracks: Vec<(usize, Channel)>,
-    peaks: [f32; MAX_TRACKS],
+    peaks: [Frame; MAX_TRACKS],
+    /// The loudest the mix has been before its soft limit.
+    over: f32,
     /// Pre-allocated routed scratch buffers (cleared only for active graph nodes).
     inputs: Box<[[f32; 2]; MAX_TRACKS]>,
     levels: Box<[f32; MAX_TRACKS]>,
@@ -374,9 +376,78 @@ struct Block {
     generation: u32,
     epoch: u32,
     beat: f32,
-    peak: f32,
-    levels: [f32; MAX_TRACKS],
+    levels: Levels,
     finished: bool,
+}
+/// How loud each track and the mix are, left and right.
+#[derive(Clone, Copy)]
+pub struct Levels {
+    pub tracks: [Frame; MAX_TRACKS],
+    pub mix: Frame,
+    /// The mix before the soft limit that keeps it under 0 dB. A limiter the
+    /// person added counts as part of the mix.
+    pub over: f32,
+    /// Decibels the gate, compressor and limiter take off, on the followed
+    /// track and on the mix.
+    pub cut: [[f32; 3]; 2],
+}
+impl Default for Levels {
+    fn default() -> Self {
+        Self {
+            tracks: [[0.; 2]; MAX_TRACKS],
+            mix: [0.; 2],
+            over: 0.,
+            cut: [[0.; 3]; 2],
+        }
+    }
+}
+/// The highest levels heard since the interface last looked.
+struct Peaks {
+    tracks: [[AtomicU32; 2]; MAX_TRACKS],
+    mix: [AtomicU32; 2],
+    over: AtomicU32,
+    cut: [[AtomicU32; 3]; 2],
+}
+impl Default for Peaks {
+    fn default() -> Self {
+        Self {
+            tracks: std::array::from_fn(|_| Default::default()),
+            mix: Default::default(),
+            over: 0.into(),
+            cut: Default::default(),
+        }
+    }
+}
+impl Peaks {
+    fn raise(&self, l: &Levels) {
+        // Levels are never negative, so their bits sort like the numbers do.
+        let hold = |a: &AtomicU32, v: f32| {
+            a.fetch_max(v.max(0.).to_bits(), Relaxed);
+        };
+        for (a, v) in self.tracks.iter().zip(&l.tracks) {
+            // Most tracks are silent or absent. Skip their atomics.
+            if *v != [0.; 2] {
+                hold(&a[0], v[0]);
+                hold(&a[1], v[1]);
+            }
+        }
+        for (a, v) in self.mix.iter().zip(l.mix) {
+            hold(a, v);
+        }
+        hold(&self.over, l.over);
+        for (a, v) in self.cut.iter().flatten().zip(l.cut.iter().flatten()) {
+            hold(a, *v);
+        }
+    }
+    fn take(&self) -> Levels {
+        let get = |a: &AtomicU32| f32::from_bits(a.swap(0, Relaxed));
+        Levels {
+            tracks: std::array::from_fn(|i| [0, 1].map(|k| get(&self.tracks[i][k]))),
+            mix: [0, 1].map(|k| get(&self.mix[k])),
+            over: get(&self.over),
+            cut: [0, 1].map(|i| [0, 1, 2].map(|k| get(&self.cut[i][k]))),
+        }
+    }
 }
 // Pair each rendered block's start beat with its predicted device presentation
 // time. The UI reads the last audible block, even across a queued loop boundary.
@@ -430,12 +501,11 @@ struct Meter {
     clock: Instant,
     started_ns: AtomicU64,
     started_generation: AtomicU32,
-    levels: [AtomicU32; MAX_TRACKS],
+    levels: Peaks,
     /// How loud the metronome and the count-in are. Zero is off.
     click: [AtomicU32; 2],
     generation: AtomicU32,
     beat: AtomicU32,
-    peak: AtomicU32,
     epoch: AtomicU32,
     ended: AtomicU32,
     failed: AtomicBool,
@@ -461,11 +531,10 @@ impl Default for Meter {
             clock: Instant::now(),
             started_ns: 0.into(),
             started_generation: u32::MAX.into(),
-            levels: std::array::from_fn(|_| 0.into()),
+            levels: Default::default(),
             click: [0.into(), 0.into()],
             generation: 0.into(),
             beat: 0.into(),
-            peak: 0.into(),
             epoch: 0.into(),
             ended: u32::MAX.into(),
             failed: false.into(),
@@ -597,7 +666,7 @@ impl Player {
         m.presentation.head.store(0, Release);
         m.missing.store(0, Relaxed);
         m.beat.store(beat.to_bits(), Relaxed);
-        m.peak.store(0, Relaxed);
+        m.levels.take();
         let _ = self.tx.send(Command {
             project,
             exact_end,
@@ -656,14 +725,15 @@ impl Player {
     pub fn missed_frames(&self) -> u32 {
         self.meter.missing.load(Relaxed)
     }
-    pub fn levels(&self) -> [f32; MAX_TRACKS] {
-        std::array::from_fn(|i| f32::from_bits(self.meter.levels[i].load(Relaxed)))
+    /// The highest levels since the last call, so a short peak is never missed.
+    pub fn take_levels(&self) -> Levels {
+        self.meter.levels.take()
     }
-    pub fn status(&self) -> (f32, f32, bool, bool) {
+    /// The beat, whether the song ended and whether the device failed.
+    pub fn status(&self) -> (f32, bool, bool) {
         let m = &self.meter;
         (
             f32::from_bits(m.beat.load(Relaxed)),
-            f32::from_bits(m.peak.load(Relaxed)),
             m.ended.load(Relaxed) == m.epoch.load(Relaxed),
             m.failed.load(Relaxed),
         )
@@ -791,10 +861,7 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
                 };
                 if b.generation == generation && b.epoch == meter.epoch.load(Relaxed) {
                     meter.beat.store(b.beat.to_bits(), Relaxed);
-                    meter.peak.store(b.peak.to_bits(), Relaxed);
-                    for (n, l) in meter.levels.iter().zip(b.levels) {
-                        n.store(l.to_bits(), Relaxed)
-                    }
+                    meter.levels.raise(&b.levels);
                 }
             }
             let Some(b) = &mut current else { return };
@@ -894,8 +961,10 @@ fn callback_handles_mismatched_device_buffers_underflow_and_seek() {
         beat: 1.,
         generation,
         epoch: 0,
-        peak: value,
-        levels: [value; MAX_TRACKS],
+        levels: Levels {
+            mix: [value; 2],
+            ..Default::default()
+        },
         finished,
     };
     let mut buf = [1_f32; 96 * 2];

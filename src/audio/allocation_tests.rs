@@ -138,8 +138,7 @@ fn applying_edits_rendering_and_filling_the_device_never_touch_the_heap() {
                     generation: 0,
                     epoch: 0,
                     beat: 1.,
-                    peak: 0.25,
-                    levels: [0.; MAX_TRACKS],
+                    levels: Levels::default(),
                     finished: false
                 })
                 .is_ok()

@@ -164,7 +164,6 @@ impl Studio {
         if self.playing {
             self.play_origin = self.beat;
         }
-        self.peak = 0.;
         self.tell_metronome();
         self.sync();
     }
@@ -172,8 +171,7 @@ impl Studio {
     pub(super) fn stop(&mut self) {
         let again = !self.playing && self.beat == self.play_origin;
         self.playing = false;
-        self.levels.fill(0.);
-        self.peak = 0.;
+        self.meters.stop();
         let section = self.section.take();
         let original = self.ghost.listen_origin.take();
         self.seek(if let Some(origin) = original {

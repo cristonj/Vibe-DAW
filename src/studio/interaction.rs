@@ -9,6 +9,7 @@ mod find;
 mod grid;
 mod keys;
 mod metronome;
+mod mixer;
 mod song_key;
 mod tempo;
 

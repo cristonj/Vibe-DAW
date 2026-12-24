@@ -229,7 +229,7 @@ impl Studio {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(90., 6.), Sense::hover());
-                let db = 20. * self.peak.max(0.000001).log10();
+                let db = crate::mixer::decibels(self.meters.master.level());
                 let frac = ((db + 60.) / 60.).clamp(0., 1.);
                 ui.painter().rect_filled(r, 2., RAISED);
                 if frac > 0. {

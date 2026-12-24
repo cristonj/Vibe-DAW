@@ -123,7 +123,11 @@ pub(super) fn eq(ui: &mut Ui, fx: &mut ChannelFx, live: Option<&crate::dsp::live
             &p,
             pos2(r.left() + 4., y(db) - 2.),
             Align2::LEFT_BOTTOM,
-            format!("{db:+}"),
+            if db == 0. {
+                "0".into()
+            } else {
+                format!("{db:+}")
+            },
             10.,
             DIM,
         );
@@ -149,7 +153,13 @@ pub(super) fn eq(ui: &mut Ui, fx: &mut ChannelFx, live: Option<&crate::dsp::live
         })
         .collect();
     p.add(Shape::line(curve, Stroke::new(2_f32, MINT)));
-    let node = |b: &Band| pos2(x(b.freq), y(b.gain_db));
+    // A filter without gain keeps its number on the 0 dB line.
+    let node = |b: &Band| {
+        pos2(
+            x(b.freq),
+            y(if b.kind.uses_gain() { b.gain_db } else { 0. }),
+        )
+    };
     let near = |pos: Pos2| fx.eq.iter().rposition(|b| node(b).distance(pos) < 12.);
     let key = hit.id.with("band");
     if let Some(pos) = hit.interact_pointer_pos() {
@@ -173,7 +183,11 @@ pub(super) fn eq(ui: &mut Ui, fx: &mut ChannelFx, live: Option<&crate::dsp::live
             && let Some(b) = fx.eq.get_mut(i)
         {
             b.freq = f;
-            b.gain_db = gain;
+            if b.kind.uses_gain() {
+                b.gain_db = gain;
+            } else {
+                b.q = (b.q * (-hit.drag_delta().y * 0.02).exp()).clamp(0.1, 18.);
+            }
         }
     }
     if let Some(pos) = hit.hover_pos()
@@ -182,13 +196,14 @@ pub(super) fn eq(ui: &mut Ui, fx: &mut ChannelFx, live: Option<&crate::dsp::live
         let delta = ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta.y));
         let b = &mut fx.eq[i];
         b.q = (b.q * (delta * 0.008).exp()).clamp(0.1, 18.);
-        hit.clone().on_hover_text(format!(
-            "{}    {:.0} Hz    {:+.1} dB    Q {:.2}",
-            b.kind.display_name(),
-            b.freq,
-            b.gain_db,
-            b.q
-        ));
+        let gain = if b.kind.uses_gain() {
+            format!("    {:+.1} dB", b.gain_db)
+        } else {
+            String::new()
+        };
+        let name = b.kind.display_name();
+        hit.clone()
+            .on_hover_text(format!("{name}    {:.0} Hz{gain}    Q {:.2}", b.freq, b.q));
     }
     for (i, b) in fx.eq.iter().enumerate() {
         p.circle_filled(node(b), 8., MINT);
@@ -267,4 +282,45 @@ fn peak_response_matches_gain() {
         q: 3.,
     };
     assert!((response(b, 80.) - 9.).abs() < 0.001);
+}
+#[test]
+fn dragging_a_notch_changes_its_width_and_keeps_its_gain() {
+    let ctx = Context::default();
+    let mut fx = ChannelFx {
+        eq: vec![Band {
+            kind: BandKind::Notch,
+            freq: 632.45,
+            gain_db: 9.,
+            q: 1.,
+        }],
+        ..Default::default()
+    };
+    // 632 Hz is the middle of the graph, and 0 dB is its middle row.
+    let from = pos2(200., 81.);
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for events in [
+        vec![Event::PointerMoved(from)],
+        vec![press(from, true)],
+        vec![Event::PointerMoved(from - vec2(0., 30.))],
+        vec![Event::PointerMoved(from - vec2(0., 40.))],
+        vec![press(from - vec2(0., 40.), false)],
+    ] {
+        let raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 300.))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            CentralPanel::default()
+                .frame(Frame::NONE)
+                .show(ctx, |ui| eq(ui, &mut fx, None));
+        });
+    }
+    assert_eq!(fx.eq[0].gain_db, 9.);
+    assert!(fx.eq[0].q > 1.5, "{}", fx.eq[0].q);
 }

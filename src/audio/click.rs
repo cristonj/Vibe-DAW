@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(after[tail..], plain[tail..]);
         assert!((counted[0].beat + 4.).abs() < 1e-3, "{}", counted[0].beat);
         assert!(counted[374].beat < 0. && counted[376].beat >= 0.);
-        assert!(counted[..375].iter().all(|b| b.peak == 0.));
+        assert!(counted[..375].iter().all(|b| b.levels.mix == [0.; 2]));
     }
 
     #[test]
@@ -277,7 +277,12 @@ mod tests {
         let p = song();
         let plain = live(&p, None, [0.; 2], 300);
         let clicked = live(&p, None, [1., 1.], 300);
-        assert!(plain.iter().zip(&clicked).all(|(a, b)| a.peak == b.peak));
+        assert!(
+            plain
+                .iter()
+                .zip(&clicked)
+                .all(|(a, b)| a.levels.mix == b.levels.mix)
+        );
         let (a, b) = (frames(&plain), frames(&clicked));
         let differs = |r: Range<usize>| a[r.clone()] != b[r];
         for beat in 0..3 {

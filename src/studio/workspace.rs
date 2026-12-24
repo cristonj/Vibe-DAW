@@ -208,9 +208,7 @@ impl Session {
             drum_lanes
         );
         studio.floating.refresh(&studio.producer);
-        studio.levels.fill(0.);
-        studio.levels_master = 0.;
-        studio.peak = 0.;
+        studio.meters.clear();
         studio.heard.clear();
         studio.glow = Default::default();
         studio.section = None;

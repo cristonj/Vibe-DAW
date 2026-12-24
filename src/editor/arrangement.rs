@@ -1,6 +1,6 @@
 //! Track headers, timeline layout and clip interactions.
 
-pub(super) mod commands;
+pub(crate) mod commands;
 mod dragging;
 mod find;
 mod folders;
@@ -534,7 +534,7 @@ impl Studio {
                                     head.right_center() + vec2(-54., 17.),
                                     vec2(47., 3.),
                                 ),
-                                self.levels.get(i).copied().unwrap_or_default(),
+                                self.meters.track(self.project.tracks[i].id.0).level(),
                                 false,
                             );
                         }

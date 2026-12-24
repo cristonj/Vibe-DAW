@@ -184,6 +184,18 @@ impl Strip {
         m.damped = Default::default();
         m.look.fill([0.; 2]);
     }
+    /// Decibels the gate, the compressor and the limiter take off right now.
+    pub(super) fn reduction(&self) -> [f32; 3] {
+        let (c, m) = (&self.cfg, &self.m);
+        let lost = |gain: f32| -20. * gain.clamp(1e-4, 1.).log10();
+        [
+            c.gate.map_or(0., |_| lost(m.gate)),
+            // Makeup gain is not part of it.
+            c.compressor
+                .map_or(0., |g| lost(1. + g.mix * (db(-m.compression) - 1.))),
+            c.limiter_db.map_or(0., |_| lost(m.limit)),
+        ]
+    }
     fn configure(&mut self) {
         let sr = self.sr;
         let a = &mut self.coeff;
@@ -427,6 +439,8 @@ mod tests {
                 assert!(y[0] < 0.)
             }
         }
+        // Half of 4 on each side is 2, held to a half.
+        assert!((s.reduction()[2] - 12.).abs() < 0.1);
     }
     #[test]
     fn dynamics() {
@@ -446,6 +460,8 @@ mod tests {
             s.before([1., 0.]);
         }
         assert!((s.before([1., 0.])[0] - db(-15.)).abs() < 0.001);
+        let [gate, taken, limit] = s.reduction();
+        assert!((taken - 15.).abs() < 0.01 && gate == 0. && limit == 0.);
         let mut s = unit(ChannelFx {
             gate: Some(Gate {
                 threshold_db: -20.,

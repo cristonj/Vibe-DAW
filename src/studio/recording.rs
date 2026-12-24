@@ -499,7 +499,7 @@ impl Studio {
         );
         let click = self.metronome.on || self.recording.plan.count > 0;
         let playback = if self.recording.backing || click {
-            if self.player.as_ref().is_some_and(|p| p.status().3) {
+            if self.player.as_ref().is_some_and(|p| p.status().2) {
                 self.player = None;
             }
             self.open_player();
@@ -587,7 +587,7 @@ impl Studio {
             && r.notice.is_none()
             && let Some(player) = &self.player
         {
-            if player.status().3 {
+            if player.status().2 {
                 r.notice = Some("Playback disconnected. The input is still active.".into());
             } else if player.missed_frames() > 0 {
                 r.notice = Some("Playback skipped. Check the timing of this take.".into());

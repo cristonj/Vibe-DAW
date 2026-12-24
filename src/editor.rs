@@ -4,7 +4,7 @@ use crate::skin::*;
 use crate::{model::*, studio::*};
 use eframe::egui::*;
 
-mod arrangement;
+pub(crate) mod arrangement;
 #[path = "editor/audio/mod.rs"]
 pub(crate) mod audio;
 mod clip;
