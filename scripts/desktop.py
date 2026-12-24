@@ -8,6 +8,7 @@ import plistlib
 import shutil
 import struct
 import subprocess
+import sys
 import time
 import tarfile
 from tempfile import TemporaryDirectory
@@ -17,6 +18,7 @@ OUT = ROOT / "target" / "dist"
 EXE = ROOT / "target" / "release" / "vibe"
 BRAND = ROOT / "src" / "skin"
 BUNDLE_ID = "org.vibedaw.Vibe"
+PROJECT_TYPE = "org.vibedaw.project"
 
 
 def run(*args, **kwargs):
@@ -43,10 +45,36 @@ def quits(app):
                                    capture_output=True, text=True, timeout=30)
             # Vibe answers "not yet" to the system, then closes its own window.
             print(f"Quit answered: {asked.returncode} {asked.stderr.strip()}")
-            print(f"Vibe closed with {vibe.wait(timeout=30)}")
+            code = vibe.wait(timeout=30)
+            print(f"Vibe closed with {code}")
+            if code:
+                sys.exit("Vibe crashed when it was asked to quit")
         finally:
             if vibe.poll() is None:
                 vibe.kill()
+
+
+def opens(app):
+    """Files from Finder have to open, whether they start Vibe or find it running."""
+    binary = str(app / "Contents/MacOS/Vibe")
+    song = ROOT / "examples/last-light/last-light.vibe"
+    with TemporaryDirectory() as home:
+        recent = Path(home) / ".vibe/recent.json"
+        try:
+            for name in ["first.vibe", "second.vibe"]:
+                path = Path(home) / name
+                shutil.copyfile(song, path)
+                run("open", "--env", f"HOME={home}", "-a", app, path, timeout=30)
+                for _ in range(30):
+                    if recent.exists() and name in recent.read_text():
+                        break
+                    time.sleep(1)
+                else:
+                    raise ValueError(f"{name} did not open")
+                print(f"Opened {name}")
+        finally:
+            subprocess.run(["pkill", "-f", binary])
+            time.sleep(2)
 
 
 def licenses(directory):
@@ -129,8 +157,8 @@ Maintainer: Criston Jackson <35309695+cristonj@users.noreply.github.com>
 Section: sound
 Priority: optional
 Homepage: https://vibedaw.org/
-Depends: libc6 (>= 2.35), libgcc-s1, libasound2 | libasound2t64, libegl1, libgl1, libx11-6, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, shared-mime-info, xdg-desktop-portal
-Recommends: xdg-utils
+Depends: libc6 (>= 2.35), libgcc-s1, libasound2 | libasound2t64, libegl1, libgl1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-egl1, shared-mime-info, xdg-desktop-portal
+Recommends: xdg-utils, desktop-file-utils, fonts-dejavu-core, rtkit
 Description: Vibe desktop music studio
  Arrange audio and MIDI, play instruments and mix songs locally.
 """, encoding="utf8")
@@ -176,6 +204,21 @@ def macos(work, arm, intel):
         "LSApplicationCategoryType": "public.app-category.music",
         "NSMicrophoneUsageDescription": "Vibe uses your selected input to check levels and record audio tracks.",
         "NSHumanReadableCopyright": "Criston Jackson",
+        # A double-click in Finder and a drop on the Dock open Vibe's own files.
+        "CFBundleDocumentTypes": [{
+            "CFBundleTypeName": "Vibe project", "CFBundleTypeRole": "Editor",
+            "CFBundleTypeIconFile": "Vibe.icns", "LSHandlerRank": "Owner",
+            "LSItemContentTypes": [PROJECT_TYPE],
+        }],
+        "UTExportedTypeDeclarations": [{
+            "UTTypeIdentifier": PROJECT_TYPE, "UTTypeDescription": "Vibe project",
+            "UTTypeConformsTo": ["public.data", "public.content"],
+            "UTTypeIconFile": "Vibe.icns",
+            "UTTypeTagSpecification": {
+                "public.filename-extension": ["vibe"],
+                "public.mime-type": ["application/x-vibe-project"],
+            },
+        }],
     }
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     run("plutil", "-lint", contents / "Info.plist")
@@ -194,11 +237,12 @@ def macos(work, arm, intel):
     try:
         run("codesign", "--verify", "--strict", "--all-architectures", mount / "Vibe.app")
         launch(mount / "Vibe.app/Contents/MacOS/Vibe", "macOS-universal")
-        try:
-            quits(mount / "Vibe.app")
-        except Exception as error:
-            # A runner may not allow one program to ask another to quit.
-            print(f"::warning::Quit was not checked: {error}")
+        for check in [quits, opens]:
+            try:
+                check(mount / "Vibe.app")
+            except Exception as error:
+                # A runner may not allow one program to ask another.
+                print(f"::warning::{check.__name__} did not pass: {error}")
     finally:
         # The app and Spotlight can hold the volume for a moment after exit.
         for attempt in range(5):

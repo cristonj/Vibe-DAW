@@ -33,6 +33,9 @@ impl Studio {
         #[cfg(windows)]
         self.pin.poll(ctx, &mut self.status);
         self.poll_files(ctx);
+        if let Some(why) = self.updates.trouble() {
+            self.error = Some(why);
+        }
         if let Some(err) =
             ctx.data_mut(|d| d.remove_temp::<String>(Id::new("settings launch error")))
         {
@@ -162,21 +165,35 @@ impl Studio {
 }
 /// A Mac has one button on its trackpad, and Control makes it the other one.
 fn control_click(held: &mut bool, raw: &mut RawInput) {
-    for event in &mut raw.events {
+    for mut event in std::mem::take(&mut raw.events) {
         if let Event::PointerButton {
+            pos,
             button,
             pressed,
             modifiers,
-            ..
-        } = event
+        } = &mut event
             && *button == PointerButton::Primary
-            && (*held || (*pressed && modifiers.ctrl))
         {
-            // Control may come up before the button does.
-            *held = *pressed;
-            *button = PointerButton::Secondary;
-            modifiers.ctrl = false;
+            // Control may come up before the button does, and a press may never
+            // see its release.
+            if *pressed {
+                if *held {
+                    raw.events.push(Event::PointerButton {
+                        pos: *pos,
+                        button: PointerButton::Secondary,
+                        pressed: false,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+                *held = modifiers.ctrl;
+            }
+            if *held {
+                *held = *pressed;
+                *button = PointerButton::Secondary;
+                modifiers.ctrl = false;
+            }
         }
+        raw.events.push(event);
     }
 }
 #[test]
@@ -193,18 +210,35 @@ fn control_click_is_a_right_click_until_it_is_let_go() {
         (false, Modifiers::NONE),
         (true, Modifiers::NONE),
         (false, Modifiers::CTRL),
+        // The release went to another window.
+        (true, Modifiers::CTRL),
+        (true, Modifiers::NONE),
+        (false, Modifiers::NONE),
     ] {
         let mut raw = RawInput {
             events: vec![press(pressed, modifiers)],
             ..Default::default()
         };
         control_click(&mut held, &mut raw);
-        if let Event::PointerButton { button, .. } = raw.events[0] {
-            seen.push(button);
+        for event in raw.events {
+            if let Event::PointerButton {
+                button, pressed, ..
+            } = event
+            {
+                seen.push((button, pressed));
+            }
         }
     }
     use PointerButton::{Primary, Secondary};
-    assert_eq!(seen, [Secondary, Secondary, Primary, Primary]);
+    let first = [Secondary, Secondary, Primary, Primary];
+    assert!(seen[..4].iter().map(|s| s.0).eq(first));
+    let then = [
+        (Secondary, true),
+        (Secondary, false),
+        (Primary, true),
+        (Primary, false),
+    ];
+    assert_eq!(seen[4..], then);
 }
 impl eframe::App for Studio {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -212,10 +246,14 @@ impl eframe::App for Studio {
     }
 
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
-        #[cfg(target_os = "macos")]
-        mac_quit::guard(ctx);
         if cfg!(target_os = "macos") {
             control_click(&mut self.control_click, raw);
+            self.option_text(ctx, raw);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            caption::let_go(ctx, raw);
+            caption::grab_edges(ctx, raw);
         }
         self.autoscroll.input(raw);
         if !raw.hovered_files.is_empty() || !raw.dropped_files.is_empty() {
@@ -415,6 +453,9 @@ impl eframe::App for Studio {
         }
         // The Producer has already taken what was dropped on its message box.
         self.poll_drops(ctx);
+        #[cfg(target_os = "macos")]
+        self.arriving.extend(mac_app::files());
+        self.open_arriving(ctx);
         self.poll_picker(ctx, native);
         if self.pending.is_none()
             && self.error.is_none()
@@ -512,6 +553,8 @@ impl eframe::App for Studio {
             self.flush_threads();
             ctx.send_viewport_cmd(ViewportCommand::Close)
         }
+        #[cfg(target_os = "linux")]
+        caption::show_edges(ctx);
     }
 }
 

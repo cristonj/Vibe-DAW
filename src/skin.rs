@@ -32,8 +32,9 @@ pub fn install_fonts(ctx: &Context) {
         "inter-bold",
         FontData::from_static(include_bytes!("skin/inter/Inter-Bold.ttf")),
     );
-    #[allow(unused_mut)]
     let mut fallback = plain;
+    // Has the lines and boxes that the others lack.
+    fallback.push("Hack".into());
     #[cfg(windows)]
     {
         // Scripts Inter has no letters for, and digits of one width.
@@ -60,6 +61,8 @@ pub fn install_fonts(ctx: &Context) {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/DejaVuSans.ttf",
+            "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
         ];
         if let Some(data) = known.iter().find_map(|path| std::fs::read(path).ok()) {
             fallback.insert(0, faces("system", FontData::from_owned(data)));
@@ -80,6 +83,17 @@ pub fn install_fonts(ctx: &Context) {
     f.families
         .insert(FontFamily::Name("notation".into()), vec!["notation".into()]);
     ctx.set_fonts(f);
+}
+#[test]
+fn letters_of_other_languages_and_lines_have_a_shape() {
+    let ctx = Context::default();
+    install_fonts(&ctx);
+    let _ = ctx.run(RawInput::default(), |_| {});
+    for font in [FontId::proportional(14.), bold(14.)] {
+        for text in ["─", "Привет", "Ελλάδα", "Zażółć", "Việt"] {
+            assert!(ctx.fonts(|f| f.has_glyphs(&font, text)), "{text}");
+        }
+    }
 }
 pub fn bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("bold".into()))

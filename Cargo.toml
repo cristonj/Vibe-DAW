@@ -62,6 +62,12 @@ mach2 = "0.4.3"
 objc2 = "0.6.5"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Pictures from the clipboard where only Wayland runs.
+arboard = { version = "3.7", features = ["wayland-data-control"] }
+libc = "0.2.191"
+zbus = "5"
+
 [target."cfg(windows)".dependencies]
 raw-window-handle = "0.6.2"
 windows = { version = "0.54", features = ["UI_Shell", "Foundation"] }

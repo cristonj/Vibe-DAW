@@ -288,7 +288,8 @@ impl Studio {
                 if self.plugged.any() {
                     self.controls.learn = Some(on);
                 } else {
-                    self.status = "Plug in a MIDI controller first.".into();
+                    let why = self.plugged.refusal();
+                    self.status = why.unwrap_or("Plug in a MIDI controller first.").into();
                 }
             }
             Ask::Unlink => {

@@ -160,6 +160,8 @@ fn work(mut out: rtrb::Producer<Frame>, rx: mpsc::Receiver<Message>, gauge: Arc<
     let _priority = live::AudioTask::register();
     #[cfg(target_os = "macos")]
     mac_timing::playback();
+    #[cfg(target_os = "linux")]
+    linux_timing::playback();
     let mut board: Option<Board> = None;
     while !out.is_abandoned() {
         loop {

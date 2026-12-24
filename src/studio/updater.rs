@@ -114,7 +114,7 @@ impl Studio {
     pub(super) fn restart_to_update(&mut self, ctx: &Context) {
         match self.updates.install(ctx) {
             Ok(true) => self.queue(Action::Close),
-            Ok(false) => {}
+            Ok(false) => self.status = "Finish the update in your software installer.".into(),
             Err(e) => self.error = Some(format!("{e:#}")),
         }
     }

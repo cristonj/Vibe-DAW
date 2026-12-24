@@ -527,7 +527,7 @@ struct Document {
 /// Where the names of sampler recordings go. Zones refuse fields they don't
 /// know, so an older Vibe could not open a song that keeps them there.
 const NAMES: &str = "org.vibedaw.recording-names";
-fn pack_names(p: &mut Project) {
+pub(crate) fn pack_names(p: &mut Project) {
     let mut kept = serde_json::Map::new();
     for t in p.tracks.iter_mut() {
         let named = |s: &crate::model::Sampler| s.zones.iter().any(|z| !z.name.is_empty());
@@ -543,7 +543,7 @@ fn pack_names(p: &mut Project) {
         Arc::make_mut(p.extensions.get_or_insert_default()).insert(NAMES.into(), kept.into());
     }
 }
-fn unpack_names(p: &mut Project) {
+pub(crate) fn unpack_names(p: &mut Project) {
     let Some(all) = &mut p.extensions else { return };
     let Some(kept) = all.get(NAMES).cloned() else {
         return;

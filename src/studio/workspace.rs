@@ -75,6 +75,10 @@ pub(super) struct Workspace {
     pub(super) switched: bool,
 }
 impl Workspace {
+    /// A close or save is waiting for the recovery copies.
+    pub(super) fn recovering(&self) -> bool {
+        self.recovery.waiting()
+    }
     pub(super) fn new(capture: bool) -> Self {
         Self {
             recovery: recovery::Recovery::default(),
@@ -806,7 +810,8 @@ mod tests {
         assert!(s.dirty && s.path.is_none() && s.project.name.contains("Take 2"));
         let old = s.project.tracks[0].clips[0].notes[0].pitch;
         s.project.tracks[0].clips[0].notes[0].pitch = old + 1;
-        step(&mut s, &ctx, Modifiers::COMMAND, Some(Key::Tab));
+        let (key, held) = shortcuts::Command::Next.default_keys();
+        step(&mut s, &ctx, held, Some(key));
         assert_eq!(s.project_index(), 0);
         assert_eq!(s.project.tracks[0].clips[0].notes[0].pitch, old);
         step(&mut s, &ctx, Modifiers::COMMAND, Some(Key::W));

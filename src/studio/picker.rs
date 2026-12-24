@@ -123,6 +123,13 @@ pub(super) struct Picker {
     pub(super) answer: Option<mpsc::Sender<Vec<PathBuf>>>,
 }
 
+impl Picker {
+    /// Opening another song now would turn its answer away.
+    pub(super) fn active(&self) -> bool {
+        self.asked.is_some() || self.open.is_some()
+    }
+}
+
 /// Panels without the studio at hand leave their question here.
 #[derive(Clone, Default)]
 struct Queue(Arc<Mutex<Option<Ask>>>);

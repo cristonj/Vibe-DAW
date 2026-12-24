@@ -194,8 +194,11 @@ impl Store {
             .iter()
             .map(|s| self.put_hashed(&s.source, AUDIO, s.source_hash()))
             .collect::<Result<Vec<_>>>()?;
+        // An older Vibe has to be able to restore this too.
+        let mut plain = p.clone();
+        crate::files::pack_names(&mut plain);
         // Serialize f32 directly before parsing to avoid widening it to f64 first.
-        let mut root: Value = serde_json::from_slice(&serde_json::to_vec(p)?)?;
+        let mut root: Value = serde_json::from_slice(&serde_json::to_vec(&plain)?)?;
         sample_links(&mut root["tracks"], &samples, true)?;
         root["kind"] = json!("project");
         root["samples"] = json!(samples);
@@ -381,6 +384,7 @@ impl Store {
             left -= s.frames.len();
             p.samples.push(s)
         }
+        crate::files::unpack_names(&mut p);
         p.validate()?;
         Ok(p)
     }
@@ -486,6 +490,22 @@ mod tests {
         p.tracks[0].clips[0].notes[1].expression.pan = 0.5;
         let (c, _) = store.record(&p, Author::Musician, "Colors".into())?;
         assert_eq!(store.restore(&c)?, p);
+        Ok(())
+    }
+    #[test]
+    fn recording_names_are_kept_where_an_older_vibe_can_read_them() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store(dir.path().to_owned());
+        let mut p = Project::demo();
+        let sample = files::Sample::from_frames(vec![[0.1; 2]; 4800], 48000)?;
+        p.samples = vec![sample];
+        crate::edit::sampler(&mut p, 0, "Kit", &[(0, 60)])?;
+        p.tracks[0].sampler.as_mut().unwrap().zones[0].name = "Kick 808".into();
+        let (h, cp) = store.record(&p, Author::Musician, "Named".into())?;
+        let again = store.restore(&h)?;
+        assert!(again.tracks == p.tracks && again.extensions.is_none());
+        let track = store.get(hash(&store.get(&cp.root)?["tracks"][0])?)?;
+        assert!(track["sampler"]["zones"][0].get("name").is_none());
         Ok(())
     }
     #[test]
