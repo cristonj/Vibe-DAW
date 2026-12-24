@@ -11,6 +11,8 @@ use eframe::egui::*;
 
 mod compare;
 mod effects;
+/// Space between the tray's edge and what it holds.
+pub(crate) const TRAY: Vec2 = vec2(12., 8.);
 /// A track, or the master, its control and what to do with it.
 type Asked = (Option<usize>, Target, Ask);
 mod graph;
@@ -390,6 +392,8 @@ impl Studio {
     }
 
     pub fn mixer(&mut self, ui: &mut Ui) {
+        const FADE: f32 = 46.;
+        let console = ui.max_rect().expand2(TRAY);
         let available = ui.available_size();
         let count = self.project.tracks.len();
         if count == 0 {
@@ -442,10 +446,21 @@ impl Studio {
                 });
             let area = scroll.inner;
             let seen = scroll.inner_rect;
+            // Scrolled strips draw slightly past the view and their shadows hang
+            // below it, so the fades reach as far.
+            let drawn = seen
+                .expand(ui.visuals().clip_rect_margin)
+                .with_max_y(ui.clip_rect().bottom().min(console.bottom() - 2.));
             let far = (scroll.content_size.x - seen.width()).max(0.);
             let offset = scroll.state.offset.x;
-            for (edge, hidden) in [(seen.left(), offset), (seen.right(), far - offset)] {
-                side_fade(ui.painter(), seen, edge, hidden);
+            for (side, hidden) in [(Align::Min, offset), (Align::Max, far - offset)] {
+                // Strips sink into the tray where more of them wait past the edge.
+                let band = if side == Align::Min {
+                    drawn.with_max_x(seen.left() + FADE)
+                } else {
+                    drawn.with_min_x(seen.right() - FADE)
+                };
+                console_side_fade(ui.painter(), console, PANEL, band, side, hidden / 24.);
             }
             if let Some((i, pos, drop)) = moving {
                 if drop {
@@ -680,24 +695,6 @@ impl Studio {
         }
         (edit, held)
     }
-}
-
-/// Strips sink into the tray where more of them wait past the edge.
-fn side_fade(p: &Painter, view: Rect, edge: f32, hidden: f32) {
-    let strength = (hidden / 24.).clamp(0., 1.);
-    if strength <= 0. {
-        return;
-    }
-    let inner = edge + if edge < view.center().x { 22. } else { -22. };
-    let mut m = Mesh::default();
-    for (x, alpha) in [(edge, strength), (inner, 0.)] {
-        for y in [view.top(), view.bottom()] {
-            m.colored_vertex(pos2(x, y), PANEL.gamma_multiply(alpha));
-        }
-    }
-    m.add_triangle(0, 1, 2);
-    m.add_triangle(1, 2, 3);
-    p.add(m);
 }
 
 // Keep the trigger compact while giving parameter names room in the popup.
