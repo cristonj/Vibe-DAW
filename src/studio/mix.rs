@@ -97,13 +97,11 @@ impl Studio {
         let m = &mut self.mix.options;
         let range = &mut self.mix.range;
         let custom = &mut self.mix.custom;
-        let height = (ctx.screen_rect().height() - 160.).clamp(150., 438.);
+        let height = (ctx.screen_rect().height() - 160.).max(150.);
         studio_window(ctx, "Export audio", &mut open, 490., |ui| {
             ui.spacing_mut().item_spacing = vec2(6., 8.);
-            // Keep the format buttons still when tag fields appear.
-            ui.set_height(height + 112.);
             let settings = ScrollArea::vertical()
-                .auto_shrink([false, false])
+                .auto_shrink([false, true])
                 .max_height(height);
             settings.show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -236,20 +234,28 @@ impl Studio {
                 if m.target.is_some() {
                     ui.label("Peaks stop at −1 dBTP, even if the result is quieter.");
                 }
-                if m.format.lossy() || m.format == Format::Flac {
-                    ui.separator();
+                ui.separator();
+                // The window is centered, so fields that come and go would move
+                // the format buttons from under the pointer. Grey them out instead.
+                let tags = m.format.lossy() || m.format == Format::Flac;
+                let covers = matches!(m.format, Format::Flac | Format::Mp3 | Format::Aac);
+                ui.add_enabled_ui(tags, |ui| {
                     for (name, value) in [("Title", &mut m.title), ("Artist", &mut m.artist)] {
                         ui.horizontal(|ui| {
-                            ui.label(name);
+                            let row = Layout::left_to_right(Align::Center);
+                            ui.allocate_ui_with_layout(vec2(44., 24.), row, |ui| {
+                                ui.set_min_width(44.);
+                                ui.label(name);
+                            });
                             ui.add(input_box(
                                 TextEdit::singleline(value)
                                     .char_limit(512)
-                                    .desired_width(330.),
+                                    .desired_width(410.),
                                 false,
                             ));
                         });
                     }
-                    if matches!(m.format, Format::Flac | Format::Mp3 | Format::Aac) {
+                    ui.add_enabled_ui(covers, |ui| {
                         ui.horizontal(|ui| {
                             pick_cover = ui.ink_button("Choose cover…").clicked();
                             if let Some(cover) = &m.cover {
@@ -264,11 +270,15 @@ impl Studio {
                                     m.cover = None;
                                 }
                             } else {
-                                ui.label("PNG or JPEG");
+                                ui.label(match (covers, tags) {
+                                    (true, _) => "PNG or JPEG",
+                                    (_, true) => "This format has no cover",
+                                    _ => "Not saved in WAV or AIFF",
+                                });
                             }
                         });
-                    }
-                }
+                    });
+                });
                 let credits = &self.project.credits;
                 if !credits.is_empty() {
                     ui.separator();
