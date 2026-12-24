@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, LazyLock, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const LATEST: &str = "https://api.github.com/repos/cristonj/Vibe-DAW/releases/latest";
@@ -92,6 +92,8 @@ struct Shared {
     app: AppUpdate,
     clients: [ClientUpdate; 3],
     package: Option<Package>,
+    /// Why the system's installer did not open.
+    trouble: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -124,14 +126,22 @@ impl Kind {
         } else if cfg!(target_os = "macos") {
             Some(Self::MacDisk)
         } else if cfg!(target_os = "linux") {
-            // Only the package manager puts Vibe here. Others use /usr/local.
-            Some(if exe == Path::new("/usr/bin/vibe") {
-                Self::LinuxDebian
-            } else {
-                Self::LinuxPortable
-            })
+            Some(Self::linux(exe))
         } else {
             None
+        }
+    }
+
+    fn linux(exe: &Path) -> Self {
+        // Only the package manager puts Vibe here. Others use /usr/local.
+        // Linux adds the last word once a newer Vibe has replaced this one.
+        if ["/usr/bin/vibe", "/usr/bin/vibe (deleted)"]
+            .map(Path::new)
+            .contains(&exe)
+        {
+            Self::LinuxDebian
+        } else {
+            Self::LinuxPortable
         }
     }
 
@@ -164,6 +174,11 @@ impl Updates {
 
     pub fn client(&self, provider: Provider) -> ClientUpdate {
         self.shared.lock().unwrap().clients[provider as usize].clone()
+    }
+
+    /// Why the last update could not be handed over, told once.
+    pub fn trouble(&self) -> Option<String> {
+        self.shared.lock().unwrap().trouble.take()
     }
 
     /// The version a client could move to, when that is known to be newer.
@@ -288,12 +303,20 @@ impl Updates {
         let exe = std::env::current_exe()?;
         match package.kind {
             Kind::LinuxDebian => {
-                hand_over(&package.path)?;
                 let version = match self.app() {
                     AppUpdate::Ready(v) => v,
                     _ => String::new(),
                 };
+                let (this, back, ready) = (self.clone(), ctx.clone(), version.clone());
                 self.set_app(ctx, AppUpdate::Handoff(version));
+                hand_over(
+                    Command::new("xdg-open"),
+                    visible(&package.path),
+                    move |why| {
+                        this.shared.lock().unwrap().trouble = Some(why);
+                        this.set_app(&back, AppUpdate::Ready(ready));
+                    },
+                );
                 return Ok(false);
             }
             Kind::WindowsPortable | Kind::LinuxPortable => replace_executable(&exe, &package)?,
@@ -467,24 +490,49 @@ fn folder() -> Result<PathBuf> {
         .join("updates"))
 }
 
-/// Opens a package in the system's installer. Sandboxed ones cannot see hidden
-/// folders, so it goes to Downloads first.
-fn hand_over(package: &Path) -> Result<()> {
-    let name = package.file_name().context("No update file")?;
-    let visible = std::env::home_dir()
-        .map(|home| home.join("Downloads"))
-        .filter(|folder| folder.is_dir())
-        .map(|folder| folder.join(name))
-        .filter(|to| fs::copy(package, to).is_ok());
-    let path = visible.as_deref().unwrap_or(package);
-    Command::new("xdg-open")
-        .arg(path)
+/// Where this computer keeps downloads. The name depends on its language.
+fn downloads() -> Option<PathBuf> {
+    let named = Command::new("xdg-user-dir")
+        .arg("DOWNLOAD")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .with_context(|| format!("Open {} to install it", path.display()))?;
-    Ok(())
+        .output()
+        .ok()
+        .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()));
+    named
+        .into_iter()
+        .chain(std::env::home_dir().map(|home| home.join("Downloads")))
+        .find(|folder| folder.is_absolute() && folder.is_dir())
+}
+
+/// Sandboxed installers cannot see hidden folders, so a package goes to the
+/// downloads first.
+fn visible(package: &Path) -> PathBuf {
+    downloads()
+        .zip(package.file_name())
+        .map(|(folder, name)| folder.join(name))
+        .filter(|to| fs::copy(package, to).is_ok())
+        .unwrap_or_else(|| package.to_owned())
+}
+
+/// Opens a package in the system's installer. That can stay open for as long
+/// as the installer does, so only an early failure means nothing opened.
+fn hand_over(mut open: Command, package: PathBuf, failed: impl FnOnce(String) + Send + 'static) {
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let opened = open
+            .arg(&package)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success());
+        if !opened && start.elapsed() < Duration::from_secs(10) {
+            failed(format!(
+                "Your software installer did not open. Install the update from {}",
+                package.display()
+            ));
+        }
+    });
 }
 
 fn old_copy(exe: &Path) -> PathBuf {
@@ -828,6 +876,30 @@ mod tests {
             Some("b".repeat(64))
         );
         assert_eq!(checksum(&sums, "x64.deb"), None);
+    }
+
+    #[test]
+    fn a_package_that_nothing_opens_names_its_place() {
+        let mut fails = Command::new(std::env::current_exe().unwrap());
+        fails.arg("--no-such-option");
+        for open in [Command::new("no-such-program-here"), fails] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            hand_over(open, "Vibe.deb".into(), move |why| tx.send(why).unwrap());
+            let why = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(why.contains("did not open") && why.ends_with("Vibe.deb"));
+        }
+    }
+
+    #[test]
+    fn linux_knows_its_package_from_a_copy() {
+        for (exe, kind) in [
+            ("/usr/bin/vibe", Kind::LinuxDebian),
+            ("/usr/bin/vibe (deleted)", Kind::LinuxDebian),
+            ("/usr/local/bin/vibe", Kind::LinuxPortable),
+            ("/home/me/Vibe/vibe", Kind::LinuxPortable),
+        ] {
+            assert_eq!(Kind::linux(Path::new(exe)), kind, "{exe}");
+        }
     }
 
     #[test]

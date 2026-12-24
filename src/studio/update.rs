@@ -33,6 +33,9 @@ impl Studio {
         #[cfg(windows)]
         self.pin.poll(ctx, &mut self.status);
         self.poll_files(ctx);
+        if let Some(why) = self.updates.trouble() {
+            self.error = Some(why);
+        }
         if let Some(err) =
             ctx.data_mut(|d| d.remove_temp::<String>(Id::new("settings launch error")))
         {
