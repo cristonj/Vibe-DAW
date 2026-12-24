@@ -15,10 +15,10 @@ const STRAY: f32 = 0.004;
 pub(crate) type Handle = (Option<u64>, AutomationTarget);
 
 /// A lane being written.
-struct Pass {
-    on: Handle,
-    before: Option<AutomationLane>,
-    points: Vec<AutomationPoint>,
+pub(crate) struct Pass {
+    pub on: Handle,
+    pub before: Option<AutomationLane>,
+    pub points: Vec<AutomationPoint>,
 }
 
 #[derive(Default)]
@@ -201,7 +201,7 @@ impl Pass {
         }
     }
     /// The whole lane, with this pass in it.
-    fn lane(&self, done: bool) -> Vec<AutomationPoint> {
+    pub fn lane(&self, done: bool) -> Vec<AutomationPoint> {
         let mut stray = STRAY;
         loop {
             let mut written = self.points.clone();

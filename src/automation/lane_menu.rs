@@ -191,6 +191,7 @@ impl LaneEditor {
         ui: &mut Ui,
         p: &mut Project,
         i: usize,
+        span: (f32, f32),
         status: &mut String,
     ) -> bool {
         let mut learn = false;
@@ -233,24 +234,29 @@ impl LaneEditor {
                     return;
                 }
                 let key = ui.id().with("range");
-                let mut fields =
-                    ui.data(|d| d.get_temp::<[f32; 4]>(key))
-                        .unwrap_or([0., p.beats(), 0., 0.01]);
+                let mut fields = (ui.data(|d| d.get_temp::<[f32; 4]>(key)))
+                    .unwrap_or([span.0, span.1, span.0, 1.]);
                 Grid::new("lane values")
                     .num_columns(2)
                     .spacing(vec2(12., 6.))
                     .show(ui, |ui| {
-                        for (name, v) in ["From beat", "Until beat", "Move to", "Thin tolerance"]
-                            .into_iter()
-                            .zip(&mut fields)
-                        {
+                        let [from, until, to, thin] = &mut fields;
+                        ui.spacing_mut().interact_size = vec2(68., 26.);
+                        for (name, v) in [("From", from), ("Until", until), ("Move to", to)] {
                             ui.label(name);
-                            ui.add_sized(
-                                [68., 26.],
-                                DragValue::new(v).speed(0.01).range(0.0..=MAX_BEATS),
-                            );
+                            crate::editor::position_field(ui, v, 0.0..=MAX_BEATS, &p.meter);
                             ui.end_row();
                         }
+                        ui.label("Thin within");
+                        ui.add(
+                            DragValue::new(thin)
+                                .speed(0.05)
+                                .range(0.0..=20.)
+                                .max_decimals(1)
+                                .suffix("%"),
+                        )
+                        .on_hover_text("How far the curve may move, as a share of its range");
+                        ui.end_row();
                     });
                 ui.data_mut(|d| d.insert_temp(key, fields));
                 let [start, end, at, tol] = fields;
@@ -271,7 +277,8 @@ impl LaneEditor {
                         },
                     )
                 } else if menu_item(ui, "Thin points", None) {
-                    crate::edit::thin_lane(&mut next, i, target, tol)
+                    let (low, high) = target.range().into_inner();
+                    crate::edit::thin_lane(&mut next, i, target, tol / 100. * (high - low))
                 } else {
                     return;
                 };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::studio::shortcuts::Command;
 impl Studio {
     /// Choose the track whose lanes are shown, or the master.
     pub(crate) fn lane_owner(&mut self, ui: &mut Ui) {
@@ -49,6 +50,11 @@ impl Studio {
             }
         }
         let mut learn = false;
+        // Lane tools start with the bars that are marked, or the whole song.
+        let p = &self.project;
+        let looped = p.repeat.then_some((p.loop_start, p.loop_end));
+        let span = self.selected_range.or(looped);
+        let span = span.unwrap_or((0., p.beats()));
         let index = if self.lane.master { MASTER } else { self.track };
         let glow = |t: &Track, target| self.glow.level(Mark::Lane(t.id.0, target)) > 0.;
         ui.allocate_ui_with_layout(
@@ -60,7 +66,19 @@ impl Studio {
                 ui.spacing_mut().button_padding.x = 8.;
                 learn = self
                     .lane
-                    .commands(ui, &mut self.project, index, &mut self.status);
+                    .commands(ui, &mut self.project, index, span, &mut self.status);
+                let draw = tool(
+                    ui,
+                    Icon::Pen,
+                    &Command::DrawNotes.tip("Draw the curve by dragging", &self.producer),
+                );
+                if draw.clicked() {
+                    self.lane.pencil ^= true;
+                }
+                if self.lane.pencil {
+                    let under = draw.rect.with_min_y(draw.rect.bottom() - 2.);
+                    ui.painter().rect_filled(under, 0., ACCENT);
+                }
                 if self.lane.master {
                     self.master_lanes = self.project.master_track();
                 }

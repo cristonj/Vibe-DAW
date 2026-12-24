@@ -778,6 +778,9 @@ impl Studio {
                             }
                         }
                     }
+                    let top = y + if row > 58. { 21. } else { 6. };
+                    let over = Rect::from_min_max(pos2(x0, top), pos2(x0 + w, y + row - 7.));
+                    self.lane_over_clips(&p, i, over, ppb);
                 }
                 if let Some((b, mut ids)) = band {
                     for (i, t) in self.project.tracks.iter().enumerate() {

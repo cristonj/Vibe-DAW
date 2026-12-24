@@ -118,3 +118,41 @@ fn the_master_lane_is_drawn_like_any_other() {
     h.click("2 Strip 1");
     assert!(!h.studio.lane.master && h.studio.track == 1);
 }
+
+#[test]
+fn the_pencil_draws_in_one_undo_step_and_other_lanes_open_by_name() {
+    let mut h = mixer(1440., 2);
+    h.studio.show_producer = false;
+    let pan = h.studio.project.tracks[0]
+        .automation
+        .lane_mut(AutomationTarget::Pan);
+    pan.points = vec![AutomationPoint::new(0., 0.5)].into();
+    h.studio.open_automation(0, AutomationTarget::Volume);
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    let before = h.studio.project.clone();
+    h.key(Key::B);
+    assert!(h.studio.lane.pencil && !h.studio.draw_notes);
+    let out = h.tick(vec![]);
+    let from = strip(&out, "-24.0 dB").right_center() + vec2(100., 0.);
+    h.drag(from, from + vec2(240., -30.));
+    let volume = |h: &Harness| {
+        let lanes = &h.studio.project.tracks[0].automation;
+        lanes.lane(AutomationTarget::Volume).map(|l| l.points.len())
+    };
+    let count = volume(&h).unwrap();
+    assert!((3..10).contains(&count), "{count} points");
+    h.tick(vec![]);
+    h.undo();
+    let left = &h.studio.project;
+    assert_eq!(left.tracks[0].automation, before.tracks[0].automation);
+    assert!(*left == before);
+    // The faint pan curve ends in its name at the right of the graph.
+    let out = h.tick(vec![]);
+    let names = Harness::spots(&out, "Pan");
+    let name = names.iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+    h.click_at(*name);
+    assert_eq!(h.studio.lane.target(), AutomationTarget::Pan);
+    assert!(h.studio.project == before);
+}

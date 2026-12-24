@@ -314,6 +314,20 @@ impl Studio {
                     }
                 }
                 Ok("mix") => s.mix.open = true,
+                Ok("lanes") => {
+                    s.automation_example();
+                    let t = &mut s.project.tracks[0].automation;
+                    for (target, points) in [
+                        (
+                            AutomationTarget::Volume,
+                            [(0., -20.), (16., -3.), (30., -9.)],
+                        ),
+                        (AutomationTarget::Pan, [(0., -0.6), (8., 0.4), (24., 0.)]),
+                    ] {
+                        let points = points.map(|(b, v)| AutomationPoint::new(b, v));
+                        t.lane_mut(target).points = points.to_vec().into();
+                    }
+                }
                 Ok("fade") => {
                     crate::edit::fade_out(&mut s.project, 4).expect("the demo has clips");
                     s.open_automation(MASTER, AutomationTarget::Volume);

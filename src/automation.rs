@@ -17,6 +17,7 @@ macro_rules! shown {
 }
 mod controls;
 mod lane_menu;
+mod pencil;
 impl Target {
     fn format(self, value: f32) -> String {
         match self {
@@ -65,6 +66,11 @@ pub struct LaneEditor {
     group: Vec<Point>,
     #[serde(skip)]
     grab: Vec2,
+    /// Drag to draw instead of moving points.
+    #[serde(default)]
+    pub(crate) pencil: bool,
+    #[serde(skip)]
+    stroke: Option<std::sync::Arc<pencil::Stroke>>,
     pub(crate) offset: f32,
     /// Where the arrangement should scroll vertically next.
     #[serde(skip)]
@@ -72,6 +78,10 @@ pub struct LaneEditor {
 }
 
 impl LaneEditor {
+    #[cfg(test)]
+    pub(crate) fn target(&self) -> Target {
+        self.target
+    }
     fn select(&mut self, t: &Track, point: Point) {
         self.selection = Some((t.channel_id(), self.target, point));
         self.group.clear();
@@ -338,39 +348,8 @@ impl Plot {
             return;
         };
         let color = if lane.bypass { DIM } else { accent };
-        let first = lane
-            .points
-            .partition_point(|k| self.x(k.beat) < p.clip_rect().left() - 8.);
-        let last = lane
-            .points
-            .partition_point(|k| self.x(k.beat) <= p.clip_rect().right() + 8.);
-        let mut path = Vec::with_capacity(last - first + 2);
-        let from = first.saturating_sub(1);
-        if from == 0 {
-            path.push(pos2(area.left(), self.y(lane.points[0].value)));
-        }
-        let visible = &lane.points[from..(last + 1).min(lane.points.len())];
-        path.push(self.pos(visible[0]));
-        for pair in visible.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            let end = self.pos(b);
-            if a.curve == Curve::Hold {
-                path.push(pos2(end.x, self.y(a.value)));
-            } else if a.curve != Curve::Linear {
-                let start = self.pos(a);
-                let left = start.x.max(p.clip_rect().left() - 1.);
-                let right = end.x.min(p.clip_rect().right() + 1.);
-                for n in 0..=(right - left).max(0.).ceil() as usize {
-                    let x = (left + n as f32).min(right);
-                    let beat = remap_clamp(x, start.x..=end.x, a.beat..=b.beat);
-                    path.push(pos2(x, self.y(lane.at(beat))));
-                }
-            }
-            path.push(end);
-        }
-        if last == lane.points.len() {
-            path.push(pos2(area.right(), path.last().unwrap().y));
-        }
+        let (first, last) = self.visible(lane, p.clip_rect());
+        let path = self.path(lane, p.clip_rect());
         let mut shade = Mesh::default();
         for &pos in &path {
             let i = shade.vertices.len() as u32;
@@ -394,9 +373,119 @@ impl Plot {
             );
         }
     }
+
+    /// The points in view, as a range.
+    fn visible(self, lane: &AutomationLane, view: Rect) -> (usize, usize) {
+        let points = &lane.points;
+        (
+            points.partition_point(|k| self.x(k.beat) < view.left() - 8.),
+            points.partition_point(|k| self.x(k.beat) <= view.right() + 8.),
+        )
+    }
+
+    /// The curve in view.
+    fn path(self, lane: &AutomationLane, view: Rect) -> Vec<Pos2> {
+        let area = self.area;
+        let (first, last) = self.visible(lane, view);
+        let mut path = Vec::with_capacity(last - first + 2);
+        let from = first.saturating_sub(1);
+        if from == 0 {
+            path.push(pos2(area.left(), self.y(lane.points[0].value)));
+        }
+        let visible = &lane.points[from..(last + 1).min(lane.points.len())];
+        path.push(self.pos(visible[0]));
+        for pair in visible.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let end = self.pos(b);
+            if a.curve == Curve::Hold {
+                path.push(pos2(end.x, self.y(a.value)));
+            } else if a.curve != Curve::Linear {
+                let start = self.pos(a);
+                let left = start.x.max(view.left() - 1.);
+                let right = end.x.min(view.right() + 1.);
+                for n in 0..=(right - left).max(0.).ceil() as usize {
+                    let x = (left + n as f32).min(right);
+                    let beat = remap_clamp(x, start.x..=end.x, a.beat..=b.beat);
+                    path.push(pos2(x, self.y(lane.at(beat))));
+                }
+            }
+            path.push(end);
+        }
+        if last == lane.points.len() {
+            path.push(pos2(area.right(), path.last().unwrap().y));
+        }
+        path
+    }
+
+    /// The track's other lanes, faintly, and where each one leaves the view.
+    fn others(self, p: &Painter, t: &Track) -> Vec<(f32, Target)> {
+        let view = p.clip_rect();
+        let mut names = vec![];
+        for lane in t.automation.active().filter(|l| l.target != self.target) {
+            let plot = Plot {
+                target: lane.target,
+                ..self
+            };
+            let path = plot.path(lane, view);
+            let y = path.last().map_or(0., |p| p.y);
+            p.add(Shape::line(
+                path,
+                Stroke::new(1.2_f32, DIM.gamma_multiply(0.7)),
+            ));
+            names.push((y, lane.target));
+        }
+        names
+    }
+
+    /// Names the other lanes without overlapping. Returns the one clicked.
+    fn names(self, ui: &Ui, mut names: Vec<(f32, Target)>) -> Option<Target> {
+        let p = ui.painter();
+        let view = p.clip_rect();
+        let mut picked = None;
+        names.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut top = self.area.top();
+        let right = view.right().min(self.area.right()) - 6.;
+        for (y, target) in names {
+            let name = p.layout_no_wrap(target.label().into(), bold(11.5), DIM);
+            let size = name.size() + vec2(10., 4.);
+            let y = (y - size.y - 2.).max(top);
+            if y + size.y > self.area.bottom() {
+                break;
+            }
+            top = y + size.y + 1.;
+            let r = Rect::from_min_size(pos2(right - size.x, y), size);
+            let hit = ui
+                .interact(r, ui.id().with(("other lane", target)), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let ink = if hit.hovered() { FG } else { DIM };
+            p.rect_filled(r, 4., if hit.hovered() { RAISED } else { BASE });
+            p.galley_with_override_text_color(r.min + vec2(5., 2.), name, ink);
+            hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, target.label()));
+            if hit.on_hover_text("Edit this lane").clicked() {
+                picked = Some(target);
+            }
+        }
+        picked
+    }
 }
 
 impl Studio {
+    /// Draws the lane that is being edited over the clips of a track.
+    pub(crate) fn lane_over_clips(&self, p: &Painter, i: usize, area: Rect, ppb: f32) {
+        if self.dock != Dock::Automation || self.panes.collapsed || self.lane.master {
+            return;
+        }
+        let target = self.lane.target;
+        let lane = self.project.tracks[i].automation.lane(target);
+        let Some(lane) = lane.filter(|l| !l.bypass && !l.points.is_empty()) else {
+            return;
+        };
+        let path = Plot { area, ppb, target }.path(lane, p.clip_rect());
+        p.add(Shape::line(path.clone(), Stroke::new(3.6_f32, BASE)));
+        let ink = if i == self.track { FG } else { DIM };
+        p.add(Shape::line(path, Stroke::new(1.6_f32, ink)));
+    }
+
     pub fn automation_example(&mut self) {
         self.select(0, Some(0));
         self.dock = Dock::Automation;
@@ -473,6 +562,7 @@ impl Studio {
             target,
             master,
             offset: self.lane.offset,
+            pencil: self.lane.pencil,
             ..Default::default()
         };
     }
@@ -564,6 +654,9 @@ impl Studio {
         let meter = &self.project.meter;
         let snap = self.snap.unless_shift(ui.ctx());
         self.lane.menu(hit, plot, t, snap, meter);
+        if self.lane.pencil && self.lane.draw(ui, plot, t, hit) {
+            return;
+        }
         let nearest = |pos| plot.nearest(t, pos);
         let add = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
         let band = hit.id.with("point band");
@@ -695,6 +788,7 @@ impl Studio {
             );
         }
         let mut readout = None;
+        let mut other = None;
         ui.scope_builder(UiBuilder::new().max_rect(chart), |ui| {
             let scroll = ScrollArea::horizontal()
                 .auto_shrink([false, false])
@@ -730,13 +824,17 @@ impl Studio {
                     let hover = hit.hover_pos();
                     let t = self.lanes_shown();
                     let selected = self.lane.selected(t);
-                    hit.on_hover_cursor(if hover.and_then(|p| plot.nearest(t, p)).is_some() {
+                    let grab =
+                        !self.lane.pencil && hover.and_then(|p| plot.nearest(t, p)).is_some();
+                    hit.on_hover_cursor(if grab {
                         CursorIcon::Grab
                     } else {
                         CursorIcon::Crosshair
                     });
                     plot.grid(ui.painter(), &axis, gutter, self.transport_meter());
+                    let names = plot.others(ui.painter(), t);
                     plot.paint(ui, t, &self.lane.members(t), hover, accent);
+                    other = plot.names(ui, names);
                     light(
                         ui.painter(),
                         area,
@@ -756,6 +854,10 @@ impl Studio {
                 });
             self.lane.offset = scroll.state.offset.x;
         });
+        if let Some(target) = other {
+            self.lane.target = target;
+            self.lane.selection = None;
+        }
         let (footer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 17.), Sense::hover());
         let t = self.lanes_shown();
         let point = readout.unwrap_or_else(|| Point {
@@ -780,9 +882,15 @@ impl Studio {
             accent,
         );
         let hint = if footer.width() < 580. {
-            "Drag to move    Right-click for options"
+            if self.lane.pencil {
+                "Drag to draw    Right-click for options"
+            } else {
+                "Drag to move    Right-click for options"
+            }
         } else if t.automation.lane(target).is_some_and(|l| l.bypass) {
             "Bypassed   ·   The mixer controls this parameter"
+        } else if self.lane.pencil {
+            "Drag to draw   ·   Click to add a point   ·   Right-click for options"
         } else {
             "Click to add   ·   Drag to move   ·   Shift for free timing   ·   Right-click for options"
         };

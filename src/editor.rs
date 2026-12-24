@@ -16,6 +16,7 @@ mod grid;
 pub(crate) mod key_picker;
 pub(crate) mod menu;
 mod note_menu;
+mod position;
 pub(crate) mod rack;
 mod roll;
 pub(crate) mod selection;
@@ -29,6 +30,7 @@ mod wave_paint;
 pub(crate) mod zoom;
 
 pub(crate) use grid::Snap;
+pub(crate) use position::position_field;
 pub(crate) use roll::NoteGrip;
 pub(crate) use timeline::timeline_grid;
 use timeline::{pattern, playhead};

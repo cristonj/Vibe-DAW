@@ -166,7 +166,7 @@ Turn on **Write** and play the song to record fader, knob and controller moves a
 
 Open **Rack** to see every instrument's steps for the same bars together and program them in one place.
 
-Click to add a point. Drag it to change the value or timing, holding **Shift** for free timing. Right-click a point to delete it or set the curve to the next point to linear, hold, ease in, ease out or smooth. A dot beside a tab means that lane has points. **Lane tools** copies or pastes a whole envelope, moves points from the first beat up to but excluding the end beat, and thins straight segments within the selected value tolerance. Pasting into another parameter scales the envelope to its range. Turn the dial to edit the selected point or write at the playhead. The first and last values hold outside the drawn section. **Bypass** lets you compare the curve with the static mix. Clicking an automated mixer control opens its lane.
+Click to add a point. Drag it to change the value or timing, holding **Shift** for free timing. Right-click a point to delete it or set the curve to the next point to linear, hold, ease in, ease out or smooth. A dot beside a tab means that lane has points. Press **B** or click the pencil to draw a curve by dragging. A stroke replaces what it passes over and keeps only the points it needs. The track's other lanes show faintly behind the one you edit. Click a name to switch to it. The lane also shows over the clips in the arrangement, so you can line it up with them. **Lane tools** copies or pastes a whole envelope, moves the points between two places in the song, and removes points the curve can do without. Places are written as bar, beat and sixteenth. They start with the bars you selected, then the loop, then the whole song. Pasting into another parameter scales the envelope to its range. Turn the dial to edit the selected point or write at the playhead. The first and last values hold outside the drawn section. **Bypass** lets you compare the curve with the static mix. Clicking an automated mixer control opens its lane.
 
 ![A low-pass filter sweep with editable cutoff points](../site/automation.webp)
 
@@ -265,7 +265,7 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | **M** / **Shift+S** | Mute / solo the selected tracks |
 | **Ctrl+Shift+T** | Add a track |
 | **Ctrl+=** / **Ctrl+-** / **Ctrl+0** / **Z** | Zoom in / out / to fit / to the selection |
-| **B** | Draw notes by dragging in the piano roll |
+| **B** | Draw by dragging, in the piano roll or on an automation lane |
 | **Ctrl+wheel** / **Alt+wheel** | Zoom the timeline / change row height |
 | **Alt+1** / **Alt+2** / **Alt+3** / **Alt+4** / **Alt+5** | Notes / rack / mixer / automation / lyrics |
 | **L** | Teleprompter |

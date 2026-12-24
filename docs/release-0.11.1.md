@@ -38,7 +38,7 @@ Exercise real input and output hardware, including device changes and monitoring
 Compare live playback with offline renders. Reopen saved songs to check automation, routing, plug-in order and instrument settings. Test an older project before changing any file format.
 
 - [x] [#79](https://github.com/cristonj/Vibe-DAW/issues/79) Automate the master volume, so a song can fade out
-- [ ] [#90](https://github.com/cristonj/Vibe-DAW/issues/90) Automation: several lanes at once, bars instead of beats, and freehand drawing
+- [x] [#90](https://github.com/cristonj/Vibe-DAW/issues/90) Automation: several lanes at once, bars instead of beats, and freehand drawing
 - [x] [#80](https://github.com/cristonj/Vibe-DAW/issues/80) Mixer meters: stereo bars, peak hold, a clip light that stays on, and gain reduction
 - [x] [#81](https://github.com/cristonj/Vibe-DAW/issues/81) Mixer: keep the master visible, reorder strips and show the dB scale
 - [ ] [#88](https://github.com/cristonj/Vibe-DAW/issues/88) Built-in instruments have no sound controls or presets

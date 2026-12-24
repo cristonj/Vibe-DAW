@@ -135,7 +135,7 @@ commands! {
     ZoomOut, "Zoom out", "Zoom out", [Ctrl Minus], Studio, "timeline smaller wider";
     ZoomFit, "Zoom to fit", "Zoom to fit", [Ctrl Num0], Studio, "timeline whole song 100%";
     ZoomSelection, "Zoom to selection", "Zoom to selection", [Z], Studio, "timeline clips bars closer";
-    DrawNotes, "Draw notes", "Draw notes", [B], Studio, "pencil pen write piano roll";
+    DrawNotes, "Draw by dragging", "Draw notes or automation by dragging", [B], Studio, "pencil pen write piano roll curve";
     ShowEditor, "Show notes", "Show piano roll", [Alt Num1], Studio, "editor midi drums audio clip";
     ShowRack, "Show rack", "Show rack", [Alt Num2], Studio, "instruments steps patterns";
     ShowMixer, "Show mixer", "Show mixer", [Alt Num3], Studio, "volume pan levels loudness";
@@ -586,6 +586,7 @@ impl Studio {
             ZoomOut => self.zoom_by = Some(1. / 1.4),
             ZoomFit => self.zoom_by = Some(0.),
             ZoomSelection => self.zoom_to_selection(),
+            DrawNotes if self.dock == Dock::Automation => self.lane.pencil ^= true,
             DrawNotes => self.draw_notes ^= true,
             ShowEditor => self.show_dock(Dock::Editor),
             ShowMixer => self.show_dock(Dock::Mixer),
