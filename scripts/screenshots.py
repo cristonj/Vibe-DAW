@@ -22,7 +22,7 @@ VIEWS = (
     ("usage", "settings", True, "usage", (106, 62, 1144, 787)),
     ("mixer", "song", True, "mixer", (1, 500, 890, 812)),
     ("rack", "song", True, "rack", (1, 500, 890, 812)),
-    ("record", "record", True, "recording", (345, 191, 906, 661)),
+    ("record", "record", True, "recording", (346, 88, 904, 676)),
     ("automation", "automation", True, "automation", (1, 500, 890, 812)),
     ("accepted", "accepted", False, "accepted", (0, 556, 1288, 1039)),
     ("roll", "roll", False, "piano", (1, 558, 1356, 1041)),
