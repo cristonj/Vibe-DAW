@@ -411,6 +411,15 @@ pub fn quiet_face(p: &Painter, r: Rect, hit: &Response, selected: bool) -> Rect 
 pub fn tool(ui: &mut Ui, i: Icon, hint: &str) -> Response {
     control(ui, i, "", hint, Color32::TRANSPARENT, DIM)
 }
+/// One of a few tools in a row, of which one is on.
+pub fn tool_choice(ui: &mut Ui, i: Icon, name: &str, hint: &str, on: bool) -> Response {
+    let (r, hit) = ui.allocate_exact_size(vec2(28., 28.), Sense::click());
+    let face = quiet_face(ui.painter(), r, &hit, on);
+    icon(ui.painter(), face.center(), i, if on { FG } else { DIM });
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), on, name));
+    hit.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(hint)
+}
 pub fn level(p: &Painter, r: Rect, peak: f32, vertical: bool) {
     let n = if vertical {
         (r.height() / 4.).floor()

@@ -112,7 +112,7 @@ Changing the meter redraws the bar lines. Clips, automation points and lyrics st
 
 Right-drag across the arrangement to pan. In any view that scrolls, **middle-click** and move the pointer to scroll in that direction, or hold and drag. Click to stop. **Follow** holds the playhead in the middle of the view while the song plays and moves the timeline under it, or turns a page at a time when the playhead reaches the edge. Right-click **Follow** (or open **Settings → General → Follow style**) to switch between **Center playhead** and **Page scroll**. At the start and end of the song the view stays put and the playhead moves instead. Scroll away and it lets go until the playhead catches up or you press Play again. **Ctrl+L** turns it on or off. Right-click a track header, clip or mixer strip and open **Color** to choose a hue, adjust saturation and brightness, enter RGB values or paste a hex color. **Apply** colors the selection in one edit. **Default** restores the track palette or lets clips and mixer strips follow their track. The picker remembers your last ten colors during the session.
 
-Select a clip to open its editor. **Listen** (Shift+Space) plays the selected clips once in isolation. **Loop selection** (Ctrl+Shift+Space) repeats them while you edit. Both are in the Clip menu and on the audio toolbar. Stop returns to the previous playhead without changing the song loop. Change these defaults in **Settings → Shortcuts**. Click a grid cell to write a note, press **B** (or the pen button) to drag out a note's length directly, and drag a note or either edge to move or resize it. The grid menu has whole bars, triplets, dotted values and **Off**. Hold **Shift** while dragging to ignore it once. Click or drag across drum steps to paint or clear hits in one stroke. Dragging **Vel** with several notes selected shifts them together so accents stay intact. Scroll or use the octave arrows above the keyboard to reach all pitches, and click the keyboard to audition a note while stopped. Edit instrument and track settings from the colored track name in the dock.
+Select a clip to open its editor. **Listen** (Shift+Space) plays the selected clips once in isolation. **Loop selection** (Ctrl+Shift+Space) repeats them while you edit. Both are in the Clip menu and on the audio toolbar. Stop returns to the previous playhead without changing the song loop. Change these defaults in **Settings → Shortcuts**. Click a grid cell to write a note, and drag a note or either edge to move or resize it. [Draw notes](#draw-notes) has the pen, brush, eraser and chords. The grid menu has whole bars, triplets, dotted values and **Off**. Hold **Shift** while dragging to ignore it once. Click or drag across drum steps to paint or clear hits in one stroke. Dragging **Vel** with several notes selected shifts them together so accents stay intact. Scroll or use the octave arrows above the keyboard to reach all pitches, and click the keyboard to audition a note while stopped. Edit instrument and track settings from the colored track name in the dock.
 
 **Select several notes** with **Ctrl+click** to toggle, **Shift+click** to extend or a drag on empty space to draw a selection box. Hold **Shift** or **Ctrl** to add the box to what is selected. **Ctrl+A** selects the whole clip. Drag, resize or delete the selection together. **Up/Down** moves it a semitone, **Shift+Up/Down** an octave, and **Left/Right** one snap step. The same selection works for clips in the arrangement, tracks in the arrangement, mixer and step rack, lines in **Notes & lyrics** and points in **Automation**. With several tracks selected, volume, pan, mute, solo, color, duplicate and delete apply to all of them. In **Automation**, hold **Ctrl** and drag to select points with a box.
 
@@ -125,6 +125,26 @@ Select a clip to open its editor. **Listen** (Shift+Space) plays the selected cl
 **Show lane** opens velocity, pitch bend, modulation, expression, sustain, pressure or a numbered CC. Drag the divider to resize it. Draw freely, draw a line, paint grid steps, move a point or erase a range. Erasing velocity sets it to zero. A point holds its value unless Glide connects it to the next point. Right-click a point to type a value or change its glide. Bend uses semitones. The other lanes use 0 to 1.
 
 Select notes to adjust the incoming and outgoing bend, pressure, timbre, pan and articulation. In compact layouts open **Note** or right-click a note and choose **Expression**. Drag either round bend handle vertically on a wide selected note.
+
+### Draw notes
+
+A faint note shows what a click will write and where. The next note takes the length and velocity of the last one you drew, changed or clicked.
+
+| Tool | What a drag does |
+| --- | --- |
+| **Select** | Draws a selection box. A click on empty space still writes a note. |
+| **Draw** (B) | Writes a note the moment you press. Go sideways for its length, up or down for its pitch. |
+| **Paint** (P) | Writes a run of notes that follows the pointer. Keep it level for repeats or draw a curve for a melody. Hold Shift to stay on one pitch. |
+| **Erase** (E) | Removes every note it crosses. |
+
+These work with every tool:
+
+- **Drag with the right button** to erase. It clears drum steps too. A right-click without a drag opens the note's menu. To remove notes with a click instead, turn on **Settings → Editing → Right-click removes a note** and open the menu with Ctrl+right-click.
+- **Roll the mouse wheel while holding a note** to make it louder or softer. **Ctrl+Shift+drag** up or down does the same for the whole selection.
+- **Alt+drag** leaves a copy behind.
+- **Esc** takes back the stroke you are drawing. Each stroke is one undo step.
+
+Turn on **In key** and everything you draw or move lands in the song's key. Chords keep their place in the key when you move them. **Chords** writes a whole chord with each press. **Chord in key** and **7th chord in key** pick the right kind of chord for the note you click. The others, such as **Minor** and **Sus4**, stay the same anywhere. Chords work with the pen and the brush.
 
 ### Record MIDI
 
@@ -271,13 +291,15 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | **M** / **Shift+S** | Mute / solo the selected tracks |
 | **Ctrl+Shift+T** | Add a track |
 | **Ctrl+=** / **Ctrl+-** / **Ctrl+0** / **Z** | Zoom in / out / to fit / to the selection |
-| **B** | Draw by dragging, in the piano roll or on an automation lane |
+| **B** / **P** / **E** | Draw, paint or erase notes (press again for Select). **B** also draws on an automation lane |
+| **Right-drag** | Erase notes or drum steps |
+| **Ctrl+Shift+drag** a note | Make the selection louder or softer |
 | **Ctrl+wheel** / **Alt+wheel** | Zoom the timeline / change row height |
 | **Alt+1** / **Alt+2** / **Alt+3** / **Alt+4** / **Alt+5** | Notes / rack / mixer / automation / lyrics |
 | **L** | Teleprompter |
 | **Ctrl+F** | Find and replace names, lyrics or pitches |
 | **Shift+drag** on the ruler | Select whole bars across tracks |
-| **Alt+drag** a clip | Copy the selection to a compatible track |
+| **Alt+drag** a clip or note | Leave a copy behind (a clip can go to a compatible track) |
 | **Ctrl+D** / **Delete** | Duplicate the selection / delete it |
 | **Ctrl+K** / **Ctrl+Enter** | Focus the Producer prompt / send |
 | **Ctrl+B** | Show or hide the Producer thread list |

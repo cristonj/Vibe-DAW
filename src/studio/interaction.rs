@@ -4,6 +4,7 @@ use super::*;
 use eframe::App;
 
 mod clipboard;
+mod drawing;
 mod editing;
 mod find;
 mod grid;

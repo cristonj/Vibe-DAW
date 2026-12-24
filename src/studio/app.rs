@@ -120,8 +120,15 @@ pub struct Studio {
     /// A held clip: its start, its length and the edge.
     pub drag: Option<(f32, f32, u8)>,
     pub(crate) note_drag: Option<(f32, f32, crate::editor::NoteGrip)>,
-    /// Dragging in the piano roll writes a note instead of selecting.
-    pub(crate) draw_notes: bool,
+    /// The tool in the piano roll, what it writes, and whether that and moved
+    /// notes stay in the song's key.
+    pub(crate) pen: crate::editor::draw::Pen,
+    pub(crate) stamp: crate::editor::draw::Stamp,
+    pub(crate) in_key: bool,
+    /// A right click removes a note instead of opening its menu.
+    pub(crate) right_erases: bool,
+    pub(crate) sketch: Option<crate::editor::draw::Sketch>,
+    pub(crate) eraser: Option<crate::editor::draw::Eraser>,
     /// Whether the drum hits under the pointer are being added, and its last spot.
     pub(crate) drum_stroke: Option<(bool, eframe::egui::Pos2)>,
     pub selected_cue: usize,
@@ -236,7 +243,12 @@ impl Studio {
             length: 0.5,
             drag: None,
             note_drag: None,
-            draw_notes: false,
+            pen: Default::default(),
+            stamp: Default::default(),
+            in_key: false,
+            right_erases: false,
+            sketch: None,
+            eraser: None,
             drum_stroke: None,
             selected_cue: 0,
             producer: if capture.is_none() && !cfg!(test) {

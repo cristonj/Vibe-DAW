@@ -78,6 +78,10 @@ pub(crate) struct StudioPrefs {
     pub interface: f32,
     pub velocity: f32,
     pub length: f32,
+    /// Notes drawn or moved in the piano roll land in the song's key.
+    pub in_key: bool,
+    /// A right click removes a note instead of opening its menu.
+    pub right_erases: bool,
     pub show_producer: bool,
     pub producer_left: bool,
     /// The transport counts minutes and seconds instead of bars and beats.
@@ -112,6 +116,8 @@ impl Default for StudioPrefs {
             interface: 1.,
             velocity: 0.76,
             length: 0.5,
+            in_key: false,
+            right_erases: false,
             show_producer: true,
             producer_left: false,
             count_time: false,

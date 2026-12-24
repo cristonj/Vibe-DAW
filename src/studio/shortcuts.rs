@@ -1,6 +1,7 @@
 //! Route keyboard commands according to focus and the active editor.
 
 use super::*;
+use crate::editor::draw::Pen;
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Debug)]
 pub(crate) struct Chord {
@@ -142,6 +143,8 @@ commands! {
     ZoomFit, "Zoom to fit", "Zoom to fit", [Ctrl Num0], Studio, "timeline whole song 100%";
     ZoomSelection, "Zoom to selection", "Zoom to selection", [Z], Studio, "timeline clips bars closer";
     DrawNotes, "Draw by dragging", "Draw by dragging", [B], Studio, "pencil pen write notes automation piano roll curve";
+    PaintNotes, "Paint notes", "Paint notes", [P], Studio, "brush draw repeat run piano roll";
+    EraseNotes, "Erase notes", "Erase notes", [E], Studio, "eraser rubber remove delete piano roll";
     ShowEditor, "Show notes", "Show piano roll", [Alt Num1], Studio, "editor midi drums audio clip";
     ShowRack, "Show rack", "Show rack", [Alt Num2], Studio, "instruments steps patterns";
     ShowMixer, "Show mixer", "Show mixer", [Alt Num3], Studio, "volume pan levels loudness";
@@ -608,7 +611,9 @@ impl Studio {
             ZoomFit => self.zoom_by = Some(0.),
             ZoomSelection => self.zoom_to_selection(),
             DrawNotes if self.dock == Dock::Automation => self.lane.pencil ^= true,
-            DrawNotes => self.draw_notes ^= true,
+            DrawNotes => self.pen.toggle(Pen::Draw),
+            PaintNotes => self.pen.toggle(Pen::Paint),
+            EraseNotes => self.pen.toggle(Pen::Erase),
             ShowEditor => self.show_dock(Dock::Editor),
             ShowMixer => self.show_dock(Dock::Mixer),
             ShowAutomation => self.show_dock(Dock::Automation),

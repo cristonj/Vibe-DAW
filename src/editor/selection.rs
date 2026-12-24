@@ -210,7 +210,8 @@ impl Studio {
         if dt == 0. && dp == 0 {
             return false;
         }
-        self.shift_notes(dt, dp, 0.);
+        self.shift_notes(dt, 0, 0.);
+        self.nudge_pitch(dp);
         true
     }
 

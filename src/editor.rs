@@ -31,7 +31,7 @@ pub(crate) mod zoom;
 
 pub(crate) use grid::Snap;
 pub(crate) use position::position_field;
-pub(crate) use roll::NoteGrip;
+pub(crate) use roll::{NoteGrip, draw};
 pub(crate) use timeline::timeline_grid;
 use timeline::{pattern, playhead};
 pub(crate) use zoom::FollowMode;
