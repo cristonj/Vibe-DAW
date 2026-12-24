@@ -272,7 +272,11 @@ fn zoom_controls(ui: &mut Ui, zoom: &mut f32, min: f32, fit: f32) {
     let g = p.layout_no_wrap(text, bold(13.), FG);
     p.galley(ink_origin(&g, face.center(), Align::Center), g, FG);
     hit.on_hover_cursor(CursorIcon::ResizeHorizontal)
-        .on_hover_text("Drag to zoom · Click to fit · Ctrl+wheel over the timeline");
+        .on_hover_text(shortcut!(
+            "Drag to zoom · Click to fit · ",
+            "wheel",
+            " over the timeline"
+        ));
 }
 
 #[test]

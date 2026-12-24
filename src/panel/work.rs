@@ -69,7 +69,7 @@ pub(super) fn show(
         ui.make_persistent_id(("work-log", live.is_some(), open)),
         open,
     );
-    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 26.), Sense::click());
+    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::click());
     let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
     if hit.clicked() {
@@ -77,7 +77,7 @@ pub(super) fn show(
     }
     let lit = hit.hovered() || hit.has_focus();
     let ink = if lit { FG } else { DIM };
-    let center = r.left_center() + vec2(10., 0.);
+    let center = r.left_center() + vec2(8., 0.);
     let stage = live.unwrap_or_default().to_lowercase();
     let glyph = if live.is_none() {
         Icon::History
@@ -95,7 +95,7 @@ pub(super) fn show(
     let mut job = egui::text::LayoutJob::simple_singleline(label, FontId::proportional(13.), ink);
     job.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 66.).max(1.));
     let g = p.layout_job(job);
-    let x = r.left() + 26.;
+    let x = r.left() + 21.;
     let end = x + g.size().x;
     p.galley(ink_origin(&g, pos2(x, center.y), Align::Min), g, ink);
     let dots = end + 10.;
@@ -124,7 +124,7 @@ pub(super) fn show(
         } else {
             [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
         };
-        p.line(points.map(|v| c + v).to_vec(), Stroke::new(1.5_f32, DIM));
+        p.line(points.map(|v| c + v).to_vec(), Stroke::new(1.8_f32, DIM));
     }
     if live.is_some() && !state.is_open() {
         recent(ui, rows);
@@ -176,7 +176,7 @@ fn recent(ui: &mut Ui, rows: &[Row]) {
         } else {
             (Icon::Check, DIM)
         };
-        icon(p, r.left_center() + vec2(10., 0.), glyph, ink);
+        icon(p, r.left_center() + vec2(8., 0.), glyph, ink);
         let mut job = egui::text::LayoutJob::simple_singleline(
             row.label.clone(),
             FontId::proportional(12.5),
@@ -185,7 +185,7 @@ fn recent(ui: &mut Ui, rows: &[Row]) {
         job.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 30.).max(1.));
         let g = p.layout_job(job);
         p.galley(
-            ink_origin(&g, r.left_center() + vec2(26., 0.), Align::Min),
+            ink_origin(&g, r.left_center() + vec2(21., 0.), Align::Min),
             g,
             DIM,
         );

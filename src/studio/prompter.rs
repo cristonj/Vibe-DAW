@@ -785,7 +785,7 @@ pub(super) fn stage(
                     let g = paint.layout_no_wrap(
                         w.text.clone(),
                         match o.weight {
-                            2 => FontId::new(size, FontFamily::Name("stage-bold".into())),
+                            2 => bold(size),
                             1 if emphasis > 0.5 || w.stress => bold(size),
                             _ => FontId::proportional(size),
                         },

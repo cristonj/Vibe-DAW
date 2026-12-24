@@ -148,8 +148,7 @@ fn a_queued_song_end_cannot_stop_a_new_seek() {
                 epoch,
                 frames: [[0.125; 2]; BLOCK],
                 beat: if epoch == 0 { 100. } else { 2. },
-                peak: 0.125,
-                levels: [0.; MAX_TRACKS],
+                levels: Levels::default(),
                 finished: epoch == 0
             })
             .is_ok()
@@ -178,8 +177,7 @@ fn first_wasapi_burst_fits_before_the_driver_period_is_known() {
                 epoch: 0,
                 frames: std::array::from_fn(|i| [(n * BLOCK + i + 1) as f32; 2]),
                 beat: 0.,
-                peak: 0.,
-                levels: [0.; MAX_TRACKS],
+                levels: Levels::default(),
                 finished: false
             })
             .is_ok()
@@ -210,8 +208,7 @@ fn large_startup_callback_waits_for_a_period_or_a_short_song_end() {
                     epoch: 0,
                     frames: [[0.125; 2]; BLOCK],
                     beat: 1.,
-                    peak: 0.125,
-                    levels: [0.; MAX_TRACKS],
+                    levels: Levels::default(),
                     finished: blocks == 2 && i == 1,
                 })
                 .is_ok()
@@ -246,8 +243,7 @@ fn late_device_can_catch_up_before_the_next_render() {
                 epoch: 0,
                 frames: [[0.25; 2]; BLOCK],
                 beat: 0.,
-                peak: 0.25,
-                levels: [0.; MAX_TRACKS],
+                levels: Levels::default(),
                 finished: false,
             })
             .is_ok()

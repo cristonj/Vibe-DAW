@@ -12,6 +12,7 @@ mod meter;
 mod routing;
 mod shared;
 mod tempo;
+mod tone;
 mod track;
 mod treatment;
 
@@ -28,6 +29,7 @@ pub use meter::*;
 pub use routing::{Routing, SENDS};
 pub use shared::SharedList;
 pub use tempo::*;
+pub use tone::Tone;
 pub use track::*;
 pub use treatment::*;
 
@@ -81,6 +83,9 @@ pub struct Project {
     pub loop_start: f32,
     pub loop_end: f32,
     pub master_db: f32,
+    /// The master's volume over time. It sets the level before the master effects.
+    #[serde(default, skip_serializing_if = "Automation::is_empty")]
+    pub master_automation: Automation,
     pub tracks: Vec<Track>,
     pub cues: SharedList<Cue>,
     /// Tempo changes after the opening `bpm`. Use `clock()` to convert time.
@@ -121,6 +126,7 @@ impl Default for Project {
             loop_start: 0.,
             loop_end: 16.,
             master_db: 0.,
+            master_automation: Automation::default(),
             tracks: vec![],
             cues: SharedList::default(),
             tempo: SharedList::default(),
@@ -143,6 +149,27 @@ impl Project {
             .flat_map(|t| &t.clips)
             .map(Clip::end)
             .fold(self.meter.bar_start(2), f32::max)
+    }
+    /// The automation of a track, or of `MASTER`.
+    pub fn lanes(&self, i: usize) -> Option<&Automation> {
+        match i {
+            MASTER => Some(&self.master_automation),
+            _ => self.tracks.get(i).map(|t| &t.automation),
+        }
+    }
+    pub fn lanes_mut(&mut self, i: usize) -> Option<&mut Automation> {
+        match i {
+            MASTER => Some(&mut self.master_automation),
+            _ => self.tracks.get_mut(i).map(|t| &mut t.automation),
+        }
+    }
+    /// The master in the shape of a track, for the automation editor.
+    pub fn master_track(&self) -> Track {
+        let mut t = Track::new("Master", Sound::Audio);
+        t.id = ObjectId(u64::MAX);
+        t.volume_db = self.master_db;
+        t.automation = self.master_automation.clone();
+        t
     }
     pub fn validate(&self) -> Result<()> {
         self.meter.validate()?;
@@ -172,6 +199,13 @@ impl Project {
         }
         self.validate_time()?;
         self.master_fx.validate()?;
+        self.master_automation.validate()?;
+        ensure!(
+            self.master_automation
+                .lanes()
+                .all(|l| l.target == AutomationTarget::Volume),
+            "Only the master's volume can be automated"
+        );
         ensure!(
             self.grooves.len() <= 64 && self.grooves.iter().all(Groove::valid),
             "Invalid groove"
@@ -217,6 +251,9 @@ impl Project {
                 "Invalid effect setting"
             );
             track.fx.validate()?;
+            if let Some(tone) = &track.tone {
+                tone.validate()?;
+            }
             if let Some(s) = &track.sampler {
                 ensure!(
                     track.sound != Sound::Audio,
@@ -327,6 +364,11 @@ impl Project {
         }
         used
     }
+    /// The bars from the start to the end of the last clip.
+    pub(crate) fn whole(&self) -> (f32, f32) {
+        let last = self.meter.bar_before(self.beats());
+        (0., self.meter.bar_end(last))
+    }
     /// Older readers refuse songs exceeding the v5 track, insert, audio length,
     /// or multi-span frozen limits. Raise to reader 6 only when needed.
     pub(crate) fn needs_v6(&self) -> bool {
@@ -340,10 +382,15 @@ impl Project {
     /// discard parked patterns and hardware bindings. Protect both cases.
     pub(crate) fn needs_v5(&self) -> bool {
         self.extensions.is_some()
+            || !self.master_automation.is_empty()
             || !self.controllers.is_empty()
             || !self.patterns.is_empty()
             || self.tracks.iter().any(|t| {
                 t.routing.modern()
+                    || t.tone.is_some()
+                    || t.sampler
+                        .as_ref()
+                        .is_some_and(|s| s.zones.iter().any(|z| !z.name.is_empty()))
                     || t.inserts.iter().any(|slot| {
                         slot.preset.is_some() || slot.bends != crate::plugins::Bends::Auto
                     })

@@ -159,7 +159,7 @@ fn project_header(ui: &mut Ui, g: &Group) -> (bool, Option<bool>) {
     };
     p.add(Shape::line(
         arm.map(|v| c + v).to_vec(),
-        Stroke::new(1.6_f32, DIM),
+        Stroke::new(1.9_f32, DIM),
     ));
     let mut right = name.right() - 6.;
     for (n, ink) in [(g.waiting, AMBER), (g.working, MINT)] {

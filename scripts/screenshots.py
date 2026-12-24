@@ -22,11 +22,11 @@ VIEWS = (
     ("usage", "settings", True, "usage", (106, 62, 1144, 787)),
     ("mixer", "song", True, "mixer", (1, 500, 890, 812)),
     ("rack", "song", True, "rack", (1, 500, 890, 812)),
-    ("record", "record", True, "recording", (344, 189, 906, 661)),
+    ("record", "record", True, "recording", (345, 191, 906, 661)),
     ("automation", "automation", True, "automation", (1, 500, 890, 812)),
     ("autocomplete", "autocomplete", False, "autocomplete", (0, 556, 1288, 1039)),
     ("accepted", "accepted", False, "accepted", (0, 556, 1288, 1039)),
-    ("roll", "roll", False, "piano", (1, 556, 1356, 1042)),
+    ("roll", "roll", False, "piano", (1, 558, 1356, 1041)),
     ("lyric", "song", True, "lyrics", (1, 500, 890, 812)),
     ("drums", "drums", True, "drums", (1, 500, 890, 812)),
     ("suggestion", "suggest-lyric", True, "lyric-suggestion", (322, 450, 876, 674)),
@@ -60,6 +60,8 @@ def capture(exe, folder):
             env["VIBE_PAGE"] = "providers"
         elif name == "usage":
             env["VIBE_PAGE"] = "usage"
+        elif name == "roll":
+            env["VIBE_TRAY"] = "388"
         # These views use Afterglow or their own timed lyric fixtures.
         if name not in ("drums", "threads", "suggestion", "prompter"):
             env["VIBE_SONG"] = str(ROOT / "examples/last-light/last-light.vibe")
@@ -92,7 +94,7 @@ def refresh(folder, suffix):
                 divider = left if target == "activity" else right
                 for y in (top + 20, (top + bottom) // 2, bottom - 22):
                     pixel = frame.getpixel((divider, y))
-                    if max(abs(c - b) for c, b in zip(pixel, (42, 44, 50))) > 8:
+                    if max(abs(c - b) for c, b in zip(pixel, (46, 46, 46))) > 8:
                         raise ValueError(f"{src} no longer aligns with the Producer divider at x={divider}")
             image = frame.crop(box) if box else frame.copy()
             if image.getextrema()[3] != (255, 255):

@@ -1,7 +1,8 @@
 //! Track headers, timeline layout and clip interactions.
 
-pub(super) mod commands;
+pub(crate) mod commands;
 mod dragging;
+mod find;
 mod folders;
 mod header;
 mod lanes;
@@ -243,11 +244,7 @@ impl Studio {
                 // the tracks have scrolled behind the pinned cue and ruler rows.
                 header.rect_filled(r.with_min_y(lane_top), 0., PANEL);
                 p.rect_filled(view.with_min_y(pinned.y).with_max_y(lane_top), 0., PANEL);
-                p.rect_filled(
-                    Rect::from_min_max(pos2(x0, lane_top), r.max),
-                    0.,
-                    Color32::from_rgb(8, 10, 18),
-                );
+                p.rect_filled(Rect::from_min_max(pos2(x0, lane_top), r.max), 0., BASE);
                 if !self.panes.tracks_hidden {
                     text(
                         &header,
@@ -486,12 +483,7 @@ impl Studio {
                             2.,
                             col,
                         );
-                        line(
-                            hp,
-                            head.min,
-                            pos2(r.right(), y),
-                            Color32::from_rgb(39, 44, 63),
-                        );
+                        line(hp, head.min, pos2(r.right(), y), SEAM);
                         let name_rect = Rect::from_min_max(
                             head.min + vec2(if left > 180. { 42. } else { 11. }, 0.),
                             head.max - vec2(59., 0.),
@@ -500,7 +492,8 @@ impl Studio {
                         let t = &self.project.tracks[i];
                         if left > 180. {
                             let pos = head.left_center() + vec2(22., 0.);
-                            icon(hp, pos, Icon::Instrument(t.sound), track_ink(col));
+                            let draw = if row < 32. { icon } else { heading_icon };
+                            draw(hp, pos, Icon::Instrument(t.sound), FG);
                         }
                         // A low row has room for the name only.
                         let low = row < 42.;
@@ -533,7 +526,7 @@ impl Studio {
                                     head.right_center() + vec2(-54., 17.),
                                     vec2(47., 3.),
                                 ),
-                                self.levels.get(i).copied().unwrap_or_default(),
+                                self.meters.track(self.project.tracks[i].id.0).level(),
                                 false,
                             );
                         }
@@ -589,9 +582,11 @@ impl Studio {
                                 Sense::click_and_drag(),
                             )
                             .on_hover_cursor(CursorIcon::ResizeVertical)
-                            .on_hover_text(
-                                "Drag to resize the tracks · Alt+wheel · Double-click to reset",
-                            );
+                            .on_hover_text(if cfg!(target_os = "macos") {
+                                "Drag to resize the tracks · Option+wheel · Double-click to reset"
+                            } else {
+                                "Drag to resize the tracks · Alt+wheel · Double-click to reset"
+                            });
                         if edge.double_clicked() {
                             tall = Some(None);
                         } else if edge.dragged_by(PointerButton::Primary) {
@@ -601,12 +596,7 @@ impl Studio {
                             tall = Some(Some(next.clamp(28., 220.)));
                         }
                     } else {
-                        line(
-                            hp,
-                            head.min,
-                            pos2(r.right(), y),
-                            Color32::from_rgb(39, 44, 63),
-                        );
+                        line(hp, head.min, pos2(r.right(), y), SEAM);
                         hp.rect_filled(
                             Rect::from_min_size(head.min + vec2(1., 4.), vec2(3., row - 8.)),
                             1.,
@@ -777,6 +767,9 @@ impl Studio {
                             }
                         }
                     }
+                    let top = y + if row > 58. { 21. } else { 6. };
+                    let over = Rect::from_min_max(pos2(x0, top), pos2(x0 + w, y + row - 7.));
+                    self.lane_over_clips(&p, i, over, ppb);
                 }
                 if let Some((b, mut ids)) = band {
                     for (i, t) in self.project.tracks.iter().enumerate() {

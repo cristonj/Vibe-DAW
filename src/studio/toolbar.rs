@@ -2,8 +2,8 @@
 use super::shortcuts::Command as Hotkey;
 use super::*;
 
-const STRIP: f32 = 450.;
-const SHORT_STRIP: f32 = 392.;
+const STRIP: f32 = 488.;
+const SHORT_STRIP: f32 = 424.;
 const STACKED_STRIP: f32 = 312.;
 const ACTION_HEIGHT: f32 = 32.;
 const GAP: f32 = 4.;
@@ -80,7 +80,7 @@ fn action_key(
             let at = center + vec2((text_width + 8.) * 0.5, 0.);
             p.add(Shape::line(
                 vec![at - vec2(3.5, 1.5), at + vec2(0., 2.), at + vec2(3.5, -1.5)],
-                Stroke::new(1.5_f32, DIM),
+                Stroke::new(1.8_f32, DIM),
             ));
             -8.
         }
@@ -112,7 +112,7 @@ fn action_item(ui: &mut Ui, title: &str, shortcut: &str) -> bool {
 
 /// `axis` is the line the digits sit on. It can be off the middle of `r`, so
 /// stacked readouts read as a pair while each keeps a tall target.
-fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) {
+fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) -> Response {
     let mut cell = ui.new_child(
         UiBuilder::new()
             .id_salt("tempo")
@@ -151,10 +151,94 @@ fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) {
             p.galley(ink_origin(&g, pos2(x, r.center().y), Align::Min), g, ink);
         }
     }
-    hit.on_hover_text("Tempo in BPM · Drag or click to type");
+    hit
 }
 
 impl Studio {
+    /// Shows and edits the tempo at the playhead.
+    fn tempo_field(&mut self, ui: &mut Ui, r: Rect, axis: f32) {
+        let key = Id::new(("tempo in hand", self.workspace.id));
+        let beat = self.cursor_beat();
+        // While a value is dragged or typed, playback moving on to another
+        // tempo must not redirect the edit.
+        let held = ui.data(|d| d.get_temp::<Option<usize>>(key));
+        let source = held.unwrap_or_else(|| self.project.tempo_source(beat));
+        let gliding = source
+            .and_then(|i| self.project.tempo.get(i))
+            .is_some_and(|t| t.beat > beat);
+        let mut bpm = if gliding && held.is_none() {
+            self.project.clock().bpm_at(beat.into()) as f32
+        } else {
+            *self.project.tempo_mut(source)
+        };
+        let hit = tempo(ui, r, axis, &mut bpm);
+        if hit.changed() && (held.is_some() || !gliding) {
+            *self.project.tempo_mut(source) = bpm;
+        }
+        let in_hand = hit.dragged() || hit.has_focus() || hit.is_pointer_button_down_on();
+        ui.data_mut(|d| {
+            if in_hand {
+                d.insert_temp(key, source);
+            } else {
+                d.remove::<Option<usize>>(key);
+            }
+        });
+        let place = match source.and_then(|i| self.project.tempo.get(i)) {
+            Some(t) if gliding => format!(
+                "Changing to {} by bar {}",
+                t.bpm,
+                self.project.meter.bar_at(t.beat)
+            ),
+            Some(t) => format!("From bar {}", self.project.meter.bar_at(t.beat)),
+            None if !self.project.tempo.is_empty() => "From the start".into(),
+            None => String::new(),
+        };
+        context_menu(&hit, |ui| {
+            ui.set_width(210.);
+            if !place.is_empty() {
+                ui.weak(&place);
+            }
+            if action_item(ui, "Tap tempo", "") {
+                self.tap_tempo(ui.ctx(), beat);
+            }
+            for (label, by) in [("Half", 0.5), ("Double", 2.)] {
+                let value = *self.project.tempo_mut(source) * by;
+                ui.add_enabled_ui(crate::model::BPM.contains(&value), |ui| {
+                    if action_item(ui, label, "") {
+                        *self.project.tempo_mut(source) = value;
+                        ui.close();
+                    }
+                });
+            }
+            let bar = self.project.meter.bar_at(beat);
+            let start = self.project.meter.bar_start(bar);
+            let free = start > 0. && self.project.tempo.iter().all(|t| t.beat != start);
+            if free && action_item(ui, &format!("Add a change at bar {bar}"), "") {
+                let now = self.project.clock().bpm_at(start.into()) as f32;
+                self.arrange_edit(|p| crate::edit::tempo(p, start, Some(now), false, false));
+                ui.close();
+            }
+        });
+        let hint = "Tempo in BPM · Drag or click to type · Right-click for Tap tempo";
+        hit.on_hover_text(if place.is_empty() {
+            hint.into()
+        } else {
+            format!("{hint}\n{place}")
+        });
+    }
+    /// Each call is one tap. From the second on, they set the tempo at `beat`.
+    pub(crate) fn tap_tempo(&mut self, ctx: &Context, beat: f32) {
+        let now = ctx.input(|i| i.time);
+        let taps = Id::new("tempo taps");
+        let bpm = ctx.data_mut(|d| {
+            d.get_temp_mut_or_default::<crate::editor::tools::Taps>(taps)
+                .tap(now)
+        });
+        if let Some(bpm) = bpm {
+            let source = self.project.tempo_source(beat);
+            *self.project.tempo_mut(source) = (bpm * 10.).round() / 10.;
+        }
+    }
     fn file_menu(&mut self, ui: &mut Ui, history: bool, export: bool) {
         let width = if ui.available_width() < 214. {
             50.
@@ -242,6 +326,17 @@ impl Studio {
                         ui.set_width(238.);
                         if crate::editor::context::item(ui, "Record MIDI…", "", None) {
                             self.open_midi();
+                            ui.close();
+                        }
+                        let on = self.metronome.on;
+                        let name = if on {
+                            "Turn off metronome"
+                        } else {
+                            "Turn on metronome"
+                        };
+                        let keys = self.key_hint(Hotkey::Metronome);
+                        if crate::editor::context::item(ui, name, &keys, None) {
+                            self.metronome.on = !on;
                             ui.close();
                         }
                         if export {
@@ -681,6 +776,11 @@ impl Studio {
             }
         }
         let stacked = r.width() < SHORT_STRIP - 1.;
+        // The narrowest strip leaves it to its shortcut and File > Arrangement.
+        let last = if stacked { 4 } else { 5 };
+        if !stacked {
+            self.metronome_key(ui, slot(5));
+        }
         let meter_left = r.right() - if compact { 56. } else { 58. };
         // Distance from the strip's center to each stacked line.
         let line_offset = if stacked { 7.5 } else { 0. };
@@ -688,7 +788,7 @@ impl Studio {
             // Keep the entire lower row draggable for tempo and time signature
             // accessible at the right.
             let readout = r
-                .with_min_x(slot(4).right() + 4.)
+                .with_min_x(slot(last).right() + 4.)
                 .with_max_x(meter_left - 3.);
             (
                 readout.with_max_y(c.y),
@@ -696,10 +796,10 @@ impl Studio {
             )
         } else {
             let clock_right = r.right() - if compact { 148. } else { 158. };
-            divider(&p, pos2(slot(4).right() + 5., c.y));
+            divider(&p, pos2(slot(last).right() + 5., c.y));
             divider(&p, pos2(clock_right, c.y));
             (
-                r.with_min_x(slot(4).right() + 5.)
+                r.with_min_x(slot(last).right() + 5.)
                     .with_max_x(clock_right)
                     .shrink2(vec2(0., 4.)),
                 Rect::from_center_size(
@@ -739,7 +839,7 @@ impl Studio {
         if hit.on_hover_text(hint).clicked() {
             self.count_time ^= true;
         }
-        tempo(ui, bpm, c.y + line_offset, &mut self.project.bpm);
+        self.tempo_field(ui, bpm, c.y + line_offset);
         light(&p, bpm, 5., self.glow.level(Mark::Tempo));
         divider(&p, pos2(meter_left, c.y));
         let meter = Rect::from_center_size(r.right_center() - vec2(30., 0.), vec2(50., 30.));
@@ -752,7 +852,7 @@ impl Studio {
             let meter = self.transport_meter();
             (
                 self.beat - meter.bar_start(meter.bar_at(self.beat)),
-                self.peak,
+                self.meters.master.level(),
             )
         })
     }
@@ -777,16 +877,21 @@ impl Studio {
             - if export_menu { EXPORT_WIDTH + GAP } else { 0. };
         let width = if room < 746. {
             STACKED_STRIP
-        } else if room < 930. {
+        } else if room < 990. {
             SHORT_STRIP
         } else {
             STRIP
         };
+        // The footer has the volume in a window with no room for it here.
+        let volume = loudness::WIDTH + 2. * GAP;
+        let left_bank = 152. + history_width;
+        self.volume_above = room >= left_bank + width + 2. * GAP + actions + volume;
+        let actions = actions + if self.volume_above { volume } else { 0. };
         let axis = ui
             .max_rect()
             .center()
             .x
-            .max(outer.left() + 152. + history_width + width / 2.)
+            .max(outer.left() + left_bank + width / 2.)
             .min(outer.right() - actions - 2. * GAP - width / 2.);
         let strip = Rect::from_center_size(pos2(axis, outer.center().y), vec2(width, 42.));
         let left = outer.with_max_x(strip.left() - 2. * GAP);
@@ -833,6 +938,12 @@ impl Studio {
             },
         );
         self.transport(ui, strip);
+        if self.volume_above {
+            let size = vec2(loudness::WIDTH, ACTION_HEIGHT);
+            let after = actions - 2. * GAP - size.x;
+            let place = right.right_center() - vec2(after + 2. * GAP + size.x * 0.5, 0.);
+            self.master_volume(ui, Rect::from_center_size(place, size));
+        }
         ui.scope_builder(
             UiBuilder::new()
                 .max_rect(right)

@@ -29,6 +29,7 @@ use std::{
 mod allocation_tests;
 mod automation;
 mod channel;
+mod click;
 #[cfg(test)]
 mod continuity_tests;
 mod delivery;
@@ -38,10 +39,13 @@ mod drafts;
 mod engine_tests;
 mod feedback;
 mod hands;
+#[cfg(target_os = "linux")]
+mod linux_timing;
 mod live;
 #[cfg(target_os = "macos")]
 mod mac_timing;
 mod offline;
+pub use click::CountIn;
 pub(crate) use delivery::{Format, Mix as MixOptions, ffmpeg};
 mod performance;
 mod rack;
@@ -49,6 +53,7 @@ mod recording;
 mod renderer;
 mod scope;
 mod strip;
+mod timbre;
 #[cfg(target_os = "macos")]
 use mac_timing::wait as audio_wait;
 #[allow(unused_imports)]
@@ -62,7 +67,7 @@ use std::thread::sleep as audio_wait;
 #[cfg(test)]
 mod stress;
 pub use feedback::Feedback;
-pub use hands::{Hands, Touch, instrument};
+pub use hands::{Hands, Touch, instrument, voice};
 use live::{Control, Mix};
 pub use scope::Listener;
 
@@ -330,7 +335,9 @@ pub struct Renderer {
     env: [f32; MAX_TRACKS],
     dry: bool,
     tracks: Vec<(usize, Channel)>,
-    peaks: [f32; MAX_TRACKS],
+    peaks: [Frame; MAX_TRACKS],
+    /// The loudest the mix has been before its soft limit.
+    over: f32,
     /// Pre-allocated routed scratch buffers (cleared only for active graph nodes).
     inputs: Box<[[f32; 2]; MAX_TRACKS]>,
     levels: Box<[f32; MAX_TRACKS]>,
@@ -343,6 +350,8 @@ pub struct Renderer {
     end: u64,
     cycle: Option<(u64, u64)>,
     master: Gain<1>,
+    /// Moves `master` along the master's volume lane.
+    fade: Option<Box<automation::Motion>>,
     /// Frames each track already rendered, and the positions they cover.
     ahead: Vec<Vec<Frame>>,
     ahead_from: u64,
@@ -372,9 +381,78 @@ struct Block {
     generation: u32,
     epoch: u32,
     beat: f32,
-    peak: f32,
-    levels: [f32; MAX_TRACKS],
+    levels: Levels,
     finished: bool,
+}
+/// How loud each track and the mix are, left and right.
+#[derive(Clone, Copy)]
+pub struct Levels {
+    pub tracks: [Frame; MAX_TRACKS],
+    pub mix: Frame,
+    /// The mix before the soft limit that keeps it under 0 dB. A limiter the
+    /// person added counts as part of the mix.
+    pub over: f32,
+    /// Decibels the gate, compressor and limiter take off, on the followed
+    /// track and on the mix.
+    pub cut: [[f32; 3]; 2],
+}
+impl Default for Levels {
+    fn default() -> Self {
+        Self {
+            tracks: [[0.; 2]; MAX_TRACKS],
+            mix: [0.; 2],
+            over: 0.,
+            cut: [[0.; 3]; 2],
+        }
+    }
+}
+/// The highest levels heard since the interface last looked.
+struct Peaks {
+    tracks: [[AtomicU32; 2]; MAX_TRACKS],
+    mix: [AtomicU32; 2],
+    over: AtomicU32,
+    cut: [[AtomicU32; 3]; 2],
+}
+impl Default for Peaks {
+    fn default() -> Self {
+        Self {
+            tracks: std::array::from_fn(|_| Default::default()),
+            mix: Default::default(),
+            over: 0.into(),
+            cut: Default::default(),
+        }
+    }
+}
+impl Peaks {
+    fn raise(&self, l: &Levels) {
+        // Levels are never negative, so their bits sort like the numbers do.
+        let hold = |a: &AtomicU32, v: f32| {
+            a.fetch_max(v.max(0.).to_bits(), Relaxed);
+        };
+        for (a, v) in self.tracks.iter().zip(&l.tracks) {
+            // Most tracks are silent or absent. Skip their atomics.
+            if *v != [0.; 2] {
+                hold(&a[0], v[0]);
+                hold(&a[1], v[1]);
+            }
+        }
+        for (a, v) in self.mix.iter().zip(l.mix) {
+            hold(a, v);
+        }
+        hold(&self.over, l.over);
+        for (a, v) in self.cut.iter().flatten().zip(l.cut.iter().flatten()) {
+            hold(a, *v);
+        }
+    }
+    fn take(&self) -> Levels {
+        let get = |a: &AtomicU32| f32::from_bits(a.swap(0, Relaxed));
+        Levels {
+            tracks: std::array::from_fn(|i| [0, 1].map(|k| get(&self.tracks[i][k]))),
+            mix: [0, 1].map(|k| get(&self.mix[k])),
+            over: get(&self.over),
+            cut: [0, 1].map(|i| [0, 1, 2].map(|k| get(&self.cut[i][k]))),
+        }
+    }
 }
 // Pair each rendered block's start beat with its predicted device presentation
 // time. The UI reads the last audible block, even across a queued loop boundary.
@@ -428,10 +506,11 @@ struct Meter {
     clock: Instant,
     started_ns: AtomicU64,
     started_generation: AtomicU32,
-    levels: [AtomicU32; MAX_TRACKS],
+    levels: Peaks,
+    /// How loud the metronome and the count-in are. Zero is off.
+    click: [AtomicU32; 2],
     generation: AtomicU32,
     beat: AtomicU32,
-    peak: AtomicU32,
     epoch: AtomicU32,
     ended: AtomicU32,
     failed: AtomicBool,
@@ -457,10 +536,10 @@ impl Default for Meter {
             clock: Instant::now(),
             started_ns: 0.into(),
             started_generation: u32::MAX.into(),
-            levels: std::array::from_fn(|_| 0.into()),
+            levels: Default::default(),
+            click: [0.into(), 0.into()],
             generation: 0.into(),
             beat: 0.into(),
-            peak: 0.into(),
             epoch: 0.into(),
             ended: u32::MAX.into(),
             failed: false.into(),
@@ -483,6 +562,7 @@ struct Command {
     exact_end: Option<f32>,
     project: Project,
     beat: f32,
+    count: Option<CountIn>,
     generation: u32,
     epoch: u32,
     playing: bool,
@@ -531,6 +611,9 @@ impl Player {
             SampleFormat::I16 => stream::<i16>(&device, &cfg, recv, meter.clone()),
             SampleFormat::U16 => stream::<u16>(&device, &cfg, recv, meter.clone()),
             SampleFormat::I32 => stream::<i32>(&device, &cfg, recv, meter.clone()),
+            SampleFormat::I24 => stream::<cpal::I24>(&device, &cfg, recv, meter.clone()),
+            SampleFormat::U32 => stream::<u32>(&device, &cfg, recv, meter.clone()),
+            SampleFormat::F64 => stream::<f64>(&device, &cfg, recv, meter.clone()),
             _ => bail!("Unsupported audio device format"),
         }?;
         stream.play()?;
@@ -556,6 +639,18 @@ impl Player {
             None,
         )
     }
+    /// Sets how loud the metronome and the count-in are, from 0 to 1.
+    pub fn click(&self, song: f32, count: f32) {
+        for (to, level) in self.meter.click.iter().zip([song, count]) {
+            to.store(level.to_bits(), Relaxed);
+        }
+    }
+    /// Play from before `count.start`, counting up to it, and keep going past
+    /// the end of the song. A loop still repeats.
+    pub(crate) fn record_along(&self, project: Project, count: CountIn) {
+        let (beat, _) = count.lead(&project);
+        self.start(project, beat, true, Some(MAX_BEATS), Some(count));
+    }
     pub(crate) fn start_song(
         &self,
         project: Project,
@@ -563,16 +658,27 @@ impl Player {
         playing: bool,
         exact_end: Option<f32>,
     ) {
+        self.start(project, beat, playing, exact_end, None);
+    }
+    fn start(
+        &self,
+        project: Project,
+        beat: f32,
+        playing: bool,
+        exact_end: Option<f32>,
+        count: Option<CountIn>,
+    ) {
         let m = &self.meter;
         let generation = m.generation.fetch_add(1, Relaxed) + 1;
         let epoch = m.epoch.fetch_add(1, Relaxed).wrapping_add(1);
         m.presentation.head.store(0, Release);
         m.missing.store(0, Relaxed);
         m.beat.store(beat.to_bits(), Relaxed);
-        m.peak.store(0, Relaxed);
+        m.levels.take();
         let _ = self.tx.send(Command {
             project,
             exact_end,
+            count,
             jump: true,
             epoch,
             beat,
@@ -602,6 +708,7 @@ impl Player {
             epoch,
             project,
             exact_end,
+            count: None,
             jump,
             beat,
             generation: self.meter.generation.load(Relaxed),
@@ -626,14 +733,15 @@ impl Player {
     pub fn missed_frames(&self) -> u32 {
         self.meter.missing.load(Relaxed)
     }
-    pub fn levels(&self) -> [f32; MAX_TRACKS] {
-        std::array::from_fn(|i| f32::from_bits(self.meter.levels[i].load(Relaxed)))
+    /// The highest levels since the last call, so a short peak is never missed.
+    pub fn take_levels(&self) -> Levels {
+        self.meter.levels.take()
     }
-    pub fn status(&self) -> (f32, f32, bool, bool) {
+    /// The beat, whether the song ended and whether the device failed.
+    pub fn status(&self) -> (f32, bool, bool) {
         let m = &self.meter;
         (
             f32::from_bits(m.beat.load(Relaxed)),
-            f32::from_bits(m.peak.load(Relaxed)),
             m.ended.load(Relaxed) == m.epoch.load(Relaxed),
             m.failed.load(Relaxed),
         )
@@ -657,13 +765,80 @@ fn stream<T: SizedSample + FromSample<f32> + 'static>(
 ) -> Result<cpal::Stream> {
     let channels = cfg.channels as usize;
     let fail = meter.clone();
-    let mut fill = timed_device_writer(channels, cfg.sample_rate.0, rx, meter);
+    let rate = cfg.sample_rate.0;
+    let mut mute = Mute::new(rate);
+    let mut fill = timed_device_writer(channels, rate, rx, meter);
     Ok(device.build_output_stream(
         cfg,
-        move |buf: &mut [T], info| fill(buf, Some(info)),
+        move |buf: &mut [T], info| {
+            fill(buf, Some(info));
+            mute.apply(buf, channels, muted());
+        },
         move |_| fail.failed.store(true, Relaxed),
         None,
     )?)
+}
+static MUTED: AtomicBool = AtomicBool::new(false);
+/// Silences the speakers and nothing else. The song still plays, its meters
+/// move, and keys and pads that sound on their own are silent too.
+pub fn mute(on: bool) {
+    // Tests share one process, and none of them has speakers.
+    MUTED.store(on && !cfg!(test), Relaxed);
+}
+pub fn muted() -> bool {
+    MUTED.load(Relaxed)
+}
+/// The speaker switch, last before the device. It fades over 5 ms, so it never
+/// clicks, and leaves every sample alone while the sound is on.
+struct Mute {
+    open: f32,
+    step: f32,
+}
+impl Mute {
+    fn new(rate: u32) -> Self {
+        Self {
+            open: if muted() { 0. } else { 1. },
+            step: 1. / (rate as f32 * 0.005),
+        }
+    }
+    fn apply<T: SizedSample + FromSample<f32>>(
+        &mut self,
+        buf: &mut [T],
+        channels: usize,
+        muted: bool,
+    ) {
+        let step = if muted { -self.step } else { self.step };
+        for frame in buf.chunks_mut(channels) {
+            if self.open == 1. && !muted {
+                return;
+            }
+            self.open = (self.open + step).clamp(0., 1.);
+            for s in frame {
+                *s = if self.open == 0. {
+                    T::EQUILIBRIUM
+                } else {
+                    s.mul_amp(cpal::Sample::to_sample(self.open))
+                };
+            }
+        }
+    }
+}
+#[test]
+fn the_speaker_switch_fades_and_never_touches_a_sample_while_on() {
+    let song: Vec<i16> = (0..2000).map(|i| 9000 + i).collect();
+    let mut mute = Mute {
+        open: 1.,
+        step: 1. / 240.,
+    };
+    let mut heard = song.clone();
+    mute.apply(&mut heard, 2, false);
+    assert_eq!(heard, song);
+    mute.apply(&mut heard, 2, true);
+    assert!(heard[0] > 8900 && heard[480..].iter().all(|&s| s == 0));
+    assert!(heard.windows(3).all(|w| (w[0] - w[2]).abs() < 60));
+    let mut back = song.clone();
+    mute.apply(&mut back, 2, false);
+    assert!(back[0] < 100 && back[482..] == song[482..]);
 }
 #[cfg(test)]
 fn device_writer<T: SizedSample + FromSample<f32>>(
@@ -684,6 +859,8 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
     let mut current = None::<Block>;
     let mut index = 0;
     let mut clicks = feedback::Monitor::new(&meter.feedback);
+    #[cfg(target_os = "linux")]
+    let mut urgent = linux_timing::Request::new();
     #[cfg(windows)]
     let mut pinned = false;
     // The last frame heard and how far back in the music is after a gap.
@@ -695,6 +872,8 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
         if !std::mem::replace(&mut pinned, true) {
             live::AudioTask::pin();
         }
+        #[cfg(target_os = "linux")]
+        urgent.send();
         clicks.begin(&meter.feedback);
         let generation = meter.generation.load(Relaxed);
         let requested = buf.len().div_ceil(channels) as u32;
@@ -761,10 +940,7 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
                 };
                 if b.generation == generation && b.epoch == meter.epoch.load(Relaxed) {
                     meter.beat.store(b.beat.to_bits(), Relaxed);
-                    meter.peak.store(b.peak.to_bits(), Relaxed);
-                    for (n, l) in meter.levels.iter().zip(b.levels) {
-                        n.store(l.to_bits(), Relaxed)
-                    }
+                    meter.levels.raise(&b.levels);
                 }
             }
             let Some(b) = &mut current else { return };
@@ -864,8 +1040,10 @@ fn callback_handles_mismatched_device_buffers_underflow_and_seek() {
         beat: 1.,
         generation,
         epoch: 0,
-        peak: value,
-        levels: [value; MAX_TRACKS],
+        levels: Levels {
+            mix: [value; 2],
+            ..Default::default()
+        },
         finished,
     };
     let mut buf = [1_f32; 96 * 2];

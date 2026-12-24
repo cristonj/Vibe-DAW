@@ -12,10 +12,12 @@ use std::{
 const SCAN: Duration = Duration::from_millis(1500);
 /// The sound card is let go when nothing was played for this long.
 const REST: Duration = Duration::from_secs(120);
+const RING: Duration = Duration::from_secs(3);
 
 enum News {
     /// Names of everything connected, and of inputs another program holds.
-    Devices(Vec<String>, Vec<String>),
+    /// Then whether the system refuses access to all of them.
+    Devices(Vec<String>, Vec<String>, bool),
     /// A message, and whether it went straight to the instrument.
     Played(Touched, bool),
 }
@@ -27,11 +29,14 @@ pub(super) struct Plugged {
     news: Option<Receiver<News>>,
     pub names: Vec<String>,
     pub busy: Vec<String>,
+    refused: bool,
     line: Line,
     hands: Option<audio::Hands>,
     /// What `hands` holds now.
     held: Option<Project>,
     last: Option<Instant>,
+    /// The last written note heard through here.
+    tapped: Option<Instant>,
     /// Played since the last frame.
     pub fresh: Vec<Touched>,
 }
@@ -47,6 +52,16 @@ fn same(a: &Project, b: &Project) -> bool {
             .all(|(a, b)| Arc::ptr_eq(a, b))
 }
 
+/// Linux gives MIDI devices to a group that an account may not be in.
+fn refused() -> bool {
+    cfg!(target_os = "linux")
+        && std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/snd/seq")
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 /// Keeps every input open until the window closes.
 fn watch(line: Line, tx: mpsc::Sender<News>, ctx: Context) {
     let mut open: HashMap<String, (String, MidiInputConnection<()>)> = HashMap::new();
@@ -54,6 +69,7 @@ fn watch(line: Line, tx: mpsc::Sender<News>, ctx: Context) {
     loop {
         let mut names = vec![];
         let mut busy = vec![];
+        let mut shut = false;
         if let Ok(input) = MidiInput::new("Vibe") {
             let ports: Vec<_> = input
                 .ports()
@@ -73,11 +89,13 @@ fn watch(line: Line, tx: mpsc::Sender<News>, ctx: Context) {
                 }
                 names.push(name);
             }
+        } else {
+            shut = refused();
         }
-        let now = Some((names, busy));
+        let now = Some((names, busy, shut));
         if now != told {
-            let (names, busy) = now.clone().unwrap_or_default();
-            if tx.send(News::Devices(names, busy)).is_err() {
+            let (names, busy, shut) = now.clone().unwrap_or_default();
+            if tx.send(News::Devices(names, busy, shut)).is_err() {
                 return;
             }
             told = now;
@@ -122,6 +140,11 @@ impl Plugged {
     pub(super) fn any(&self) -> bool {
         !self.names.is_empty()
     }
+    /// Why nothing can be plugged in here, when the system is the reason.
+    pub(super) fn refusal(&self) -> Option<&'static str> {
+        self.refused
+            .then_some("Linux blocks MIDI devices until your account joins the audio group.")
+    }
     /// Devices by name, short enough for one line.
     pub(super) fn title(&self) -> Option<String> {
         let first = self.names.first()?;
@@ -143,16 +166,42 @@ impl Plugged {
     /// Opens the sound card and gives it the selected instrument.
     pub(super) fn ready(&mut self, p: &Project, track: usize) -> anyhow::Result<()> {
         self.last = Some(Instant::now());
+        self.open()?;
+        self.tend(p, track);
+        Ok(())
+    }
+    fn open(&mut self) -> anyhow::Result<()> {
         if self.hands.is_none() && !cfg!(test) {
             self.hands = Some(audio::Hands::open()?);
             self.held = None;
         }
+        Ok(())
+    }
+    /// Sounds a written note on a track's own instrument, also over the song.
+    pub(super) fn tap(
+        &mut self,
+        p: &Project,
+        track: usize,
+        pitch: u8,
+        velocity: f32,
+    ) -> anyhow::Result<()> {
+        self.open()?;
+        self.tapped = Some(Instant::now());
         self.tend(p, track);
+        if let Some(h) = &self.hands {
+            let velocity = (velocity.clamp(0., 1.) * 127.).round() as u8;
+            h.touch().tap(pitch, velocity);
+        }
         Ok(())
     }
     fn tend(&mut self, p: &Project, track: usize) {
         let Some(hands) = &self.hands else { return };
-        let now = audio::instrument(p, track);
+        // A frozen track sounds only for a written note, and until it has rung out.
+        let now = if self.tapped.is_some_and(|t| t.elapsed() < RING) {
+            audio::voice(p, track)
+        } else {
+            audio::instrument(p, track)
+        };
         if match (&now, &self.held) {
             (Some(a), Some(b)) => !same(a, b),
             (a, b) => a.is_some() != b.is_some(),
@@ -175,13 +224,13 @@ impl Studio {
         let mut waiting = vec![];
         for news in k.news.iter().flat_map(Receiver::try_iter) {
             match news {
-                News::Devices(names, busy) => {
+                News::Devices(names, busy, refused) => {
                     if let Some(new) = names.iter().find(|n| !k.names.contains(n)) {
                         self.status = format!("{new} connected. Play the selected instrument.");
                     } else if let Some(gone) = k.names.iter().find(|n| !names.contains(n)) {
                         self.status = format!("{gone} disconnected");
                     }
-                    (k.names, k.busy) = (names, busy);
+                    (k.names, k.busy, k.refused) = (names, busy, refused);
                 }
                 News::Played(touched, direct) => {
                     k.fresh.push(touched);
@@ -205,11 +254,32 @@ impl Studio {
             waiting.into_iter().for_each(|m| k.play(m));
             ctx.request_repaint_after(Duration::from_millis(170));
         } else if k.hands.is_some() {
-            if k.last.is_some_and(|t| t.elapsed() > REST) && !self.recording.open {
+            if k.last.max(k.tapped).is_some_and(|t| t.elapsed() > REST) && !self.recording.open {
                 k.rest();
             } else {
                 k.tend(&self.project, self.track);
             }
         }
     }
+}
+#[test]
+fn a_system_that_refuses_midi_says_so_where_keyboards_are_listed() {
+    let ctx = Context::default();
+    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let (tx, rx) = mpsc::channel();
+    s.plugged.news = Some(rx);
+    s.plugged_tick(&ctx);
+    assert_eq!(s.plugged.refusal(), None);
+    tx.send(News::Devices(vec![], vec![], true)).unwrap();
+    s.plugged_tick(&ctx);
+    assert!(
+        s.plugged
+            .refusal()
+            .is_some_and(|t| t.contains("audio group"))
+    );
+    // The account has joined, or a keyboard is there after all.
+    tx.send(News::Devices(vec!["USB piano".into()], vec![], false))
+        .unwrap();
+    s.plugged_tick(&ctx);
+    assert!(s.plugged.any() && s.plugged.refusal().is_none());
 }

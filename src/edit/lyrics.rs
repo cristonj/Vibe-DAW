@@ -368,59 +368,78 @@ pub fn export_lrc(p: &Project, enhanced: bool) -> String {
     }
     out
 }
-/// Import repeated line timestamps and enhanced LRC word tags.
-pub fn import_lrc(p: &mut Project, text: &str) -> Result<String> {
+/// Reads timed lyrics: repeated line times, word times and song details, which
+/// are skipped. `mobile/app/tests/lrc.json` holds the rules the phone shares.
+pub fn read_lrc(p: &Project, text: &str) -> Vec<Cue> {
     let k = p.clock();
-    let old = p.cues.len();
+    let time = |s: &str| parse(&k, s).ok();
+    let mut out = vec![];
     for row in text.trim_start_matches('\u{feff}').lines() {
         let mut rest = row.trim();
         let mut starts = vec![];
-        while let Some(x) = rest.strip_prefix('[') {
-            let (t, r) = x
-                .split_once(']')
-                .context("Close each LRC timestamp with ]")?;
-            rest = r;
-            if t.starts_with(|ch: char| ch.is_ascii_digit()) {
-                starts.push(parse(&k, t)?)
+        while let Some((tag, after)) = rest.strip_prefix('[').and_then(|x| x.split_once(']')) {
+            starts.extend(time(tag));
+            rest = after.trim_start();
+        }
+        let Some(&first) = starts.first() else {
+            continue;
+        };
+        // Word times belong to the first line time. Repeats move them along.
+        let mut words: Vec<Word> = vec![];
+        let mut plain = String::new();
+        let mut timed = false;
+        let mut length = 0.;
+        let mut space = true;
+        let mut at = Some(0.);
+        for (i, part) in rest.split('<').enumerate() {
+            let mut part = part;
+            if i > 0 {
+                let (tag, after) = part.split_once('>').unwrap_or(("", part));
+                part = after;
+                at = time(tag).map(|b| (b - first).max(0.));
+                if let Some(at) = at {
+                    timed = true;
+                    length = at;
+                    if let Some(w) = words.last_mut().filter(|w| w.duration == 0.) {
+                        w.duration = (at - w.start).max(0.);
+                    }
+                }
+            }
+            plain.push_str(part);
+            let text = part.trim();
+            if !text.is_empty() {
+                let mut w = word(text, !space && !part.starts_with(char::is_whitespace));
+                w.start = at.or(words.last().map(|w| w.start)).unwrap_or(0.);
+                words.push(w);
+            }
+            if !part.is_empty() {
+                space = part.ends_with(char::is_whitespace);
             }
         }
-        for &a in &starts {
-            let mut q = Cue::new(a, rest.trim(), true);
-            let mut prev_space = true;
-            if rest.contains('<') {
-                let mut parts = rest.split('<');
-                let prefix = parts.next().unwrap_or("").trim();
-                if !prefix.is_empty() {
-                    q.words.push(word(prefix, false))
-                }
-                for part in parts {
-                    let (t, s) = part
-                        .split_once('>')
-                        .context("Close each word timestamp with >")?;
-                    let b = parse(&k, t)? - starts[0];
-                    ensure!(b >= 0., "Place word tags at or after the line");
-                    if let Some(w) = q.words.last_mut() {
-                        w.duration = b - w.start
-                    }
-                    q.length = b;
-                    if !s.trim().is_empty() {
-                        let mut w =
-                            word(s.trim(), !prev_space && !s.starts_with(char::is_whitespace));
-                        w.start = b;
-                        q.words.push(w);
-                    }
-                    prev_space = s.ends_with(char::is_whitespace);
-                }
-                rebuild(&mut q)
+        if words.is_empty() {
+            continue;
+        }
+        for start in starts {
+            let mut q = Cue::new(start, plain.trim(), true);
+            if timed {
+                q.words = words.clone().into();
+                q.length = length;
+                rebuild(&mut q);
             }
-            p.cues.push(q);
+            out.push(q);
         }
     }
-    ensure!(
-        p.cues.len() > old,
-        "Supply LRC lines beginning with [mm:ss.xx]"
-    );
-    done(p, "Imported LRC", p.cues[old].start)
+    out.sort_by(|a, b| a.start.total_cmp(&b.start));
+    out
+}
+pub fn import_lrc(p: &mut Project, text: &str) -> Result<String> {
+    let cues = read_lrc(p, text);
+    let start = cues
+        .first()
+        .context("Supply LRC lines beginning with [mm:ss.xx]")?
+        .start;
+    p.cues.extend(cues);
+    done(p, "Imported LRC", start)
 }
 /// Export numbered subtitles, using the next cue or bar for untimed endings.
 pub fn export_srt(p: &Project) -> String {
@@ -469,6 +488,41 @@ pub fn import_srt(p: &mut Project, text: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_phone_and_the_desktop_read_the_same_lyrics() {
+        let shared = include_str!("../../mobile/app/tests/lrc.json");
+        let shared: serde_json::Value = serde_json::from_str(shared).unwrap();
+        // One beat is one second.
+        let p = Project {
+            bpm: 60.,
+            ..Project::default()
+        };
+        for case in shared["cases"].as_array().unwrap() {
+            let name = &case["name"];
+            let read = read_lrc(&p, case["lrc"].as_str().unwrap());
+            let lines = case["lines"].as_array().unwrap();
+            assert_eq!(read.len(), lines.len(), "{name}");
+            for (q, line) in read.iter().zip(lines) {
+                let near = |a: f32, b: &serde_json::Value| {
+                    assert!((f64::from(a) - b.as_f64().unwrap()).abs() < 0.001, "{name}")
+                };
+                near(q.start, &line["start"]);
+                assert_eq!(q.text, line["text"].as_str().unwrap(), "{name}");
+                let words = line["words"].as_array().unwrap();
+                assert_eq!(q.words.len(), words.len(), "{name}");
+                for (w, want) in q.words.iter().zip(words) {
+                    assert_eq!(w.text, want[0].as_str().unwrap(), "{name}");
+                    near(q.start + w.start, &want[1]);
+                    if !want[2].is_null() {
+                        near(q.start + w.start + w.duration, &want[2]);
+                    }
+                    assert_eq!(w.joined, want[3].as_bool().unwrap(), "{name}");
+                }
+            }
+        }
+    }
+
     use crate::speech::Spoken;
 
     /// Words a steady time apart, with a longer breath after each `/`.

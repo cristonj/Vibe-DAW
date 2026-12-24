@@ -445,6 +445,7 @@ impl Producer {
         }
         draft.validate()?;
         crate::files::compact(&mut draft);
+        settle_colors(project, &mut draft);
         Ok((draft, conflicts))
     }
     /// Makes `song` the project, as part of this turn's one undo step.

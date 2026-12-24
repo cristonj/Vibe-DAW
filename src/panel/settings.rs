@@ -64,9 +64,11 @@ pub(crate) struct Account {
 }
 /// Studio-wide defaults. Every field is optional on disk, so older files load
 /// and newer fields are ignored rather than rejected.
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default)]
 pub(crate) struct StudioPrefs {
+    pub mix: crate::audio::MixOptions,
+    pub export_folder: Option<std::path::PathBuf>,
     /// Open and pin master, lyrics and find in newly opened projects.
     pub auto_panels: [bool; 3],
     pub prompt: crate::studio::prompter::Options,
@@ -85,17 +87,24 @@ pub(crate) struct StudioPrefs {
     /// Timelines scroll along while the song plays.
     pub follow: bool,
     pub follow_mode: crate::editor::FollowMode,
+    pub metronome: crate::studio::metronome::Metronome,
     pub producer_listen: bool,
     pub expand_work: bool,
     pub web_research: bool,
     pub reopen_last: bool,
     pub autocomplete: [bool; 4],
+    /// How loud sounds from the browser are on their own, in decibels.
+    pub preview: f32,
+    /// Master volumes to come back to, loudest first.
+    pub volumes: Vec<f32>,
     /// Look for a new Vibe release at launch.
     pub check_updates: bool,
 }
 impl Default for StudioPrefs {
     fn default() -> Self {
         Self {
+            mix: Default::default(),
+            export_folder: None,
             auto_panels: [false; 3],
             prompt: Default::default(),
             snap: crate::editor::Snap::SIXTEENTH,
@@ -110,11 +119,14 @@ impl Default for StudioPrefs {
             editor_collapsed: false,
             follow: true,
             follow_mode: crate::editor::FollowMode::Center,
+            metronome: Default::default(),
             producer_listen: true,
             expand_work: false,
             web_research: true,
             reopen_last: false,
             autocomplete: [true; 4],
+            preview: 0.,
+            volumes: Vec::new(),
             check_updates: true,
         }
     }
@@ -124,6 +136,18 @@ impl StudioPrefs {
         let d = Self::default();
         let fix =
             |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        if !self.mix.format.rates().contains(&self.mix.rate) {
+            self.mix.rate = d.mix.rate;
+        }
+        if !matches!(self.mix.bits, 16 | 24)
+            && !(self.mix.bits == 32 && self.mix.format == crate::audio::Format::Wav)
+        {
+            self.mix.bits = d.mix.bits;
+        }
+        if ![96, 128, 192, 256, 320].contains(&self.mix.kbps) {
+            self.mix.kbps = d.mix.kbps;
+        }
+        self.mix.target = self.mix.target.map(|value| fix(value, -70., 0., -14.));
         self.zoom = fix(
             self.zoom,
             crate::studio::ZOOM_MIN,
@@ -132,6 +156,12 @@ impl StudioPrefs {
         );
         self.velocity = fix(self.velocity, 0.05, 1., d.velocity);
         self.length = fix(self.length, 1. / 64., 16., d.length);
+        self.metronome.level = fix(self.metronome.level, 0.05, 1., d.metronome.level);
+        self.preview = fix(self.preview, -40., 6., d.preview);
+        self.volumes.retain(|v| (-60.0..=12.).contains(v));
+        self.volumes.sort_by(|a, b| b.total_cmp(a));
+        self.volumes.dedup();
+        self.volumes.truncate(crate::studio::loudness::FAVORITES);
         self.interface = fix(self.interface, 0.75, 3., d.interface);
         self
     }
@@ -434,7 +464,7 @@ impl Producer {
         self.remember();
     }
     pub(crate) fn studio_prefs(&self) -> StudioPrefs {
-        self.prefs.studio.sanitized()
+        self.prefs.studio.clone().sanitized()
     }
     pub(crate) fn set_studio_prefs(&mut self, prefs: StudioPrefs) {
         if self.prefs.studio != prefs {
@@ -600,5 +630,23 @@ mod tests {
         assert!(!saved.select(Provider::Google, &mut Connected::default()));
         fs::write(&path, b"{broken").unwrap();
         assert_eq!(Preferences::read(&path), Preferences::default());
+    }
+
+    #[test]
+    fn export_preferences_load_old_files_and_keep_song_details_private() {
+        let mut prefs: StudioPrefs = serde_json::from_str(r#"{"zoom":2.0}"#).unwrap();
+        assert_eq!(prefs.mix, crate::audio::MixOptions::default());
+        assert!(prefs.export_folder.is_none());
+        prefs.mix.format = crate::audio::Format::Flac;
+        prefs.mix.bits = 16;
+        prefs.mix.artist = "Artist".into();
+        prefs.export_folder = Some("Exports".into());
+        let mut saved = prefs.clone();
+        saved.mix.title = "Only this song".into();
+        saved.mix.cover = Some("photo.jpg".into());
+        saved.mix.range = Some((4., 8.));
+        let restored: StudioPrefs =
+            serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+        assert_eq!(prefs, restored);
     }
 }

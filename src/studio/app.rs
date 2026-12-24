@@ -56,7 +56,6 @@ pub struct Studio {
     /// Where playback started. Stop goes back there.
     pub(super) play_origin: f32,
     pub scrubbing: Option<f32>,
-    pub(super) peak: f32,
     pub status: String,
     pub(crate) last_status: String,
     pub(super) status_until: Option<std::time::Instant>,
@@ -64,6 +63,8 @@ pub struct Studio {
     pub(super) picker: super::picker::Picker,
     /// Files dropped on the window, waiting for the end of the frame.
     pub(crate) drops: Vec<PathBuf>,
+    /// Files opened from outside Vibe, which wait until it can open them.
+    pub(super) arriving: Vec<PathBuf>,
     pub(super) drop_time: f64,
     /// Where files over the arrangement would land.
     pub(crate) drop_place: Option<super::library::Place>,
@@ -94,8 +95,16 @@ pub struct Studio {
     /// Timelines scroll along while the song plays.
     pub(crate) follow: bool,
     pub(crate) follow_mode: crate::editor::FollowMode,
+    /// The master volume has room in the top bar.
+    pub(super) volume_above: bool,
+    pub(crate) metronome: metronome::Metronome,
+    pub(crate) speakers: loudness::Speakers,
+    /// A click that began with Control held, which is a right-click on a Mac.
+    pub(super) control_click: bool,
     pub(super) autoscroll: super::autoscroll::Autoscroll,
     pub lane: crate::automation::LaneEditor,
+    /// The master in the shape of a track while its lane is edited.
+    pub(crate) master_lanes: Track,
     pub(crate) rack: crate::editor::rack::Rack,
     pub(super) recording: recording::Recorder,
     pub(super) plugged: plugged::Plugged,
@@ -130,12 +139,11 @@ pub struct Studio {
     pub(crate) updates: crate::updates::Updates,
     pub(super) sounds: feedback::Sounds,
     pub focus_prompt: bool,
-    pub levels: [f32; MAX_TRACKS],
+    pub(crate) meters: crate::mixer::Meters,
     pub(crate) section: Option<super::playback::Section>,
     pub(crate) glow: super::glow::Glow,
     pub roll_focus: bool,
     pub drum_lanes: Vec<(u8, String)>,
-    pub levels_master: f32,
     /// The song as it plays, for the spectrum and loudness displays.
     pub(crate) heard: audio::Listener,
     pub(super) playhead: update::Playhead,
@@ -178,13 +186,13 @@ impl Studio {
             beat: 0.,
             play_origin: 0.,
             scrubbing: None,
-            peak: 0.,
             status: String::new(),
             last_status: String::new(),
             status_until: None,
             error: None,
             picker: Default::default(),
             drops: vec![],
+            arriving: vec![],
             drop_time: 0.,
             drop_place: None,
             question: None,
@@ -210,8 +218,13 @@ impl Studio {
             panes: panes::Panes::default(),
             follow: true,
             follow_mode: crate::editor::FollowMode::Center,
+            volume_above: true,
+            metronome: Default::default(),
+            speakers: Default::default(),
+            control_click: false,
             autoscroll: Default::default(),
             lane: Default::default(),
+            master_lanes: Project::default().master_track(),
             rack: Default::default(),
             recording: Default::default(),
             plugged: Default::default(),
@@ -245,13 +258,12 @@ impl Studio {
             updates: Default::default(),
             sounds: feedback::Sounds::default(),
             focus_prompt: false,
-            levels: [0.; MAX_TRACKS],
+            meters: Default::default(),
             prompt: Default::default(),
             section: None,
             glow: Default::default(),
             roll_focus: true,
             drum_lanes: vec![],
-            levels_master: 0.,
             heard: Default::default(),
             playhead: Default::default(),
             dropped: None,
@@ -302,6 +314,10 @@ impl Studio {
                 Ok("producer") => s.producer.example(),
                 Ok("auto") => s.producer.example_auto(),
                 Ok("samples") => s.library.example(),
+                Ok("favorites") => {
+                    s.library.example();
+                    s.library.example_favorites();
+                }
                 Ok("reply") => s.producer.example_reply(&s.project),
                 Ok("patterns") => s.library.show_patterns(),
                 Ok("plug-in") => {
@@ -313,6 +329,61 @@ impl Studio {
                     }
                 }
                 Ok("mix") => s.mix.open = true,
+                Ok("lanes") => {
+                    s.automation_example();
+                    let t = &mut s.project.tracks[0].automation;
+                    for (target, points) in [
+                        (
+                            AutomationTarget::Volume,
+                            [(0., -20.), (16., -3.), (30., -9.)],
+                        ),
+                        (AutomationTarget::Pan, [(0., -0.6), (8., 0.4), (24., 0.)]),
+                    ] {
+                        let points = points.map(|(b, v)| AutomationPoint::new(b, v));
+                        t.lane_mut(target).points = points.to_vec().into();
+                    }
+                }
+                Ok("fade") => {
+                    crate::edit::fade_out(&mut s.project, 4).expect("the demo has clips");
+                    s.open_automation(MASTER, AutomationTarget::Volume);
+                }
+                Ok("vst") => {
+                    let slot = |name: &str| -> crate::plugins::Slot {
+                        serde_json::from_value(serde_json::json!({
+                            "uid": "a".repeat(32), "name": name, "instrument": false,
+                            "bypass": false, "settings": []
+                        }))
+                        .expect("a plain slot")
+                    };
+                    let names = [
+                        "Air EQ", "Tape", "Room", "Glue", "Width", "De-ess", "Slap", "Tilt",
+                        "Limiter",
+                    ];
+                    s.project.tracks[0].inserts = names.map(slot).to_vec().into();
+                    let track = s.project.tracks[0].clone();
+                    s.inserts.open(&track);
+                }
+                Ok("effects") => {
+                    for target in [AutomationTarget::Volume, AutomationTarget::Pan] {
+                        let points = vec![AutomationPoint::new(0., 0.)];
+                        s.project.tracks[2].automation.lane_mut(target).points = points.into();
+                    }
+                    let t = &mut s.project.tracks[0];
+                    let points = vec![AutomationPoint::new(0., 0.5)];
+                    t.automation.lane_mut(AutomationTarget::Space).points = points.into();
+                    let fx = &mut s.project.tracks[0].fx;
+                    *fx = crate::mixer::preset("Vocal");
+                    fx.eq[1].kind = BandKind::Notch;
+                    fx.gate = Some(Default::default());
+                    fx.limiter_db = Some(-1.);
+                    let channel = s.project.tracks[0].channel_id();
+                    s.inserts.panel.effects = Some(Some(channel));
+                    s.floating.effects.size = Some([620., 760.]);
+                    s.floating.effects.position = Some([300., 60.]);
+                }
+                Ok("key") => cc
+                    .egui_ctx
+                    .data_mut(|d| d.insert_temp(Id::new("song key"), true)),
                 Ok("landing") => {
                     s.producer.example_busy();
                     let mut song = s.project.clone();
@@ -492,15 +563,23 @@ impl Studio {
         if s.capture.is_none() && !cfg!(test) {
             s.apply_devices();
         }
+        #[cfg(target_os = "macos")]
+        if s.capture.is_none() && !cfg!(test) {
+            mac_app::attach(&cc.egui_ctx);
+            s.arriving = mac_app::files();
+        }
         let reopen = (s.capture.is_none() && s.producer.studio_prefs().reopen_last)
             .then(|| s.projects.recent.paths().first().cloned())
             .flatten()
             .filter(|p| p.is_file());
+        // A double-click in Finder comes this way instead of as an argument.
+        let first = (!s.arriving.is_empty()).then(|| s.arriving.remove(0));
         s.start_workspace(
             std::env::args_os()
                 .nth(1)
                 .map(PathBuf::from)
                 .filter(|p| p.is_file())
+                .or(first)
                 .or(reopen),
         );
         // Tall enough to show the whole suggested phrase.

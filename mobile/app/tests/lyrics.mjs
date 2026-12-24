@@ -1,5 +1,6 @@
 ﻿import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   cue,
   parse,
@@ -82,4 +83,28 @@ test("holding a word keeps its timing and moves only what it covers", () => {
     ],
   );
   assert.equal(holdWord(line, 1, 1, 2.5).words[2].start, 2.5);
+});
+
+test("the phone and the desktop read the same timed lyrics", () => {
+  const file = new URL("./lrc.json", import.meta.url);
+  for (const { name, lrc, lines } of JSON.parse(readFileSync(file, "utf8")).cases) {
+    const read = parse(lrc, 0, 2);
+    assert.equal(read.length, lines.length, name);
+    read.forEach((line, i) => {
+      const want = lines[i];
+      const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${name}: ${a} is not ${b}`);
+      near(line.start, want.start);
+      assert.equal(line.text, want.text, name);
+      if (!want.words.length) return;
+      assert.equal(line.words.length, want.words.length, name);
+      line.words.forEach((w, j) => {
+        const [text, start, end, joined] = want.words[j];
+        assert.equal(w.text, text, name);
+        near(w.start, start);
+        if (end !== null) near(w.end, end);
+        else assert.ok(w.end > w.start, name);
+        assert.equal(Boolean(w.joined), joined, name);
+      });
+    });
+  }
 });

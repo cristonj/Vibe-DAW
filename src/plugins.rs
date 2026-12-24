@@ -19,9 +19,11 @@ use vst3_host::{Plugin, Vst3Host};
 
 mod editor;
 mod presets;
+mod survey;
 pub(crate) use editor::{Change, Editor};
 pub use presets::{Preset, Program, Source};
 pub(crate) use presets::{files as preset_files, load as load_preset, stored};
+pub(crate) use survey::{FLAG as SURVEY, Progress, Survey, check, survey};
 
 pub const QUANTUM: usize = 128;
 pub const MAX_INSERTS: usize = 16;
@@ -217,8 +219,11 @@ pub fn approved() -> Vec<Arc<Entry>> {
     all
 }
 pub fn authorize(entry: Arc<Entry>) -> Result<()> {
+    authorize_all([entry])
+}
+pub fn authorize_all(entries: impl IntoIterator<Item = Arc<Entry>>) -> Result<()> {
     let mut next = catalog().read().unwrap().clone();
-    next.insert(entry.uid.clone(), entry);
+    next.extend(entries.into_iter().map(|e| (e.uid.clone(), e)));
     if !cfg!(test) {
         let path = catalog_path()?;
         std::fs::create_dir_all(path.parent().unwrap())?;

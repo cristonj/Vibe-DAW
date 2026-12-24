@@ -24,7 +24,7 @@ PUBLIC = (*(f"tour/{name}.webp" for name in TOUR),
           "phone-arrange.webp", "phone-prompter.webp", "phone-thread.webp",
           "mark.svg", "icon-192.png", "og.png",
           "style.css", "sw.js", "downloads.js", "landing.js", "brand/wordmark.js", "brand/wordmark.css",
-          "project-footer.css")
+          "project-footer.css", "fonts/inter.woff2")
 
 
 def validate_downloads(page):

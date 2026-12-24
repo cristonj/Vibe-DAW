@@ -16,6 +16,8 @@ struct Scope {
 
 pub(super) struct Ideas {
     scope: Scope,
+    /// The selected track's color.
+    ink: Color32,
     rows: Vec<Idea>,
 }
 
@@ -76,6 +78,10 @@ impl Ideas {
     fn generate(song: &Project, scope: Scope) -> Self {
         let mut ideas = Self {
             scope,
+            ink: song
+                .tracks
+                .get(scope.track)
+                .map_or(color(scope.track), |t| track_color(t, scope.track)),
             rows: Vec::new(),
         };
         if let Some(t) = song.tracks.get(scope.track) {
@@ -104,7 +110,6 @@ impl Ideas {
                     ideas.phrase(t.sound, key, &c.notes, &detail, &place);
                 } else if !scope.locked {
                     ideas.envelopes(
-                        scope.track,
                         &detail,
                         &format!("On the selected audio track in {}", span.to_lowercase()),
                     );
@@ -187,7 +192,7 @@ impl Ideas {
     fn phrase(&mut self, sound: Sound, key: &str, notes: &[Note], detail: &str, place: &str) {
         let drums = sound == Sound::Drums;
         let selected = self.scope.note.and_then(|i| notes.get(i));
-        let tint = color(self.scope.track);
+        let tint = self.ink;
         let mut add = |title: &str, goal: &str| self.add(tint, title, detail, place, goal);
         if let Some(n) = selected {
             let pitch = if drums {
@@ -303,7 +308,7 @@ impl Ideas {
         }
     }
 
-    fn envelopes(&mut self, track: usize, detail: &str, place: &str) {
+    fn envelopes(&mut self, detail: &str, place: &str) {
         for (title, goal) in [
             (
                 "Open up the filter",
@@ -339,7 +344,7 @@ impl Ideas {
             ),
         ] {
             self.add(
-                color(track),
+                self.ink,
                 title,
                 detail,
                 place,
@@ -380,7 +385,7 @@ impl Ideas {
                 part(song, i),
                 span.to_lowercase()
             );
-            self.add(color(i), &title, &detail, &place, &goal);
+            self.add(track_color(t, i), &title, &detail, &place, &goal);
         }
 
         if let Some(section) = song
@@ -402,7 +407,7 @@ impl Ideas {
                     name(&t.name, t.sound.name())
                 );
                 let place = format!("On the {} in bar {bar}", part(song, i));
-                self.add(color(i), "Let the section swell", &detail, &place,
+                self.add(track_color(t, i), "Let the section swell", &detail, &place,
                     "use volume automation to dip 2 dB after the downbeat and swell back to the original level by the last beat, keeping the surrounding bars intact");
             }
         }

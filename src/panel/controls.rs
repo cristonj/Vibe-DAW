@@ -927,11 +927,11 @@ pub(super) fn composer(
             state.store(ui.ctx(), id);
         }
     }
-    let fill = Color32::from_rgb(24, 27, 42);
+    let fill = FIELD;
     let border = if active {
         ACCENT.lerp_to_gamma(BORDER, 0.32)
     } else {
-        Color32::from_rgb(63, 68, 91)
+        BORDER
     };
     if !busy {
         // Old threads stored a sticky mode. Producer now tells a question from a request.

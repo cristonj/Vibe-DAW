@@ -25,7 +25,7 @@ type Kind<K> = Extract<Part, { kind: K }>;
 const card = {
   padding: 10,
   gap: 6,
-  backgroundColor: "#171a24",
+  backgroundColor: "#1a1a1a",
   borderRadius: 10,
   overflow: "hidden",
 } as const;
@@ -75,7 +75,7 @@ function Chart({ part: p }: { part: Kind<"chart"> }) {
             <Polyline
               points={points(p.before)}
               fill="none"
-              stroke="#adaaba"
+              stroke="#adadad"
               strokeWidth={2}
             />
           )}
@@ -83,7 +83,7 @@ function Chart({ part: p }: { part: Kind<"chart"> }) {
             <Polyline
               points={points(values)}
               strokeWidth={2}
-              stroke="#10c1ff"
+              stroke="#14b0ff"
               fill="none"
             />
           ) : (
@@ -95,7 +95,7 @@ function Chart({ part: p }: { part: Kind<"chart"> }) {
                 height={Math.max(1, Math.abs(y(v) - y(0)))}
                 y={Math.min(y(v), y(0))}
                 rx={2}
-                fill={i === selected ? "#10c1ff" : "#14649a"}
+                fill={i === selected ? "#14b0ff" : "#14649a"}
               />
             ))
           )}
@@ -108,7 +108,7 @@ function Chart({ part: p }: { part: Kind<"chart"> }) {
                 style={{ textAlign: "center", flex: 1 }}
                 numberOfLines={1}
                 role="micro"
-                color="#c5c9d8"
+                color="#cacaca"
               >
                 {label}
               </Txt>
@@ -175,7 +175,7 @@ function Notes({
           <ActivityIndicator />
         )
       ) : (
-        <View style={{ backgroundColor: "#0d0f17" }}>
+        <View style={{ backgroundColor: "#0f0f0f" }}>
           {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
             <View
               key={i}
@@ -184,7 +184,7 @@ function Notes({
                 left: (i * 12.5 + "%") as `${number}%`,
                 height: 80,
                 width: 1,
-                backgroundColor: "#2b3042",
+                backgroundColor: "#313131",
               }}
             />
           ))}
@@ -273,7 +273,7 @@ function Audition({
             paddingVertical: 8,
             paddingHorizontal: 9,
             borderRadius: 6,
-            backgroundColor: status.playing ? "#364c64" : "#282e3e",
+            backgroundColor: status.playing ? "#364c64" : "#2e2e2e",
           }}
         >
           <Txt role="caption" weight="bold">
@@ -283,7 +283,7 @@ function Audition({
       </View>
       <View
         style={{
-          backgroundColor: "#393e4a",
+          backgroundColor: "#3e3e3e",
           height: 6,
           overflow: "hidden",
           borderRadius: 3,
@@ -293,13 +293,13 @@ function Audition({
           style={{
             left: `${(100 * p.from) / length}%`,
             width: `${(100 * (end - p.from)) / length}%`,
-            backgroundColor: "#10c1ff",
+            backgroundColor: "#14b0ff",
             height: 6,
           }}
         >
           <View
             style={{
-              backgroundColor: "#f0f6ff",
+              backgroundColor: "#f5f5f5",
               width: `${Math.min(100, (100 * status.currentTime) / Math.max(0.001, end - p.from))}%`,
               height: 6,
             }}
@@ -395,7 +395,7 @@ export function Parts({
                 key={i}
                 part={p}
                 {...props}
-                color={t?.kind === "track" ? t.color : "#10c1ff"}
+                color={t?.kind === "track" ? t.color : "#14b0ff"}
               />
             );
           }

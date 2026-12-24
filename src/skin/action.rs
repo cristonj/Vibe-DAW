@@ -28,9 +28,8 @@ pub(crate) fn cap_height(font: &FontId) -> f32 {
     let mono = font.family == FontFamily::Monospace;
     font.size
         * match (cfg!(windows), mono) {
-            (true, false) => 0.700,
+            (_, false) => 0.727,
             (true, true) => 0.638,
-            (false, false) => 0.727,
             (false, true) => 0.729,
         }
 }

@@ -125,6 +125,10 @@ impl Recorder {
         self.live = None;
         self.reset_meter();
     }
+    /// Whether a take is under way, from the first click of its count-in.
+    pub(super) fn running(&self) -> bool {
+        self.live.as_ref().is_some_and(|c| c.playing) || self.midi.running()
+    }
     fn reset_meter(&mut self) {
         self.levels.clear();
         self.another = false;
@@ -493,8 +497,9 @@ impl Studio {
                 .is_some(),
             "Input unavailable."
         );
-        let playback = if self.recording.backing || self.recording.plan.count > 0 {
-            if self.player.as_ref().is_some_and(|p| p.status().3) {
+        let click = self.metronome.on || self.recording.plan.count > 0;
+        let playback = if self.recording.backing || click {
+            if self.player.as_ref().is_some_and(|p| p.status().2) {
                 self.player = None;
             }
             self.open_player();
@@ -570,16 +575,19 @@ impl Studio {
             && !c.playing
             && let Some(player) = &self.player
         {
-            let (song, first, delay) = r.plan.backing(&self.project, r.start, r.backing);
+            let (song, count) = r.plan.backing(&self.project, r.start, r.backing);
+            let (_, delay) = count.lead(&song);
             c.delay(delay);
-            player.update(&song, first, true);
             c.playing = true;
+            let m = self.metronome;
+            player.click(if m.on { m.level } else { 0. }, m.level);
+            player.record_along(song, count);
         }
         if c.playing
             && r.notice.is_none()
             && let Some(player) = &self.player
         {
-            if player.status().3 {
+            if player.status().2 {
                 r.notice = Some("Playback disconnected. The input is still active.".into());
             } else if player.missed_frames() > 0 {
                 r.notice = Some("Playback skipped. Check the timing of this take.".into());
@@ -594,8 +602,7 @@ impl Studio {
             && r.plan.count > 0
             && let Some(player) = &self.player
         {
-            let lead = r.plan.count as f32 * self.project.meter.signature_at(r.start).length();
-            self.beat = player.status().0 - (lead - r.start).max(0.);
+            self.beat = player.status().0;
         } else if r.plan.looping {
             let clock = self.project.clock();
             let elapsed = c.frames() as f64 / c.rate as f64;
@@ -718,7 +725,7 @@ impl Studio {
         });
         let has_music = !self.project.tracks.is_empty() && r.start < self.project.beats();
         let modal = Modal::new("record-input".into())
-            .frame(Frame::window(&ctx.style()).fill(PANEL).inner_margin(18.))
+            .frame(Frame::window(&ctx.style()).fill(FLOATING).inner_margin(18.))
             .show(ctx, |ui| {
                 r.draw(
                     ui,

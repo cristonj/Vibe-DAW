@@ -1,17 +1,27 @@
 //! Browse plugins and edit the insert rack for the selected track.
 
 use super::*;
-use crate::plugins::{self, Bends, Change, Editor, Entry, MAX_INSERTS, Slot};
+use crate::plugins::{self, Bends, Change, Editor, Entry, MAX_INSERTS, Progress, Slot, Survey};
 use std::sync::Arc;
 
 #[path = "instrument.rs"]
 mod instrument;
 mod slot_menu;
 mod windows;
+/// The height a long rack scrolls in.
+const RACK: f32 = 246.;
+/// What was done with an effect's handle. Heights are where the pointer is.
+enum Moved {
+    Up,
+    Down,
+    Held(f32),
+    Dropped(f32),
+}
 type Entries = Vec<Arc<Entry>>;
 enum Loaded {
     Paths(Vec<PathBuf>),
     Classes(Entries),
+    Survey(Survey),
 }
 
 #[derive(Default)]
@@ -25,6 +35,10 @@ pub(crate) struct Inserts {
     paths: Vec<PathBuf>,
     choices: Entries,
     busy: Option<Receiver<Result<Loaded>>>,
+    /// How far "Load all" is, and how many bundles it has.
+    survey: Option<(Arc<Progress>, usize)>,
+    /// Bundles that did not load, and why.
+    failed: Vec<(PathBuf, String)>,
     note: Option<String>,
     /// A plug-in, or a folder of them, from the file dialog.
     chosen: Option<PathBuf>,
@@ -59,7 +73,17 @@ impl Inserts {
         self.search.clear();
         self.note = None;
         self.choices.clear();
+        self.failed.clear();
+        self.stop();
         self.busy = None;
+    }
+    /// Ends "Load all" early. What has loaded stays.
+    fn stop(&mut self) {
+        if let Some((progress, _)) = &self.survey {
+            progress
+                .stop
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     fn work(&mut self, f: impl FnOnce() -> Result<Loaded> + Send + 'static) {
@@ -70,7 +94,7 @@ impl Inserts {
             let _ = tx.send(f());
         });
     }
-    fn poll(&mut self, ctx: &Context) {
+    fn poll(&mut self, ctx: &Context, t: &mut Track) {
         let Some(rx) = &self.busy else { return };
         let result = match rx.try_recv() {
             Err(mpsc::TryRecvError::Empty) => {
@@ -81,6 +105,7 @@ impl Inserts {
             Ok(v) => v,
         };
         self.busy = None;
+        self.survey = None;
         match result {
             Ok(Loaded::Paths(paths)) => {
                 self.choices.clear();
@@ -90,9 +115,24 @@ impl Inserts {
                 }
                 self.paths = paths;
             }
+            // The bundle's only plug-in is the one that was asked for.
+            Ok(Loaded::Classes(classes))
+                if classes.len() == 1 && (!classes[0].instrument || t.sound != Sound::Audio) =>
+            {
+                if let Err(e) = self.select(t, classes[0].clone()) {
+                    self.note = Some(e.to_string());
+                }
+            }
             Ok(Loaded::Classes(classes)) => {
                 self.choices = classes;
                 self.search.clear();
+            }
+            Ok(Loaded::Survey((found, failed))) => {
+                self.paths.retain(|p| !found.iter().any(|e| e.path == *p));
+                self.failed = failed;
+                if let Err(e) = plugins::authorize_all(found) {
+                    self.note = Some(e.to_string());
+                }
             }
             Err(e) => self.note = Some(e.to_string()),
         }
@@ -151,7 +191,9 @@ impl Inserts {
                 if primary(ui, "Scan installed").clicked() {
                     self.work(|| Ok(Loaded::Paths(plugins::scan(None)?)));
                 }
-                if ui.add(InkButton::new("Choose file…")).clicked() {
+                // Bundles are folders on Linux, and some are plain files elsewhere.
+                if !cfg!(target_os = "linux") && ui.add(InkButton::new("Choose file…")).clicked()
+                {
                     let dialog = Dialog::file().filter("VST 3", &["vst3"]);
                     picker::ask(ui.ctx(), dialog, |s, paths| {
                         s.inserts.chosen = paths.into_iter().next();
@@ -185,12 +227,21 @@ impl Inserts {
         if self.busy.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                label(ui, "Checking plug-ins…");
+                let Some((progress, all)) = &self.survey else {
+                    label(ui, "Checking plug-ins…");
+                    return;
+                };
+                let done = progress.done.load(std::sync::atomic::Ordering::Relaxed);
+                label(ui, &format!("Loaded {done} of {all}"));
+                if tab(ui, "Stop", false).clicked() {
+                    self.stop();
+                }
             });
             return;
         }
         ui.add_space(4.);
         let mut selected = None;
+        let mut all = false;
         let list = if self.choices.is_empty() {
             plugins::approved()
         } else {
@@ -254,7 +305,17 @@ impl Inserts {
                     });
                 }
                 if self.choices.is_empty() && !self.paths.is_empty() {
-                    label(ui, "Installed bundles");
+                    ui.horizontal(|ui| {
+                        label(ui, "Installed bundles");
+                        if tab(ui, "Load all", false)
+                            .on_hover_text(
+                                "Loads each one outside Vibe first, so a plug-in that crashes is only named here",
+                            )
+                            .clicked()
+                        {
+                            all = true;
+                        }
+                    });
                     for path in &self.paths {
                         let name = path.file_stem().unwrap_or_default().to_string_lossy();
                         if !name.to_lowercase().contains(&filter) {
@@ -275,17 +336,98 @@ impl Inserts {
                         });
                     }
                 }
+                if !self.failed.is_empty() {
+                    label(ui, "Did not load");
+                    for (path, why) in &self.failed {
+                        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                        ui.add(
+                            Label::new(RichText::new(format!("{name}  ·  {why}")).color(AMBER))
+                                .truncate()
+                                .halign(Align::Min),
+                        )
+                        .on_hover_text(path.display().to_string());
+                    }
+                }
             });
         ui.add_space(4.);
         vst_notice(ui);
+        if all {
+            let (paths, progress) = (self.paths.clone(), Arc::new(Progress::default()));
+            self.failed.clear();
+            self.survey = Some((progress.clone(), paths.len()));
+            self.work(move || Ok(Loaded::Survey(plugins::survey(&paths, &progress)?)));
+        }
         if let Some(path) = file {
-            self.work(move || Ok(Loaded::Classes(plugins::inspect(&path)?)));
+            // A crash there names the plug-in and leaves the song open.
+            let progress = Arc::new(Progress::default());
+            self.failed.retain(|f| f.0 != path);
+            self.survey = Some((progress.clone(), 1));
+            self.work(move || {
+                let (found, mut failed) = plugins::survey(&[path], &progress)?;
+                match failed.pop() {
+                    Some((_, why)) => anyhow::bail!("{why}"),
+                    None => Ok(Loaded::Classes(found)),
+                }
+            });
         }
         if let Some(entry) = selected
             && let Err(e) = self.select(t, entry)
         {
             self.note = Some(e.to_string());
         }
+    }
+    /// The dots that move an effect in the rack. An instrument keeps its place.
+    fn handle(&self, ui: &mut Ui, t: &Track, i: usize) -> Option<Moved> {
+        let first = usize::from(t.inserts[0].instrument);
+        let fixed = i < first || t.inserts.len() - first < 2;
+        let sense = if fixed {
+            Sense::hover()
+        } else {
+            Sense::click_and_drag()
+        };
+        let (r, hit) = ui.allocate_exact_size(vec2(14., 27.), sense);
+        if fixed {
+            return None;
+        }
+        hit.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                WidgetType::Button,
+                true,
+                format!("Move {}", t.inserts[i].name),
+            )
+        });
+        let ink = if hit.hovered() || hit.dragged() || hit.has_focus() {
+            FG
+        } else {
+            DIM
+        };
+        for (x, y) in [
+            (-2.5, -5.),
+            (2.5, -5.),
+            (-2.5, 0.),
+            (2.5, 0.),
+            (-2.5, 5.),
+            (2.5, 5.),
+        ] {
+            ui.painter()
+                .circle_filled(r.center() + vec2(x, y), 1.3, ink);
+        }
+        let pointer = ui.input(|i| i.pointer.latest_pos());
+        let key = |key| hit.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+        let moved = if hit.drag_stopped() {
+            pointer.map(|p| Moved::Dropped(p.y))
+        } else if hit.dragged() {
+            pointer.map(|p| Moved::Held(p.y))
+        } else if i > first && key(Key::ArrowUp) {
+            Some(Moved::Up)
+        } else if i + 1 < t.inserts.len() && key(Key::ArrowDown) {
+            Some(Moved::Down)
+        } else {
+            None
+        };
+        hit.on_hover_cursor(CursorIcon::Grab)
+            .on_hover_text("Drag to change the order");
+        moved
     }
     fn rack(&mut self, ui: &mut Ui, t: &mut Track, accent: Color32, live: &controllers::Live) {
         self.selection = self.selection.min(t.inserts.len() - 1);
@@ -294,72 +436,101 @@ impl Inserts {
         let mut remove = None;
         let mut up = None;
         let mut toggled = None;
-        for (i, s) in t.inserts.iter().enumerate() {
-            ui.push_id(i, |ui| {
-                ui.horizontal(|ui| {
-                    let mut on = !s.bypass;
-                    if ui
-                        .add(switch(&mut on, "", accent))
-                        .on_hover_text("Enable or bypass")
-                        .changed()
-                    {
-                        toggled = Some(i)
-                    }
-                    let kind = if s.instrument { "Instrument" } else { "FX" };
-                    let missing = s.failed() || plugins::lookup(&s.uid).is_none();
-                    let c = if missing {
-                        AMBER
-                    } else if s.bypass {
-                        DIM
-                    } else {
-                        FG
-                    };
-                    let name = format!("{}   {}", i + 1, s.name);
-                    let hit = ui
-                        .add_sized(
-                            [233., 27.],
-                            InkButton::selectable(
-                                self.selection == i,
-                                RichText::new(name).color(c),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(&s.name);
-                    match slot_menu::action(&hit, t, i) {
-                        Some("Bypass") => toggled = Some(i),
-                        Some("Move up") => up = Some(i),
-                        Some("Move down") => down = Some(i),
-                        Some("Remove") => remove = Some(i),
-                        Some("Reset parameters") => reset = Some(i),
-                        _ => {}
-                    }
-                    if hit.clicked() {
-                        self.selection = i;
-                        self.search.clear();
-                    }
-                    ui.add_sized(
-                        [75., 27.],
-                        Label::new(
-                            RichText::new(if missing { "Unavailable" } else { kind })
-                                .color(if missing { AMBER } else { DIM })
-                                .size(12.),
-                        ),
-                    );
-                    if ui
-                        .add_enabled(
-                            i > 0 && !t.inserts[i - 1].instrument,
-                            InkButton::new("Earlier"),
-                        )
-                        .on_hover_text("Move before the previous effect")
-                        .clicked()
-                    {
-                        up = Some(i)
-                    }
-                    if ui.add(InkButton::new("Remove")).clicked() {
-                        remove = Some(i)
-                    }
-                });
+        let mut held = None;
+        let mut rows: Vec<Rect> = Vec::new();
+        ScrollArea::vertical()
+            .id_salt("rack")
+            .max_height(RACK)
+            .show(ui, |ui| {
+                for (i, s) in t.inserts.iter().enumerate() {
+                    ui.push_id(s.id.0, |ui| {
+                        let row = ui.horizontal(|ui| {
+                            if let Some(action) = self.handle(ui, t, i) {
+                                match action {
+                                    Moved::Up => up = Some(i),
+                                    Moved::Down => down = Some(i),
+                                    Moved::Held(at) => held = Some((i, at, false)),
+                                    Moved::Dropped(at) => held = Some((i, at, true)),
+                                }
+                            }
+                            let mut on = !s.bypass;
+                            if ui
+                                .add(switch(&mut on, "", accent))
+                                .on_hover_text("Enable or bypass")
+                                .changed()
+                            {
+                                toggled = Some(i)
+                            }
+                            let kind = if s.instrument { "Instrument" } else { "FX" };
+                            let missing = s.failed() || plugins::lookup(&s.uid).is_none();
+                            let c = if missing {
+                                AMBER
+                            } else if s.bypass {
+                                DIM
+                            } else {
+                                FG
+                            };
+                            let name = format!("{}   {}", i + 1, s.name);
+                            let hit = ui
+                                .allocate_ui_with_layout(
+                                    vec2(314., 27.),
+                                    Layout::top_down_justified(Align::Min),
+                                    |ui| {
+                                        ui.add(
+                                            InkButton::selectable(
+                                                self.selection == i,
+                                                RichText::new(name).color(c),
+                                            )
+                                            .min_size(vec2(0., 27.))
+                                            .truncate(),
+                                        )
+                                    },
+                                )
+                                .inner
+                                .on_hover_text(&s.name);
+                            match slot_menu::action(&hit, t, i) {
+                                Some("Bypass") => toggled = Some(i),
+                                Some("Move up") => up = Some(i),
+                                Some("Move down") => down = Some(i),
+                                Some("Remove") => remove = Some(i),
+                                Some("Reset parameters") => reset = Some(i),
+                                _ => {}
+                            }
+                            if hit.clicked() {
+                                self.selection = i;
+                                self.search.clear();
+                            }
+                            ui.add_sized(
+                                [75., 27.],
+                                Label::new(
+                                    RichText::new(if missing { "Unavailable" } else { kind })
+                                        .color(if missing { AMBER } else { DIM })
+                                        .size(12.),
+                                ),
+                            );
+                            if ui.add(InkButton::new("Remove")).clicked() {
+                                remove = Some(i)
+                            }
+                        });
+                        rows.push(row.response.rect);
+                    });
+                }
             });
+        if let Some((i, y, drop)) = held {
+            let before = rows.iter().filter(|r| r.center().y < y).count();
+            let to = before.max(usize::from(t.inserts[0].instrument));
+            if drop {
+                let slot = t.inserts.remove(i);
+                self.selection = if to > i { to - 1 } else { to };
+                t.inserts.insert(self.selection, slot);
+            } else {
+                let edge = rows
+                    .get(to)
+                    .map_or(rows[rows.len() - 1].bottom() + 2., |r| r.top() - 2.);
+                ui.painter()
+                    .hline(rows[0].x_range(), edge, Stroke::new(2_f32, MINT));
+                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            }
         }
         if let Some(i) = reset {
             t.inserts[i].settings.clear();
@@ -438,7 +609,7 @@ impl Inserts {
         }
         ScrollArea::vertical()
             .id_salt(("controls", self.selection))
-            .max_height((327. - slots as f32 * 33.).max(80.))
+            .max_height((327. - slots as f32 * 33.).max(327. - RACK))
             .show_rows(ui, 28., controls.len(), |ui, rows| {
                 for i in rows {
                     let k = controls[i];
@@ -527,14 +698,15 @@ impl Studio {
         let live = self.live();
         let rack = &mut self.inserts;
         let t = &mut self.project.tracks[index];
-        rack.poll(ctx);
+        let ink = track_color(t, index);
+        rack.poll(ctx, t);
         let mut open = true;
         let heading = format!("{}  /  VST 3", t.name.chars().take(22).collect::<String>());
         studio_window(ctx, &heading, &mut open, 522., |ui| {
             if t.inserts.is_empty() || rack.browsing {
                 rack.browser(ui, t);
             } else {
-                rack.rack(ui, t, color(index), &live);
+                rack.rack(ui, t, ink, &live);
             }
             if let Some(note) = &rack.note {
                 ui.add_space(4.);
@@ -543,6 +715,7 @@ impl Studio {
         });
         if !open || ctx.input(|i| i.key_pressed(Key::Escape)) {
             rack.channel = None;
+            rack.stop();
         }
         if let Some(uid) = rack.presets.take() {
             self.library.show_presets(&uid);

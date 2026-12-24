@@ -9,6 +9,9 @@ pub const MAX_CONTROL_POINTS: usize = 16_384;
 #[serde(deny_unknown_fields)]
 pub struct Zone {
     pub sample: usize,
+    /// The file the recording came from. Empty when it came from the song.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// The MIDI pitch that plays the recording at its original speed.
     pub root: u8,
     pub low: u8,
@@ -77,6 +80,7 @@ impl Sampler {
         for z in &self.zones {
             ensure!(
                 z.sample < samples
+                    && z.name.len() <= 256
                     && z.root < 128
                     && z.low <= z.high
                     && z.high < 128

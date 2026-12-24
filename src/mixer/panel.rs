@@ -11,8 +11,9 @@ pub(crate) struct Panel {
     pub(crate) instrument: Option<u64>,
     pub(crate) zone: usize,
     pub(crate) source: usize,
-    pub(super) effects: Option<Option<u64>>,
+    pub(crate) effects: Option<Option<u64>>,
     pub(super) clipboard: Option<ChannelFx>,
+    pub(super) compare: std::collections::HashMap<Option<u64>, compare::Compare>,
     pub(crate) levels: Option<Loudness>,
     pub(super) target: bool,
 }
@@ -83,6 +84,11 @@ impl Studio {
                 });
                 self.inserts.panel.instrument = Some(t.channel_id());
             }
+        }
+        if self.capture_target("tone") {
+            let t = &mut self.project.tracks[0];
+            t.tone = Tone::presets(t.sound).nth(2).map(|p| p.1);
+            self.inserts.panel.instrument = Some(t.channel_id());
         }
         // Demonstrate both editors with audio from the built-in capture song.
         if (self.capture_target("effects")

@@ -183,7 +183,12 @@ pub(super) const GUIDE: &str = "https://github.com/cristonj/Vibe-DAW/blob/main/d
 
 impl Studio {
     pub(super) fn restore_defaults(&mut self, ctx: &Context) {
-        self.producer.set_studio_prefs(StudioPrefs::default());
+        // Favorites are the musician's own, not a setting to put back.
+        let volumes = self.producer.studio_prefs().volumes;
+        self.producer.set_studio_prefs(StudioPrefs {
+            volumes,
+            ..Default::default()
+        });
         self.producer.set_devices(Default::default());
         self.apply_devices();
         self.apply_prefs();
@@ -214,6 +219,8 @@ impl Studio {
         self.panes.collapsed = p.editor_collapsed;
         self.follow = p.follow;
         self.follow_mode = p.follow_mode;
+        self.library.level = p.preview;
+        self.metronome = p.metronome;
     }
 
     /// Persist whatever the musician changed anywhere in the studio. Writes only on change.
@@ -234,6 +241,8 @@ impl Studio {
             editor_collapsed: self.panes.collapsed,
             follow: self.follow,
             follow_mode: self.follow_mode,
+            preview: self.library.level,
+            metronome: self.metronome,
             ..old
         }
         .sanitized();

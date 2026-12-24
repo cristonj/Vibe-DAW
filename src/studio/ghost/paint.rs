@@ -651,9 +651,9 @@ impl Ghost {
                                 }
                             }
                             word(ui, &name, false, DIM).on_hover_text(if bars > 0 {
-                                "Ctrl+Right takes one bar at a time. Esc dismisses."
+                                shortcut!("", "Right", " takes one bar at a time. Esc dismisses.")
                             } else {
-                                "Ctrl+Right takes one word at a time. Esc dismisses."
+                                shortcut!("", "Right", " takes one word at a time. Esc dismisses.")
                             });
                             if tracks.len() > 1 {
                                 for &ti in tracks.iter().take(4) {

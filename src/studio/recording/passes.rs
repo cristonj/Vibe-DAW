@@ -12,6 +12,12 @@ pub(super) struct Plan {
 }
 impl Plan {
     pub fn setup(&mut self, ui: &mut Ui, p: &Project) {
+        if crate::audio::muted() {
+            ui.colored_label(
+                AMBER,
+                "Speakers muted. You won’t hear the song or the count-in.",
+            );
+        }
         ui.horizontal(|ui| {
             ui.label("Count-in");
             for (n, label) in ["Off", "1 bar", "2 bars"].iter().enumerate() {
@@ -67,52 +73,19 @@ impl Plan {
     pub fn period(&self, p: &Project, start: f32) -> f64 {
         p.clock().span(start as f64, self.end(p) as f64)
     }
-    pub fn backing(&self, p: &Project, start: f32, music: bool) -> (Project, f32, f64) {
+    /// What plays along, and the count-in before `start`.
+    pub fn backing(&self, p: &Project, start: f32, music: bool) -> (Project, audio::CountIn) {
         let mut song = p.clone();
         if !music {
             song.tracks.clear();
         }
-        let sig = p.meter.signature_at(start);
-        let lead = self.count as f32 * sig.length();
-        let shift = (lead - start).max(0.);
-        if shift > 0. {
-            for track in &mut song.tracks {
-                for clip in &mut track.clips {
-                    clip.start += shift;
-                }
-            }
-            for change in &mut song.tempo {
-                change.beat += shift;
-            }
-        }
-        let at = start + shift;
-        let first = (at - lead).max(0.);
-        if lead > 0. {
-            let mut click = Track::new("Count-in", Sound::Drums);
-            click.solo = song.tracks.iter().any(|t| t.solo);
-            let mut clip = Clip::new("Count-in", first, lead);
-            for i in 0..self.count * sig.numerator as u32 {
-                clip.add(
-                    if i.is_multiple_of(sig.numerator as u32) {
-                        37
-                    } else {
-                        42
-                    },
-                    i as f32 * sig.unit(),
-                    0.07,
-                    0.85,
-                );
-            }
-            click.clips.push(clip);
-            song.tracks.push(click);
-        }
         song.repeat = self.looping;
         if self.looping {
-            song.loop_start = at;
-            song.loop_end = self.end(p) + shift;
+            song.loop_start = start;
+            song.loop_end = self.end(p);
         }
-        let delay = song.clock().span(first as f64, at as f64);
-        (song, first, delay)
+        let bars = self.count;
+        (song, audio::CountIn { start, bars })
     }
     pub fn assign(&self, p: &Project, c: &mut Clip, seconds: f32) {
         if !self.looping {
@@ -149,10 +122,11 @@ mod tests {
             to: 3,
             ..Default::default()
         };
-        let (song, start, delay) = plan.backing(&p, 0., false);
-        assert_eq!(start, 0.);
-        assert_eq!(song.loop_start, 4.);
-        assert!(delay > 0.);
+        let (song, count) = plan.backing(&p, 0., false);
+        let (first, delay) = count.lead(&p);
+        assert_eq!(first, 0.);
+        assert_eq!((song.loop_start, song.loop_end), (0., 8.));
+        assert_eq!(delay, p.clock().seconds(4.));
         let mut c = Clip::new("Vocals", 0., 22.);
         c.sample = Some(0);
         plan.assign(&p, &mut c, (delay * 5.) as f32);

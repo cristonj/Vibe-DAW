@@ -14,7 +14,7 @@ pub(super) enum Command {
     SelectColor(u8),
     Advanced(tools_ui::Operation),
     Clear,
-    Tempo(f32),
+    Tap,
     Tool(tools::Edit),
 }
 
@@ -220,8 +220,8 @@ impl Studio {
                 return;
             }
             Action("Copy" | "Cut") => self.copy_notes(ctx),
-            Tempo(bpm) => {
-                self.project.bpm = bpm;
+            Tap => {
+                self.tap_tempo(ctx, self.cursor_beat());
                 return;
             }
             _ => {}

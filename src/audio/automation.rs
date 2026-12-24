@@ -30,9 +30,17 @@ impl Motion {
         clock: Clock,
         audible: bool,
     ) -> Option<Box<Self>> {
-        (audible && t.automation.active().next().is_some()).then(|| {
+        audible.then(|| Self::follow(&t.automation, base, clock))?
+    }
+    /// The master's volume lane.
+    pub(super) fn master(p: &Project, clock: Clock) -> Option<Box<Self>> {
+        let base = [p.master_db, 0., 0., 0., 0., 0.];
+        Self::follow(&p.master_automation, base, clock)
+    }
+    fn follow(lanes: &Automation, base: [f32; 6], clock: Clock) -> Option<Box<Self>> {
+        lanes.active().next().is_some().then(|| {
             Box::new(Self {
-                lanes: t.automation.clone(),
+                lanes: lanes.clone(),
                 base,
                 clock,
                 next: 0,
@@ -40,7 +48,7 @@ impl Motion {
         })
     }
 
-    fn at(&self, frame: u64, rate: u32) -> Levels {
+    fn values(&self, frame: u64, rate: u32) -> [f32; 6] {
         let mut values = self.base;
         let beat = (self.clock.beat(frame as f64 / rate as f64)) as f32;
         for lane in self.lanes.active() {
@@ -48,7 +56,10 @@ impl Motion {
                 values[i] = lane.at(beat);
             }
         }
-        levels(values, rate, true)
+        values
+    }
+    fn at(&self, frame: u64, rate: u32) -> Levels {
+        levels(self.values(frame, rate), rate, true)
     }
 
     pub(super) fn locate(&mut self, frame: u64, rate: u32) -> Levels {
@@ -63,7 +74,8 @@ impl Motion {
         self.at(self.next - 1, rate)
     }
 
-    pub(super) fn advance(&mut self, f: u64, rate: u32, gain: &mut Gain<2>, fx: &mut Gain<4>) {
+    /// The next frame to reach and how many frames that takes.
+    fn step(&mut self, f: u64, rate: u32) -> (u64, u32) {
         let mut end = u64::MAX;
         for lane in self.lanes.active() {
             let frame = |p: &AutomationPoint| {
@@ -79,14 +91,31 @@ impl Motion {
         }
         // After the final knot leave the controls alone until a seek, loop or edit.
         self.next = end.saturating_add(1);
-        let (target, effects) = self.at(if end == u64::MAX { f } else { end }, rate);
-        let count = if end == u64::MAX {
-            1
+        if end == u64::MAX {
+            (f, 1)
         } else {
-            (end - f + 1).min(u32::MAX as u64) as u32
-        };
+            (end, (end - f + 1).min(u32::MAX as u64) as u32)
+        }
+    }
+    pub(super) fn advance(&mut self, f: u64, rate: u32, gain: &mut Gain<2>, fx: &mut Gain<4>) {
+        let (at, count) = self.step(f, rate);
+        let (target, effects) = self.at(at, rate);
         gain.ramp(target, count);
         fx.ramp(effects, count);
+    }
+
+    /// The same three steps for the master, which only has a volume.
+    pub(super) fn locate_master(&mut self, frame: u64, rate: u32) -> [f32; 1] {
+        self.next = frame + 1;
+        [db(self.values(frame, rate)[0])]
+    }
+    pub(super) fn live_master(&mut self, frame: u64, rate: u32) -> [f32; 1] {
+        self.next = frame + (rate / 250).max(1) as u64;
+        [db(self.values(self.next - 1, rate)[0])]
+    }
+    pub(super) fn advance_master(&mut self, f: u64, rate: u32, gain: &mut Gain<1>) {
+        let (at, count) = self.step(f, rate);
+        gain.ramp([db(self.values(at, rate)[0])], count);
     }
 }
 
@@ -197,5 +226,67 @@ mod tests {
             r.next().unwrap();
         }
         assert_eq!(r.next(), Some([0., 0.]));
+    }
+
+    #[test]
+    fn the_master_fades_the_same_live_and_exported() {
+        let plain = music();
+        let mut song = music();
+        crate::edit::fade_out(&mut song, 1).unwrap();
+        // The lane follows a tempo change, and a limiter comes after it.
+        song.tempo = vec![TempoChange {
+            beat: 2.,
+            bpm: 90.,
+            ramp: false,
+        }]
+        .into();
+        song.master_fx.limiter_db = Some(-1.);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("fade.vibe");
+        files::save(&song, &path).unwrap();
+        assert_eq!(files::load(&path).unwrap().0, song);
+        let (mut live, mut offline) = (
+            Renderer::new(&song, 48_000, true),
+            Renderer::new(&song, 48_000, false),
+        );
+        let mut frames = vec![];
+        while let Some(frame) = live.next() {
+            assert_eq!(Some(frame), offline.next_offline());
+            frames.push(frame);
+        }
+        let end = (song.clock().seconds(4.) * 48_000.) as usize;
+        assert!(frames[1000..20_000].iter().any(|f| f[0].abs() > 0.05));
+        assert!(frames.len() >= end && frames[end - 200..].iter().all(|f| f[0].abs() < 1e-3));
+        // Jumping into the fade gives what playing up to it gives.
+        live.seek(3.);
+        let gain = live.master.now[0];
+        let lane = song.master_automation.lane(Volume).unwrap();
+        assert!((gain - db(lane.at(3.))).abs() < 1e-6 && gain < 0.2);
+        // Without the lane every sample is what it always was.
+        assert!(Renderer::new(&plain, 48_000, true).fade.is_none());
+    }
+
+    #[test]
+    fn a_master_lane_can_change_while_the_song_plays() {
+        let song = music();
+        let mut r = Renderer::new(&song, 48_000, true);
+        for _ in 0..24_000 {
+            r.next().unwrap();
+        }
+        let mut faded = song.clone();
+        let lane = faded.master_automation.lane_mut(Volume);
+        lane.points = vec![AutomationPoint::new(0., -60.)].into();
+        r.refresh_live(&song, &faded);
+        r.next().unwrap();
+        assert!(r.master.now[0] > 0.9, "it glides instead of clicking");
+        for _ in 0..200 {
+            r.next().unwrap();
+        }
+        assert_eq!(r.master.now, [0.]);
+        r.refresh_live(&faded, &song);
+        for _ in 0..200 {
+            r.next().unwrap();
+        }
+        assert_eq!(r.master.now, [1.]);
     }
 }

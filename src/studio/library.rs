@@ -13,7 +13,12 @@ use anyhow::{Context as _, ensure};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, LazyLock},
+    time::Instant,
 };
+
+mod keep;
+mod presets;
+use keep::Keep;
 
 /// Files Vibe can place on a track.
 pub(crate) const PLAYABLE: [&str; 12] = [
@@ -26,6 +31,10 @@ const MAX_FILES: usize = 20_000;
 /// The least room the arrangement keeps beside the docked browser.
 const BESIDE: f32 = 660.;
 const WIDTH: f32 = 296.;
+/// How often an open browser looks for new files.
+const LOOK: Duration = Duration::from_secs(4);
+/// The levels a preview can play at, in decibels.
+const LEVELS: std::ops::RangeInclusive<f32> = -40.0..=6.;
 
 /// Something that can be heard, opened or put in the song.
 #[derive(Clone, Debug, PartialEq)]
@@ -96,6 +105,8 @@ enum Kind {
         root: Option<PathBuf>,
     },
     Leaf(Item),
+    /// A favorite that is not here now, by its key.
+    Away(String),
 }
 struct Row {
     depth: u8,
@@ -234,14 +245,17 @@ struct Guest {
     clip: Clip,
 }
 
+#[derive(Default, PartialEq)]
 struct Found {
     folders: Vec<(PathBuf, Vec<PathBuf>)>,
     presets: Vec<(String, Box<ChannelFx>, PathBuf)>,
     cached: HashSet<String>,
     /// Preset files by the plug-in they are for.
     sounds: HashMap<String, Vec<PathBuf>>,
+    /// Favorite files that are not there now.
+    away: HashSet<PathBuf>,
 }
-fn scan(folders: Vec<PathBuf>) -> Found {
+fn scan(folders: Vec<PathBuf>, favorites: Vec<PathBuf>) -> Found {
     let home = std::env::home_dir().map(|h| h.join(".vibe"));
     let list = |dir: &str| {
         home.as_ref()
@@ -279,6 +293,7 @@ fn scan(folders: Vec<PathBuf>) -> Found {
             .filter(|p| extension(p) == "audio")
             .map(|p| stem(&p))
             .collect(),
+        away: favorites.into_iter().filter(|p| !p.exists()).collect(),
     }
 }
 
@@ -361,7 +376,15 @@ pub(crate) struct Library {
     /// Counts changes to the tree.
     stamp: u64,
     found: Option<Found>,
-    scanning: Option<Receiver<Found>>,
+    scanning: Option<(Instant, Receiver<Found>)>,
+    /// When to look for new files again. None is now.
+    due: Option<Instant>,
+    /// Vibe was the front window at the last look.
+    front: bool,
+    keep: Keep,
+    /// How loud previews are, in decibels.
+    pub level: f32,
+    naming: Option<presets::Naming>,
     pending: Option<Fetch>,
     preview: Option<Preview>,
     guest: Option<Guest>,
@@ -375,7 +398,9 @@ impl Default for Library {
             open: false,
             query: String::new(),
             tempo: true,
-            unfolded: ["Recordings", "Files"].map(str::to_owned).into(),
+            unfolded: ["Favorites", "Recordings", "Files"]
+                .map(str::to_owned)
+                .into(),
             rows: vec![],
             built: None,
             phrases: Phrases::default(),
@@ -384,6 +409,11 @@ impl Default for Library {
             stamp: 0,
             found: None,
             scanning: None,
+            due: None,
+            front: true,
+            keep: Keep::load(),
+            level: 0.,
+            naming: None,
             pending: None,
             preview: None,
             guest: None,
@@ -434,6 +464,8 @@ impl Preview {
         self.song.tracks[0].clips[0].length
     }
     fn transport(&mut self, player: &audio::Player, play: bool) {
+        // The song's metronome has no part in a sound on its own.
+        player.click(0., 0.);
         let end = self.duration();
         if play && self.cursor >= end {
             self.cursor = 0.;
@@ -449,7 +481,7 @@ impl Preview {
         if !self.playing {
             return;
         }
-        let (beat, _, ended, failed) = player.status();
+        let (beat, ended, failed) = player.status();
         let end = self.duration();
         self.cursor = player
             .audible_position()
@@ -467,6 +499,7 @@ impl Preview {
 /// Builds the rows that are open, or every match while searching.
 struct Tree<'a> {
     words: Vec<&'a str>,
+    keep: &'a Keep,
     unfolded: &'a HashSet<String>,
     rows: Vec<Row>,
 }
@@ -508,15 +541,22 @@ impl Tree<'_> {
         }
     }
     fn leaf(&mut self, depth: u8, name: &str, more: &str, item: Item) {
+        let kept = self.keep.get(&item);
+        let tags = kept.map(|k| k.tags.join(", ")).unwrap_or_default();
         let matches = self.words.is_empty() || {
-            let text = format!("{name} {more}").to_lowercase();
+            let star = if kept.is_some_and(|k| k.favorite) {
+                "favorite"
+            } else {
+                ""
+            };
+            let text = format!("{name} {more} {tags} {star}").to_lowercase();
             self.words.iter().all(|w| text.contains(w))
         };
         if matches {
             self.rows.push(Row {
                 depth,
                 name: name.to_owned(),
-                note: String::new(),
+                note: tags,
                 kind: Kind::Leaf(item),
             });
         }
@@ -571,6 +611,9 @@ struct Fetch {
 }
 
 impl Library {
+    pub(super) fn previewing(&self) -> bool {
+        self.preview.as_ref().is_some_and(|p| p.playing)
+    }
     pub(super) fn example(&mut self) {
         self.open = true;
         let index = RECORDINGS.iter().position(|r| r.id == "guitar-e3").unwrap();
@@ -589,11 +632,29 @@ impl Library {
             self.preview = Some(preview);
         }
     }
+    pub(super) fn example_favorites(&mut self) {
+        self.unfolded.remove("Recordings");
+        self.unfolded.insert("Instruments".into());
+        self.level = -8.;
+        let guitar = RECORDINGS.iter().position(|r| r.id == "guitar-e3").unwrap();
+        let away = Item::Plugin("a".repeat(32));
+        for (item, name, tags) in [
+            (Item::Recording(guitar), "Electric guitar E3", "warm, dry"),
+            (Item::Voice(Sound::Pad), "Silk pad", ""),
+            (away, "Room", ""),
+        ] {
+            let _ = self.keep.change(&item, name, |k| {
+                k.favorite = true;
+                k.tags = keep::tags(tags);
+            });
+        }
+    }
     /// The song with the previewed sound in it, when one plays along.
     pub(super) fn with_guest(&self, song: &Project) -> Option<Project> {
         let guest = self.guest.as_ref()?;
         let mut song = song.clone();
         let mut t = Track::new("Preview", Sound::Audio);
+        t.volume_db = self.level;
         // It must be heard next to soloed tracks too.
         t.solo = song.tracks.iter().any(|t| t.solo);
         let mut c = guest.clip.clone();
@@ -628,18 +689,17 @@ impl Library {
         if cfg!(test) {
             self.found = Some(Found {
                 folders: folders.into_iter().map(|f| (f.clone(), walk(&f))).collect(),
-                presets: vec![],
-                cached: HashSet::new(),
-                sounds: HashMap::new(),
+                ..Default::default()
             });
             self.stamp += 1;
             return;
         }
         let (tx, rx) = mpsc::channel();
-        self.scanning = Some(rx);
+        self.scanning = Some((Instant::now(), rx));
         let wake = ctx.clone();
+        let favorites = self.keep.files();
         std::thread::spawn(move || {
-            let _ = tx.send(scan(folders));
+            let _ = tx.send(scan(folders, favorites));
             wake.request_repaint();
         });
     }
@@ -667,9 +727,28 @@ impl Library {
         }
         let mut tree = Tree {
             words: key.0.split_whitespace().collect(),
+            keep: &self.keep,
             unfolded: &self.unfolded,
             rows: vec![],
         };
+        // A search finds favorites where they are.
+        if tree.words.is_empty() && self.keep.favorites() > 0 {
+            let list = self.keep.list(self.found.as_ref());
+            let count = list.len();
+            tree.head(0, "Favorites".into(), "Favorites", count, None, |t| {
+                for (key, kept, item) in list {
+                    match item {
+                        Some(item) => t.leaf(1, &kept.name, "", item),
+                        None => t.rows.push(Row {
+                            depth: 1,
+                            name: kept.name.clone(),
+                            note: "Not found".into(),
+                            kind: Kind::Away(key.to_owned()),
+                        }),
+                    }
+                }
+            });
+        }
         let takes = &key.2;
         tree.head(0, "Song".into(), "This song", takes.len(), None, |t| {
             for (i, name) in takes.iter().enumerate() {
@@ -976,12 +1055,35 @@ impl Studio {
         lib.pending = None;
         lib.found = None;
         lib.scanning = None;
+        lib.due = None;
+        lib.naming = None;
         if let (Some(preview), Some(player)) = (&mut lib.preview, &self.player) {
             preview.transport(player, false);
         }
         lib.preview = None;
         if lib.dismiss_guest() {
             self.refresh_playback();
+        }
+    }
+    /// Looks for new files now and then, and when Vibe comes to the front.
+    fn look_again(&mut self, ctx: &Context) {
+        let lib = &mut self.library;
+        let front = ctx.input(|i| i.focused);
+        if front && !lib.front {
+            lib.due = None;
+        }
+        lib.front = front;
+        if lib.scanning.is_some() || !front && lib.found.is_some() {
+            return;
+        }
+        let now = Instant::now();
+        match lib.due {
+            Some(due) if due > now => ctx.request_repaint_after(due - now),
+            _ => {
+                let folders = self.producer.folders().to_vec();
+                self.library.due = Some(now + LOOK);
+                self.library.rescan(folders, ctx);
+            }
         }
     }
     /// Collects finished scans and downloads, and places what was dropped.
@@ -999,16 +1101,18 @@ impl Studio {
             self.browser_add(ctx, item, place);
         }
         if self.library.open {
-            if self.library.found.is_none() && self.library.scanning.is_none() {
-                let folders = self.producer.folders().to_vec();
-                self.library.rescan(folders, ctx);
-            }
-            if let Some(found) = self.library.scanning.as_ref().map(Receiver::try_recv) {
-                match found {
+            self.look_again(ctx);
+            if let Some((began, found)) = &self.library.scanning {
+                match found.try_recv() {
                     Ok(found) => {
-                        self.library.found = Some(found);
+                        // Large folders on a slow drive get longer pauses.
+                        let pause = LOOK.max(began.elapsed() * 20);
+                        self.library.due = Some(Instant::now() + pause);
                         self.library.scanning = None;
-                        self.library.stamp += 1;
+                        if self.library.found.as_ref() != Some(&found) {
+                            self.library.found = Some(found);
+                            self.library.stamp += 1;
+                        }
                     }
                     Err(mpsc::TryRecvError::Disconnected) => self.library.scanning = None,
                     Err(mpsc::TryRecvError::Empty) => {}
@@ -1163,7 +1267,10 @@ impl Studio {
         let beat = self.cursor_beat();
         let song = self.project.clock().bpm_at(f64::from(beat)) as f32;
         let mut preview = match Preview::new(item, name, sample.clone(), bpm, song) {
-            Ok(preview) => preview,
+            Ok(mut preview) => {
+                preview.song.tracks[0].volume_db = self.library.level;
+                preview
+            }
             Err(e) => {
                 self.library.error = e.to_string();
                 return;
@@ -1336,7 +1443,7 @@ impl Studio {
                 self.add_pattern(None, place);
                 Ok(())
             }
-            Item::SavePreset => self.save_preset(ctx),
+            Item::SavePreset => self.save_preset(),
             Item::AddFolder => {
                 let ctx = ctx.clone();
                 self.ask_path(Dialog::folder(), move |s, folder| {
@@ -1366,58 +1473,10 @@ impl Studio {
         self.producer.set_folders(folders.clone());
         self.library.rescan(folders, ctx);
     }
-    fn save_preset(&mut self, ctx: &Context) -> Result<()> {
-        let t = self
-            .project
-            .tracks
-            .get(self.track)
-            .context("Select a track first")?;
-        ensure!(!t.fx.is_default(), "{} has no effects to save", t.name);
-        let dir = std::env::home_dir()
-            .context("Home directory unavailable")?
-            .join(".vibe/presets");
-        std::fs::create_dir_all(&dir)?;
-        let clean: String = t
-            .name
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || " -_".contains(c) {
-                    c
-                } else {
-                    ' '
-                }
-            })
-            .take(60)
-            .collect();
-        let name = if clean.trim().is_empty() {
-            "Effects"
-        } else {
-            clean.trim()
-        };
-        let path = (1..)
-            .map(|n| match n {
-                1 => dir.join(format!("{name}.json")),
-                n => dir.join(format!("{name} {n}.json")),
-            })
-            .find(|p| !p.exists())
-            .unwrap();
-        let data = serde_json::to_vec_pretty(&t.fx)?;
-        files::atomic(&path, |file| {
-            use std::io::Write;
-            Ok(file.write_all(&data)?)
-        })?;
-        self.status = format!(
-            "Saved {} under Effects",
-            path.file_stem().unwrap_or_default().to_string_lossy()
-        );
-        let folders = self.producer.folders().to_vec();
-        self.library.rescan(folders, ctx);
-        Ok(())
-    }
-
     fn browser_body(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.projects.recent.refresh_titles(&ctx);
+        self.name_preset(&ctx);
         let lib = &mut self.library;
         ui.add(input_box(
             TextEdit::singleline(&mut lib.query)
@@ -1434,11 +1493,16 @@ impl Studio {
         let player = self.player.as_ref().filter(|_| !self.playing);
         let again = lib.deck(ui, player, blocked, along);
         let again = again.then(|| lib.preview.as_ref().map(|p| p.item.clone()));
+        let mut louder = false;
         ui.horizontal(|ui| {
             ui.add(switch(&mut lib.tempo, "Match tempo", MINT))
                 .on_hover_text("Loops follow the tempo of the song");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if lib.scanning.is_some() || lib.pending.is_some() || lib.asking.is_some() {
+                let level = &mut lib.level;
+                louder = preview_level(ui, level);
+                label(ui, "Volume");
+                let first = lib.found.is_none() && lib.scanning.is_some();
+                if first || lib.pending.is_some() || lib.asking.is_some() {
                     ui.spinner();
                 }
             });
@@ -1463,6 +1527,8 @@ impl Studio {
         let mut show = None;
         let mut rename = None;
         let mut drop_pattern = None;
+        let mut keep = None;
+        let mut naming = None;
         let selected = self
             .project
             .tracks
@@ -1498,9 +1564,14 @@ impl Studio {
                     }
                     Kind::Leaf(Item::Pattern(key)) => selected == Some(*key),
                     Kind::Leaf(item) => lib.preview.as_ref().is_some_and(|p| p.item == *item),
-                    Kind::Head { .. } => false,
+                    Kind::Head { .. } | Kind::Away(_) => false,
                 };
-                let hit = draw_row(ui, i, row, heard, lib.found.as_ref());
+                let kept = match &row.kind {
+                    Kind::Leaf(item) => lib.keep.get(item),
+                    _ => None,
+                };
+                let favorite = kept.is_some_and(|k| k.favorite);
+                let hit = draw_row(ui, i, row, heard, favorite, lib.found.as_ref());
                 match &row.kind {
                     Kind::Head { key, root, .. } => {
                         if hit.row.clicked() {
@@ -1517,7 +1588,21 @@ impl Studio {
                             });
                         }
                     }
+                    Kind::Away(key) => {
+                        crate::skin::context_menu(&hit.row, |ui| {
+                            if menu_item(ui, "Remove from favorites", None) {
+                                keep = Some(Kept::Forget(key.clone()));
+                            }
+                        });
+                        hit.row.on_hover_text(
+                            "Its file or plug-in isn’t here now. It works again when it is back.",
+                        );
+                    }
                     Kind::Leaf(item) => {
+                        let star = |on| Kept::Star(item.clone(), row.name.clone(), on);
+                        if hit.star {
+                            keep = Some(star(!favorite));
+                        }
                         // A preset is heard on the plug-in that is already there.
                         let there =
                             matches!(item, Item::Sound(uid, ..) if on.iter().any(|o| o.0 == *uid));
@@ -1555,10 +1640,41 @@ impl Studio {
                         if item.placeable() {
                             hit.row.dnd_set_drag_payload(item.clone());
                         }
-                        if let Item::Preset(name, _, Some(path)) = item {
-                            hit.row.context_menu(|ui| {
-                                if menu_item(ui, "Delete preset", None) {
-                                    delete = Some((name.clone(), path.clone()));
+                        if keep::key(item).is_some() {
+                            crate::skin::context_menu(&hit.row, |ui| {
+                                let name = if favorite {
+                                    "Remove from favorites"
+                                } else {
+                                    "Add to favorites"
+                                };
+                                if menu_item(ui, name, None) {
+                                    keep = Some(star(!favorite));
+                                }
+                                crate::editor::context::submenu(ui, "Tags…", |ui| {
+                                    let id = Id::new(("tags", keep::key(item)));
+                                    let saved =
+                                        || kept.map(|k| k.tags.join(", ")).unwrap_or_default();
+                                    let mut typed =
+                                        ui.data(|d| d.get_temp(id)).unwrap_or_else(saved);
+                                    let r = field(ui, &mut typed, 220., 200)
+                                        .on_hover_text("Separate tags with commas");
+                                    label(ui, "Such as warm, dry, 808");
+                                    ui.data_mut(|d| d.insert_temp(id, typed.clone()));
+                                    if r.changed() {
+                                        let name = row.name.clone();
+                                        keep = Some(Kept::Tags(item.clone(), name, typed));
+                                    }
+                                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                        ui.close();
+                                    }
+                                });
+                                if let Item::Preset(name, _, Some(path)) = item {
+                                    if menu_item(ui, "Rename…", None) {
+                                        naming = Some(presets::Naming::rename(name, path.clone()));
+                                    }
+                                    if menu_item(ui, "Delete preset", None) {
+                                        delete = Some((name.clone(), path.clone()));
+                                    }
                                 }
                             });
                         }
@@ -1574,6 +1690,36 @@ impl Studio {
                 lib.unfolded.insert(key);
             }
             lib.stamp += 1;
+        }
+        if let Some(change) = keep {
+            let result = match change {
+                Kept::Forget(key) => lib.keep.forget(&key),
+                Kept::Star(item, name, on) => lib.keep.change(&item, &name, |k| k.favorite = on),
+                Kept::Tags(item, name, typed) => lib
+                    .keep
+                    .change(&item, &name, |k| k.tags = keep::tags(&typed)),
+            };
+            if let Err(e) = result {
+                lib.error = e.to_string();
+            }
+            lib.stamp += 1;
+        }
+        if naming.is_some() {
+            lib.naming = naming;
+        }
+        if louder {
+            let level = lib.level;
+            if let Some(preview) = &mut lib.preview {
+                preview.song.tracks[0].volume_db = level;
+                if preview.playing
+                    && let Some(player) = &self.player
+                {
+                    player.update(&preview.song, preview.cursor, true);
+                }
+            }
+            if lib.guest.is_some() {
+                self.refresh_playback();
+            }
         }
         if let Some((i, j)) = show {
             self.select(i, Some(j));
@@ -1624,6 +1770,34 @@ impl Studio {
     }
 }
 
+/// A change to what is kept about a sound.
+enum Kept {
+    Star(Item, String, bool),
+    Tags(Item, String, String),
+    Forget(String),
+}
+
+/// How loud previews are. The sound keeps its own level in the song.
+fn preview_level(ui: &mut Ui, level: &mut f32) -> bool {
+    let (r, hit) = ui.allocate_exact_size(vec2(84., 23.), Sense::click_and_drag());
+    let rail = r.shrink2(vec2(6., 0.));
+    let (low, high) = (*LEVELS.start(), *LEVELS.end());
+    let share = |db: f32| (db - low) / (high - low);
+    let at = share(*level);
+    let next = travel(&hit, at, rail.left(), rail.width(), false, share(0.));
+    if next != at {
+        *level = low + next * (high - low);
+    }
+    let active = hit.hovered() || hit.dragged() || hit.has_focus();
+    slider_thumb(ui.painter(), rail, next, ACCENT, active, false);
+    hit.widget_info(|| WidgetInfo::slider(ui.is_enabled(), f64::from(*level), "Preview volume"));
+    hit.on_hover_cursor(CursorIcon::ResizeHorizontal)
+        .on_hover_text(format!(
+            "Preview volume {level:.1} dB · Only for listening here · Double-click for 0 dB"
+        ));
+    next != at
+}
+
 /// The name of what is being dragged, next to the pointer.
 fn carry(ui: &Ui, name: &str) {
     let Some(at) = ui.ctx().pointer_interact_pos() else {
@@ -1641,8 +1815,16 @@ fn carry(ui: &Ui, name: &str) {
 struct RowHit {
     row: Response,
     add: bool,
+    star: bool,
 }
-fn draw_row(ui: &mut Ui, i: usize, row: &Row, heard: bool, found: Option<&Found>) -> RowHit {
+fn draw_row(
+    ui: &mut Ui,
+    i: usize,
+    row: &Row,
+    heard: bool,
+    favorite: bool,
+    found: Option<&Found>,
+) -> RowHit {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 27.), Sense::hover());
     let id = ui.id().with(("browser row", i));
     let sense = match &row.kind {
@@ -1663,7 +1845,9 @@ fn draw_row(ui: &mut Ui, i: usize, row: &Row, heard: bool, found: Option<&Found>
     let mid = r.center().y;
     let mut right = r.right() - 8.;
     let mut add = false;
+    let mut star = false;
     match &row.kind {
+        Kind::Away(_) => icon(p, pos2(left + 7., mid), Icon::AudioFile, BORDER),
         Kind::Head { open, count, .. } => {
             let c = pos2(left + 5., mid);
             let points = if *open {
@@ -1671,7 +1855,7 @@ fn draw_row(ui: &mut Ui, i: usize, row: &Row, heard: bool, found: Option<&Found>
             } else {
                 [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
             };
-            p.line(points.map(|v| c + v).to_vec(), Stroke::new(1.5_f32, DIM));
+            p.line(points.map(|v| c + v).to_vec(), Stroke::new(1.8_f32, DIM));
             let count = count.to_string();
             let g = p.layout_no_wrap(count, FontId::proportional(11.5), DIM);
             right -= g.size().x;
@@ -1729,6 +1913,28 @@ fn draw_row(ui: &mut Ui, i: usize, row: &Row, heard: bool, found: Option<&Found>
                 );
                 right -= 18.;
             }
+            if (over || favorite) && keep::key(item).is_some() {
+                let key = Rect::from_center_size(pos2(right - 7., mid), vec2(22., 23.));
+                let hint = if favorite {
+                    "Remove from favorites"
+                } else {
+                    "Add to favorites"
+                };
+                let hit = ui
+                    .interact(key, id.with("star"), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                let ink = if favorite {
+                    AMBER
+                } else if hit.hovered() {
+                    FG
+                } else {
+                    DIM
+                };
+                icon(ui.painter(), key.center(), Icon::Bookmark, ink);
+                hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, hint));
+                star = hit.on_hover_text(hint).clicked();
+                right -= 24.;
+            }
         }
     }
     let head = matches!(row.kind, Kind::Head { .. });
@@ -1764,9 +1970,17 @@ fn draw_row(ui: &mut Ui, i: usize, row: &Row, heard: bool, found: Option<&Found>
         right - x - 6.,
         &row.name,
         font,
-        FG,
+        if matches!(row.kind, Kind::Away(_)) {
+            DIM
+        } else {
+            FG
+        },
     );
-    RowHit { row: hit, add }
+    RowHit {
+        row: hit,
+        add,
+        star,
+    }
 }
 
 #[cfg(test)]
@@ -1940,6 +2154,21 @@ mod tests {
         song.validate().unwrap();
         assert_eq!(song.tracks.len(), before.tracks.len() + 1);
         assert!(song.tracks.last().unwrap().solo);
+        // Its own volume is only for listening.
+        s.library.level = -12.;
+        let song = s.library.with_guest(&s.project).unwrap();
+        assert_eq!(song.tracks.last().unwrap().volume_db, -12.);
+        let place = Place {
+            beat: 0.,
+            track: None,
+        };
+        let sample = Arc::new(beat_loop(100., 8));
+        let own = s.project.clone();
+        s.place_sound("Top", sample, Some(100.), place);
+        let t = s.project.tracks.iter().find(|t| t.name == "Top").unwrap();
+        let usual = Track::new("Top", Sound::Audio).volume_db;
+        assert_eq!((t.volume_db, t.clips[0].gain_db), (usual, 0.));
+        s.project = own;
         assert_eq!(s.project.tracks.len(), before.tracks.len());
         assert!(s.library.dismiss_guest() && s.library.with_guest(&s.project).is_none());
     }
@@ -1979,6 +2208,27 @@ mod tests {
         lib.build(&p, &[], |_| String::new());
         let leaf = lib.rows.iter().filter(|r| matches!(r.kind, Kind::Leaf(_)));
         assert_eq!(leaf.map(|r| &r.name).collect::<Vec<_>>(), ["dusty.wav"]);
+        // A file that arrives later is there after the next look, and tags find it.
+        let late = dir.path().join("Drums").join("late.wav");
+        std::fs::write(&late, b"").unwrap();
+        lib.rescan(vec![dir.path().to_owned()], &ctx);
+        let item = Item::File(late);
+        lib.keep
+            .change(&item, "late.wav", |k| {
+                k.favorite = true;
+                k.tags = keep::tags("Dusty, 808");
+            })
+            .unwrap();
+        lib.stamp += 1;
+        lib.build(&p, &[], |_| String::new());
+        let leaf = lib.rows.iter().filter(|r| matches!(r.kind, Kind::Leaf(_)));
+        assert_eq!(
+            leaf.map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["dusty.wav", "late.wav"]
+        );
+        lib.query.clear();
+        lib.build(&p, &[], |_| String::new());
+        assert_eq!(names(&lib)[..2], ["Favorites", "late.wav"]);
         lib.query = "guitar e3".into();
         lib.build(&p, &[], |_| String::new());
         assert!(lib.rows.iter().any(|r| r.name == "Electric guitar E3"));

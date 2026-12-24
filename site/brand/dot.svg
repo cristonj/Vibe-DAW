@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-4 -2 22 24" data-box="-2.24 0 18.48 19.404" role="img" aria-label="Dot of the i">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3.6 -2 25.2 27" data-box="-1.6 0 21.2 22.26" role="img" aria-label="Dot of the i">
   <defs>
     <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.2"/><stop offset="0.48" stop-color="#fff" stop-opacity="0.04"/><stop offset="0.56" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.14"/></linearGradient>
   </defs>
-  <circle cx="7" cy="10.164" r="9.24" fill="#fff"/>
-  <circle cx="7" cy="10.164" r="9.24" fill="rgba(0,0,0,0.35)"/>
-  <circle cx="7" cy="9.24" r="9.24" fill="#fff"/>
-  <circle cx="7" cy="9.24" r="9.24" fill="url(#sheen)"/>
+  <circle cx="9" cy="11.66" r="10.6" fill="#fff"/>
+  <circle cx="9" cy="11.66" r="10.6" fill="rgba(0,0,0,0.35)"/>
+  <circle cx="9" cy="10.6" r="10.6" fill="#fff"/>
+  <circle cx="9" cy="10.6" r="10.6" fill="url(#sheen)"/>
 </svg>

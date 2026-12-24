@@ -43,6 +43,22 @@ fn patched<T: serde::Serialize + serde::de::DeserializeOwned>(old: &T, set: Valu
     Ok(serde_json::from_value(value)?)
 }
 
+/// A built-in instrument's sound by a preset's name, or with some fields changed.
+fn toned(t: &Track, set: &Value) -> Result<Tone> {
+    let plain = Tone::of(t.sound).context("This instrument has no sound controls")?;
+    let Some(name) = set.as_str() else {
+        return patched(&t.tone.unwrap_or(plain), set.clone());
+    };
+    let known = || Tone::presets(t.sound).map(|p| p.0);
+    Tone::presets(t.sound)
+        .find(|p| p.0.eq_ignore_ascii_case(name))
+        .map(|p| p.1)
+        .with_context(|| {
+            let known = known().collect::<Vec<_>>().join(", ");
+            format!("{} has these presets: {known}", t.sound.name())
+        })
+}
+
 /// Adds a derived recording at the source's own rate.
 fn store(p: &mut Project, frames: Vec<[f32; 2]>, rate: u32) -> Result<usize> {
     p.samples.push(Sample::from_frames(frames, rate)?);
@@ -223,6 +239,7 @@ impl Op {
                 tracks,
                 name,
                 sound,
+                tone,
                 mute,
                 solo,
                 disabled,
@@ -242,6 +259,10 @@ impl Op {
                     }
                     if let Some(sound) = sound {
                         edit::sound(p, i, sound)?;
+                    }
+                    if let Some(tone) = &tone {
+                        let next = tone.as_ref().map(|v| toned(&p.tracks[i], v)).transpose()?;
+                        edit::tone(p, i, next)?;
                     }
                     let t = &mut p.tracks[i];
                     t.mute = mute.unwrap_or(t.mute);
@@ -440,8 +461,8 @@ impl Op {
                 delete,
                 thin,
             } => {
-                let i = ids.track(p, track)?;
-                let target = target.resolve(&p.tracks[i])?;
+                let track = track.map(|t| ids.track(p, t)).transpose()?;
+                let (i, target, name) = target.find(p, track)?;
                 ensure!(
                     delete || bypass.is_some() || thin.is_some(),
                     "Give bypass, delete or thin"
@@ -453,7 +474,7 @@ impl Op {
                 if delete || bypass.is_some() {
                     label = edit::edit_lane(p, i, target, bypass.filter(|_| !delete))?
                 }
-                format!("{} · {} · {label}", p.tracks[i].name, target.label())
+                format!("{name} · {} · {label}", target.label())
             }
             Op::LaneMove {
                 track,
@@ -467,9 +488,13 @@ impl Op {
                 offset,
                 copy,
             } => {
-                let i = ids.track(p, track)?;
-                let dest = to_track.map_or(Ok(i), |t| ids.track(p, t))?;
-                let target = target.resolve(&p.tracks[i])?;
+                let track = track.map(|t| ids.track(p, t)).transpose()?;
+                let (i, target, mut name) = target.find(p, track)?;
+                let mut dest = i;
+                if let Some(t) = to_track {
+                    dest = ids.track(p, t)?;
+                    name = p.tracks[dest].name.clone();
+                }
                 let x = edit::LaneTransform {
                     range: from..to,
                     at,
@@ -479,7 +504,7 @@ impl Op {
                     copy,
                 };
                 let label = edit::transform_lane(p, i, dest, target, x)?;
-                format!("{} · {} · {label}", p.tracks[dest].name, target.label())
+                format!("{name} · {} · {label}", target.label())
             }
             Op::SectionCopy {
                 tracks,
@@ -1081,7 +1106,7 @@ impl Op {
                 LyricFile::Srt => edit::lyrics::import_srt(p, &text)?,
             },
             Op::ReplaceText { from, to } => {
-                let label = edit::replace_text(p, &from, &to)?;
+                let label = edit::replace_text(p, &from, &to, true)?;
                 format!("{label} · {from} → {to}")
             }
             Op::Restore { version, parts } => {

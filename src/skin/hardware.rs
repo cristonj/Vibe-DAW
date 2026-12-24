@@ -5,9 +5,8 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-const BLACK: Color32 = Color32::from_rgb(3, 4, 8);
-const EDGE: Color32 = Color32::from_rgb(64, 70, 89);
-const ALLOY: Color32 = Color32::from_rgb(159, 169, 192);
+const EDGE: Color32 = Color32::from_gray(74);
+const ALLOY: Color32 = Color32::from_gray(172);
 
 /// One vertex pair per gradient stop. The same geometry works for broad panels,
 /// narrow recessed slots and the alternating ridges of the fader cap.
@@ -119,6 +118,50 @@ pub fn console_fade(p: &Painter, panel: Rect, base: Color32, band: Rect, edge: A
             if i > 0 && j > 0 {
                 m.add_triangle(n - 4, n - 3, n);
                 m.add_triangle(n - 4, n, n - 1);
+            }
+        }
+    }
+    p.add(m);
+}
+
+/// The same for content that scrolls sideways. `band` lies against one side of
+/// the content, is solid there and clear toward the middle.
+pub fn console_side_fade(
+    p: &Painter,
+    panel: Rect,
+    base: Color32,
+    band: Rect,
+    solid: Align,
+    amount: f32,
+) {
+    if amount <= 0. || !band.is_positive() || !panel.is_positive() {
+        return;
+    }
+    const STEPS: usize = 10;
+    // A row at each of the panel's own stops keeps the colors identical.
+    let mut rows = vec![band.top(), band.bottom()];
+    rows.extend(
+        console_rows(base)
+            .iter()
+            .map(|(y, _)| panel.top() + y * panel.height())
+            .filter(|y| band.y_range().contains(*y)),
+    );
+    rows.sort_by(f32::total_cmp);
+    let mut m = Mesh::default();
+    for (j, y) in rows.into_iter().enumerate() {
+        for i in 0..=STEPS {
+            let t = i as f32 / STEPS as f32;
+            let near = if solid == Align::Max { t } else { 1. - t };
+            // Solid a little before the edge, so nothing bright shows on it.
+            let near = (near * 1.2).min(1.);
+            let alpha = near * near * (3. - 2. * near) * amount.min(1.);
+            let at = pos2(band.left() + t * band.width(), y);
+            m.colored_vertex(at, console_at(panel, base, at).gamma_multiply(alpha));
+            let n = (j * (STEPS + 1) + i) as u32;
+            let up = STEPS as u32 + 1;
+            if i > 0 && j > 0 {
+                m.add_triangle(n - up - 1, n - up, n);
+                m.add_triangle(n - up - 1, n, n - 1);
             }
         }
     }
@@ -304,7 +347,7 @@ pub fn nudge(ui: &Ui, key: &Response, value: &mut f32, min: f32, max: f32, step:
                 center - vec2(0., dir * 1.5),
                 center + vec2(3., dir * 1.5),
             ],
-            Stroke::new(1.5_f32, color),
+            Stroke::new(1.8_f32, color),
         ));
         if enabled && hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             *value = (*value + dir * step).clamp(min, max);
@@ -623,7 +666,7 @@ pub fn switch<'a>(on: &'a mut bool, name: &'a str, accent: Color32) -> impl Widg
 }
 
 /// The edge of an empty box, clear enough to find on every panel and popup.
-pub(crate) const BOX_EDGE: Color32 = Color32::from_rgb(124, 131, 156);
+pub(crate) const BOX_EDGE: Color32 = Color32::from_gray(134);
 
 /// A box to tick, for menus and lists where several choices can be on.
 /// Lasting settings in a dialog use a [`switch`].
@@ -663,7 +706,7 @@ pub fn rotary(p: &Painter, c: Pos2, r: f32, norm: f32, col: Color32, drag: bool)
     p.circle_filled(c + vec2(0., 3.), a + 1.4, Color32::from_black_alpha(100));
     p.circle_filled(c + vec2(0., 2.), a + 0.7, BLACK);
     p.circle_stroke(c + vec2(0., 1.8), a, Stroke::new(1.1_f32, EDGE));
-    disc(p, c, a, Color32::from_rgb(146, 154, 178), BLACK);
+    disc(p, c, a, Color32::from_gray(158), BLACK);
     // Fine knurling on the rim, with an unbroken bevel around the face.
     for i in 0..36 {
         let dir = Vec2::angled(std::f32::consts::TAU * i as f32 / 36.);
@@ -680,11 +723,11 @@ pub fn rotary(p: &Painter, c: Pos2, r: f32, norm: f32, col: Color32, drag: bool)
         c,
         a - 2.8,
         if drag {
-            Color32::from_rgb(114, 123, 148)
+            Color32::from_gray(126)
         } else {
-            Color32::from_rgb(82, 89, 109)
+            Color32::from_gray(90)
         },
-        Color32::from_rgb(25, 28, 42),
+        Color32::from_gray(27),
     );
     let ray = [at(norm, (a * 0.30).max(1.)), at(norm, a - 0.5)];
     p.line_segment(ray, Stroke::new(4.0_f32, BLACK));

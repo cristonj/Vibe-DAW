@@ -414,7 +414,7 @@ impl Menus {
                             self.edit(move |s| {
                                 for k in track_ids(s, i) {
                                     if s.project.tracks[k].sound != Sound::Audio {
-                                        s.project.tracks[k].sound = sound
+                                        s.project.tracks[k].play(sound)
                                     }
                                 }
                             });
@@ -497,6 +497,15 @@ impl Menus {
             if clicked(ui, "Move playhead here") {
                 self.edit(move |s| s.seek(at))
             }
+            let whole = (p.loop_start, p.loop_end) == p.whole() && s.selected_range.is_none();
+            if item(
+                ui,
+                "Loop the whole song",
+                "",
+                whole.then_some("The loop is the whole song"),
+            ) {
+                self.edit(Studio::loop_whole_song)
+            }
             if item(
                 ui,
                 "Set loop start here",
@@ -557,7 +566,7 @@ fn insert(s: &mut Studio, i: usize, c: Clip) {
     open(s, i, j)
 }
 
-pub(super) fn track_ids(s: &Studio, i: usize) -> Vec<usize> {
+pub(crate) fn track_ids(s: &Studio, i: usize) -> Vec<usize> {
     if s.tracks_selected.len() > 1 {
         return s.tracks_with(i);
     }

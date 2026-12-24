@@ -50,7 +50,7 @@ class WordmarkTest(TestCase):
     def test_css_repeats_the_geometry_and_gradients_of_the_components(self):
         self.assertIn(f"inset: calc(-{brand.MARGIN} * var(--u))", rule(r"\.vibe-ink"))
         flow = search(r"\.vibe-flow \{(.*?)\n\}", CSS, S)[1]
-        self.assertIn(f"--start: ({265 + brand.MARGIN + 2} - var(--x)); --top: ({brand.MARGIN + 2} - var(--y))", flow)
+        self.assertIn(f"--start: ({270.4 + brand.MARGIN + 2:g} - var(--x)); --top: ({brand.MARGIN + 2} - var(--y))", flow)
         for name in brand.LETTERS:
             with self.subTest(name=name):
                 x, y, width, height = box(name)
@@ -59,8 +59,8 @@ class WordmarkTest(TestCase):
                 left = x - float(brand.attribute(ink, "x1")) + 2
                 style = rule(rf"\.vibe-{name}")
                 declared = {key: float(value) for key, value in findall(r"([\w-]+): ([\d.]+)%?;", style)}
-                for key, value in {"--x": left, "--y": y + 2, "left": left / 2.69, "top": (y + 2) / 1.07,
-                                   "width": width / 2.69, "height": height / 1.07}.items():
+                for key, value in {"--x": left, "--y": y + 2, "left": left / 2.744, "top": (y + 2) / 1.07,
+                                   "width": width / 2.744, "height": height / 1.07}.items():
                     self.assertAlmostEqual(declared[key], value, delta=0.001, msg=key)
                 self.assertEqual(findall(r'stop-color="([^"]+)"', ink), findall(r"#\w{6}", flow)[:3])
                 self.assertEqual([float(value) for value in findall(r'stop-opacity="([^"]+)"', sheen)],

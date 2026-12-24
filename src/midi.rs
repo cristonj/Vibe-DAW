@@ -458,21 +458,14 @@ fn key_name(n: i8, minor: bool) -> String {
     )
 }
 fn signature(key: &str) -> Option<MetaMessage<'static>> {
-    let mask = crate::editor::tools::scale(key)?;
-    let k = key.trim().to_lowercase();
-    let minor = k.ends_with("minor") || k.ends_with("min") || k.ends_with('m');
-    let mut candidates =
-        (-7..=7).filter(|&n| crate::editor::tools::scale(&key_name(n, minor)) == Some(mask));
-    candidates
-        .clone()
-        .find(|&n| {
-            key_name(n, minor)
-                .split_whitespace()
-                .next()
-                .is_some_and(|s| s.eq_ignore_ascii_case(k.split_whitespace().next().unwrap_or("")))
-        })
-        .or_else(|| candidates.next())
-        .map(|n| MetaMessage::KeySignature(n, minor))
+    let key = crate::model::SongKey::parse(key)?;
+    let f = key.fifths();
+    let f = if (-7..=7).contains(&f) {
+        f
+    } else {
+        (f + 5).rem_euclid(12) - 5
+    };
+    Some(MetaMessage::KeySignature(f as i8, key.minor()))
 }
 fn cc(n: u8, v: u8) -> MidiMessage {
     MidiMessage::Controller {

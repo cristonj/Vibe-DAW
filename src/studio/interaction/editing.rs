@@ -26,7 +26,7 @@ impl Harness {
             self.tick(vec![Event::Text(c.into())]);
         }
     }
-    fn undo(&mut self) {
+    pub(super) fn undo(&mut self) {
         self.studio.perform(Action::Undo).unwrap();
         self.tick(vec![]);
     }
@@ -41,7 +41,12 @@ fn delete_after_a_header_click_removes_the_track_and_undo_restores_it() {
     assert_eq!(h.studio.edit_target(), EditTarget::Tracks(vec![0]));
     h.key(Key::Delete);
     assert_eq!(h.studio.project.tracks.len(), before.tracks.len() - 1);
-    assert_eq!(h.studio.project.tracks[0], before.tracks[1]);
+    let kept = Track {
+        tint: Some([0, 240, 156]),
+        ..before.tracks[1].clone()
+    };
+    assert_eq!(track_color(&before.tracks[1], 1), tint(kept.tint, FG));
+    assert_eq!(h.studio.project.tracks[0], kept);
     assert!(h.studio.last_status.contains("Header"));
     let left = h.studio.project.clone();
     h.key(Key::Delete);
@@ -154,4 +159,42 @@ fn a_folder_name_applies_when_its_field_goes_away() {
     assert_eq!(h.studio.project.tracks[0].folder, "Band");
     h.undo();
     assert_eq!(h.studio.project.tracks[0].folder, "");
+}
+
+#[test]
+fn tracks_keep_their_colors_when_the_list_changes() {
+    let mut h = Harness::new(1440., 1.);
+    let song = Project {
+        tracks: (0..8)
+            .map(|i| Track::new(&format!("T{i}"), Sound::Keys))
+            .collect(),
+        ..Project::default()
+    };
+    let shown = |p: &Project| -> std::collections::HashMap<u64, Color32> {
+        let rows = p.tracks.iter().enumerate();
+        rows.map(|(i, t)| (t.id.0, track_color(t, i))).collect()
+    };
+    let old = shown(&song);
+    h.studio.reset(song, None);
+    h.tick(vec![]);
+    assert!(!h.studio.dirty, "opening an old song changes nothing");
+    let same = |now: &std::collections::HashMap<u64, Color32>| {
+        old.iter().all(|(id, c)| now.get(id).is_none_or(|n| n == c))
+    };
+
+    let before = h.studio.project.clone();
+    let mut after = before.clone();
+    after.tracks.insert(0, Track::new("New", Sound::Bass));
+    settle_colors(&before, &mut after);
+    let now = shown(&after);
+    assert!(same(&now));
+    // Six colors among eight tracks: the new one takes the farthest repeat.
+    let own = track_color(&after.tracks[0], 0);
+    assert!((1..5).all(|i| track_color(&after.tracks[i], i) != own));
+
+    let before = after.clone();
+    after.tracks.swap(1, 6);
+    after.tracks.remove(3);
+    settle_colors(&before, &mut after);
+    assert!(same(&shown(&after)));
 }

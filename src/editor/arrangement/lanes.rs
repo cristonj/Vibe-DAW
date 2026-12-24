@@ -1,3 +1,4 @@
+use super::find::{Jump, Search};
 use super::*;
 use crate::edit;
 #[derive(Clone, Default)]
@@ -9,7 +10,19 @@ pub(super) struct Range {
     clipboard: Option<edit::Section>,
     pub lane: bool,
     anchor: Option<f32>,
-    key: String,
+    /// The tempos the lane spans, kept still while a point is dragged.
+    scale: Option<(f32, f32)>,
+    /// Where a tempo point was picked up.
+    grip: f32,
+    /// The tempo being typed in, by its beat, and whether it has the cursor yet.
+    typing: Option<(f32, bool)>,
+}
+/// The tempos in a song with room above and below, at least 40 BPM in all.
+fn tempo_scale(p: &Project) -> (f32, f32) {
+    let all = p.tempo.iter().map(|t| t.bpm).chain([p.bpm]);
+    let (low, high) = all.fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)));
+    let room = ((40. - (high - low)) / 2.).max(5.);
+    (low - room, high + room)
 }
 fn bar_range(m: &MeterMap, a: f32, b: f32) -> (f32, f32) {
     let first = m.bar_at(a.min(b)).min(m.bar_before(MAX_BEATS));
@@ -109,7 +122,7 @@ impl Range {
             ) {
                 let beat = s.beat;
                 if op == 7 {
-                    audio::jobs::export(s, a, b);
+                    s.export_selection();
                     return;
                 }
                 if op == 8 {
@@ -152,11 +165,16 @@ impl Range {
                 .snap(&s.project.meter, 0., (pos.x - x0) / ppb)
                 .clamp(0., MAX_BEATS)
         };
-        let y = |bpm: f32| r.top() + 37. - (bpm - 30.) * 32. / 270.;
+        let (low, high) = self.scale.unwrap_or_else(|| tempo_scale(&s.project));
+        let y = |bpm: f32| r.top() + 37. - (bpm - low) * 32. / (high - low);
         let tempo = |pos: Pos2| {
-            (30. + (r.top() + 37. - pos.y) * 270. / 32.)
+            (low + (r.top() + 37. - pos.y) * (high - low) / 32.)
                 .clamp(30., 300.)
                 .round()
+        };
+        let now = |beat: f32| {
+            let bpm = s.project.clock().bpm_at(beat.into()) as f32;
+            (bpm * 100.).round() / 100.
         };
         if left > 75. {
             text(
@@ -171,7 +189,7 @@ impl Range {
                 ui.painter(),
                 r.min + vec2(9., 34.),
                 Align2::LEFT_CENTER,
-                format!("{} BPM", s.project.bpm),
+                format!("{} BPM", now(s.cursor_beat())),
                 11.,
                 FG,
             );
@@ -182,7 +200,9 @@ impl Range {
         if hit.double_clicked()
             && let Some(pos) = hit.interact_pointer_pos()
         {
-            change = Some((None, at(pos), Some(tempo(pos)), false))
+            let beat = at(pos);
+            change = Some((None, beat, Some(now(beat)), false));
+            self.typing = Some((beat, true));
         }
         crate::skin::context_menu(&hit, |ui| {
             let opening = menu::opening_position(&hit);
@@ -194,20 +214,27 @@ impl Range {
                 *b
             });
             if menu::clicked(ui, "Add tempo point") {
-                change = Some((
-                    None,
-                    b,
-                    Some(s.project.clock().bpm_at(b.into()) as f32),
-                    false,
-                ))
+                change = Some((None, b, Some(now(b)), false))
             }
-            field(ui, &mut self.key, 130., 24);
-            if menu::clicked(ui, "Set key here") {
-                key_change = Some((b, Some(self.key.clone())))
-            }
+            context::submenu(ui, "Set key here", |ui| {
+                let id = hit.id.with("key here");
+                let now = s.project.key_at(b);
+                if let Some(key) = key_picker::key_picker(ui, id, now, &s.project) {
+                    key_change = Some((b, Some(key)))
+                }
+            });
         });
         let mut prev = pos2(x0, y(s.project.bpm));
-        for (i, t) in s.project.tempo.iter().enumerate() {
+        let mut dragging = false;
+        let opening = crate::model::TempoChange {
+            beat: 0.,
+            bpm: s.project.bpm,
+            ramp: false,
+        };
+        // A change on the first beat replaces the opening, so it has no point.
+        let points = [opening].into_iter().chain(s.project.tempo.iter().cloned());
+        for (i, t) in points.enumerate() {
+            let first = i == 0;
             let pos = pos2(x(t.beat), y(t.bpm));
             if !t.ramp {
                 line(&p, prev, pos2(pos.x, prev.y), DIM);
@@ -233,14 +260,49 @@ impl Range {
                 Sense::click_and_drag(),
             );
             if (h.dragged() || h.drag_stopped())
-                && let Some(dest) = h.interact_pointer_pos()
+                && let Some(mut dest) = h.interact_pointer_pos()
             {
+                dragging = true;
+                if first {
+                    dest.x = x0;
+                }
+                let fine = ui.input(|i| i.modifiers.shift);
+                if h.drag_started() {
+                    self.grip = ui.input(|i| i.pointer.press_origin()).unwrap_or(dest).y;
+                }
+                let bpm = if fine {
+                    ((t.bpm + (self.grip - dest.y) * 0.1) * 10.)
+                        .round()
+                        .clamp(300., 3000.)
+                        / 10.
+                } else {
+                    tempo(dest)
+                };
+                dest.y = y(bpm).clamp(r.top() + 5., r.top() + 37.);
                 p.circle_filled(dest, 4., AMBER);
+                text(
+                    ui.painter(),
+                    dest + vec2(9., 0.),
+                    Align2::LEFT_CENTER,
+                    format!("{bpm} BPM"),
+                    12.,
+                    AMBER,
+                );
                 if h.drag_stopped() {
-                    change = Some((Some(t.beat), at(dest), Some(tempo(dest)), t.ramp))
+                    let beat = if first { 0. } else { at(dest) };
+                    change = Some(((!first).then_some(t.beat), beat, Some(bpm), t.ramp))
                 }
             }
-            h.context_menu(|ui| {
+            if h.double_clicked() {
+                self.typing = Some((t.beat, true));
+            }
+            crate::skin::context_menu(&h, |ui| {
+                if menu::clicked(ui, "Type a tempo") {
+                    self.typing = Some((t.beat, true));
+                }
+                if first {
+                    return;
+                }
                 if menu::clicked(ui, if t.ramp { "Step" } else { "Ramp here" }) {
                     change = Some((None, t.beat, Some(t.bpm), !t.ramp))
                 }
@@ -250,6 +312,40 @@ impl Range {
             });
         }
         line(&p, prev, pos2(body.right(), prev.y), MINT);
+        self.scale = dragging.then_some((low, high));
+        if let Some((beat, fresh)) = self.typing {
+            let point = s.project.tempo.iter().find(|t| t.beat == beat);
+            let mut bpm = point.map_or(s.project.bpm, |t| t.bpm);
+            if beat > 0. && point.is_none() {
+                // A new point arrives with the next frame.
+                self.typing = change.as_ref().map(|_| (beat, true));
+            } else {
+                let at = pos2(
+                    x(beat).clamp(body.left(), (body.right() - 64.).max(body.left())),
+                    r.top() + 8.,
+                );
+                let mut cell = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt("type tempo")
+                        .max_rect(Rect::from_min_size(at, vec2(64., 24.))),
+                );
+                let ramp = point.is_some_and(|t| t.ramp);
+                if fresh {
+                    let field = cell.next_auto_id();
+                    cell.memory_mut(|m| m.request_focus(field));
+                }
+                let field = cell.add(
+                    DragValue::new(&mut bpm)
+                        .range(crate::model::BPM)
+                        .max_decimals(2)
+                        .update_while_editing(false),
+                );
+                if field.changed() {
+                    change = Some((None, beat, Some(bpm), ramp));
+                }
+                self.typing = (fresh || field.has_focus()).then_some((beat, false));
+            }
+        }
         for (i, t) in s.project.keys.iter().enumerate() {
             let pos = pos2(x(t.beat), r.bottom() - 10.);
             text(&p, pos, Align2::LEFT_CENTER, &t.key, 12., AMBER);
@@ -259,6 +355,12 @@ impl Range {
                 Sense::click(),
             )
             .context_menu(|ui| {
+                context::submenu(ui, "Change key", |ui| {
+                    let id = hit.id.with(("key change", i));
+                    if let Some(key) = key_picker::key_picker(ui, id, &t.key, &s.project) {
+                        key_change = Some((t.beat, Some(key)))
+                    }
+                });
                 if menu::clicked(ui, "Remove key change") {
                     key_change = Some((t.beat, None))
                 }
@@ -276,13 +378,6 @@ impl Range {
             s.arrange_edit(|p| edit::key(p, b, key.as_deref()));
         }
     }
-}
-#[derive(Clone, Default)]
-struct Search {
-    from: String,
-    to: String,
-    pitch: u8,
-    target: u8,
 }
 pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
     let ctx = ui.ctx();
@@ -314,64 +409,27 @@ pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
         let mut state = s.floating.find;
         let content = |ui: &mut Ui| {
             let mut results = vec![];
-            let key = s.project.key.clone();
             if find {
-                ui.horizontal(|ui| {
-                    label(ui, "Find");
-                    field(ui, &mut v.from, 110., 80);
-                    label(ui, "With");
-                    field(ui, &mut v.to, 125., 80);
+                jump = v.ui(ui, s);
+                return;
+            }
+            let mut seen = std::collections::HashSet::new();
+            for msg in edit::problems(&s.project) {
+                if !seen.insert(msg.clone()) {
+                    continue;
+                }
+                let i = msg.strip_prefix("Track ").and_then(|tail| {
+                    tail.split_whitespace()
+                        .next()?
+                        .parse::<usize>()
+                        .ok()?
+                        .checked_sub(1)
                 });
-                if ui.ink_button("Replace names and lyrics").clicked() {
-                    s.arrange_edit(|p| edit::replace_text(p, &v.from, &v.to));
-                }
-                ui.horizontal(|ui| {
-                    for n in [&mut v.pitch, &mut v.target] {
-                        ui.add(DragValue::new(n).range(0..=127));
-                        label(ui, &pitch_name_in(*n, &key));
-                    }
-                    if ui.ink_button("Replace pitch").clicked() {
-                        s.arrange_edit(|p| edit::replace_pitch(p, v.pitch, v.target));
-                    }
-                });
-                for (i, t) in s.project.tracks.iter().enumerate() {
-                    if !v.from.is_empty() && t.name.contains(&v.from) {
-                        results.push((t.name.clone(), Some(i), 0.))
-                    }
-                    for c in &t.clips {
-                        if if v.from.is_empty() {
-                            c.notes.iter().any(|n| n.pitch == v.pitch)
-                        } else {
-                            c.name.contains(&v.from)
-                        } {
-                            results.push((format!("{} · {}", t.name, c.name), Some(i), c.start))
-                        }
-                    }
-                }
-                for c in &s.project.cues {
-                    if !v.from.is_empty() && c.text.contains(&v.from) {
-                        results.push((c.text.clone(), None, c.start))
-                    }
-                }
-            } else {
-                let mut seen = std::collections::HashSet::new();
-                for msg in edit::problems(&s.project) {
-                    if !seen.insert(msg.clone()) {
-                        continue;
-                    }
-                    let i = msg.strip_prefix("Track ").and_then(|tail| {
-                        tail.split_whitespace()
-                            .next()?
-                            .parse::<usize>()
-                            .ok()?
-                            .checked_sub(1)
-                    });
-                    let b = msg
-                        .rsplit_once("at bar ")
-                        .and_then(|(_, tail)| tail.split_whitespace().next()?.parse().ok())
-                        .map_or(0., |bar| s.project.meter.bar_start(bar));
-                    results.push((msg, i, b))
-                }
+                let b = msg
+                    .rsplit_once("at bar ")
+                    .and_then(|(_, tail)| tail.split_whitespace().next()?.parse().ok())
+                    .map_or(0., |bar| s.project.meter.bar_start(bar));
+                results.push((msg, i, b))
             }
             if results.is_empty() {
                 label(ui, "No results")
@@ -379,7 +437,12 @@ pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
             ScrollArea::vertical().max_height(260.).show(ui, |ui| {
                 for (msg, i, b) in results {
                     if ui.add(InkButton::new(msg).wrap()).clicked() {
-                        jump = Some((i, b))
+                        jump = Some(Jump {
+                            track: i,
+                            clip: None,
+                            beat: b,
+                            stay: false,
+                        })
                     }
                 }
             });
@@ -405,21 +468,27 @@ pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
                 .default_width(360.)
                 .show(ctx, content);
         }
-        if let Some((i, b)) = jump {
-            if let Some(i) = i {
-                let j = s.project.tracks[i]
-                    .clips
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.start >= b)
-                    .min_by(|(_, a), (_, b)| a.start.total_cmp(&b.start))
-                    .map(|(j, _)| j);
-                s.select(i, j)
+        if let Some(Jump {
+            track,
+            clip,
+            beat,
+            stay,
+        }) = jump
+        {
+            if let Some(i) = track {
+                let next = || {
+                    let clips = s.project.tracks[i].clips.iter().enumerate();
+                    clips
+                        .filter(|(_, c)| c.start >= beat)
+                        .min_by(|(_, a), (_, b)| a.start.total_cmp(&b.start))
+                        .map(|(j, _)| j)
+                };
+                s.select(i, clip.or_else(next))
             }
-            s.seek(b);
+            s.seek(beat);
             let (_, ppb, _) = s.arrangement_scale(ui.available_width());
-            s.lane.offset = (b * ppb - 40.).max(0.);
-            if !find || !state.pinned {
+            s.lane.offset = (beat * ppb - 40.).max(0.);
+            if !stay && (!find || !state.pinned) {
                 open = false;
             }
         }

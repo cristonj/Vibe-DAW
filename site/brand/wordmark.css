@@ -1,20 +1,20 @@
 /* The animated wordmark. Every letter and the i's dot is its own box, the size of its drawing,
    so percentages and origins follow the letter. Only transform and opacity ever animate, so
    the compositor does all the work. The SVGs and masks come from this folder by way of
-   scripts/brand.py. The positions are their data-box in the 269 x 107 word. */
-.vibe-layered { position: relative; container-type: inline-size; aspect-ratio: 269 / 107; }
+   scripts/brand.py. The positions are their data-box in the 274.4 x 107 word. */
+.vibe-layered { position: relative; container-type: inline-size; aspect-ratio: 274.4 / 107; }
 /* One unit of the drawing. */
-.vibe-layered * { --u: calc(100cqw / 269); }
+.vibe-layered * { --u: calc(100cqw / 274.4); }
 .vibe-letter, .vibe-dot { position: absolute; transform-origin: 50% 100%; pointer-events: none; will-change: translate, scale, transform, opacity; }
 .vibe-layered svg, .vibe-ink, .vibe-flow { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
 /* Only the sharp paint takes the pointer. */
 .vibe-still > path, .vibe-dot circle:last-child:not(:only-of-type) { pointer-events: visiblePainted; }
-.vibe-v { --i: 0; --x: 8.58; --y: 8.58; left: 3.1896%; top: 8.0187%; width: 25.5911%; height: 75.4497%; }
+.vibe-v { --i: 0; --x: 11; --y: 11; left: 4.0087%; top: 10.2804%; width: 24.7813%; height: 69.1963%; }
 /* Above its neighbors, so their glow never tints the white dot. */
-.vibe-i { --i: 1; --x: 90.76; --y: 2; z-index: 1; left: 33.7398%; top: 1.8692%; width: 6.8699%; height: 87.8318%; }
-.vibe-b { --i: 2; --x: 126; --y: 9; left: 46.8401%; top: 8.4112%; width: 20.8178%; height: 83.1589%; }
-.vibe-e { --i: 3; --x: 204; --y: 41; left: 75.8364%; top: 38.3178%; width: 20.8178%; height: 53.2523%; }
-.vibe-dot { left: 0; top: 0; width: 100%; height: 20.6469%; }
+.vibe-i { --i: 1; --x: 94; --y: 2; z-index: 1; left: 34.2566%; top: 1.8692%; width: 7.7259%; height: 86.7850%; }
+.vibe-b { --i: 2; --x: 132.4; --y: 11; left: 48.2507%; top: 10.2804%; width: 19.3149%; height: 79.6822%; }
+.vibe-e { --i: 3; --x: 210.4; --y: 42.6; left: 76.6764%; top: 39.8131%; width: 19.3149%; height: 50.1495%; }
+.vibe-dot { left: 0; top: 0; width: 100%; height: 23.9716%; }
 .vibe-beat { opacity: 0; }
 
 /* One strip of color, the same slice of the word's gradient for every letter, slides under a
@@ -28,11 +28,11 @@
 .vibe-b .vibe-ink { mask-image: url("b-mask.svg"); }
 .vibe-e .vibe-ink { mask-image: url("e-mask.svg"); }
 .vibe-flow {
-  --start: (391 - var(--x)); --top: (126 - var(--y));
-  left: calc(-265 * var(--u)); width: calc(100% + 265 * var(--u));
+  --start: (396.4 - var(--x)); --top: (126 - var(--y));
+  left: calc(-270.4 * var(--u)); width: calc(100% + 270.4 * var(--u));
   background:
     linear-gradient(rgba(255, 255, 255, 0.2) calc(var(--top) * var(--u)), rgba(255, 255, 255, 0.04) calc((var(--top) + 49.44) * var(--u)), rgba(0, 0, 0, 0) calc((var(--top) + 57.68) * var(--u)), rgba(0, 0, 0, 0.14) calc((var(--top) + 103) * var(--u))),
-    repeating-linear-gradient(90deg, #a567ff calc(var(--start) * var(--u)), #ff3d93 calc((var(--start) + 132.5) * var(--u)), #ffa119 calc((var(--start) + 265) * var(--u)), #ff3d93 calc((var(--start) + 397.5) * var(--u)), #a567ff calc((var(--start) + 530) * var(--u)));
+    repeating-linear-gradient(90deg, #a567ff calc(var(--start) * var(--u)), #ff3d93 calc((var(--start) + 135.2) * var(--u)), #ffa119 calc((var(--start) + 270.4) * var(--u)), #ff3d93 calc((var(--start) + 405.6) * var(--u)), #a567ff calc((var(--start) + 540.8) * var(--u)));
 }
 /* Out of sight, the drawing still gives the pointer its exact shape. */
 [data-flow] .vibe-still { opacity: 0; }
@@ -65,7 +65,7 @@
 }
 @keyframes vibe-wave { 0%, 10%, 100% { transform: none; } 3.5% { transform: translateY(-5%) scale(0.99, 1.03); } 7% { transform: translateY(0.6%); } }
 @keyframes vibe-beat { 0%, 100% { opacity: 0; } 12% { opacity: 1; } }
-@keyframes vibe-flow { to { transform: translateX(calc(265 * var(--u))); } }
+@keyframes vibe-flow { to { transform: translateX(calc(270.4 * var(--u))); } }
 @keyframes vibe-hop {
   0% { translate: 0; scale: 1; animation-timing-function: cubic-bezier(0.2, 0.6, 0.35, 1); }
   30% { translate: 0 -150%; scale: 0.94 1.08; animation-timing-function: cubic-bezier(0.55, 0, 0.8, 0.4); }

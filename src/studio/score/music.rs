@@ -214,26 +214,15 @@ fn named(name: &str) -> &'static str {
 
 /// Spell by fifths, including the boundary pitches B sharp and C flat.
 pub(super) fn fifths(key: &str, shift: i32) -> i32 {
-    let k = key.to_ascii_lowercase().replace('♭', "b").replace('♯', "#");
-    let mut chars = k.trim().chars();
-    let Some(i) = chars.next().and_then(|c| "fcgdaeb".find(c)) else {
+    let Some(key) = crate::model::SongKey::parse(key) else {
         return 0;
     };
-    let rest = chars.as_str();
-    let sign = if rest.starts_with('#') {
-        1
-    } else if rest.starts_with('b') {
-        -1
+    let f = key.fifths() + shift.rem_euclid(12) * 7;
+    if (-7..=7).contains(&f) {
+        f
     } else {
-        0
-    };
-    let mode = rest.trim_start_matches(['#', 'b']).trim();
-    let minor = mode == "m" || mode.starts_with("min");
-    let mut f = i as i32 - 1 + sign * 7 - if minor { 3 } else { 0 } + shift.rem_euclid(12) * 7;
-    if !(-7..=7).contains(&f) {
-        f = (f + 5).rem_euclid(12) - 5;
+        (f + 5).rem_euclid(12) - 5
     }
-    f
 }
 pub(super) fn key_alter(index: i32, f: i32) -> i32 {
     let order = [3, 0, 4, 1, 5, 2, 6];

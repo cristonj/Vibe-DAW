@@ -135,6 +135,19 @@ impl Studio {
                 if menu_item(ui, "Reset volume to 0 dB", None) {
                     self.project.master_db = 0.;
                 }
+                ui.ink_menu_button("Fade out the ending", |ui| {
+                    let last = self.project.meter.bar_before(self.project.beats());
+                    for bars in [1, 2, 4, 8, 16].into_iter().filter(|&n| n <= last) {
+                        let name = if bars == 1 {
+                            "Last bar".into()
+                        } else {
+                            format!("Last {bars} bars")
+                        };
+                        if menu_item(ui, &name, None) {
+                            self.arrange_edit(|p| crate::edit::fade_out(p, bars));
+                        }
+                    }
+                });
                 return;
             }
             let live = self.live();
@@ -153,12 +166,13 @@ impl Studio {
                     let target = Target::send(k);
                     let auto = self.project.tracks[i].automation.read(target, live.beat);
                     let on = (Some(self.project.tracks[i].id.0), target);
+                    let ink = track_color(&self.project.tracks[i], i);
                     let send = &mut self.project.tracks[i].routing.sends[k];
                     if send.0.is_some() {
                         let (rect, _) = ui.allocate_exact_size(vec2(90., 72.), Sense::hover());
                         let id = ui.id().with(("send", k));
                         let ask = live.run(on, &mut send.1, auto, |v, auto, link| {
-                            knob(ui, rect, id, target.label(), v, color(i), auto, link)
+                            knob(ui, rect, id, target.label(), v, ink, auto, link)
                         });
                         if let Some(ask) = ask {
                             lane = Some((target, ask));

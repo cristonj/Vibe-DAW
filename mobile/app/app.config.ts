@@ -13,7 +13,7 @@ export default {
         image: "./assets/wordmark.png",
         imageWidth: 186,
         resizeMode: "contain",
-        backgroundColor: "#10121D",
+        backgroundColor: "#0B0B0B",
       },
     ],
     [

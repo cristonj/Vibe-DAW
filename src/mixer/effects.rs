@@ -106,6 +106,7 @@ impl Studio {
     fn draw_effects(&mut self, ctx: &Context, index: Option<usize>) {
         let bar = self.project.meter.signature_at(self.cursor_beat()).length();
         let live = self.heard.last(index);
+        let [gate, squeeze, limit] = self.meters.cut[usize::from(index.is_none())];
         let stale = index.is_none()
             && self
                 .inserts
@@ -114,6 +115,7 @@ impl Studio {
                 .as_ref()
                 .is_some_and(|l| l.song != self.project);
         let panel = &mut self.inserts.panel;
+        let channel = index.map(|i| self.project.tracks[i].channel_id());
         let state = if index.is_none() {
             &mut self.floating.master
         } else {
@@ -155,6 +157,9 @@ impl Studio {
                 {
                     *fx = panel.clipboard.clone().unwrap();
                 }
+                ui.add_space(8.);
+                let sides = panel.compare.entry(channel).or_default();
+                sides.keys(ui, fx, &mut wet);
             });
             if index.is_none() {
                 ui.horizontal_wrapped(|ui| {
@@ -242,9 +247,17 @@ impl Studio {
                 }
             });
             graph::eq(ui, fx, live);
-            ui.colored_label(DIM,"Double-click to add a band     Drag to shape     Scroll for Q     Right-click for type");
+            ui.colored_label(
+                DIM,
+                "Double-click to add a band     Drag to shape     Scroll for Q     Right-click for type",
+            );
             ui.separator();
-            section(ui, "Compressor", &mut fx.compressor, Compressor::default());
+            ui.horizontal(|ui| {
+                section(ui, "Compressor", &mut fx.compressor, Compressor::default());
+                if fx.compressor.is_some() {
+                    meters::reduction(ui, squeeze);
+                }
+            });
             if let Some(c) = &mut fx.compressor {
                 ui.horizontal(|ui| {
                     graph::transfer(ui, c);
@@ -265,7 +278,12 @@ impl Studio {
                 });
             }
             ui.separator();
-            section(ui, "Gate", &mut fx.gate, Gate::default());
+            ui.horizontal(|ui| {
+                section(ui, "Gate", &mut fx.gate, Gate::default());
+                if fx.gate.is_some() {
+                    meters::reduction(ui, gate);
+                }
+            });
             if let Some(g) = &mut fx.gate {
                 parameters(
                     ui,
@@ -338,9 +356,17 @@ impl Studio {
                 tick(ui, &mut fx.invert_left, "Invert L");
                 tick(ui, &mut fx.invert_right, "Invert R");
             });
-            section(ui, "Limiter", &mut fx.limiter_db, -1.);
+            ui.horizontal(|ui| {
+                section(ui, "Limiter", &mut fx.limiter_db, -1.);
+                if fx.limiter_db.is_some() {
+                    meters::reduction(ui, limit);
+                }
+            });
             if let Some(v) = &mut fx.limiter_db {
                 ui.add(Slider::new(v, -24.0..=0.).text("Ceiling dB"));
+            }
+            if let Some(sides) = panel.compare.get_mut(&channel) {
+                sides.keep(fx, &wet);
             }
         };
         floating_window(

@@ -126,6 +126,21 @@ fn knot(k: &AutomationPoint) -> Value {
     }
 }
 /// Markers and lyric lines with their IDs. Absent fields are at their default.
+/// The master's volume lane. Long ones are for reading with inspect.
+fn master(p: &Project) -> Vec<serde_json::Value> {
+    let lanes = p.master_automation.lanes();
+    lanes
+        .map(|l| {
+            let mut row = json!({"target":l.target, "bypass":l.bypass});
+            if l.points.len() > 256 {
+                row["points_omitted"] = json!(l.points.len());
+            } else {
+                row["points"] = l.points.iter().map(knot).collect();
+            }
+            row
+        })
+        .collect()
+}
 pub(super) fn cues(p: &Project) -> Vec<Value> {
     p.cues
         .iter()
@@ -196,6 +211,7 @@ pub(super) fn channel(p: &Project, i: usize) -> Value {
     set("bus", t.bus, json!(true));
     set("fx", !t.fx.is_default(), json!(t.fx));
     set("sampler", t.sampler.is_some(), json!(t.sampler));
+    set("tone", t.tone.is_some(), json!(t.tone));
     set("frozen", t.frozen.is_some(), json!(true));
     set("disabled", t.disabled, json!(true));
     set("swing", t.swing.is_some(), json!(t.swing));
@@ -234,7 +250,7 @@ pub(super) fn song(p: &Project) -> Value {
             row
         })
         .collect();
-    json!({"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,
+    json!({"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,"master_automation":master(p),
         "beats":p.beats(),"meter":p.meter,"loop":[p.loop_start,p.loop_end],
         "tempo_changes":p.tempo,"key_changes":p.keys,"tracks":tracks,"cues":cues(p)})
 }
@@ -380,7 +396,7 @@ impl Request {
         let data = json!({
             "mode":mode.join(" "),
             "guidance":guidance,
-            "session":{"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,"meter":p.meter,
+            "session":{"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,"master_automation":master(p),"meter":p.meter,
               "loop":{"enabled":p.repeat,"start":p.loop_start,"end":p.loop_end},
               "next_track":p.tracks.len(),"tracks":tracks,"tempo_changes":p.tempo,"key_changes":p.keys,"master_fx":p.master_fx,
               "grooves":p.grooves.iter().map(|g| &g.name).collect::<Vec<_>>(),"cues":cues(p)},

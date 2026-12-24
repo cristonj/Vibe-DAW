@@ -5,8 +5,13 @@ use eframe::App;
 
 mod clipboard;
 mod editing;
+mod find;
 mod grid;
 mod keys;
+mod metronome;
+mod mixer;
+mod song_key;
+mod tempo;
 
 struct Harness {
     ctx: Context,
@@ -473,7 +478,7 @@ fn vst3_browser_and_rack_keep_the_title_clear_and_edits_undoable() {
     plugins::authorize(gain.clone()).unwrap();
     for scale in [1., 1.25, 1.5, 2.] {
         let mut h = Harness::new(1000., scale);
-        h.click("+ VST 3");
+        h.click("VST 3");
         for _ in 0..3 {
             h.tick(vec![]);
         }
@@ -481,7 +486,9 @@ fn vst3_browser_and_rack_keep_the_title_clear_and_edits_undoable() {
         let title = Harness::ink(&out, "Velvet keys  /  VST 3");
         let scan = Harness::ink(&out, "Scan installed");
         assert!(scan.top() > title.bottom() + 20.);
-        for caption in ["Choose file…", "Choose folder…"] {
+        // Plug-ins are always folders on Linux, so there is no file to choose.
+        let file = (!cfg!(target_os = "linux")).then_some("Choose file…");
+        for caption in file.into_iter().chain(["Choose folder…"]) {
             let adjacent = Harness::ink(&out, caption);
             assert!((adjacent.center().y - scan.center().y).abs() * scale <= 1.5);
         }
@@ -736,39 +743,6 @@ fn status_clock_and_editable_key_share_their_visible_centers_at_each_scale() {
         let left = slash.left() - clock.right();
         let right = total.left() - slash.right();
         assert!((left - right).abs() * scale <= 1.5);
-        let key = Harness::ink(&out, "F minor");
-        let face = out
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                Shape::Rect(r)
-                    if r.rect.contains(key.center())
-                        && r.rect.width() < 100.
-                        && r.rect.width() > key.width()
-                        && r.rect.height() < 36. =>
-                {
-                    Some(r.rect)
-                }
-                _ => None,
-            })
-            .expect("missing key field");
-        let centered = |out: &FullOutput, label: &str| {
-            let x = Harness::ink(out, label).center().x;
-            pos2(x, Harness::caps(out, label)).distance(face.center()) * scale < 1.
-        };
-        assert!(centered(&out, "F minor"));
-        h.studio.project.key = "G major".into();
-        let out = h.tick(vec![]);
-        let resting = Harness::ink(&out, "G major");
-        assert!(centered(&out, "G major"));
-        h.click("G major");
-        let focused = Harness::ink(&h.tick(vec![]), "G major");
-        assert!(
-            focused.center().distance(resting.center()) * scale < 1.6,
-            "{resting:?} vs {focused:?} at {scale}"
-        );
-        h.tick(vec![Event::Text("7".into())]);
-        assert!(h.studio.project.key.contains('7'));
     }
 }
 
@@ -981,6 +955,27 @@ fn lyrics_accept_multiline_input_and_empty_delete_is_safe() {
 }
 
 // Arrangement ruler, automation and clip menus
+
+#[test]
+fn export_selection_opens_on_the_selected_bars() {
+    let mut h = Harness::new(1440., 1.);
+    h.studio.dock = Dock::Mixer;
+    h.studio.selected_range = Some((4., 12.));
+    h.tick(vec![]);
+    h.click("Selected 2 – 3");
+    let tools = Harness::ink(&h.tick(vec![]), "Time selection and song tools").center();
+    for _ in 0..4 {
+        h.tick(vec![Event::PointerMoved(tools)]);
+    }
+    h.click("Export selection…");
+    h.size = vec2(800., 620.);
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    assert!(h.studio.mix.open);
+    Harness::ink(&out, "Bars 2 – 3");
+    Harness::ink(&out, "Let the ending ring");
+    assert!(Harness::ink(&out, "Choose file…").bottom() < 620.);
+}
 
 #[test]
 fn dragging_the_loop_strip_uses_whole_bars_and_leaves_the_playhead_alone() {
@@ -1498,7 +1493,7 @@ fn autocomplete_partial_bar_then_escape() {
         physical_key: None,
         pressed: true,
         repeat: false,
-        modifiers: Modifiers::CTRL,
+        modifiers: super::ghost::PART,
     }]);
     // The rest of this bar's kick lane, and nothing from the bars after it.
     let bar = h.studio.selected().unwrap().notes.clone();
@@ -1521,12 +1516,13 @@ fn history_shortcut_preview_restore_and_undo() {
         .history
         .versions
         .edit(&before, &h.studio.project, None);
+    let (key, modifiers) = shortcuts::Command::History.default_keys();
     h.tick(vec![Event::Key {
-        key: Key::H,
+        key,
         physical_key: None,
         pressed: true,
         repeat: false,
-        modifiers: Modifiers::COMMAND,
+        modifiers,
     }]);
     assert!(h.studio.history.versions.open);
     crate::versions::drain();

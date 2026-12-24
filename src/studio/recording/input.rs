@@ -436,6 +436,7 @@ fn collect<S>(
     let mut wav = hound::WavWriter::new(Cursor::new(&mut bytes), spec(rate, route))?;
     let mut last_activity = Instant::now();
     let mut last_progress = 0;
+    let mut waiting = None::<Instant>;
     let notice = loop {
         let mode = state.mode.load(Relaxed);
         if mode == DISCARD {
@@ -460,6 +461,15 @@ fn collect<S>(
         } else {
             state.frames.load(Relaxed)
         };
+        // Input still arrives when the speakers have gone, so a take that waits
+        // for the count-in has to give up by the clock.
+        let delay = state.delay.load(Relaxed) as f64 / f64::from(rate);
+        if mode != CHECK && delay > 0. && state.frames.load(Relaxed) == 0 {
+            let since = waiting.get_or_insert_with(Instant::now).elapsed();
+            if since.as_secs_f64() > delay + 8. {
+                break Some("Playback did not start. Check the output device.");
+            }
+        }
         if progress != last_progress {
             last_activity = Instant::now();
             last_progress = progress;

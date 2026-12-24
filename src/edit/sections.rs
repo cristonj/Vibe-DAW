@@ -66,20 +66,7 @@ fn splice(
                 }
             }
         }
-        for l in t.automation.lanes() {
-            let dest = automation.lane_mut(l.target);
-            dest.points.retain_mut(|x| {
-                if let Some(y) = map(x.beat) {
-                    x.beat = y;
-                    true
-                } else {
-                    false
-                }
-            });
-            if dest.points.is_empty() {
-                automation.clear(l.target)
-            }
-        }
+        ripple(&mut automation, map);
         if let Some(s) = src {
             let from = &s.song.tracks[s.tracks[n]];
             for c in &from.clips {
@@ -109,23 +96,18 @@ fn splice(
                     out.push(x)
                 }
             }
-            for l in from.automation.lanes() {
-                for q in l.points.iter().filter(|q| (s.a..s.b).contains(&q.beat)) {
-                    let dest = automation.lane_mut(l.target);
-                    dest.bypass = l.bypass;
-                    dest.points.push(AutomationPoint {
-                        beat: a + (q.beat - s.a),
-                        ..*q
-                    });
-                    dest.points.sort_by(|x, y| x.beat.total_cmp(&y.beat));
-                }
-            }
+            place(&mut automation, &from.automation, s.a..s.b, a);
         }
         out.sort_by(|x, y| x.start.total_cmp(&y.start));
         p.tracks[i].clips = out.into();
         p.tracks[i].automation = automation;
     }
     if v.len() == p.tracks.len() {
+        ripple(&mut p.master_automation, map);
+        if let Some(s) = src {
+            let from = &s.song.master_automation;
+            place(&mut p.master_automation, from, s.a..s.b, a);
+        }
         let resume_bpm = p.clock().bpm_at(b.into()) as f32;
         let resume_key = p.key_at(b).to_owned();
         let before = p.meter.signature_at(a);
@@ -313,4 +295,35 @@ fn cut_audio_survives_pool_compaction() -> Result<()> {
     paste_section(&mut p, &[], 4., &data, false)?;
     assert!(std::sync::Arc::ptr_eq(&p.samples[0], &sample));
     p.validate()
+}
+/// Move points with the music around them. Points in removed time go.
+fn ripple(a: &mut Automation, map: impl Fn(f32) -> Option<f32>) {
+    let targets: Vec<_> = a.lanes().map(|l| l.target).collect();
+    for target in targets {
+        let lane = a.lane_mut(target);
+        lane.points.retain_mut(|x| match map(x.beat) {
+            Some(y) => {
+                x.beat = y;
+                true
+            }
+            None => false,
+        });
+        if lane.points.is_empty() {
+            a.clear(target)
+        }
+    }
+}
+/// Add the points of a copied range where it is pasted.
+fn place(a: &mut Automation, from: &Automation, range: std::ops::Range<f32>, at: f32) {
+    for l in from.lanes() {
+        for q in l.points.iter().filter(|q| range.contains(&q.beat)) {
+            let dest = a.lane_mut(l.target);
+            dest.bypass = l.bypass;
+            dest.points.push(AutomationPoint {
+                beat: at + (q.beat - range.start),
+                ..*q
+            });
+            dest.points.sort_by(|x, y| x.beat.total_cmp(&y.beat));
+        }
+    }
 }

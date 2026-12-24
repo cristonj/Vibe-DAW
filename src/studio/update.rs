@@ -33,6 +33,9 @@ impl Studio {
         #[cfg(windows)]
         self.pin.poll(ctx, &mut self.status);
         self.poll_files(ctx);
+        if let Some(why) = self.updates.trouble() {
+            self.error = Some(why);
+        }
         if let Some(err) =
             ctx.data_mut(|d| d.remove_temp::<String>(Id::new("settings launch error")))
         {
@@ -80,18 +83,18 @@ impl Studio {
             }
         }
         if !self.playing {
-            self.levels.fill(0.);
-            self.levels_master = 0.;
+            self.meters.stop();
             self.playhead = Playhead::default();
         }
         self.poll_export(ctx);
+        self.tell_metronome();
         if self.playing
             && let Some(p) = &self.player
         {
-            let (beat, peak, ended, failed) = p.status();
+            let (beat, ended, failed) = p.status();
             let dt = f64::from(ctx.input(|i| i.unstable_dt).clamp(0., 0.25));
             let song = &self.project;
-            self.beat = p.audible_position().map_or(beat, |(beat, elapsed)| {
+            let heard = p.audible_position().map_or(beat, |(beat, elapsed)| {
                 let clock = song.clock();
                 let heard = clock.seconds(f64::from(beat)) + elapsed;
                 let now = clock.beat(self.playhead.follow(heard, dt)) as f32;
@@ -102,18 +105,15 @@ impl Studio {
                     now
                 }
             });
-            // Release is time-based so a faster monitor does not shorten the meter tail.
-            let release = (-7.67 * ctx.input(|i| i.unstable_dt).clamp(0., 0.25)).exp();
-            self.peak = peak.max(self.peak * release);
-            self.levels_master = self.peak;
+            // A count-in before bar 1 has nowhere to show the playhead.
+            self.beat = heard.max(0.);
+            let ids = song.tracks.iter().map(|t| t.id.0);
+            self.meters.hear(ids, &p.take_levels(), dt as f32);
             // Measuring costs a transform per frame. Skip it while nothing shows it.
             let effects = &self.floating.effects;
             let followed = effects.open.then(|| effects.track(song)).flatten();
             if followed.is_some() || self.floating.master.open {
                 p.listen(&mut self.heard, followed);
-            }
-            for (l, n) in self.levels.iter_mut().zip(p.levels()) {
-                *l = n.max(*l * release)
             }
             if failed {
                 self.player = None;
@@ -163,12 +163,98 @@ impl Studio {
         });
     }
 }
+/// A Mac has one button on its trackpad, and Control makes it the other one.
+fn control_click(held: &mut bool, raw: &mut RawInput) {
+    for mut event in std::mem::take(&mut raw.events) {
+        if let Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        } = &mut event
+            && *button == PointerButton::Primary
+        {
+            // Control may come up before the button does, and a press may never
+            // see its release.
+            if *pressed {
+                if *held {
+                    raw.events.push(Event::PointerButton {
+                        pos: *pos,
+                        button: PointerButton::Secondary,
+                        pressed: false,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+                *held = modifiers.ctrl;
+            }
+            if *held {
+                *held = *pressed;
+                *button = PointerButton::Secondary;
+                modifiers.ctrl = false;
+            }
+        }
+        raw.events.push(event);
+    }
+}
+#[test]
+fn control_click_is_a_right_click_until_it_is_let_go() {
+    let press = |pressed, modifiers| Event::PointerButton {
+        pos: pos2(1., 1.),
+        button: PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    let (mut held, mut seen) = (false, vec![]);
+    for (pressed, modifiers) in [
+        (true, Modifiers::CTRL),
+        (false, Modifiers::NONE),
+        (true, Modifiers::NONE),
+        (false, Modifiers::CTRL),
+        // The release went to another window.
+        (true, Modifiers::CTRL),
+        (true, Modifiers::NONE),
+        (false, Modifiers::NONE),
+    ] {
+        let mut raw = RawInput {
+            events: vec![press(pressed, modifiers)],
+            ..Default::default()
+        };
+        control_click(&mut held, &mut raw);
+        for event in raw.events {
+            if let Event::PointerButton {
+                button, pressed, ..
+            } = event
+            {
+                seen.push((button, pressed));
+            }
+        }
+    }
+    use PointerButton::{Primary, Secondary};
+    let first = [Secondary, Secondary, Primary, Primary];
+    assert!(seen[..4].iter().map(|s| s.0).eq(first));
+    let then = [
+        (Secondary, true),
+        (Secondary, false),
+        (Primary, true),
+        (Primary, false),
+    ];
+    assert_eq!(seen[4..], then);
+}
 impl eframe::App for Studio {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.window.save(storage);
     }
 
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
+        if cfg!(target_os = "macos") {
+            control_click(&mut self.control_click, raw);
+            self.option_text(ctx, raw);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            caption::let_go(ctx, raw);
+            caption::grab_edges(ctx, raw);
+        }
         self.autoscroll.input(raw);
         if !raw.hovered_files.is_empty() || !raw.dropped_files.is_empty() {
             // Files on their way in say nothing about where they are.
@@ -195,7 +281,7 @@ impl eframe::App for Studio {
         }
         self.poll(ctx);
         if self.capture.is_some() {
-            showcase::meters(&mut self.levels, &mut self.levels_master);
+            self.showcase_meters();
         }
         if !self.playing {
             self.producer.audition_end = None;
@@ -336,6 +422,7 @@ impl eframe::App for Studio {
             match self.project.validate() {
                 Ok(()) => {
                     files::compact(&mut self.project);
+                    settle_colors(&before, &mut self.project);
                     self.history.versions.edit(&before, &self.project, None);
                     let held = self.group_typing(ctx, field) || held;
                     self.history.record(before, focus, held);
@@ -361,6 +448,9 @@ impl eframe::App for Studio {
         }
         // The Producer has already taken what was dropped on its message box.
         self.poll_drops(ctx);
+        #[cfg(target_os = "macos")]
+        self.arriving.extend(mac_app::files());
+        self.open_arriving(ctx);
         self.poll_picker(ctx, native);
         if self.pending.is_none()
             && self.error.is_none()
@@ -458,6 +548,8 @@ impl eframe::App for Studio {
             self.flush_threads();
             ctx.send_viewport_cmd(ViewportCommand::Close)
         }
+        #[cfg(target_os = "linux")]
+        caption::show_edges(ctx);
     }
 }
 

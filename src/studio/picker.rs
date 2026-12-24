@@ -13,6 +13,7 @@ enum Kind {
 /// What to ask the system for.
 pub(crate) struct Dialog {
     kind: Kind,
+    directory: Option<PathBuf>,
     title: Option<String>,
     filters: Vec<(String, Vec<String>)>,
 }
@@ -20,6 +21,7 @@ impl Dialog {
     fn new(kind: Kind) -> Self {
         Self {
             kind,
+            directory: None,
             title: None,
             filters: vec![],
         }
@@ -41,6 +43,10 @@ impl Dialog {
         self.filters.push((name.into(), extensions));
         self
     }
+    pub(super) fn directory(mut self, directory: Option<PathBuf>) -> Self {
+        self.directory = directory;
+        self
+    }
     pub(crate) fn title(mut self, title: &str) -> Self {
         self.title = Some(title.into());
         self
@@ -50,6 +56,9 @@ impl Dialog {
     #[cfg_attr(test, allow(dead_code))]
     fn show(self, frame: &eframe::Frame, ctx: &Context) -> Receiver<Vec<PathBuf>> {
         let mut dialog = rfd::AsyncFileDialog::new().set_parent(frame);
+        if let Some(dir) = self.directory {
+            dialog = dialog.set_directory(dir);
+        }
         if let Some(title) = self.title {
             dialog = dialog.set_title(title);
         }
@@ -112,6 +121,13 @@ pub(super) struct Picker {
     /// Stands in for the system dialog in tests.
     #[cfg(test)]
     pub(super) answer: Option<mpsc::Sender<Vec<PathBuf>>>,
+}
+
+impl Picker {
+    /// Opening another song now would turn its answer away.
+    pub(super) fn active(&self) -> bool {
+        self.asked.is_some() || self.open.is_some()
+    }
 }
 
 /// Panels without the studio at hand leave their question here.

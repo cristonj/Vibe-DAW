@@ -1,0 +1,78 @@
+{
+  "about": "Timed lyrics the desktop and phone apps must read the same way. Times are seconds. A word is [text, start, end, joined], and an end of null means the file does not say.",
+  "cases": [
+    {
+      "name": "plain lines and song details",
+      "lrc": "[ti:Night drive]\n[ar:Someone]\n[00:12.00]First line\n\n[00:15.50] Second line \nno time",
+      "lines": [
+        { "start": 12, "text": "First line", "words": [] },
+        { "start": 15.5, "text": "Second line", "words": [] }
+      ]
+    },
+    {
+      "name": "one line sung twice",
+      "lrc": "[01:02.45][00:03.00]hey",
+      "lines": [
+        { "start": 3, "text": "hey", "words": [] },
+        { "start": 62.45, "text": "hey", "words": [] }
+      ]
+    },
+    {
+      "name": "word times with an end",
+      "lrc": "[00:10.00]<00:10.00>Fire <00:11.25>to<00:11.75>night<00:13.00>",
+      "lines": [
+        {
+          "start": 10,
+          "text": "Fire tonight",
+          "words": [
+            ["Fire", 10, 11.25, false],
+            ["to", 11.25, 11.75, false],
+            ["night", 11.75, 13, true]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "word times on a repeated line move with it",
+      "lrc": "[00:10.00][00:20.00]<00:10.50>oh <00:11.00>well<00:12.00>",
+      "lines": [
+        {
+          "start": 10,
+          "text": "oh well",
+          "words": [
+            ["oh", 10.5, 11, false],
+            ["well", 11, 12, false]
+          ]
+        },
+        {
+          "start": 20,
+          "text": "oh well",
+          "words": [
+            ["oh", 20.5, 21, false],
+            ["well", 21, 22, false]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a first word without its own time, a rest and no ending",
+      "lrc": "[00:05.00]So <00:06.00>long<00:06.50> <00:07.00>now",
+      "lines": [
+        {
+          "start": 5,
+          "text": "So long now",
+          "words": [
+            ["So", 5, 6, false],
+            ["long", 6, 6.5, false],
+            ["now", 7, null, false]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hours, commas and a broken tag",
+      "lrc": "\ufeff[1:00:01,5]late <oops>again",
+      "lines": [{ "start": 3601.5, "text": "late again", "words": [] }]
+    }
+  ]
+}

@@ -155,6 +155,28 @@ impl MeterMap {
         let (bar, beat, sub) = self.parts(quarter);
         format!("{bar:03}.{beat}.{sub}")
     }
+    /// The same without padding, for text that does not have to hold still.
+    pub fn place(&self, quarter: f32) -> String {
+        let (bar, beat, sub) = self.parts(quarter);
+        format!("{bar}.{beat}.{sub}")
+    }
+    /// Reads "9", "9.2" or "9.2.3": bar, beat and sixteenth, counted from 1.
+    pub fn read_place(&self, text: &str) -> Option<f32> {
+        let mut parts = text.trim().split(['.', ':', ' ']);
+        let mut next = || match parts.next() {
+            Some(part) => part.parse::<u32>().ok().filter(|&n| n > 0),
+            None => Some(1),
+        };
+        let (bar, beat, sub) = (next()?, next()?, next()?);
+        let start = self.bar_start(bar);
+        let signature = self.signature_at(start);
+        let unit = signature.unit();
+        if beat > signature.numerator as u32 || (sub - 1) as f32 * 0.25 >= unit {
+            return None;
+        }
+        let at = start + (beat - 1) as f32 * unit + (sub - 1) as f32 * 0.25;
+        (parts.next().is_none() && at <= MAX_BEATS).then_some(at)
+    }
 
     /// Keeps every change that starts a bar. Returns the bar and name of each
     /// one that cannot be used, without moving the others.
@@ -277,6 +299,19 @@ mod tests {
         assert_eq!(p.loop_end, 15.);
         assert_eq!(p.meter.position(6.25), "002.7.2");
         assert_eq!(p.meter.position(6.5), "003.1.1");
+        for (text, beat) in [
+            ("1", 0.),
+            ("2", 3.),
+            ("2.7.2", 6.25),
+            ("003.1.1", 6.5),
+            (" 2.2 ", 3.5),
+        ] {
+            assert_eq!(p.meter.read_place(text), Some(beat), "{text}");
+        }
+        assert_eq!(p.meter.place(6.25), "2.7.2");
+        for text in ["", "0", "2.8", "2.7.3", "2.1.1.1", "x"] {
+            assert_eq!(p.meter.read_place(text), None, "{text}");
+        }
         assert_eq!(p.meter.bar_before(6.5), 2);
         assert_eq!(p.meter.bar_start(4), 10.);
         assert_eq!(p.meter.bars_between(3., 12.5), 2.5);

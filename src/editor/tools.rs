@@ -36,40 +36,7 @@ pub(crate) enum Edit {
 }
 
 pub(crate) fn scale(key: &str) -> Option<[bool; 12]> {
-    let key = key
-        .trim()
-        .to_lowercase()
-        .replace('♭', "b")
-        .replace('♯', "#");
-    let mut chars = key.chars();
-    let mut root = match chars.next()? {
-        'c' => 0,
-        'd' => 2,
-        'e' => 4,
-        'f' => 5,
-        'g' => 7,
-        'a' => 9,
-        'b' => 11,
-        _ => return None,
-    };
-    let mut mode = chars.as_str();
-    if let Some(rest) = mode.strip_prefix('#') {
-        root += 1;
-        mode = rest;
-    } else if let Some(rest) = mode.strip_prefix('b') {
-        root += 11;
-        mode = rest;
-    }
-    let steps = match mode.trim() {
-        "" | "major" | "maj" => [0, 2, 4, 5, 7, 9, 11],
-        "minor" | "min" | "m" => [0, 2, 3, 5, 7, 8, 10],
-        _ => return None,
-    };
-    let mut mask = [false; 12];
-    for step in steps {
-        mask[(root + step) % 12] = true;
-    }
-    Some(mask)
+    crate::model::SongKey::parse(key).map(crate::model::SongKey::mask)
 }
 
 fn jitter(seed: &mut u32) -> f32 {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::edit::lyrics::read_lrc;
 use crate::studio::picker::Dialog;
 
 fn paste(p: &Project, s: &str, mut beat: f32, bars: u32) -> Vec<Cue> {
@@ -9,56 +10,6 @@ fn paste(p: &Project, s: &str, mut beat: f32, bars: u32) -> Vec<Cue> {
         if !section {
             let b = p.meter.bar_at(beat);
             beat += p.meter.bar_start(b + bars) - p.meter.bar_start(b);
-        }
-    }
-    out
-}
-fn parse(p: &Project, s: &str) -> Vec<Cue> {
-    let clock = p.clock();
-    let time = |s: &str| -> Option<f32> {
-        let (m, t) = s.split_once(':')?;
-        let sec = m.parse::<u32>().ok()? as f64 * 60. + t.parse::<f64>().ok()?;
-        (sec.is_finite() && sec >= 0.).then(|| clock.beat(sec) as f32)
-    };
-    let mut out = vec![];
-    for line in s.trim_start_matches('\u{feff}').lines() {
-        let Some((stamp, body)) = line
-            .trim()
-            .strip_prefix('[')
-            .and_then(|l| l.split_once(']'))
-        else {
-            continue;
-        };
-        let Some(start) = time(stamp) else { continue };
-        let mut c = Cue::new(start, "", true);
-        let mut parts = body.split('<');
-        c.text = parts.next().unwrap_or_default().to_owned();
-        for tag in parts {
-            let Some((stamp, part)) = tag.split_once('>') else {
-                continue;
-            };
-            let Some(t) = time(stamp) else { continue };
-            let at = (t - start).max(0.);
-            if let Some(w) = c.words.last_mut() {
-                w.duration = (at - w.start).max(0.);
-            }
-            let joined = !c.text.is_empty()
-                && !c.text.ends_with(char::is_whitespace)
-                && !part.starts_with(char::is_whitespace);
-            c.text.push_str(part);
-            if !part.trim().is_empty() {
-                c.words.push(Word {
-                    text: part.trim().into(),
-                    start: at,
-                    duration: 0.5,
-                    joined,
-                    ..Default::default()
-                });
-            }
-        }
-        c.text = c.text.trim().into();
-        if !c.text.is_empty() {
-            out.push(c);
         }
     }
     out
@@ -155,7 +106,7 @@ impl Studio {
         );
         if load {
             self.ask_path(Dialog::file().filter("Lyrics", &["lrc"]), |s, path| {
-                let cues = parse(&s.project, &std::fs::read_to_string(path)?);
+                let cues = read_lrc(&s.project, &std::fs::read_to_string(path)?);
                 s.add_lyrics(cues)
             });
         }
@@ -197,7 +148,7 @@ mod tests {
         assert!(!p.cues[0].lyric);
         assert_eq!(p.cues[2].start, 12.);
         spread(&mut p.cues[1], 4., 0.25);
-        let lines = parse(&p, &export(&p, true));
+        let lines = read_lrc(&p, &export(&p, true));
         assert_eq!(lines[0].text, "Fire tonight");
         assert_eq!(lines[0].words.len(), 2);
         assert!((lines[0].words[1].start - p.cues[1].words[1].start).abs() < 0.03);

@@ -22,6 +22,7 @@ fn live_edit_stress() {
     control
         .send(Command {
             exact_end: None,
+            count: None,
             project: song.clone(),
             beat: 0.,
             playing: true,
@@ -46,6 +47,7 @@ fn live_edit_stress() {
             control
                 .send(Command {
                     exact_end: None,
+                    count: None,
                     project: song.clone(),
                     beat: 0.,
                     playing: true,
@@ -174,6 +176,7 @@ fn silent_device_edits() -> Result<()> {
         control
             .send(Command {
                 exact_end: None,
+                count: None,
                 project: song.clone(),
                 playing: true,
                 generation: 0,
@@ -251,6 +254,7 @@ fn playback_survives_a_busy_computer() -> Result<()> {
     control
         .send(Command {
             exact_end: None,
+            count: None,
             project: crate::performance::dense(),
             playing: true,
             generation: 0,
@@ -334,6 +338,7 @@ fn pitch_edit_to_output() {
                 beat: 100.,
                 jump: false,
                 exact_end: None,
+                count: None,
             })
             .unwrap()
     };

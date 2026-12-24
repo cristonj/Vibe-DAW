@@ -57,8 +57,8 @@ const NAME: &str = "Name this";
 fn raise(ui: &mut Ui) {
     let w = &mut ui.visuals_mut().widgets;
     w.inactive.weak_bg_fill = RAISED;
-    w.hovered.weak_bg_fill = Color32::from_rgb(52, 55, 68);
-    w.active.weak_bg_fill = Color32::from_rgb(62, 66, 82);
+    w.hovered.weak_bg_fill = HOVERED;
+    w.active.weak_bg_fill = PRESSED;
 }
 fn menu(
     ui: &mut Ui,

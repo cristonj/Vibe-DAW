@@ -61,6 +61,9 @@ fn tree(p: &Project) -> V {
     if v.get("master_fx").is_none() {
         v["master_fx"] = json!(ChannelFx::default());
     }
+    if v.get("master_automation").is_none() {
+        v["master_automation"] = json!([]);
+    }
     for (t, track) in v["tracks"]
         .as_array_mut()
         .unwrap()
@@ -319,6 +322,7 @@ impl Walk<'_> {
                 | "clips"
                 | "cues"
                 | "automation"
+                | "master_automation"
                 | "inserts"
                 | "points"
                 | "controls"

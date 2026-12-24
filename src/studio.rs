@@ -20,6 +20,10 @@ mod inserts;
 mod interaction;
 pub(crate) mod library;
 mod link;
+pub(crate) mod loudness;
+#[cfg(target_os = "macos")]
+pub(crate) mod mac_app;
+pub(crate) mod metronome;
 mod mix;
 mod palette;
 mod panes;

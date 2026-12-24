@@ -12,6 +12,7 @@ const FOREVER: u64 = u64::MAX / 4;
 enum Message {
     Instrument(Option<Box<Project>>),
     Midi([u8; 3]),
+    Tap(u8, u8),
 }
 /// Where a MIDI driver leaves its messages.
 #[derive(Clone)]
@@ -21,7 +22,14 @@ pub struct Touch {
 }
 impl Touch {
     pub fn play(&self, message: [u8; 3]) {
-        if self.tx.send(Message::Midi(message)).is_ok() {
+        self.send(Message::Midi(message));
+    }
+    /// A short note that lets go by itself.
+    pub fn tap(&self, pitch: u8, velocity: u8) {
+        self.send(Message::Tap(pitch, velocity));
+    }
+    fn send(&self, message: Message) {
+        if self.tx.send(message).is_ok() {
             self.thread.unpark();
         }
     }
@@ -59,6 +67,9 @@ impl Hands {
             SampleFormat::I16 => output::<i16>(&device, &config, recv, gauge.clone(), wake),
             SampleFormat::U16 => output::<u16>(&device, &config, recv, gauge.clone(), wake),
             SampleFormat::I32 => output::<i32>(&device, &config, recv, gauge.clone(), wake),
+            SampleFormat::I24 => output::<cpal::I24>(&device, &config, recv, gauge.clone(), wake),
+            SampleFormat::U32 => output::<u32>(&device, &config, recv, gauge.clone(), wake),
+            SampleFormat::F64 => output::<f64>(&device, &config, recv, gauge.clone(), wake),
             _ => bail!("Unsupported audio device format"),
         }?;
         stream.play()?;
@@ -85,10 +96,19 @@ impl Hands {
 /// One track by itself, without the music on it.
 pub fn instrument(p: &Project, track: usize) -> Option<Project> {
     let t = p.tracks.get(track)?;
-    if t.bus || t.sound == Sound::Audio || t.frozen.is_some() {
+    if t.frozen.is_some() {
+        return None;
+    }
+    voice(p, track)
+}
+/// The same for hearing a written note, which a frozen track can do too.
+pub fn voice(p: &Project, track: usize) -> Option<Project> {
+    let t = p.tracks.get(track)?;
+    if t.bus || t.sound == Sound::Audio {
         return None;
     }
     let mut t = t.clone();
+    t.frozen = None;
     t.clips = Default::default();
     t.automation = Default::default();
     t.routing = Default::default();
@@ -111,6 +131,7 @@ fn output<T: SizedSample + FromSample<f32> + 'static>(
 ) -> Result<cpal::Stream> {
     let channels = cfg.channels as usize;
     let fail = gauge.clone();
+    let mut mute = Mute::new(cfg.sample_rate.0);
     Ok(device.build_output_stream(
         cfg,
         move |buf: &mut [T], _| {
@@ -127,6 +148,7 @@ fn output<T: SizedSample + FromSample<f32> + 'static>(
                     });
                 }
             }
+            mute.apply(buf, channels, muted());
             wake.unpark();
         },
         move |_| fail.failed.store(true, Relaxed),
@@ -138,6 +160,8 @@ fn work(mut out: rtrb::Producer<Frame>, rx: mpsc::Receiver<Message>, gauge: Arc<
     let _priority = live::AudioTask::register();
     #[cfg(target_os = "macos")]
     mac_timing::playback();
+    #[cfg(target_os = "linux")]
+    linux_timing::playback();
     let mut board: Option<Board> = None;
     while !out.is_abandoned() {
         loop {
@@ -146,6 +170,11 @@ fn work(mut out: rtrb::Producer<Frame>, rx: mpsc::Receiver<Message>, gauge: Arc<
                 Ok(Message::Midi(m)) => {
                     if let Some(b) = &mut board {
                         b.midi(m);
+                    }
+                }
+                Ok(Message::Tap(pitch, velocity)) => {
+                    if let Some(b) = &mut board {
+                        b.tap(pitch, velocity);
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -180,6 +209,8 @@ struct Board {
     rate: u32,
     now: u64,
     held: Vec<Held>,
+    /// Notes that let go at this frame.
+    taps: Vec<(u64, u8)>,
     pedal: bool,
     lanes: Lanes,
     plugin: bool,
@@ -212,6 +243,7 @@ impl Board {
             rate,
             now: 0,
             held: vec![],
+            taps: vec![],
             pedal: false,
             lanes: Lanes {
                 bend: 0.,
@@ -293,6 +325,11 @@ impl Board {
             _ => return,
         }
         self.steer();
+    }
+    fn tap(&mut self, pitch: u8, velocity: u8) {
+        self.taps.retain(|t| t.1 != pitch);
+        self.midi([0x90, pitch, velocity.clamp(1, 127)]);
+        self.taps.push((self.now + u64::from(self.rate) / 3, pitch));
     }
     /// The first frame the instrument has not worked on yet.
     fn next(&self) -> u64 {
@@ -405,6 +442,9 @@ impl Board {
         let t = &self.song.tracks[0];
         let fade = match &t.sampler {
             Some(s) if !s.one_shot => s.release.max(0.01),
+            None if t.tone.is_some_and(|_| t.sound != Sound::Drums) => {
+                t.tone.map_or(0., |tone| tone.release.max(0.01))
+            }
             _ if t.sound == Sound::Pad => 0.24,
             _ => 0.028,
         };
@@ -434,6 +474,10 @@ impl Board {
         }
     }
     fn block(&mut self) -> [Frame; QUANTUM] {
+        while let Some(i) = self.taps.iter().position(|t| t.0 <= self.now) {
+            let (_, pitch) = self.taps.swap_remove(i);
+            self.midi([0x80, pitch, 0]);
+        }
         let wanted = self.rate as u64 / 2;
         let now = self.next();
         if self.channel.events.iter().any(|e| {
@@ -528,5 +572,65 @@ mod tests {
         b.midi([0x89, 36, 0]);
         hear(&mut b, 0.05);
         assert!(peak(&hear(&mut b, 0.1)) > 0.05);
+    }
+
+    fn loudest(frames: &[Frame]) -> f32 {
+        frames.iter().map(|f| f[0].abs()).fold(0., f32::max)
+    }
+    #[test]
+    fn taps_keep_ghost_and_accent_levels_and_let_go() {
+        let peak = |velocity| {
+            let mut b = board(|t| t.sound = Sound::Drums);
+            b.tap(38, velocity);
+            loudest(&hear(&mut b, 0.1))
+        };
+        let ghost = peak(28);
+        assert!(ghost > 0. && peak(114) > 3.5 * ghost);
+        let mut b = board(|t| t.sound = Sound::Pad);
+        b.tap(60, 100);
+        assert!(loudest(&hear(&mut b, 0.3)) > 0.);
+        assert!(b.held.len() == 1);
+        hear(&mut b, 2.);
+        assert!(b.held.is_empty() && b.taps.is_empty());
+        assert!(loudest(&hear(&mut b, 0.2)) < 1e-4);
+    }
+    #[test]
+    fn a_tap_on_a_sampler_track_plays_its_own_recording() {
+        use crate::model::{Sampler, Zone};
+        let level = 0.25;
+        let sample = Sample::from_frames(vec![[level; 2]; 48000], 48000).unwrap();
+        let mut t = Track::new("Bells", Sound::Keys);
+        t.sampler = Some(Box::new(Sampler {
+            zones: vec![Zone {
+                name: String::new(),
+                sample: 0,
+                root: 60,
+                low: 0,
+                high: 127,
+                velocity_low: 0.,
+                velocity_high: 1.,
+                start: 0.,
+                end: 0.,
+                gain_db: 0.,
+                pan: 0.,
+                tune: 0.,
+                looped: None,
+            }],
+            ..Default::default()
+        }));
+        let p = Project {
+            tracks: vec![t],
+            samples: vec![sample],
+            ..Default::default()
+        };
+        let mut b = Board::new(voice(&p, 0).unwrap(), 48000);
+        b.tap(60, 127);
+        let heard = hear(&mut b, 0.2);
+        // A constant recording stays constant. The built-in keys would swing.
+        let part = &heard[4800..9000];
+        let (low, high) = part
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(l, h), f| (l.min(f[0]), h.max(f[0])));
+        assert!(high > 0.01 && high - low < 0.02 * high, "{low} {high}");
     }
 }

@@ -55,6 +55,10 @@ impl Desk {
         );
         self.tick(vec![], Modifiers::NONE);
     }
+    fn suggest(&mut self) {
+        let (key, held) = Command::Suggest.default_keys();
+        self.key(key, held);
+    }
     /// Frames until the worker has answered and the preview is on screen.
     fn settle(&mut self) -> bool {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -97,8 +101,6 @@ impl Desk {
     }
 }
 
-const CTRL: Modifiers = Modifiers::CTRL;
-
 /// Shapes in painting order, each with the area it may paint in.
 fn flatten(shape: &Shape, clip: Rect, out: &mut Vec<(Rect, Shape)>) {
     if let Shape::Vec(list) = shape {
@@ -132,7 +134,7 @@ impl Desk {
         let field = d.ctx.data(|m| m.get_temp::<Id>(Id::new("song text focus")));
         d.ctx.memory_mut(|m| m.request_focus(field.unwrap()));
         d.idle(2);
-        d.key(Key::Space, CTRL);
+        d.suggest();
         assert!(d.settle());
         d
     }
@@ -207,7 +209,7 @@ fn an_ending_too_long_for_the_field_is_spelled_out() {
     assert!(d.readable(&format!("Every window {ending}")));
     assert!(d.readable("The wires hum against the sky"));
     // Taking one word leaves the rest on show.
-    d.key(Key::ArrowRight, CTRL);
+    d.key(Key::ArrowRight, PART);
     d.idle(3);
     assert!(d.readable("The wires hum against the sky"));
 }
@@ -215,13 +217,13 @@ fn an_ending_too_long_for_the_field_is_spelled_out() {
 #[test]
 fn ctrl_right_takes_bars_and_each_is_one_undo() {
     let mut d = Desk::chords();
-    d.key(Key::Space, CTRL);
+    d.suggest();
     assert!(d.settle());
     let before = d.studio.project.clone();
-    d.key(Key::ArrowRight, CTRL);
+    d.key(Key::ArrowRight, PART);
     assert_eq!((d.len(), d.last()), (9, 8.));
     assert!(d.settle());
-    d.key(Key::ArrowRight, CTRL);
+    d.key(Key::ArrowRight, PART);
     assert_eq!((d.len(), d.last()), (12, 12.));
     for _ in 0..2 {
         let s = d.studio.selection();
@@ -250,7 +252,7 @@ fn navigation_and_playback_never_start_a_preview() {
 fn preview_survives_view_inspection_and_clears_on_escape_or_new_song() {
     // Switching docks or inspecting another track keeps the preview alive.
     let mut d = Desk::chords();
-    d.key(Key::Space, CTRL);
+    d.suggest();
     assert!(d.settle());
     let before = d.studio.project.clone();
     d.studio.dock = Dock::Mixer;
@@ -272,7 +274,7 @@ fn preview_survives_view_inspection_and_clears_on_escape_or_new_song() {
     // Escape or switching to another song tab clears the preview.
     for step in 0..2 {
         let mut d = Desk::chords();
-        d.key(Key::Space, CTRL);
+        d.suggest();
         assert!(d.settle());
         let before = d.studio.project.clone();
         match step {
@@ -296,12 +298,12 @@ fn switched_off_means_off_even_when_asked() {
     d.studio.ghost.roll(4., Some(49), false);
     d.idle(4);
     assert!(!d.studio.ghost.active());
-    d.key(Key::Space, CTRL);
+    d.suggest();
     d.idle(4);
     assert!(!d.studio.ghost.active());
     assert!(d.studio.last_status.contains("Settings"));
     // The choice is stored with the other studio preferences.
-    let saved = serde_json::to_string(&prefs).unwrap();
+    let saved = serde_json::to_string(&d.studio.producer.studio_prefs()).unwrap();
     assert!(saved.contains("\"autocomplete\":[false,false,false,false]"));
 }
 
@@ -326,7 +328,7 @@ fn asking_past_the_end_writes_a_section_for_every_track() {
     d.studio.dock = Dock::Mixer;
     d.studio.beat = d.studio.project.beats();
     let before = d.studio.project.clone();
-    d.key(Key::Space, CTRL);
+    d.suggest();
     assert!(d.settle());
     d.key(Key::Tab, Modifiers::NONE);
     let after = &d.studio.project;
@@ -383,7 +385,7 @@ fn preview_renders_the_tab_edit_and_escape_returns_to_the_playhead() {
     d.studio.project.repeat = true;
     d.studio.project.loop_start = 0.;
     d.studio.project.loop_end = 4.;
-    d.key(Key::Space, CTRL);
+    d.suggest();
     assert!(d.settle());
     let before = d.studio.project.clone();
     let idea = d.studio.ghost.idea().unwrap();

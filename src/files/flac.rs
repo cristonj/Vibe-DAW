@@ -320,6 +320,7 @@ pub(crate) struct Writer<W: Write + Seek> {
     channels: u16,
     bits: u16,
     buf: Vec<[f32; 2]>,
+    tagged: bool,
     block_index: usize,
     total_samples: u64,
 }
@@ -335,9 +336,53 @@ impl<W: Write + Seek> Writer<W> {
             channels,
             bits,
             buf: Vec::with_capacity(BLOCK),
+            tagged: false,
             block_index: 0,
             total_samples: 0,
         })
+    }
+    pub(crate) fn tags(
+        &mut self,
+        title: &str,
+        artist: &str,
+        cover: Option<&std::path::Path>,
+    ) -> Result<()> {
+        let tags: Vec<_> = [("TITLE", title), ("ARTIST", artist)]
+            .into_iter()
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect();
+        if tags.is_empty() && cover.is_none() {
+            return Ok(());
+        }
+        self.tagged = true;
+        let mut comments = Vec::new();
+        comments.extend(4u32.to_le_bytes());
+        comments.extend(b"Vibe");
+        comments.extend((tags.len() as u32).to_le_bytes());
+        for tag in tags {
+            comments.extend((tag.len() as u32).to_le_bytes());
+            comments.extend(tag.as_bytes());
+        }
+        ensure!(comments.len() < 1 << 24, "Tags are too long");
+        let kind = if cover.is_some() { 4u32 } else { 0x84 };
+        self.out
+            .write_all(&((kind << 24) | comments.len() as u32).to_be_bytes())?;
+        self.out.write_all(&comments)?;
+        if let Some(path) = cover {
+            let (mime, data) = super::read_cover(path)?;
+            let size = 32 + mime.len() + data.len();
+            self.out
+                .write_all(&(0x8600_0000 | size as u32).to_be_bytes())?;
+            self.out.write_all(&3u32.to_be_bytes())?;
+            self.out.write_all(&(mime.len() as u32).to_be_bytes())?;
+            self.out.write_all(mime.as_bytes())?;
+            // Empty description and unspecified dimensions, depth and palette.
+            self.out.write_all(&[0; 20])?;
+            self.out.write_all(&(data.len() as u32).to_be_bytes())?;
+            self.out.write_all(&data)?;
+        }
+        Ok(())
     }
     pub(crate) fn write_frame(&mut self, frame: [f32; 2]) -> Result<()> {
         self.buf.push(frame);
@@ -360,7 +405,10 @@ impl<W: Write + Seek> Writer<W> {
     pub(crate) fn finalize(mut self) -> Result<W> {
         ensure!(self.total_samples > 0, "No audio to encode");
         self.flush_block()?;
-        let head = streaminfo(self.rate, self.channels, self.bits, self.total_samples);
+        let mut head = streaminfo(self.rate, self.channels, self.bits, self.total_samples);
+        if self.tagged {
+            head[4] &= 0x7f;
+        }
         self.out.seek(SeekFrom::Start(0))?;
         self.out.write_all(&head)?;
         self.out.flush()?;

@@ -22,16 +22,16 @@ use windows_sys::Win32::UI::Shell::SHCreateMemStream;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 // The app's palette, from src/skin/theme.rs, and the site's button ink.
-const BASE: u32 = 0x06070d;
-const TRACK: u32 = 0x232739;
-const BORDER: u32 = 0x33394e;
-const FG: u32 = 0xf6f8ff;
-const DIM: u32 = 0xaeb7d2;
+const BASE: u32 = 0x090909;
+const TRACK: u32 = 0x2b2b2b;
+const BORDER: u32 = 0x3e3e3e;
+const FG: u32 = 0xf8f8f8;
+const DIM: u32 = 0xc4c4c4;
 const INK: u32 = 0x0b0611;
 const GLAZE: [u32; 3] = [0xa567ff, 0xff3d93, 0xffa119];
 
-static REGULAR: &[u8] = include_bytes!("../../../src/skin/inter/Inter-Regular.ttf");
-static SEMIBOLD: &[u8] = include_bytes!("../../../src/skin/inter/Inter-SemiBold.ttf");
+static MEDIUM: &[u8] = include_bytes!("../../../src/skin/inter/Inter-Medium.ttf");
+static BOLD: &[u8] = include_bytes!("../../../src/skin/inter/Inter-Bold.ttf");
 static WORDMARK: &[u8] = include_bytes!("../../../src/skin/wordmark.png");
 static ICON: &[u8] = include_bytes!("../../../src/skin/vibe.ico");
 const LICENSE: &str = include_str!("../../../LICENSE");
@@ -44,7 +44,7 @@ const MARKS: [(i32, i32); 6] = [
     (618, 93),
     (819, 105),
 ];
-const MARK_WIDTH: i32 = 272;
+const MARK_WIDTH: i32 = 288;
 
 // Static control styles that windows-sys leaves out.
 const SS_NOPREFIX: u32 = 0x80;
@@ -235,7 +235,7 @@ fn run(pending: Pending, activate: bool, ready: Sender<usize>) {
         if GdiplusStartup(&mut token, &input, null_mut()) != 0 {
             return;
         }
-        let fonts = [REGULAR, SEMIBOLD].map(|data| {
+        let fonts = [MEDIUM, BOLD].map(|data| {
             let count = 0;
             AddFontMemResourceEx(data.as_ptr().cast(), data.len() as u32, null(), &count)
         });
@@ -511,10 +511,10 @@ impl View {
             )
         };
         let old = self.fonts.replace([
-            font(24, "Inter SemiBold", 600),
-            font(15, "Inter", 400),
-            font(15, "Inter SemiBold", 600),
-            font(13, "Inter", 400),
+            font(24, "Inter", 700),
+            font(15, "Inter Medium", 500),
+            font(15, "Inter", 700),
+            font(13, "Inter Medium", 500),
         ]);
         unsafe {
             self.layout(hwnd);

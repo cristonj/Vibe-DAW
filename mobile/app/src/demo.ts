@@ -1,6 +1,6 @@
 // Keep demo sessions on the same cycle as skin::color.
 const trackColor = (index: number) =>
-  ["#a567ff", "#0deba5", "#ffa119", "#10c1ff", "#ff3d93", "#aef533"][index % 6];
+  ["#a458ff", "#00f09c", "#ffb000", "#14b0ff", "#ff3080", "#beff1e"][index % 6];
 import type { Thread, Turn, Track, Part, Song, SongEdit } from "./state";
 const edits = new Map<string, Song>();
 const items = ["Last Light", "Radio Silence", "The Long Way"].map(

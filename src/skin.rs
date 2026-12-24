@@ -16,65 +16,66 @@ pub use widgets::*;
 
 pub fn install_fonts(ctx: &Context) {
     let mut f = FontDefinitions::default();
-    let mut bold = f.families[&FontFamily::Proportional].clone();
+    // Medium for words and Bold for names, so small labels stay strong on black.
+    // The same faces on every system keep each label's width independent of the
+    // fonts installed there. Egui's own fonts still cover symbols.
+    let plain = f.families[&FontFamily::Proportional].clone();
+    let mut faces = |name: &str, data: FontData| {
+        f.font_data.insert(name.into(), data.into());
+        name.to_owned()
+    };
+    let medium = faces(
+        "inter-medium",
+        FontData::from_static(include_bytes!("skin/inter/Inter-Medium.ttf")),
+    );
+    let heavy = faces(
+        "inter-bold",
+        FontData::from_static(include_bytes!("skin/inter/Inter-Bold.ttf")),
+    );
+    let mut fallback = plain;
+    // Has the lines and boxes that the others lack.
+    fallback.push("Hack".into());
     #[cfg(windows)]
     {
+        // Scripts Inter has no letters for, and digits of one width.
         let fonts = std::env::var_os("WINDIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| "C:/Windows".into())
             .join("Fonts");
-        for (name, file, family) in [
-            ("interface", "segoeui.ttf", FontFamily::Proportional),
-            (
-                "semibold",
-                "seguisb.ttf",
-                FontFamily::Name("semibold".into()),
-            ),
-            ("digits", "consola.ttf", FontFamily::Monospace),
-        ] {
-            if let Ok(data) = std::fs::read(fonts.join(file)) {
-                f.font_data
-                    .insert(name.into(), FontData::from_owned(data).into());
-                if name == "semibold" {
-                    bold.insert(0, name.into());
-                } else {
-                    f.families.get_mut(&family).unwrap().insert(0, name.into());
-                }
-            }
+        let system = |file| std::fs::read(fonts.join(file)).map(FontData::from_owned);
+        if let Ok(data) = system("seguisb.ttf") {
+            fallback.insert(0, faces("system", data));
+        }
+        if let Ok(data) = system("consolab.ttf") {
+            let digits = faces("digits", data);
+            f.families
+                .get_mut(&FontFamily::Monospace)
+                .unwrap()
+                .insert(0, digits);
         }
     }
     #[cfg(not(windows))]
     {
-        // The two static faces keep every label's weight and dimensions independent
-        // of which fonts the desktop has installed. Keep egui's glyph fallbacks.
-        f.font_data.insert(
-            "inter".into(),
-            FontData::from_static(include_bytes!("skin/inter/Inter-Regular.ttf")).into(),
-        );
-        f.font_data.insert(
-            "inter-bold".into(),
-            FontData::from_static(include_bytes!("skin/inter/Inter-SemiBold.ttf")).into(),
-        );
-        f.families
-            .get_mut(&FontFamily::Proportional)
-            .unwrap()
-            .insert(0, "inter".into());
-        bold.insert(0, "inter-bold".into());
+        let known = [
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/DejaVuSans.ttf",
+            "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
+        ];
+        if let Some(data) = known.iter().find_map(|path| std::fs::read(path).ok()) {
+            fallback.insert(0, faces("system", FontData::from_owned(data)));
+        }
     }
-    #[allow(unused_mut)]
-    let mut stage = bold.clone();
-    #[cfg(windows)]
-    if let Ok(data) = std::fs::read(
-        std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into()))
-            .join("Fonts/segoeuib.ttf"),
-    ) {
-        f.font_data
-            .insert("stage-bold".into(), FontData::from_owned(data).into());
-        stage.insert(0, "stage-bold".into());
-    }
+    let family = |first| {
+        std::iter::once(first)
+            .chain(fallback.clone())
+            .collect::<Vec<_>>()
+    };
+    f.families.insert(FontFamily::Proportional, family(medium));
     f.families
-        .insert(FontFamily::Name("stage-bold".into()), stage);
-    f.families.insert(FontFamily::Name("semibold".into()), bold);
+        .insert(FontFamily::Name("bold".into()), family(heavy));
     f.font_data.insert(
         "notation".into(),
         FontData::from_static(include_bytes!("studio/score/notation.ttf")).into(),
@@ -83,8 +84,19 @@ pub fn install_fonts(ctx: &Context) {
         .insert(FontFamily::Name("notation".into()), vec!["notation".into()]);
     ctx.set_fonts(f);
 }
+#[test]
+fn letters_of_other_languages_and_lines_have_a_shape() {
+    let ctx = Context::default();
+    install_fonts(&ctx);
+    let _ = ctx.run(RawInput::default(), |_| {});
+    for font in [FontId::proportional(14.), bold(14.)] {
+        for text in ["─", "Привет", "Ελλάδα", "Zażółć", "Việt"] {
+            assert!(ctx.fonts(|f| f.has_glyphs(&font, text)), "{text}");
+        }
+    }
+}
 pub fn bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("semibold".into()))
+    FontId::new(size, FontFamily::Name("bold".into()))
 }
 pub fn title(s: impl Into<String>, size: f32) -> RichText {
     RichText::new(s).font(bold(size))
@@ -92,7 +104,7 @@ pub fn title(s: impl Into<String>, size: f32) -> RichText {
 mod wordmark;
 pub use wordmark::Wordmark;
 mod icons;
-pub use icons::{Icon, icon};
+pub use icons::{Icon, heading_icon, icon};
 
 /// Egui aligns the line box, which varies between font families. Center the
 /// capitals of standalone labels. Keep the normal font baseline for flowing text.
@@ -141,11 +153,12 @@ pub fn brand_phase(ctx: &Context, id: Id) -> f32 {
 }
 
 pub fn brand(t: f32) -> Color32 {
+    let [start, middle, end] = GRADIENT;
     let t = t.clamp(0., 1.);
     if t < 0.5 {
-        VIOLET.lerp_to_gamma(PINK, t * 2.)
+        start.lerp_to_gamma(middle, t * 2.)
     } else {
-        PINK.lerp_to_gamma(AMBER, t * 2. - 1.)
+        middle.lerp_to_gamma(end, t * 2. - 1.)
     }
 }
 
@@ -385,7 +398,7 @@ fn control_key(
             let c = left + vec2(22. + g.mesh_bounds.width() + 10., 0.);
             p.add(Shape::line(
                 vec![c - vec2(4., 2.), c + vec2(0., 2.), c + vec2(4., -2.)],
-                Stroke::new(1.4_f32, color),
+                Stroke::new(1.9_f32, color),
             ));
         }
         p.galley(origin, g, color);
@@ -447,11 +460,11 @@ pub fn level(p: &Painter, r: Rect, peak: f32, vertical: bool) {
             0.,
             if f >= on {
                 if f > 0.94 {
-                    Color32::from_rgb(78, 33, 51)
+                    BASE.lerp_to_gamma(PINK, 0.24)
                 } else if f > 0.8 {
-                    Color32::from_rgb(75, 57, 25)
+                    BASE.lerp_to_gamma(AMBER, 0.22)
                 } else {
-                    Color32::from_rgb(26, 58, 58)
+                    BASE.lerp_to_gamma(MINT, 0.17)
                 }
             } else {
                 col

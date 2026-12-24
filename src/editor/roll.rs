@@ -347,7 +347,7 @@ impl Studio {
                     } else if dark {
                         BASE
                     } else {
-                        Color32::from_rgb(181, 184, 200)
+                        Color32::from_gray(196)
                     },
                 );
                 let name = if drums {
@@ -362,7 +362,7 @@ impl Studio {
                         k.left_center() + vec2(8., 0.),
                         Align::Min,
                         &name,
-                        bold(if row < 11. { 9.5 } else { 11.5 }),
+                        bold((row * 0.86).clamp(9., 11.5)),
                         if (dark || drums) && !hit.hovered() {
                             FG
                         } else {
@@ -376,7 +376,7 @@ impl Studio {
                     if dark {
                         BASE
                     } else {
-                        Color32::from_rgb(33, 35, 45)
+                        RAISED.lerp_to_gamma(PANEL, 0.4)
                     },
                 );
                 if !drums {
@@ -635,7 +635,7 @@ impl Studio {
                 } else {
                     shade(
                         note_menu::note_color(n.color, accent),
-                        0.5 + n.velocity * 0.5,
+                        0.6 + n.velocity * 0.4,
                     )
                 };
                 if drums {

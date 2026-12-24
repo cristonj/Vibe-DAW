@@ -12,6 +12,7 @@ pub(super) struct Performance {
     stride: u64,
     layers: Option<Vec<Layer>>,
     adsr: [f32; 4],
+    timbre: Option<timbre::Timbre>,
     expression: Expression,
 }
 /// Build once per clip. Point order on equal beats matters (first wins),
@@ -154,7 +155,11 @@ impl Performance {
         sr: u32,
         clock: &Clock,
     ) {
-        if t.sampler.is_none() && n.expression.is_default() && c.controls.is_empty() {
+        // Drums have no tone, and a sampler replaces the voice.
+        let tone = t.tone.as_ref().filter(|_| t.sampler.is_none());
+        let tone = tone.filter(|_| crate::model::Tone::of(t.sound).is_some());
+        let steady = n.expression.is_default() && c.controls.is_empty();
+        if t.sampler.is_none() && tone.is_none() && steady {
             return;
         }
         let exp = n.expression;
@@ -207,8 +212,17 @@ impl Performance {
             }
             layers
         });
+        let timbre = tone.map(|tone| {
+            e.end += timbre::Timbre::after(t.sound, tone, sr);
+            timbre::Timbre::new(t.sound, tone, e.hz, sr)
+        });
         let length = e.end - e.start;
-        let stride = 64.max(length.div_ceil(65536));
+        let stride = if steady && layers.is_none() {
+            // One straight line from start to end.
+            length.max(1)
+        } else {
+            64.max(length.div_ceil(65536))
+        };
         let mut table = Vec::with_capacity(length.div_ceil(stride) as usize + 1);
         // A note's control samples advance monotonically. Seek once per lane,
         // then visit only points actually crossed by this note.
@@ -267,6 +281,7 @@ impl Performance {
             stride,
             layers,
             adsr,
+            timbre,
             expression: exp,
         }))
     }
@@ -349,6 +364,8 @@ impl Performance {
             let phase = (pos * e.hz as f64).fract() as f32;
             let signal = if sound == Sound::Drums {
                 drum(e.pitch, pos as f32, age as u32)
+            } else if let Some(timbre) = &self.timbre {
+                timbre.sound(pos * e.hz as f64, time as f32, remaining)
             } else {
                 synth(sound, phase, time as f32, remaining)
             };

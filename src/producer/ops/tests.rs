@@ -127,12 +127,16 @@ fn musical_edits_apply() -> Result<()> {
             {"op":"song","name":"Night drive","key":"F# minor","swing":0.2,"loop":[0,8],"repeat":true},
             {"op":"tempo_change","start":8,"bpm":100,"ramp":true},
             {"op":"key_change","start":8,"key":"A minor"},
+            {"op":"track_set","tracks":[0],"tone":"soft keys"},
+            {"op":"track_set","tracks":[0],"tone":{"detune":4}},
             {"op":"track_set","tracks":[0,1],"folder":"Synths","color":[80,140,200],"swing":0.3},
             {"op":"track_duplicate","tracks":[0],"clips":false},
             {"op":"route","track":0,"output":3,"send_a":3,"send_a_level":0.4,"duck":1},
             {"op":"fx","track":0,"set":{"high_pass":90,"eq":[{"freq":300,"gain_db":-3}],"compressor":{"ratio":4},"echo":{"beats":0.5},"reverb":{}}},
             {"op":"fx","track":0,"set":{"compressor":{"attack_ms":3},"echo":null}},
             {"op":"fx","set":{"limiter_db":-1}},
+            {"op":"automation","target":"volume","points":[[0,0],[24,0,"ease_in"],[32,-60]]},
+            {"op":"lane_set","target":"volume","bypass":true},
             {"op":"automation","track":0,"target":{"eq_gain":0},"points":[[0,0],[4,-6,"smooth"]]},
             {"op":"lane_move","track":0,"target":{"eq_gain":0},"from":0,"to":5,"at":8,"copy":true},
             {"op":"lane_set","track":0,"target":{"eq_gain":0},"thin":0.1,"bypass":true},
@@ -169,6 +173,8 @@ fn musical_edits_apply() -> Result<()> {
     let c = fx.compressor.unwrap();
     assert_eq!((c.ratio, c.attack_ms), (4., 3.));
     assert_eq!(q.master_fx.limiter_db, Some(-1.));
+    let fade = q.master_automation.lane(AutomationTarget::Volume).unwrap();
+    assert!(fade.bypass && fade.points.len() >= 3);
     let line = q.cues.iter().find(|c| c.text.contains("lamp")).unwrap();
     assert!(line.singer == "Lead" && line.words.len() >= 4);
     let copy: Project = serde_json::from_str(&serde_json::to_string(&q)?)?;

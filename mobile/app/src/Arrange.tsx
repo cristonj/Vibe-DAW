@@ -375,7 +375,7 @@ export function Arrange({
               borderRightWidth: 1,
               borderRightColor: c.border,
               borderBottomWidth: 1,
-              borderBottomColor: "#0b0d17",
+              borderBottomColor: "#0e0e0e",
               backgroundColor: i === focus ? t.color + "26" : c.screen,
             }}
           >
@@ -389,7 +389,7 @@ export function Arrange({
             >
               {React.createElement(
                 instrument(t.sound ?? (t.kind === "audio" ? t.kind : t.name)),
-                { size: 12, color: t.color },
+                { size: 17, strokeWidth: 2.2, color: c.foreground },
               )}
               <Txt
                 style={{ flexShrink: 1 }}
@@ -431,7 +431,7 @@ export function Arrange({
         <View
           style={{
             height: ruler,
-            backgroundColor: "#191d2b",
+            backgroundColor: "#1d1d1d",
             borderBottomWidth: 1,
             borderBottomColor: c.border,
           }}
@@ -456,7 +456,7 @@ export function Arrange({
                     borderLeftWidth: 2,
                     color: c.warning,
                     borderColor: c.warning,
-                    backgroundColor: "#272e43",
+                    backgroundColor: "#2e2e2e",
                     width: Math.max(
                       0,
                       x(song.sections[i + 1]?.start ?? song.duration) -
@@ -483,12 +483,12 @@ export function Arrange({
                   top: strip,
                   bottom: 0,
                   borderLeftWidth: 1,
-                  borderColor: "#343744",
+                  borderColor: "#383838",
                 }}
               >
                 <Txt
                   role="micro"
-                  color="#bec4d4"
+                  color="#c4c4c4"
                   style={{ paddingLeft: 9, lineHeight: 23 }}
                 >
                   {b.number}
@@ -503,7 +503,7 @@ export function Arrange({
               backgroundColor: i === focus ? t.color + "19" : "transparent",
               height: row,
               borderBottomWidth: 1,
-              borderColor: "#080a13",
+              borderColor: "#0a0a0a",
             }}
           >
             {visibleTrack(i) && (
@@ -619,7 +619,7 @@ export function Arrange({
               gap: 6,
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: "#191d2b",
+              backgroundColor: "#1d1d1d",
               borderBottomWidth: 1,
               borderBottomColor: c.border,
               borderRightWidth: 1,
@@ -900,7 +900,7 @@ function Slider({
                 top: "50%",
                 marginTop: -2,
                 borderRadius: 2,
-                backgroundColor: "#070912",
+                backgroundColor: "#090909",
               }}
             />
           ) : (
@@ -912,7 +912,7 @@ function Slider({
                     height: 1,
                     width: n % 3 ? 26 : 40,
                     alignSelf: "center",
-                    backgroundColor: "#414657",
+                    backgroundColor: "#464646",
                   }}
                 />
               ))}
@@ -924,7 +924,7 @@ function Slider({
                   top: 0,
                   bottom: 0,
                   borderRadius: 3,
-                  backgroundColor: "#080910",
+                  backgroundColor: "#090909",
                 }}
               />
               <View
@@ -948,12 +948,12 @@ function Slider({
               marginTop: -9,
               width: pan ? 12 : 32,
               height: 18,
-              backgroundColor: "#9fa9c0",
+              backgroundColor: "#a9a9a9",
               borderTopWidth: 2,
-              borderTopColor: "#c8cde0",
+              borderTopColor: "#cecece",
               borderRadius: 4,
               borderBottomWidth: 3,
-              borderBottomColor: "#525970",
+              borderBottomColor: "#5a5a5a",
               alignItems: "center",
               justifyContent: "center",
             }}
@@ -962,7 +962,7 @@ function Slider({
               style={{
                 width: pan ? 2 : 30,
                 height: pan ? 13 : 2,
-                backgroundColor: "#151727",
+                backgroundColor: "#181818",
               }}
             />
             <View

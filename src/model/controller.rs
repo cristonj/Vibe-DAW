@@ -83,7 +83,12 @@ impl AutomationTarget {
     pub fn all(track: &Track) -> Vec<Self> {
         let mut all: Vec<_> = Self::ALL.into_iter().chain(Self::MORE).collect();
         all.extend((2..SENDS as u8).map(Self::Send));
-        all.extend((0..track.fx.eq.len()).map(|i| Self::EqGain(i as u8)));
+        let bands = track.fx.eq.iter().enumerate();
+        all.extend(
+            bands
+                .filter(|(_, b)| b.kind.uses_gain())
+                .map(|(i, _)| Self::EqGain(i as u8)),
+        );
         for slot in &track.inserts {
             all.extend(
                 slot.settings

@@ -8,8 +8,10 @@ Save normally. Vibe chooses the oldest supported format that can represent the s
 | 2 | Basic desktop projects with the default meter |
 | 3 | Meter changes, plug-in inserts or automation |
 | 4 | Extended editing features such as tempo maps, timed lyrics, sample instruments or audio stretching |
-| 5 | Controller bindings, stored patterns, sends beyond the first two, plug-in presets, custom bend modes, note colors, custom slide timing or extension metadata |
+| 5 | Controller bindings, stored patterns, sends beyond the first two, plug-in presets, custom bend modes, note colors, custom slide timing, changed built-in instrument sounds (`tone`), named sampler recordings, automation on the master or extension metadata |
 | 6 | More than 48 tracks (up to 128), more than 8 plug-in inserts per track (up to 16), more than 10 minutes of audio (up to 30 minutes at 48 kHz), or gapped frozen tracks |
+
+Automation on the master and changed instrument sounds need Vibe 0.11.1. Older releases refuse those songs and leave the file alone. Names of sampler recordings are kept under `extensions`. Vibe 0.10.0 and newer open those songs.
 
 The highest requirement wins. Removing the last feature that needs a newer reader can lower the version on the next save. Existing releases may refuse version 5 or 6. Updating the reader keeps these features intact.
 

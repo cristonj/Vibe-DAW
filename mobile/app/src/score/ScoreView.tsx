@@ -46,7 +46,7 @@ export default function ScoreView({
     setReady(false);
     web.current?.reload();
   }
-  const background = dark ? "#06070d" : "#faf8f1";
+  const background = dark ? "#070707" : "#faf8f1";
   return (
     <View style={{ flex: 1, backgroundColor: background }}>
       <WebView<object>

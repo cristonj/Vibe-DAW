@@ -31,9 +31,11 @@ To pin Vibe, choose **File → Pin to taskbar…** and confirm with Windows. The
 | Intel or AMD (`x86_64`) | [x64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.11.0/Vibe-Linux-x64.deb) | [x64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.11.0/Vibe-Linux-x64.tar.gz) |
 | ARM (`aarch64`) | [ARM64 DEB](https://github.com/cristonj/Vibe-DAW/releases/download/v0.11.0/Vibe-Linux-arm64.deb) | [ARM64 TAR.GZ](https://github.com/cristonj/Vibe-DAW/releases/download/v0.11.0/Vibe-Linux-arm64.tar.gz) |
 
-Open the DEB with your software installer. For a portable copy, extract the archive and run `./Vibe/vibe` from the directory where you extracted it. Linux requires glibc 2.35 or newer, ALSA, OpenGL, an X11 or Wayland desktop and a desktop portal for file pickers.
+Open the DEB with your software installer, or run `sudo apt install ./Vibe-Linux-x64.deb` in the folder it is in. For a portable copy, extract the archive and run `./Vibe/vibe` from the directory where you extracted it. Linux requires glibc 2.35 or newer, ALSA, OpenGL, an X11 or Wayland desktop and a desktop portal for file pickers.
 
-On Mac use **Command** in place of **Ctrl** for the shortcuts below. **Command+Shift+Z** redoes an edit.
+On Mac use **Command** in place of **Ctrl** and **Option** in place of **Alt** for the shortcuts below, with a few exceptions that macOS keeps for itself. **Option+Space** suggests what comes next, **Command+Shift+H** opens the history, and **Command+Shift+]** and **Command+Shift+[** switch projects. **Command+Shift+Z** redoes an edit. **Control+click** is a right-click.
+
+On Mac, double-click a `.vibe` file in Finder or drop it on Vibe in the Dock to open it in its own tab. When you log out or restart with Vibe open, macOS may say that Vibe interrupted it. Vibe saves and closes first. Then log out again.
 
 ### Uninstall and local data
 
@@ -41,14 +43,14 @@ On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS m
 
 ### Updates
 
-Vibe checks GitHub for a new release when it starts. When one is out, an **Update to Vibe** button appears in the footer. Click it to download the update, then **Restart to update**. Vibe checks the download against the release's published SHA-256 checksums, saves your work, installs the new version and reopens. A Debian package install opens the downloaded package in your software installer instead.
+Vibe checks GitHub for a new release when it starts. When one is out, an **Update to** button with its number appears in the footer. Click it to download the update, then **Restart to update**. Vibe checks the download against the release's published SHA-256 checksums, saves your work, installs the new version and reopens. A Debian package install copies the package to your Downloads folder and opens it in your software installer instead. Restart Vibe when it has finished.
 
 **Settings → Updates & about** shows the same controls. Codex, Antigravity and Claude Code update from **Settings → Providers**. Each card shows the installed version and its **Update** button runs the client's own updater, or npm if you installed it that way. If Vibe only found a copy of Antigravity that belongs to another app, updating gives you your own copy and leaves the other one alone. Turn off **Check for Vibe updates at launch** to check only when you press **Check now**. Update checks contact only GitHub and the npm registry and send nothing about you or your songs.
 
 ## First session
 
 1. **Play the demo.** Press **Space** to play or pause Afterglow. **Home** stops and goes back to where playback started. Press it again for bar 1.
-2. **Move around.** Click a ruler to seek immediately. Drag the timeline or piano roll ruler to preview a position while the music keeps playing, then release to jump there. **Loop** repeats the bar range shown above the timeline. Open that range to change it, adjust swing or fit the song.
+2. **Move around.** Click a ruler to seek immediately. Drag the timeline or piano roll ruler to preview a position while the music keeps playing, then release to jump there. **Metronome** (**K**) clicks on every beat with a higher click on the first beat of the bar, following meter and tempo changes. Right-click it for its volume or to hear it only while recording. It is never part of an export. **Loop** repeats the bar range shown above the timeline. Open that range to change it or adjust swing. **Whole song** beside it appears when the loop is shorter than the song and sets it back. Click the speaker to mute everything you hear, keys and previews included, and again to bring it back. This never changes the song or its exports. The slider beside it is the volume of the whole song, the same as the **Master** fader in the mixer. It is in the top bar, or at the bottom of a narrow window. Double-click it for 0 dB, or hold **Shift** while dragging for small steps. Click the number for an exact volume, presets and your own favorites, which the bookmark adds and removes.
 3. **Start your own.** **File → New project** opens a blank session. Choose **+ Add track**, drag in files or use **Import**. Several files come in together as one undo step. Files dropped on the arrangement land at that bar, and audio joins the audio track under the pointer when it has room. With **Import**, audio starts at the playhead and MIDI becomes editable tracks from beat zero.
 4. **Arrange clips.** Double-click an empty bar to create a clip. On an audio track that offers **Record here** and **Import here…**. Hover over a short clip to see its full name. The grid menu beside the zoom control sets where clips land. Hold **Shift** while dragging to ignore the grid. Hold a clip or a file at the edge to scroll. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. **Ctrl+C** and **Ctrl+V** copy clips to the playhead, also into another project. Use separate tracks to layer parts at the same time.
 5. **Come back tomorrow.** Close Vibe and reopen it. Your tabs come back in order with the same song in front. Vibe restores the window, panel sizes, editor, selection, zoom and playhead. Playback stays stopped.
@@ -69,7 +71,9 @@ The top toolbar doubles as the title bar. Drag empty space beside the transport 
 
 Open or drop a DAWproject, REAPER RPP, Ableton Live ALS or LMMS MMP/MMPZ arrangement to work on a copy. Review notes, timing and sounds before saving. Vibe reads supported clips and initial tempo. Instruments use substitutes. Plug-ins, automation, warping, complex repeats and tempo changes do not transfer reliably. Keep relative audio below the project folder or embed it in DAWproject. Missing media gets a cue. Use stems for an exact rendered performance.
 
-**Browser** in the Arrangement header opens patterns, sounds, your own folders, plug-in and effect presets and recent projects beside the arrangement. In a small window it opens on top. Click a sound to hear it. While the song plays, loops join in at its tempo when **Match tempo** is on. Drag a sound onto a track, or use its add button to place it at the playhead. **Add a folder…** lists the WAV, AIFF, FLAC, MP3 and other recordings in a folder of yours. Right-click the folder to scan it again or remove it.
+**Browser** in the Arrangement header opens patterns, sounds, your own folders, plug-in and effect presets and recent projects beside the arrangement. In a small window it opens on top. Click a sound to hear it. While the song plays, loops join in at its tempo when **Match tempo** is on. Drag a sound onto a track, or use its add button to place it at the playhead. **Add a folder…** lists the WAV, AIFF, FLAC, MP3 and other recordings in a folder of yours. New files appear by themselves while the browser is open. Right-click the folder to remove it.
+
+**Volume** in the browser sets how loud previews are. It doesn't change the sound you add. Point at a row and choose the bookmark to keep it under **Favorites**, or right-click it to add **Tags…** that the search finds too. Favorites and tags stay on this computer in `~/.vibe/library.json`, and an entry waits there while its drive is unplugged. **Effects → Save this track’s effects** asks for a name. It saves the built-in effects only, not VST 3 plug-ins. Right-click a saved one to rename or delete it.
 
 On Windows 11, if the pointer catches where two displays don’t line up, try **Settings → System → Display → Multiple displays → [Ease cursor movement between displays](https://blogs.windows.com/windows-insider/2022/02/16/announcing-windows-11-insider-preview-build-22557/)**. This setting applies to all apps.
 
@@ -81,7 +85,7 @@ Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up 
 
 - **General** has the panels, Producer side, interface size, position display and what new projects open.
 - **Audio & MIDI** picks the device Vibe plays through and records from, tests the sound, lists connected keyboards and sets the control sounds.
-- **Editing** has the grid, new-note defaults and Tab suggestions. **Shortcuts** changes any key, and tooltips and menus show the keys you chose.
+- **Editing** has the grid, new-note defaults and Tab suggestions. **Shortcuts** lists every key. You can change all but the standard ones, such as copy, paste, arrows and Esc. Tooltips and menus show the keys you chose.
 - **Producer** sets what it may hear and look up, and **How you like to work** is sent with every message, such as your genre or how much to explain.
 - **Providers** and **Usage** show your plans. See [Plans, limits and usage](#plans-limits-and-usage).
 - **Files & sharing** shows what Vibe keeps on this computer and clears it.
@@ -94,7 +98,7 @@ Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up 
 
 Move the playhead to the punch-in point and click the round **Record** button beside Play. Choose your microphone or interface, or set a usual one under **Settings → Audio & MIDI**, then a mono channel or stereo pair. **Check levels** shows the input meter without saving audio. If your operating system asks, grant microphone access to Vibe.
 
-Enable **Play arrangement while recording** to hear the backing track. Choose a one- or two-bar count-in for a click before capture begins. **Punch** starts at the first bar and stops at the beginning of the end bar. Enable **Loop** for repeated passes. The audio dock lists up to 64 complete passes with the last selected. Play, choose, rate or delete passes there. If you stop during the first pass, Vibe keeps that partial recording. Once a pass completes, the unfinished tail is outside the selected clip.
+Enable **Play arrangement while recording** to hear the backing track. Choose a one- or two-bar count-in for clicks before capture begins. The song plays through the count-in too, except before bar 1. **Punch** starts at the first bar and stops at the beginning of the end bar. Enable **Loop** for repeated passes. The audio dock lists up to 64 complete passes with the last selected. Play, choose, rate or delete passes there. If you stop during the first pass, Vibe keeps that partial recording. Once a pass completes, the unfinished tail is outside the selected clip.
 
 Use **Record into** to choose an existing audio track with room for the take. Takes are numbered after the track, such as **Vocals · take 3**. If something is already there, the take goes to a new track and Vibe says which. Lyrics appear above the level meter while recording. Use headphones to keep that playback out of the mic. Click **Record**, then **Stop & keep** or press **Space**. **Keep & retry** keeps the take and returns to setup at the same start. Press Record when ready. Watch the recent input peaks and the pass counter during loop recording. By default Vibe places the 24-bit take on a new audio track. Undo removes the take in one step. If a take extends beyond the loop, Vibe turns repeat off so you can hear the whole performance.
 
@@ -104,7 +108,7 @@ Use **Record into** to choose an existing audio track with room for the take. Ta
 
 Click the signature beside the tempo. For a verse in 7/8 and a chorus in 4/4, apply **7/8** from bar 1, then **4/4** from the first bar of the chorus. Click an existing marker to edit it or choose **Remove change** for any marker after bar 1.
 
-Changing the meter redraws the bar lines. Clips, automation points and lyrics stay at their musical positions. A loop aligned to whole bars follows those bar numbers. The tempo is measured in quarter notes per minute throughout.
+Changing the meter redraws the bar lines. Clips, automation points and lyrics stay at their musical positions. A loop aligned to whole bars follows those bar numbers. The tempo is measured in quarter notes per minute throughout. The BPM in the toolbar is the tempo at the playhead. Right-click it to tap a tempo, halve or double it, or add a change at this bar.
 
 ### Notes and drums
 
@@ -126,9 +130,9 @@ Select notes to adjust the incoming and outgoing bend, pressure, timbre, pan and
 
 ### Record MIDI
 
-Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **Record MIDI**, then play the computer keys from A through P. A starts on middle C. **Z** and **X** move the keys down or up an octave, **C** and **V** play softer or harder.
+Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **Record MIDI**, then play the computer keys from A through P. A starts on middle C. **Z** and **X** move the keys down or up an octave, **C** and **V** play softer or harder. On Linux, if Vibe says that MIDI devices are blocked, run `sudo usermod -aG audio $USER` and restart the computer.
 
-Choose a count-in of up to eight beats and optional timing snap to the piano grid. Snap moves where a note starts and keeps the length you played. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
+Choose a one- or two-bar count-in and optional timing snap to the piano grid. Snap moves where a note starts and keeps the length you played. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
 
 ![Piano roll with a broken F minor chord and a short answering phrase](../site/piano.webp)
 
@@ -138,17 +142,21 @@ Choose a count-in of up to eight beats and optional timing snap to the piano gri
 
 Each channel has level, pan, mute and solo, plus low pass, drive, echo and space. Right-click the strip name and choose **Routing and sends**. Pick a bus for **Output**, route up to eight sends to buses and turn their level dials, or choose a **Sidechain** source and adjust the ducking amount and release. Vibe refuses routings that would loop back on themselves. Grab a fader by its cap to move it from its current level, or click the slot to jump. Drag an effects dial up or down, and hold **Shift** for finer adjustments. Double-click to return a fader to 0 dB, center a pan slider or reset a dial. Right-click any knob, fader or slider to reset it, type a value, copy or paste a value, or open its automation lane.
 
+Drag a strip by its name to move it. The master stays at the right while the tracks scroll. Each meter shows left and right, with a line that holds the recent peak. The number above it is the highest level so far. It lights up when the sound passes 0 dB and stays lit until you click it. A track can go over 0 dB without harm, because only the master can clip.
+
 Choose **File → Control sounds…** to adjust the clicks for switches and keys and the ticks as a dial or fader moves. Use **Test click** to hear the level. They start at 42% and stay quiet during playback and auditions unless you enable **Also during playback**. Control sounds go only to your speakers or headphones. They stay out of exports and the audio you attach to a Producer message.
 
-Open **Effects** on a track, bus or master. Start with a preset or double-click the EQ to add a band. Drag a node to change frequency and gain, scroll over it to change Q, or right-click for filter type, reset and removal. Press Play to see the spectrum. It stays after you stop. The response line shows the EQ and high pass at the 48 kHz export rate.
+Open **Effects** on a track, bus or master. Start with a preset or double-click the EQ to add a band. Drag a node to change frequency and gain, scroll over it to change Q, or right-click for filter type, reset and removal. A high pass, low pass or notch has no gain, so dragging it up or down changes Q. Press Play to see the spectrum. It stays after you stop. The response line shows the EQ and high pass at the 48 kHz export rate.
 
-Switch the compressor, gate, echo, reverb or limiter on to reveal its settings. Drag a number or click to type. On tracks, set **Wet** above zero for audible echo or reverb. **Copy** and **Paste** transfer the channel effects. Track wet levels and routing stay local. On the master, choose **Measure loudness** to render the song and compare integrated LUFS against -14 or -9. The peak reading is in dBTP. Measure again after changing the mix.
+Switch the compressor, gate, echo, reverb or limiter on to reveal its settings. Drag a number or click to type. On tracks, set **Wet** above zero for audible echo or reverb. **Copy** and **Paste** transfer the channel effects. Track wet levels and routing stay local. The bar beside the compressor, gate and limiter shows how much each one turns the sound down. **A** and **B** hold two versions of the effects. Click **B** to start one from a copy, change it, then switch between them while the song plays. On the master, choose **Measure loudness** to render the song and compare integrated LUFS against -14 or -9. The peak reading is in dBTP. Measure again after changing the mix.
 
 Right-click a strip name for **Channel** to disable it, label its folder or override swing. **Freeze** renders a track in the background and keeps the original clips for **Unfreeze**. **Bounce to audio** creates an audio track. You can keep editing while it renders, and **Cancel** stops it. Fader and pan moves never cost you a freeze. If you change the notes or effects it is made from, Vibe asks whether to use the result anyway or run it again.
 
 ### Build a sampler
 
-Right-click a MIDI strip name and choose **Instrument**. Pick a built-in voice or load recordings with **Add files** or **Project samples**. To use a clip, select it in the arrangement and right-click the destination MIDI strip without changing the selection. Choose **Selected clip**. For a VST 3 instrument, expand **VST 3 keyswitches** to map articulations to MIDI pitches. Bypass the plug-in to hear the sampler.
+Right-click a MIDI strip name and choose **Instrument**. Pick a built-in voice. **Sound** has starting points for it, and **Attack**, **Decay**, **Release**, **Brightness** and **Detune** adjust it. Click the keys below to hear it. **Original** brings the plain voice back. The drum machine has no sound controls.
+
+You can also load recordings with **Add files** or **Project samples**. To use a clip, select it in the arrangement and right-click the destination MIDI strip without changing the selection. Choose **Selected clip**. For a VST 3 instrument, expand **VST 3 keyswitches** to map articulations to MIDI pitches. Bypass the plug-in to hear the sampler.
 
 Vibe estimates each root from the first two seconds of audio and falls back to middle C for unpitched material. **Map by root** splits the keyboard between roots and assigns velocity layers to repeated roots. Choose a zone, drag its white key limits and amber root, then click a key to audition while stopped. Adjust velocity, gain, pan, tuning and the envelope. Drag the top waveform handles to trim the slice. Enable **Loop** for the lower loop boundaries and drag the white handle near the loop end to set crossfade.
 
@@ -158,11 +166,13 @@ On an audio strip choose **Slice clip to sampler**, select a recording and choos
 
 Select a track and open **Automation**. Draw a volume swell into the chorus, sweep the low-pass filter or send the last word of a verse into an echo. Use **More** or the current parameter name to search basic controls, sends, channel effects, existing EQ bands and available VST 3 parameters. Enable the corresponding effect or connect a send to hear its lane.
 
+The menu with the track's name picks whose lanes you see. **Master** is at the top of it and has a volume lane. To end a song with a fade, right-click the master strip in the mixer, choose **Fade out the ending** and pick how many bars it takes. This draws an ordinary lane that you can reshape. The fade comes before the master effects.
+
 Turn on **Write** and play the song to record fader, knob and controller moves as automation. To use a hardware knob, right-click a control in Vibe, choose **Learn controller** and move the knob.
 
 Open **Rack** to see every instrument's steps for the same bars together and program them in one place.
 
-Click to add a point. Drag it to change the value or timing, holding **Shift** for free timing. Right-click a point to delete it or set the curve to the next point to linear, hold, ease in, ease out or smooth. A dot beside a tab means that lane has points. **Lane tools** copies or pastes a whole envelope, moves points from the first beat up to but excluding the end beat, and thins straight segments within the selected value tolerance. Pasting into another parameter scales the envelope to its range. Turn the dial to edit the selected point or write at the playhead. The first and last values hold outside the drawn section. **Bypass** lets you compare the curve with the static mix. Clicking an automated mixer control opens its lane.
+Click to add a point. Drag it to change the value or timing, holding **Shift** for free timing. Right-click a point to delete it or set the curve to the next point to linear, hold, ease in, ease out or smooth. A dot beside a tab means that lane has points. Press **B** or click the pencil to draw a curve by dragging. A stroke replaces what it passes over and keeps only the points it needs. The track's other lanes show faintly behind the one you edit. Click a name to switch to it. The lane also shows over the clips in the arrangement, so you can line it up with them. **Lane tools** copies or pastes a whole envelope, moves the points between two places in the song, and removes points the curve can do without. Places are written as bar, beat and sixteenth. They start with the bars you selected, then the loop, then the whole song. Pasting into another parameter scales the envelope to its range. Turn the dial to edit the selected point or write at the playhead. The first and last values hold outside the drawn section. **Bypass** lets you compare the curve with the static mix. Clicking an automated mixer control opens its lane.
 
 ![A low-pass filter sweep with editable cutoff points](../site/automation.webp)
 
@@ -176,17 +186,17 @@ Click to add a point. Drag it to change the value or timing, holding **Shift** f
 
 Vibe hosts VST® 3 instruments and effects. VST is a registered trademark of Steinberg Media Technologies GmbH.
 
-Select a track and open **Mixer → + VST 3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. **Load** inspects a bundle. **Add** places the chosen instrument or effect on the track.
+Select a track and open **Mixer → VST 3**. **Scan installed** lists bundles in the standard locations. You can also choose a file or folder. On Linux, choose the bundle’s folder. **Load** checks a bundle and adds its plug-in to the track. If the bundle holds several, choose one with **Add**. **Load all** checks every bundle in a separate process and adds the ones that work to your library. A plug-in that crashes or hangs is listed with the reason, and the rest continue.
 
 - A MIDI track can start with one instrument in place of its built-in sound. MIDI and audio tracks can both host effects. The rack holds up to 16 inserts in total and feeds the built-in mixer.
-- Pick a slot to search its controls, drag a slider, or double-click to restore its starting value. Use the switch to bypass it. **Earlier** changes the order of the effects.
+- Pick a slot to search its controls, drag a slider, or double-click to restore its starting value. Use the switch to bypass it. Drag the dots beside an effect to change the order, or select them and press **Up** or **Down**.
 - Load only trusted plug-ins. They run inside Vibe and a faulty plug-in can interrupt the app. Wait for the saved check before trying a new plug-in. Vibe hosts them in stereo.
 - **Open window** shows the plug-in's own window. Moves there reach the song as you make them and can be undone. The window runs on a silent copy, so keys and meters in it make no sound.
 - **Presets** opens the plug-in's sounds in the **Browser**: its built-in programs and the `.vstpreset` files in the standard folders. Click one to hear it on the selected track. Many plug-ins keep sounds in a format of their own. Choose those in the plug-in's window.
 - **Slides** sets how an instrument hears slides and bends. **Automatic** bends each note by itself when the plug-in can. Otherwise it turns the pitch wheel, two semitones each way. For longer slides choose **Pitch wheel** and set the same range in the plug-in, or choose **MPE** if the plug-in has it switched on.
 - Vibe remembers your module locations locally in `~/.vibe/vst3.json`. A project carries the class IDs, rack order, bypass settings, normalized parameter edits and the name of a preset. The preset itself stays in `~/.vibe/plug-in-sounds` on this computer. On a different computer, install and locate the same plug-ins or bypass missing ones, and choose the preset again. An unavailable insert silences its track during playback and blocks an affected WAV render.
 
-Vibe opens earlier projects directly. Songs with tempo maps, timed words, sampler instruments or frozen tracks need 0.6.0 or newer. Note colors, plug-in presets, custom slide settings, extra sends, controller bindings and stored patterns use [format 5](vibe-format.md) and require the 0.10.0 release or newer. Songs with more than 48 tracks, more than eight inserts per track, more than ten minutes of audio or gaps in frozen tracks use format 6 and require Vibe 0.11.0 or newer. Use **File → Save as** before editing if you need to keep a copy for an older installation. Songs that only use earlier features still save in the corresponding older format.
+Vibe opens earlier projects directly. Songs with tempo maps, timed words, sampler instruments or frozen tracks need 0.6.0 or newer. Note colors, plug-in presets, custom slide settings, extra sends, controller bindings and stored patterns use [format 5](vibe-format.md) and require the 0.10.0 release or newer. Names of sampler recordings are kept from 0.10.0 on. Changed built-in instrument sounds and automation on the master need 0.11.1. Songs with more than 48 tracks, more than eight inserts per track, more than ten minutes of audio or gaps in frozen tracks use format 6 and require Vibe 0.11.0 or newer. Use **File → Save as** before editing if you need to keep a copy for an older installation. Songs that only use earlier features still save in the corresponding older format.
 
 ### Notes & lyrics
 
@@ -210,7 +220,9 @@ Press **L** outside a text field or choose **Prompter** in the lyrics dock. Drag
 
 The footer shows the format and percentage of a running export, with **Cancel**. When it is done, **Show in folder** opens the place. You can keep working meanwhile.
 
-- **Export audio** defaults to 48 kHz, 24-bit stereo WAV. WAV, FLAC and AIFF work natively without extra software, in mono or stereo at 44.1–96 kHz (16-bit or 24-bit, plus 32-bit float for WAV). MP3, AAC, Opus and Vorbis need an installed FFmpeg. Rate, depth and bitrate options depend on the format. The window shows about how large the file will be.
+- **Export audio** defaults to 48 kHz, 24-bit stereo WAV. WAV, FLAC and AIFF work natively without extra software, in mono or stereo at 44.1–96 kHz (16-bit or 24-bit, plus 32-bit float for WAV). MP3, AAC, Opus and Vorbis need an installed FFmpeg. Rate, depth and bitrate options depend on the format. The size estimate follows the whole song, loop or selected bars. For a range, turn on **Let the ending ring** to keep the reverb after the cut. Whole songs always keep it.
+- **Loudness** is off by default. Pick a target in LUFS to adjust the file with one gain change. If peaks would exceed −1 dBTP, Vibe stops short and reports the result. Native 16-bit exports add a little dither to keep quiet fades smooth.
+- Add a title and artist to FLAC or compressed audio, plus a PNG or JPEG cover for FLAC, MP3 or AAC. Vibe remembers the artist, export settings and folder.
 - **Vibe project** writes a separate `.vibe` copy with its audio included. You keep working in the original, unlike **Save as**. In compact windows use **File / Arrangement / Export Vibe project**.
 - **DAWproject** packages arrangement notes and source audio for another compatible editor. Use stems alongside it to preserve the sound of your mix.
 - **Stems** renders each track to its own WAV in a folder you choose, with or without master processing, an adjustable tail and optional normalization.
@@ -237,6 +249,7 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | --- | --- |
 | **Space** / **Home** | Play or pause / stop, twice for bar 1 |
 | **R** / **C** | Record / turn the loop on or off |
+| **K** | Turn the metronome on or off |
 | **PageUp** / **PageDown** | Back / forward one bar |
 | **Shift+PageUp** / **Shift+PageDown** | Previous / next section |
 | **Shift+Space** | Listen to the selection |
@@ -260,7 +273,7 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | **M** / **Shift+S** | Mute / solo the selected tracks |
 | **Ctrl+Shift+T** | Add a track |
 | **Ctrl+=** / **Ctrl+-** / **Ctrl+0** / **Z** | Zoom in / out / to fit / to the selection |
-| **B** | Draw notes by dragging in the piano roll |
+| **B** | Draw by dragging, in the piano roll or on an automation lane |
 | **Ctrl+wheel** / **Alt+wheel** | Zoom the timeline / change row height |
 | **Alt+1** / **Alt+2** / **Alt+3** / **Alt+4** / **Alt+5** | Notes / rack / mixer / automation / lyrics |
 | **L** | Teleprompter |
@@ -282,7 +295,9 @@ Drag a marquee across clips, then drag their bodies to move them together or eit
 
 Drag along the bottom edge of the ruler to set and enable a loop. Shift-drag anywhere on the ruler to select whole bars without changing playback. Choose **Bars → Loop selected bars** to loop that range or **Clear selection** to remove the highlight. Producer receives the selected bars, tracks, clips and notes as context and can still work on the whole song. For more actions, open **Bars > Time selection and song tools**. Cut, copy, duplicate, delete, insert empty bars, loop or export the range as a WAV. Paste starts at the playhead. Enable **Ripple** to move later material with the edit. Without a time selection these commands use the loop bounds.
 
-In the same menu, enable **Tempo and key lane**. Double-click to add tempo, drag a point to change time and BPM, or right-click for a ramp or deletion. Right-click the lane to set a key. Drag a cue to move it, double-click to jump, or right-click to rename or delete it. **Check song** lists possible problems. Click a result to jump to its track and bar.
+In the same menu, enable **Tempo and key lane**. Double-click to add a tempo and type its BPM, or double-click a point to type a new one. Drag a point to change its time and BPM, holding **Shift** for tenths. Right-click it for a ramp or deletion. Right-click the lane to set a key from there on. Drag a cue to move it, double-click to jump, or right-click to rename or delete it. **Find and replace** looks through track names, clip names and lyrics, or for a note such as F#3. **Enter** goes to the next match and **Shift+Enter** to the previous one. **Check song** lists possible problems. Click a result to jump to its track and bar.
+
+The song key sits above the arrangement. Pick a root and a scale, or type a key such as F# minor or D dorian. Scales include the modes, harmonic and melodic minor, the pentatonics and blues. **Detect from notes** suggests a key from your MIDI notes, or says when none is clear. The key sets the highlighted rows in the piano roll, how black keys are named and the signature in sheet music.
 
 Click a track name to select the track. **Delete** then removes it, and Undo brings it back. Drag a track name to reorder. A line shows where it will land. Right-click it for color, playback and duplication controls. Give consecutive tracks the same folder in **Track settings**. Click the folder header to fold it or use its mute and solo buttons.
 
@@ -533,7 +548,7 @@ Vibe does not merge simultaneous edits. The cloud limit is about 900 KB of proje
 
 ## History
 
-Choose the clock beside **Undo** and **Redo**, open **File → History**, or press **Ctrl+H** (**Cmd+H** on macOS) to browse checkpoints. Select a row to read the full summary. Double-click to restore, or right-click for **Restore** and **Copy summary**. Restore keeps later work in the timeline and takes one undo step. **Revert to here** in a Producer work log restores the song as it sounded just after that turn.
+Choose the clock beside **Undo** and **Redo**, open **File → History**, or press **Ctrl+H** (**Cmd+Shift+H** on macOS) to browse checkpoints. Select a row to read the full summary. Double-click to restore, or right-click for **Restore** and **Copy summary**. Restore keeps later work in the timeline and takes one undo step. **Revert to here** in a Producer work log restores the song as it sounded just after that turn.
 
 Type `/variations` for independent alternatives, or `/compare` to ask what changed. Producer stages alternatives privately until the turn is accepted. Each starts from the original mix. Each song owns its versions. Threads share the current arrangement. In **History**, choose **Compare with thread start** to hear the song before that thread’s first applied edit. Use the **Version** menu to create, switch or combine versions. Alternate version names appear on the song tab. Select **More → New version from here** to start from an earlier checkpoint. **Name this** gives a checkpoint a permanent label. Switch away from a draft before deleting it. **Recently deleted** can recover it for 30 days.
 

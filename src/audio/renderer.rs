@@ -40,7 +40,8 @@ impl Renderer {
             graph,
             env: [0.; MAX_TRACKS],
             dry: false,
-            peaks: [0.; MAX_TRACKS],
+            peaks: [[0.; 2]; MAX_TRACKS],
+            over: 0.,
             inputs: Box::new([[0.; 2]; MAX_TRACKS]),
             levels: Box::new([0.; MAX_TRACKS]),
             tap: usize::MAX,
@@ -51,11 +52,13 @@ impl Renderer {
             end: frame(p.beats()) + tail,
             cycle: (live && p.repeat).then(|| (frame(p.loop_start), frame(p.loop_end))),
             master: Gain::new([db(p.master_db)]),
+            fade: automation::Motion::master(p, clock.clone()),
             ahead: vec![],
             ahead_from: 0,
             ahead_to: 0,
         };
         engine.include_releases();
+        engine.locate_fade();
         engine
     }
     pub(super) fn include_releases(&mut self) {
@@ -63,6 +66,12 @@ impl Renderer {
             if let Some(e) = ch.events.last() {
                 self.end = self.end.max(e.through)
             }
+        }
+    }
+    /// Take the master's level at the current position at once.
+    fn locate_fade(&mut self) {
+        if let Some(fade) = &mut self.fade {
+            self.master = Gain::new(fade.locate_master(self.position, self.rate as u32));
         }
     }
     pub fn seek(&mut self, beat: f32) {
@@ -74,6 +83,7 @@ impl Renderer {
         for (_, t) in &mut self.tracks {
             t.seek(self.position, true)
         }
+        self.locate_fade();
     }
     #[cfg(test)]
     pub fn refresh(&mut self, before: &Project, after: &Project) {
@@ -86,6 +96,14 @@ impl Renderer {
         compiler
             .prepare(before, after, self.rate as u32)
             .apply(self);
+    }
+    /// What the dynamics take off right now, on the followed track and the mix.
+    pub(super) fn cut(&self) -> [[f32; 3]; 2] {
+        let track = self
+            .tracks
+            .get(self.tap)
+            .and_then(|(_, t)| t.strip.as_ref());
+        [track, self.strip.as_ref()].map(|s| s.map_or([0.; 3], |s| s.reduction()))
     }
     pub(super) fn beat(&self) -> f32 {
         (self.clock.beat(self.position as f64 / self.rate)) as f32
@@ -162,7 +180,7 @@ impl Renderer {
                 if idx == self.tap {
                     self.tapped = x;
                 }
-                self.peaks[*i] = self.peaks[*i].max(x[0].abs()).max(x[1].abs());
+                raise(&mut self.peaks[*i], x);
                 out[0] += x[0];
                 out[1] += x[1];
                 continue;
@@ -175,7 +193,7 @@ impl Renderer {
                 self.tapped = x;
             }
             self.levels[idx] = x[0].abs().max(x[1].abs());
-            self.peaks[*i] = self.peaks[*i].max(x[0].abs()).max(x[1].abs());
+            raise(&mut self.peaks[*i], x);
             for (k, (dest, mut g)) in r.sends.into_iter().enumerate() {
                 if dest.is_some()
                     && let Some(m) = &t.motion
@@ -208,6 +226,7 @@ impl Renderer {
                 for (_, t) in &mut self.tracks {
                     t.seek(start, false)
                 }
+                self.locate_fade();
             }
         } else if self.position >= self.end {
             return None;
@@ -217,6 +236,11 @@ impl Renderer {
         } else {
             self.mix::<true>()
         };
+        if let Some(fade) = &mut self.fade
+            && self.position >= fade.next
+        {
+            fade.advance_master(self.position, self.rate as u32, &mut self.master);
+        }
         self.position += 1;
         if self.dry {
             return Some(out);
@@ -224,25 +248,26 @@ impl Renderer {
         let [master] = self.master.next();
         if let Some(s) = &mut self.strip {
             let x = s.before(out.map(|v| v * master));
-            return Some(
-                s.after(
-                    x,
-                    1.,
-                    1.,
-                    self.clock
-                        .bpm_at(self.clock.beat(self.position as f64 / self.rate))
-                        as f32,
-                ),
-            );
+            let beat = self.clock.beat(self.position as f64 / self.rate);
+            let x = s.after(x, 1., 1., self.clock.bpm_at(beat) as f32);
+            self.over = self.over.max(x[0].abs()).max(x[1].abs());
+            return Some(x);
         }
         Some(out.map(|s| {
             let v = s * master;
+            self.over = self.over.max(v.abs());
             if v.abs() <= 0.85 {
                 v
             } else {
                 v.signum() * (0.85 + 0.15 * ((v.abs() - 0.85) / 0.15).tanh())
             }
         }))
+    }
+}
+/// Hold the highest level of each side.
+pub(super) fn raise(peak: &mut Frame, x: Frame) {
+    for (p, v) in peak.iter_mut().zip(x) {
+        *p = p.max(v.abs());
     }
 }
 /// One frame of a track after its own effects and fader.

@@ -26,11 +26,11 @@ const bop = [
     [1.0, 0.0, 1.0, 1.0],
   ];
 const regions = [
-  [0, 0, 87, 107],
-  [87, 28, 114, 107],
-  [114, 0, 193, 107],
-  [193, 0, 269, 107],
-  [87, 0, 114, 28],
+  [0, 0, 91, 107],
+  [91, 28, 119.3, 107],
+  [119.3, 0, 197.9, 107],
+  [197.9, 0, 274.4, 107],
+  [91, 0, 119.3, 28],
 ];
 const mark = require("../assets/wordmark.png");
 const native = Platform.OS !== "web";
@@ -63,7 +63,7 @@ export function Wordmark({
     () => regions.map(() => new Animated.Value(0)),
     [],
   );
-  const height = (width * 107) / 269;
+  const height = (width * 107) / 274.4;
   function animate(i: number, delay = 0) {
     const progress = springs[i];
     progress.stopAnimation();
@@ -88,11 +88,11 @@ export function Wordmark({
         const isDot = i === 4,
           progress = springs[i],
           frames = isDot ? drop : bop;
-        const dx = (width * left) / 269,
+        const dx = (width * left) / 274.4,
           dy = (height * top) / 107;
         const displacement = Animated.multiply(
           curve(progress, frames, 1),
-          isDot ? (4 * width) / 68 : height,
+          isDot ? (4 * width) / 69.24 : height,
         );
         const lift = isDot
           ? Animated.add(
@@ -103,7 +103,7 @@ export function Wordmark({
                   outputRange: [-6, 0],
                   extrapolate: "clamp",
                 }),
-                width / 68,
+                width / 69.24,
               ),
             )
           : displacement;
@@ -122,7 +122,7 @@ export function Wordmark({
               position: "absolute",
               left: dx,
               top: dy,
-              width: (width * (right - left)) / 269,
+              width: (width * (right - left)) / 274.4,
               height: (height * (bottom - top)) / 107,
               overflow: "hidden",
               transform: [
@@ -164,7 +164,7 @@ export function Wordmark({
       accessibilityLabel="Vibe"
       style={{ width, height }}
       onPress={(e) => {
-        const x = (e.nativeEvent.locationX * 269) / width;
+        const x = (e.nativeEvent.locationX * 274.4) / width;
         const index = regions.findIndex(([l, , r]) => x >= l && x < r);
         if (index >= 0) animate(index);
       }}

@@ -65,6 +65,7 @@ impl Studio {
         self.playing = true;
         self.beat = song.loop_start;
         let end = song.loop_end;
+        self.tell_metronome();
         player.start_song(song, self.beat, true, Some(end));
         self.section = Some(section);
     }
@@ -129,57 +130,18 @@ impl Studio {
             }
         }
     }
+    /// Hear a written note on the selected track, playing or not.
     pub fn audition_note(&mut self, pitch: u8, velocity: f32) {
-        if self.playing {
+        // A preview is incidental. Without an output device, say so in the
+        // footer instead of interrupting the edit with a dialog, and look for
+        // one again only after playback asks, not on every click.
+        if NO_OUTPUT.load(Relaxed) {
             return;
         }
-        // A note preview is incidental. Without an output device, say so in
-        // the footer instead of interrupting the edit with a dialog.
-        // Interface tests never need sound and must not depend on the
-        // build machine's audio devices.
-        if cfg!(test) {
-            return;
-        }
-        if self.player.is_none() {
-            // Retry the device only after playback asks for it again, so a
-            // missing output does not cost a device probe on every click.
-            if NO_OUTPUT.load(Relaxed) {
-                return;
-            }
-            match audio::Player::open() {
-                Ok(p) => self.player = Some(p),
-                Err(_) => {
-                    NO_OUTPUT.store(true, Relaxed);
-                    self.status = "No audio output · Note previews are silent".into();
-                    return;
-                }
-            }
-        }
-        if let Some(player) = &self.player
-            && let Some(source) = self.project.tracks.get(self.track)
-        {
-            player.update(
-                &Self::note_preview(source, pitch, velocity, self.project.master_db),
-                0.,
-                true,
-            )
-        }
-    }
-    fn note_preview(source: &Track, pitch: u8, velocity: f32, master_db: f32) -> Project {
-        let mut t = Track::new("", source.sound);
-        t.inserts = source.inserts.clone();
-        t.cutoff = source.cutoff;
-        t.drive = source.drive;
-        t.volume_db = source.volume_db;
-        t.pan = source.pan;
-        let mut c = Clip::new("", 0., 1.);
-        c.add(pitch, 0., 0.65, velocity);
-        t.clips.push(c);
-        Project {
-            tracks: vec![t],
-            bpm: 120.,
-            master_db,
-            ..Project::default()
+        let heard = self.plugged.tap(&self.project, self.track, pitch, velocity);
+        if heard.is_err() {
+            NO_OUTPUT.store(true, Relaxed);
+            self.status = "No audio output · Note previews are silent".into();
         }
     }
     pub(super) fn play(&mut self) {
@@ -202,15 +164,14 @@ impl Studio {
         if self.playing {
             self.play_origin = self.beat;
         }
-        self.peak = 0.;
+        self.tell_metronome();
         self.sync();
     }
     /// Return to where playback started. Once there, go to bar 1.
     pub(super) fn stop(&mut self) {
         let again = !self.playing && self.beat == self.play_origin;
         self.playing = false;
-        self.levels.fill(0.);
-        self.peak = 0.;
+        self.meters.stop();
         let section = self.section.take();
         let original = self.ghost.listen_origin.take();
         self.seek(if let Some(origin) = original {
@@ -280,17 +241,4 @@ fn selection_tracks_edits_without_changing_song_loop() {
     }
     p.tracks[0].clips.remove(0);
     assert!(section.song(&p).is_none());
-}
-#[test]
-fn note_preview_preserves_ghost_and_accent_velocities() {
-    let kit = Track::new("Kit", Sound::Drums);
-    let peak = |velocity| {
-        let p = Studio::note_preview(&kit, 38, velocity, 0.);
-        let mut r = audio::Renderer::new(&p, 48000, false);
-        (0..5000)
-            .map(|_| r.next().unwrap()[0].abs())
-            .fold(0_f32, f32::max)
-    };
-    let ghost = peak(0.22);
-    assert!(ghost > 0. && peak(0.9) > 3.5 * ghost);
 }

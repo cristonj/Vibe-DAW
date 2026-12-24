@@ -31,6 +31,7 @@ impl Studio {
     }
     pub fn select(&mut self, track: usize, clip: Option<usize>) {
         self.roll_focus = true;
+        self.lane.master = false;
         self.drum_lanes.clear();
         self.track = track.min(self.project.tracks.len().saturating_sub(1));
         self.clip = clip.filter(|&i| {

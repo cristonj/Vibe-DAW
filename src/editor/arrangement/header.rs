@@ -1,6 +1,47 @@
 use super::*;
 use crate::studio::shortcuts::Command;
 impl Studio {
+    fn key_button(&mut self, ui: &mut Ui, name: &str, width: f32) {
+        let known = crate::model::SongKey::parse(&self.project.key).is_some();
+        let label = if name.is_empty() { "Key" } else { name };
+        let color = if known || name.is_empty() { FG } else { AMBER };
+        let button = InkButton::new(RichText::new(label).color(color))
+            .truncate()
+            .min_size(vec2(width, 0.))
+            .dropdown();
+        let hit = ui
+            .add_sized(vec2(width, ui.spacing().interact_size.y), button)
+            .on_hover_text(if known {
+                format!("Song key · {}", self.project.key)
+            } else if name.is_empty() {
+                "Song key".into()
+            } else {
+                format!(
+                    "Vibe doesn't recognize \u{201c}{}\u{201d}, so scale highlighting is off",
+                    self.project.key
+                )
+            });
+        if ui
+            .data_mut(|d| d.remove_temp::<bool>(Id::new("song key")))
+            .is_some()
+        {
+            Popup::open_id(ui.ctx(), Popup::default_response_id(&hit));
+        }
+        Popup::menu(&hit)
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                let id = hit.id.with("key");
+                let now = self.project.key.clone();
+                if let Some(key) = key_picker::key_picker(ui, id, &now, &self.project) {
+                    self.project.key = key;
+                }
+            });
+    }
+    /// Forgets a loop or a selection of bars.
+    pub(crate) fn loop_whole_song(&mut self) {
+        self.selected_range = None;
+        (self.project.loop_start, self.project.loop_end) = self.project.whole();
+    }
     pub(super) fn arrangement_header(
         &mut self,
         ui: &mut Ui,
@@ -29,7 +70,9 @@ impl Studio {
             };
             let gap = ui.spacing().item_spacing.x;
             let button_width = |s: &str| text_width(s, 13.) + 2. * ui.spacing().button_padding.x;
-            let mut spare = width - (4. * 30. + 76. + zoom::ZOOM_WIDTH + 5. * gap + 9.);
+            let key = key_picker::short_key(&self.project.key);
+            let key_width = (button_width(&key) + 15.).clamp(76., 130.);
+            let mut spare = width - (4. * 30. + key_width + zoom::ZOOM_WIDTH + 5. * gap + 9.);
             let mut fits = |extra: f32| {
                 if spare < extra {
                     return false;
@@ -40,7 +83,11 @@ impl Studio {
             let show_follow = fits(button_width("Follow") + gap);
             let show_samples = fits(button_width("Browser") + gap);
             let show_heading = fits(text_width("Arrangement", 16.) + gap + 7.);
+            let whole = self.project.whole();
+            let partial = self.selected_range.is_some()
+                || (self.project.loop_start, self.project.loop_end) != whole;
             let show_range = fits(button_width(&bars) + 15. - 30.);
+            let show_whole = partial && fits(button_width("Whole song") + gap);
             let show_add = fits(text_width("Add track", 13.) + 56. - 30.);
             let show_import = fits(text_width("Import", 13.) + 42. - 30.);
             let show_grid = fits(80. + gap);
@@ -126,8 +173,7 @@ impl Studio {
             {
                 self.library.open = !self.library.open;
             }
-            aligned_field(ui, &mut self.project.key, 62., 16, Align::Center)
-                .on_hover_text("Song key");
+            self.key_button(ui, &key, key_width);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.timeline_zoom(ui, width - 10.);
                 if show_grid {
@@ -169,6 +215,14 @@ impl Studio {
                 } else {
                     tool(ui, Icon::Loop, &format!("{bars} · Loop and swing"))
                 };
+                if show_whole
+                    && ui
+                        .add(InkButton::new("Whole song").frame_when_inactive(true))
+                        .on_hover_text("Set the loop back to the whole song")
+                        .clicked()
+                {
+                    self.loop_whole_song();
+                }
                 Popup::menu(&range).show(|ui| {
                     if let Some((a, b)) = self.selected_range {
                         if menu::clicked(ui, "Loop selected bars") {
@@ -201,11 +255,8 @@ impl Studio {
                             self.project.loop_end = meter.bar_end(last);
                         }
                     });
-                    if ui.ink_button("Fit whole song").clicked() {
-                        self.selected_range = None;
-                        self.project.loop_start = 0.;
-                        self.project.loop_end =
-                            meter.bar_end(meter.bar_before(self.project.beats()));
+                    if ui.ink_button("Loop the whole song").clicked() {
+                        self.loop_whole_song();
                         ui.close()
                     }
                     let mut swing = self.project.swing * 100.;

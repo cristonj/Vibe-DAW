@@ -169,9 +169,7 @@ impl Studio {
         match self.dock {
             Dock::Editor => {}
             Dock::Automation if all => {
-                if let Some(t) = self.project.tracks.get(self.track) {
-                    self.lane.select_all(t);
-                }
+                self.select_automation();
                 return true;
             }
             Dock::Cues if all => {

@@ -15,13 +15,7 @@ pub struct Live {
     /// The newest frames, folded to mono energy only after the transform.
     recent: Vec<Frame>,
     curve: [f32; POINTS],
-    weighting: Weighting,
-    sum: f32,
-    count: usize,
-    /// Mean square of each tenth of a second.
-    tenths: Vec<f32>,
-    tail: Vec<Frame>,
-    peak: f32,
+    meter: Meter,
 }
 /// Loudness units over the last 0.4 s, the last 3 s and the whole playback.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -41,33 +35,14 @@ impl Live {
                 .collect(),
             recent: vec![[0.; 2]; SIZE],
             curve: [-120.; POINTS],
-            weighting: Weighting::new(rate),
-            sum: 0.,
-            count: 0,
-            tenths: vec![],
-            tail: vec![[0.; 2]; 23],
-            peak: 0.,
+            meter: Meter::new(rate),
         }
     }
     pub fn hear(&mut self, frames: &[Frame]) {
         if frames.is_empty() {
             return;
         }
-        let hop = (self.rate as usize / 10).max(1);
-        for &f in frames {
-            let [a, b] = self.weighting.run(f);
-            self.sum += a * a + b * b;
-            self.count += 1;
-            if self.count == hop {
-                if self.tenths.len() < LONGEST {
-                    self.tenths.push(self.sum / hop as f32);
-                }
-                (self.sum, self.count) = (0., 0);
-            }
-        }
-        self.tail.extend_from_slice(frames);
-        self.peak = analysis::true_peak(&self.tail, self.peak);
-        self.tail.drain(..self.tail.len() - 23);
+        self.meter.hear(frames);
         self.recent.extend_from_slice(frames);
         self.recent.drain(..self.recent.len() - SIZE);
         self.transform(frames.len() as f32 / self.rate as f32);
@@ -111,6 +86,59 @@ impl Live {
     /// Level in dB at each point, falling back slowly after a peak.
     pub fn curve(&self) -> &[f32; POINTS] {
         &self.curve
+    }
+    pub fn loudness(&self) -> Loudness {
+        self.meter.loudness()
+    }
+}
+
+/// Streaming loudness and true peak without the spectrum transform.
+pub(crate) struct Meter {
+    rate: u32,
+    weighting: Weighting,
+    sum: f32,
+    count: usize,
+    /// Mean square of each tenth of a second.
+    tenths: Vec<f32>,
+    tail: Vec<Frame>,
+    peak: f32,
+}
+impl Meter {
+    pub fn new(rate: u32) -> Self {
+        Self {
+            rate,
+            weighting: Weighting::new(rate),
+            sum: 0.,
+            count: 0,
+            tenths: vec![],
+            tail: vec![[0.; 2]; 23],
+            peak: 0.,
+        }
+    }
+    pub fn hear(&mut self, frames: &[Frame]) {
+        let hop = (self.rate as usize / 10).max(1);
+        for &f in frames {
+            let [a, b] = self.weighting.run(f);
+            self.sum += a * a + b * b;
+            self.count += 1;
+            if self.count == hop {
+                if self.tenths.len() < LONGEST {
+                    self.tenths.push(self.sum / hop as f32);
+                }
+                (self.sum, self.count) = (0., 0);
+            }
+        }
+        self.tail.extend_from_slice(frames);
+        self.peak = analysis::true_peak(&self.tail, self.peak);
+        self.tail.drain(..self.tail.len() - 23);
+    }
+    pub fn finish(mut self) -> Loudness {
+        if self.count > 0 {
+            self.tenths.push(self.sum / self.count as f32);
+        }
+        self.tail.extend([[0.; 2]; 12]);
+        self.peak = analysis::true_peak(&self.tail, self.peak);
+        self.loudness()
     }
     pub fn loudness(&self) -> Loudness {
         let last = |n: usize| {

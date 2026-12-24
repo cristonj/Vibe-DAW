@@ -23,6 +23,7 @@ const modes: Record<string, number> = {
   min: -3,
   minor: -3,
   aeolian: -3,
+  blues: -3,
   phrygian: -4,
   locrian: -5,
 };

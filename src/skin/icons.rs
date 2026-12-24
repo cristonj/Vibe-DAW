@@ -173,10 +173,17 @@ fn place(at: Pos2, px: usize, density: f32) -> Rect {
 pub fn icon(p: &Painter, at: Pos2, i: Icon, c: Color32) {
     paint(p, at, i, c);
 }
+/// An icon that heads a panel or a row, a third larger than the ones inside keys.
+pub fn heading_icon(p: &Painter, at: Pos2, i: Icon, c: Color32) {
+    paint_scaled(p, at, i, c, 4. / 3.);
+}
 
 pub(super) fn paint(p: &Painter, at: Pos2, i: Icon, c: Color32) -> Rect {
+    paint_scaled(p, at, i, c, 1.)
+}
+fn paint_scaled(p: &Painter, at: Pos2, i: Icon, c: Color32, scale: f32) -> Rect {
     let density = p.pixels_per_point();
-    let sheet = sheet(p.ctx(), density);
+    let sheet = sheet(p.ctx(), density * scale);
     let cell = vec2(1. / GRID[0] as f32, 1. / GRID[1] as f32);
     let n = i.glyph() as usize;
     let corner = vec2((n % GRID[0]) as f32, (n / GRID[0]) as f32) * cell;

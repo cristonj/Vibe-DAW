@@ -67,6 +67,14 @@ fn main() -> eframe::Result {
         speech::listen();
         return Ok(());
     }
+    // One plug-in, loaded here so that a crash cannot reach the open song.
+    if std::env::args().nth(1).as_deref() == Some(plugins::SURVEY) {
+        if let Err(e) = plugins::check() {
+            eprintln!("{e:#}");
+            std::process::exit(1)
+        }
+        return Ok(());
+    }
     // Test captures never read or update the musician's window and panel layout.
     let scratch = std::env::var_os("VIBE_SCREENSHOT")
         .map(|_| tempfile::tempdir().expect("isolated screenshot layout"));
@@ -102,12 +110,16 @@ fn main() -> eframe::Result {
             .with_titlebar_shown(false)
             .with_title_shown(false)
             .with_fullsize_content_view(true)
-            .with_icon(icon),
+            .with_icon(icon)
+            // Linux desktops find the icon by the name of the desktop file.
+            .with_app_id("org.vibedaw.Vibe"),
         ..Default::default()
     };
     if scratch.is_some() {
         options.viewport = capture_window(options.viewport);
     }
+    #[cfg(target_os = "macos")]
+    studio::mac_app::install();
     let result = eframe::run_native(
         "Vibe",
         options,

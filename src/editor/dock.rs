@@ -151,18 +151,21 @@ impl Studio {
                                 let mut draft = original.clone();
                                 let c = &mut draft;
                                 field(ui, &mut c.name, 170., 60);
-                                inspector(
-                                    ui,
-                                    "Start beat",
-                                    &mut c.start,
-                                    0.0..=MAX_BEATS - c.length,
-                                    0.05,
-                                );
+                                ui.horizontal(|ui| {
+                                    ui.set_width(180.);
+                                    label(ui, "Start");
+                                    let right = Layout::right_to_left(Align::Center);
+                                    ui.with_layout(right, |ui| {
+                                        let range = 0.0..=MAX_BEATS - c.length;
+                                        let meter = &self.project.meter;
+                                        position_field(ui, &mut c.start, range, meter);
+                                    });
+                                });
                                 let min =
                                     c.notes.iter().map(|n| n.start + 0.001).fold(0.01, f32::max);
                                 inspector(
                                     ui,
-                                    "Beats",
+                                    "Length in beats",
                                     &mut c.length,
                                     min..=MAX_BEATS - c.start,
                                     0.05,
@@ -214,7 +217,9 @@ impl Studio {
                             }
                         });
                     }
-                    if let Some(t) = self.project.tracks.get(self.track) {
+                    if self.dock == Dock::Automation {
+                        self.lane_owner(ui);
+                    } else if let Some(t) = self.project.tracks.get(self.track) {
                         let mut title = t.name.chars().take(14).collect::<String>();
                         if t.name.chars().count() > 14 {
                             title.push('…')
@@ -238,7 +243,7 @@ impl Studio {
                                             .ink_selectable(t.sound == sound, sound.name())
                                             .clicked()
                                         {
-                                            t.sound = sound;
+                                            t.play(sound);
                                             ui.close()
                                         }
                                     }
