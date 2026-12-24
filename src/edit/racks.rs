@@ -347,12 +347,12 @@ pub fn rack_pattern_from(p: &mut Project, from: f32, to: f32) -> Result<HexId> {
         for old in inside.iter().filter(|x| c.muted || !x.muted) {
             let by = old.start - from;
             for n in &old.notes {
-                let mut n = n.clone();
+                let mut n = *n;
                 n.start += by;
                 c.notes.push(n);
             }
             for x in &old.controls {
-                let mut x = x.clone();
+                let mut x = *x;
                 x.beat += by;
                 c.controls.push(x);
             }
@@ -391,7 +391,7 @@ pub fn resize_rack_pattern(p: &mut Project, id: HexId, length: f32) -> Result<()
     let r = &mut all[at];
     let old = r.length;
     ensure!(
-        length >= MIN_NOTE_BEATS && length <= MAX_BEATS,
+        (MIN_NOTE_BEATS..=MAX_BEATS).contains(&length),
         "Choose another length"
     );
     let change = |c: &mut Clip| {
@@ -402,7 +402,7 @@ pub fn resize_rack_pattern(p: &mut Project, id: HexId, length: f32) -> Result<()
         for k in 0..times {
             let by = k as f32 * old;
             for n in &notes {
-                let mut n = n.clone();
+                let mut n = *n;
                 n.start += by;
                 if n.start < length - NEAR {
                     n.duration = n.duration.min(length - n.start);
@@ -410,7 +410,7 @@ pub fn resize_rack_pattern(p: &mut Project, id: HexId, length: f32) -> Result<()
                 }
             }
             for x in &controls {
-                let mut x = x.clone();
+                let mut x = *x;
                 x.beat += by;
                 if x.beat <= length {
                     c.controls.push(x);
@@ -501,13 +501,14 @@ mod tests {
     use super::*;
 
     fn song() -> Project {
-        let mut p = Project::default();
-        p.tracks = vec![
-            Track::new("Kit", Sound::Drums),
-            Track::new("Bass", Sound::Bass),
-            Track::new("Voice", Sound::Audio),
-        ];
-        p
+        Project {
+            tracks: vec![
+                Track::new("Kit", Sound::Drums),
+                Track::new("Bass", Sound::Bass),
+                Track::new("Voice", Sound::Audio),
+            ],
+            ..Default::default()
+        }
     }
     fn hits(p: &Project, track: usize) -> Vec<(f32, usize)> {
         let clips = p.tracks[track].clips.iter();

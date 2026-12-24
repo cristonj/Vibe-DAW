@@ -201,7 +201,7 @@ impl Studio {
         let place = self.rack.place;
         let current = shown.cloned();
         match ask {
-            None => return,
+            None => (),
             Some(Ask::Bars) => {
                 self.rack.pattern = None;
                 self.rack.first = self.project.meter.bar_at(bars.start);
