@@ -1,6 +1,6 @@
 # Vibe 0.11.1 release checklist
 
-The 37 issues open on 2026-12-23 are the starting scope. Each issue links to its full report. Check it off after reproducing or verifying the reported behavior, addressing the remaining items and recording test evidence.
+The 37 issues open on 2026-12-23 are the starting scope. Each issue links to its full report. The unchecked issues move to the next release. Check it off after reproducing or verifying the reported behavior, addressing the remaining items and recording test evidence.
 
 ## Recheck against 0.11.0 first
 
@@ -75,7 +75,7 @@ Pair a real phone and check take placement, undo and VoiceOver. Measure image tr
 
 ## Release checks
 
-- [ ] Verify BTC, ETH and XMR on the staged website. For each currency compare the displayed address with the copied value and the scanned QR payload.
+- [x] Verify BTC, ETH and XMR on the staged website. For each currency compare the displayed address with the copied value and the scanned QR payload.
 - [ ] Run the desktop suite, live audio stress checks, sync tests, portal tests and phone tests on the release candidate.
 - [ ] Validate Windows, both Linux architectures and both Mac architectures. Allow time for Apple silicon runner availability.
 - [ ] Update release notes and compatibility guidance. Verify public package checksums before changing live download links.

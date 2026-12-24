@@ -1,60 +1,57 @@
-## What's new in Vibe 0.11.0
+## What's new in Vibe 0.11.1
 
-This release gives you more room to arrange, record and undo. It also adds offline Tab suggestions, two ways to follow playback and a way to share a complete song without switching away from your working file.
+Vibe has a new look, a metronome, sound controls for its own instruments and a mixer that shows more. This release also fixes recording with a count-in at the start of a song.
 
-### Bigger songs and smaller project files
+### A darker, clearer look
 
-- **128 tracks** per song, up from 48. Each track can hold **16 plug-in inserts**, up from eight.
-- **30 minutes of recorded audio** at 48 kHz, up from ten. Reusing the same recording across clips counts it once. Vibe now tells you whether you hit the audio duration or file size limit.
-- **Up to 1,000 undo steps.** Vibe can move older audio out of memory and onto temporary storage to keep the undo history manageable.
-- New recordings use lossless FLAC. On save, Vibe can also compress eligible WAV recordings and merge duplicates. Stereo stays stereo.
-- Printing skips stretches of digital silence and places the resulting clips at their original positions. Quiet notes and reverb tails stay intact.
+- Near-black backgrounds with neutral greys. Text and icons are heavier, and track colors are stronger.
+- The phone app and [vibedaw.org](https://vibedaw.org) match.
 
-### Arrangement and playback
+### Playback and volume
 
-- Right-click **Follow** to keep the playhead centered or scroll a page at a time. **Ctrl+L** toggles Follow. Clips and waveforms move more smoothly, and closing a floating window no longer interrupts following.
-- **Ctrl+wheel** or pinch to zoom around the pointer. **Alt+wheel** changes track or piano key height. You can also drag the bottom edge of a track header.
-- Import several files at once. Drop files where you want them to start, preview clip positions as you drag and hold at the edge to scroll.
-- **Stop** or **Home** returns to where playback started. Press it again for bar 1. **Space** still pauses and resumes.
-- In the score, the playback marker glides between notes. The page stays still until the next bar needs room.
+- **Click the speaker** to mute what you hear. The song and its exports don't change.
+- The song's volume is always in view, with exact values, presets and your own favorites. Click the number beside the slider to open them.
+- **Metronome** (**K**) follows tempo and meter changes and is never part of an export. Right-click it for its volume.
+- **Whole song** resets the loop in one click.
+- Recording with a count-in no longer moves the song, so automation, meter and key changes stay in place.
 
-### Piano roll, MIDI and editing
+### Mixer and automation
 
-- Choose bar, triplet, dotted or free timing. Set the arrangement and Rack grids independently. Hold **Shift** while dragging a clip to ignore snapping.
-- Press **B** to draw notes to length, resize notes from either edge, draw drum hits in a single stroke and adjust several velocities while preserving their relative differences.
-- When recording MIDI, snap moves note starts and keeps the lengths you played. MIDI import handles odd time signatures, and note names follow the song key.
-- Use **Ctrl+C**, **Ctrl+X** and **Ctrl+V** with clips and notes. You can paste clips at the playhead in another project. Change shortcuts in **Settings → Shortcuts**.
-- Delete acts on the selected clip more reliably. Typing in a field no longer triggers editing commands, and clicking inside **Rename** keeps the menu open.
+- Meters show left and right, hold their peak and keep the clip light on until you click it. The master stays in view.
+- Automate the master volume, or right-click the master strip and choose **Fade out the ending**.
+- Press **B** to draw automation by hand. The track's other lanes show behind the one you edit, and places are written in bars.
+- Drag strips and effects into a new order. Compare two versions of a track's effects with **A** and **B**.
+- Compressor, gate and limiter show how much they turn the sound down.
 
-### Recording, export and project management
+### Instruments, plug-ins and browser
 
-- Takes use the track name and take number. If the destination is occupied, Vibe puts the take on a new track and tells you where it went.
-- Recordings at different sample rates stay aligned. Higher-quality resampling improves playback, and multichannel imports fold down to stereo.
-- Export **FLAC or AIFF** directly in 16-bit or 24-bit, mono or stereo. The export window detects FFmpeg for formats that need it. Watch progress, cancel an export or open the destination folder when it finishes.
-- **Export Vibe project** writes a separate `.vibe` file with the audio included. You keep working in the original song.
-- Close any project tab with **×** or middle-click. Same-named tabs show their folders, and **Recent** remembers up to 50 local files.
+- Built-in instruments have starting points plus attack, decay, release, brightness and detune.
+- **Load all** checks each VST 3 bundle in a separate process. One that crashes or hangs is listed, and the rest still load.
+- Set the preview volume in the browser, keep favorites, add tags and name saved effects.
 
-### Producer and suggestions
+### Writing and editing
 
-- A built-in model powers offline musical suggestions. **Tab** accepts a suggestion, **Ctrl+Right** takes part of it and **Esc** dismisses it.
-- Producer can load up to 256 recordings and create up to 384 sample clips per request. Those counts reset with each message.
-- Chat messages show the selection you were working on when you sent them. The conversation fades into the input box, with the current selection underneath.
+- Pick the song key from a list with modes, pentatonics and blues, or let Vibe suggest one from your notes.
+- The toolbar shows and edits the tempo at the playhead.
+- **Find** steps through matches, finds notes by name and says what **Replace** will change.
+- Track colors stay put when you add, delete or move tracks.
+- Clicking a piano key plays the track's own instrument, also while the song plays.
 
-### iPhone companion · TestFlight 2.0.0 build 16
+### Export
 
-- Keep listening in the background, use Now Playing controls and reach playback from the mini-player.
-- Mixer moves appear immediately and reach the computer in order. Name, keep and audition individual vocal takes with their original start positions.
-- Larger touch targets, more spoken labels and flats in flat keys make the controls and score easier to use.
+- Export the whole song, the loop or selected bars, with or without the reverb tail.
+- Aim for a loudness target. Vibe stops short of clipping and tells you the result.
+- Add a title, artist and cover. 16-bit files get a little dither to keep quiet fades smooth.
 
-### Desktop and web details
+### iPhone companion · TestFlight 2.0.0
 
-- Waveforms use the clip color, short clips show their full names on hover, and menus and switches have clearer visual cues.
-- On the web, **Remember this computer** starts unchecked. Leave it off to end the sign-in when you close the tab.
+- The new near-black look and icon, and heavier type.
+- Timed lyrics are read the same way as on the desktop.
 
 ### Before sharing a project
 
-Songs with more than 48 tracks, more than eight inserts per track, more than ten minutes of audio or gaps in frozen tracks use **format 6**. Everyone editing those songs needs Vibe 0.11.0 or newer. If a collaborator still uses an older version, use **Save As** before editing to preserve the original. Songs that only need earlier formats still save in those formats.
+Songs that use the new instrument sounds, master volume automation or named sampler recordings need Vibe 0.11.1. Older versions refuse to open them and leave the file alone. Other songs save as before.
 
-[Installation and platform notes](https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/Vibe-DAW/blob/main/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/Vibe-DAW/compare/v0.10.0...v0.11.0)
+[Installation and platform notes](https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/Vibe-DAW/blob/main/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/Vibe-DAW/compare/v0.11.0...v0.11.1)
 
 Windows packages are unsigned. The universal Mac image lacks Apple notarization. Compare your download with SHA256SUMS.txt before installing.
