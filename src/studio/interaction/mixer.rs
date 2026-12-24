@@ -46,6 +46,27 @@ fn the_master_stays_in_view_with_many_tracks() {
         );
         // The first strip starts at the left of the scrolled part.
         assert!(strip(&out, "Strip 0").right() < master.left());
+        // The fade covers all that the scrolled part draws, up to its last pixel.
+        let clip = out.shapes.iter().rev().find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Strip 0" && t.pos.y > 360. => Some(s.clip_rect),
+            _ => None,
+        });
+        let clip = clip.expect("a strip");
+        let covered = out.shapes.iter().any(|s| match &s.shape {
+            Shape::Mesh(m) => {
+                let r = m.calc_bounds();
+                let end = m.vertices.iter().filter(|v| v.pos.x == r.right());
+                r.right() >= clip.right()
+                    && r.left() > clip.right() - 60.
+                    && r.top() < master.top()
+                    && r.bottom() >= clip.bottom() - 2.
+                    && end.clone().count() > 1
+                    && end.clone().all(|v| v.color.a() == 255)
+            }
+            _ => false,
+        });
+        // All twelve fit in the widest window.
+        assert_eq!(covered, width < 1440., "{width}: {clip:?}");
     }
 }
 

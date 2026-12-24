@@ -124,6 +124,50 @@ pub fn console_fade(p: &Painter, panel: Rect, base: Color32, band: Rect, edge: A
     p.add(m);
 }
 
+/// The same for content that scrolls sideways. `band` lies against one side of
+/// the content, is solid there and clear toward the middle.
+pub fn console_side_fade(
+    p: &Painter,
+    panel: Rect,
+    base: Color32,
+    band: Rect,
+    solid: Align,
+    amount: f32,
+) {
+    if amount <= 0. || !band.is_positive() || !panel.is_positive() {
+        return;
+    }
+    const STEPS: usize = 10;
+    // A row at each of the panel's own stops keeps the colors identical.
+    let mut rows = vec![band.top(), band.bottom()];
+    rows.extend(
+        console_rows(base)
+            .iter()
+            .map(|(y, _)| panel.top() + y * panel.height())
+            .filter(|y| band.y_range().contains(*y)),
+    );
+    rows.sort_by(f32::total_cmp);
+    let mut m = Mesh::default();
+    for (j, y) in rows.into_iter().enumerate() {
+        for i in 0..=STEPS {
+            let t = i as f32 / STEPS as f32;
+            let near = if solid == Align::Max { t } else { 1. - t };
+            // Solid a little before the edge, so nothing bright shows on it.
+            let near = (near * 1.2).min(1.);
+            let alpha = near * near * (3. - 2. * near) * amount.min(1.);
+            let at = pos2(band.left() + t * band.width(), y);
+            m.colored_vertex(at, console_at(panel, base, at).gamma_multiply(alpha));
+            let n = (j * (STEPS + 1) + i) as u32;
+            let up = STEPS as u32 + 1;
+            if i > 0 && j > 0 {
+                m.add_triangle(n - up - 1, n - up, n);
+                m.add_triangle(n - up - 1, n, n - 1);
+            }
+        }
+    }
+    p.add(m);
+}
+
 /// A shallow raised lip above a dark well. Never changes layout or hit testing.
 pub fn console_panel(ui: &Ui, padding: Vec2, base: Color32) {
     let rect = ui.max_rect().expand2(padding);
