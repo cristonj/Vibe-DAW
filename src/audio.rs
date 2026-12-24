@@ -507,6 +507,8 @@ struct Meter {
     levels: Peaks,
     /// How loud the metronome and the count-in are. Zero is off.
     click: [AtomicU32; 2],
+    /// Nothing reaches the speakers. The song still plays and its meters move.
+    muted: AtomicBool,
     generation: AtomicU32,
     beat: AtomicU32,
     epoch: AtomicU32,
@@ -536,6 +538,7 @@ impl Default for Meter {
             started_generation: u32::MAX.into(),
             levels: Default::default(),
             click: [0.into(), 0.into()],
+            muted: false.into(),
             generation: 0.into(),
             beat: 0.into(),
             epoch: 0.into(),
@@ -639,6 +642,10 @@ impl Player {
         for (to, level) in self.meter.click.iter().zip([song, count]) {
             to.store(level.to_bits(), Relaxed);
         }
+    }
+    /// Silences the speakers and nothing else.
+    pub fn mute(&self, muted: bool) {
+        self.meter.muted.store(muted, Relaxed);
     }
     /// Play from before `count.start`, counting up to it, and keep going past
     /// the end of the song. A loop still repeats.
@@ -760,13 +767,68 @@ fn stream<T: SizedSample + FromSample<f32> + 'static>(
 ) -> Result<cpal::Stream> {
     let channels = cfg.channels as usize;
     let fail = meter.clone();
-    let mut fill = timed_device_writer(channels, cfg.sample_rate.0, rx, meter);
+    let rate = cfg.sample_rate.0;
+    let mut mute = Mute::new(rate, meter.muted.load(Relaxed));
+    let heard = meter.clone();
+    let mut fill = timed_device_writer(channels, rate, rx, meter);
     Ok(device.build_output_stream(
         cfg,
-        move |buf: &mut [T], info| fill(buf, Some(info)),
+        move |buf: &mut [T], info| {
+            fill(buf, Some(info));
+            mute.apply(buf, channels, heard.muted.load(Relaxed));
+        },
         move |_| fail.failed.store(true, Relaxed),
         None,
     )?)
+}
+/// The speaker switch, last before the device. It fades over 5 ms, so it never
+/// clicks, and leaves every sample alone while the sound is on.
+struct Mute {
+    open: f32,
+    step: f32,
+}
+impl Mute {
+    fn new(rate: u32, muted: bool) -> Self {
+        Self {
+            open: if muted { 0. } else { 1. },
+            step: 1. / (rate as f32 * 0.005),
+        }
+    }
+    fn apply<T: SizedSample + FromSample<f32>>(
+        &mut self,
+        buf: &mut [T],
+        channels: usize,
+        muted: bool,
+    ) {
+        let step = if muted { -self.step } else { self.step };
+        for frame in buf.chunks_mut(channels) {
+            if self.open == 1. && !muted {
+                return;
+            }
+            self.open = (self.open + step).clamp(0., 1.);
+            for s in frame {
+                *s = if self.open == 0. {
+                    T::EQUILIBRIUM
+                } else {
+                    s.mul_amp(cpal::Sample::to_sample(self.open))
+                };
+            }
+        }
+    }
+}
+#[test]
+fn the_speaker_switch_fades_and_never_touches_a_sample_while_on() {
+    let song: Vec<i16> = (0..2000).map(|i| 9000 + i).collect();
+    let mut mute = Mute::new(48_000, false);
+    let mut heard = song.clone();
+    mute.apply(&mut heard, 2, false);
+    assert_eq!(heard, song);
+    mute.apply(&mut heard, 2, true);
+    assert!(heard[0] > 8900 && heard[480..].iter().all(|&s| s == 0));
+    assert!(heard.windows(3).all(|w| (w[0] - w[2]).abs() < 60));
+    let mut back = song.clone();
+    mute.apply(&mut back, 2, false);
+    assert!(back[0] < 100 && back[482..] == song[482..]);
 }
 #[cfg(test)]
 fn device_writer<T: SizedSample + FromSample<f32>>(

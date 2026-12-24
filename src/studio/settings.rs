@@ -183,7 +183,12 @@ pub(super) const GUIDE: &str = "https://github.com/cristonj/Vibe-DAW/blob/main/d
 
 impl Studio {
     pub(super) fn restore_defaults(&mut self, ctx: &Context) {
-        self.producer.set_studio_prefs(StudioPrefs::default());
+        // Favorites are the musician's own, not a setting to put back.
+        let volumes = self.producer.studio_prefs().volumes;
+        self.producer.set_studio_prefs(StudioPrefs {
+            volumes,
+            ..Default::default()
+        });
         self.producer.set_devices(Default::default());
         self.apply_devices();
         self.apply_prefs();

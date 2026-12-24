@@ -65,7 +65,7 @@ impl Studio {
         self.playing = true;
         self.beat = song.loop_start;
         let end = song.loop_end;
-        self.tell_metronome();
+        self.tell_speakers();
         player.start_song(song, self.beat, true, Some(end));
         self.section = Some(section);
     }
@@ -164,7 +164,7 @@ impl Studio {
         if self.playing {
             self.play_origin = self.beat;
         }
-        self.tell_metronome();
+        self.tell_speakers();
         self.sync();
     }
     /// Return to where playback started. Once there, go to bar 1.

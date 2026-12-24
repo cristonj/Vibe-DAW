@@ -95,6 +95,8 @@ pub(crate) struct StudioPrefs {
     pub autocomplete: [bool; 4],
     /// How loud sounds from the browser are on their own, in decibels.
     pub preview: f32,
+    /// Master volumes to come back to, loudest first.
+    pub volumes: Vec<f32>,
     /// Look for a new Vibe release at launch.
     pub check_updates: bool,
 }
@@ -124,6 +126,7 @@ impl Default for StudioPrefs {
             reopen_last: false,
             autocomplete: [true; 4],
             preview: 0.,
+            volumes: Vec::new(),
             check_updates: true,
         }
     }
@@ -155,6 +158,10 @@ impl StudioPrefs {
         self.length = fix(self.length, 1. / 64., 16., d.length);
         self.metronome.level = fix(self.metronome.level, 0.05, 1., d.metronome.level);
         self.preview = fix(self.preview, -40., 6., d.preview);
+        self.volumes.retain(|v| (-60.0..=12.).contains(v));
+        self.volumes.sort_by(|a, b| b.total_cmp(a));
+        self.volumes.dedup();
+        self.volumes.truncate(crate::studio::loudness::FAVORITES);
         self.interface = fix(self.interface, 0.75, 3., d.interface);
         self
     }

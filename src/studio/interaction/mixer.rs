@@ -224,10 +224,10 @@ fn the_master_volume_is_in_view_at_every_width_and_the_loop_resets_in_one_click(
         let out = h.tick(vec![]);
         let rail = if above {
             let next = Harness::ink(&out, "Save").left() - 26.;
-            pos2(next - 60., 24.)
+            pos2(next - 116., 24.)
         } else {
             let level = Harness::ink(&out, "— dBFS");
-            pos2(level.left() - 80., level.center().y)
+            pos2(level.left() - 166., level.center().y)
         };
         let before = h.studio.project.master_db;
         h.drag(rail, rail - vec2(18., 0.));
@@ -237,6 +237,28 @@ fn the_master_volume_is_in_view_at_every_width_and_the_loop_resets_in_one_click(
         }
         h.undo();
         assert_eq!(h.studio.project.master_db, before);
+        // The speaker is left of the slider and leaves the song alone.
+        let song = h.studio.project.clone();
+        for muted in [true, false] {
+            h.click_at(rail - vec2(66., 0.));
+            assert_eq!(h.studio.speakers.muted, muted, "{width}");
+        }
+        assert!(h.studio.project == song);
+        // The number right of it opens presets and favorites.
+        h.click_at(rail + vec2(84., 0.));
+        h.tick(vec![]);
+        h.click("-6 dB");
+        assert_eq!(h.studio.project.master_db, -6., "{width}");
+        let number = Harness::ink(&h.tick(vec![]), "Master volume");
+        let star = pos2(number.left() + 287., number.center().y);
+        h.click_at(star);
+        assert_eq!(h.studio.producer.studio_prefs().volumes, [-6.], "{width}");
+        h.click("0 dB");
+        assert_eq!(h.studio.project.master_db, 0.);
+        h.click_at(star);
+        assert_eq!(h.studio.producer.studio_prefs().volumes, [0., -6.]);
+        h.click_at(star);
+        assert_eq!(h.studio.producer.studio_prefs().volumes, [-6.]);
     }
     let mut h = Harness::new(1440., 1.);
     h.studio.show_producer = false;

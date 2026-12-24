@@ -96,6 +96,7 @@ pub struct Studio {
     /// The master volume has room in the top bar.
     pub(super) volume_above: bool,
     pub(crate) metronome: metronome::Metronome,
+    pub(crate) speakers: loudness::Speakers,
     pub(super) autoscroll: super::autoscroll::Autoscroll,
     pub lane: crate::automation::LaneEditor,
     /// The master in the shape of a track while its lane is edited.
@@ -214,6 +215,7 @@ impl Studio {
             follow_mode: crate::editor::FollowMode::Center,
             volume_above: true,
             metronome: Default::default(),
+            speakers: Default::default(),
             autoscroll: Default::default(),
             lane: Default::default(),
             master_lanes: Project::default().master_track(),
