@@ -318,7 +318,11 @@ Select an audio clip and open **Audio**. Use the magnifiers or drag the percenta
 
 **Match song tempo** lets you correct detected BPM, halve or double it, follow tempo changes, or fit a bar count. Stretch preserves pitch. Varispeed changes pitch and speed together. Enable **Keep voice character** to adjust formants independently. While processing, the raw waveform remains visible.
 
-**Audio tools** includes repair, tuning, alignment, estimated stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal. Repair and tuning use the original recording and preserve timing edits. Undo restores the previous recording. Alignment works between recordings with different sample rates. You can keep editing while a tool runs. Its result lands next to your edits. If you change the clip it is working on, Vibe asks whether to use the result anyway or run it again.
+**Audio tools** includes repair, tuning, alignment, estimated stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal.
+
+Repair, tuning, normalizing, quantizing and silence removal open a small panel first. Set the strength with a slider or type it. The loop button plays the clip on its own while you switch between **Before** and **After**, and the song changes only when you press **Apply**. For noise, clicks, hum, sibilance and breaths, **Removed** plays just what the tool takes out, so you can hear whether it takes too much. **Normalize** has targets for streaming, podcasts and broadcast, or type your own. The panel starts with the settings you applied last.
+
+Repair and tuning use the original recording and preserve timing edits. Undo restores the previous recording. Alignment works between recordings with different sample rates. You can keep editing while a tool runs. Its result lands next to your edits. If you change the clip it is working on, Vibe asks whether to use the result anyway or run it again.
 
 ### Formats and limits
 

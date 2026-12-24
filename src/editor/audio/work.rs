@@ -27,7 +27,7 @@ fn plain(c: &mut Clip) {
     (c.tint, c.link, c.group) = (None, None, None);
 }
 impl Reads {
-    fn same(&self, before: &Project, now: &Project) -> bool {
+    pub(super) fn same(&self, before: &Project, now: &Project) -> bool {
         let (a, b) = (self.heard(before), self.heard(now));
         a.is_some() && a == b
     }
@@ -130,8 +130,25 @@ impl Reads {
     }
 }
 
+/// Puts a change that was tried on `before` into the song.
+pub(super) fn land(
+    s: &mut Studio,
+    label: &str,
+    reads: Reads,
+    again: Option<Again>,
+    before: Arc<Project>,
+    song: Box<Project>,
+    message: String,
+) {
+    let edit = Edit {
+        before,
+        reads,
+        again,
+    };
+    finish(s, label.into(), s.tab(), edit, song, message);
+}
 /// Starts the same work on the song as it is now.
-type Again = Arc<dyn Fn(&Studio)>;
+pub(super) type Again = Arc<dyn Fn(&Studio)>;
 pub(crate) fn again(run: impl Fn(&Studio) + 'static) -> Option<Again> {
     Some(Arc::new(run))
 }

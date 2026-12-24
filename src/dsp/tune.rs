@@ -1,7 +1,7 @@
 //! Pitch correction for a single voice or monophonic line.
 use super::*;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tuning {
     /// Allowed pitch classes, C = 0. All twelve for chromatic.
     pub classes: [bool; 12],

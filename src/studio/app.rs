@@ -75,6 +75,8 @@ pub struct Studio {
     pub(super) mix: super::mix::MixDialog,
     pub(super) stem_options: audio::Stems,
     pub(crate) edits: std::cell::RefCell<crate::editor::audio::work::Slot>,
+    /// An audio tool being set up.
+    pub(crate) trial: Option<crate::editor::audio::trial::Trial>,
     pub(super) exports: super::exports::Exports,
     /// Work that failed, shown until it is dismissed or something succeeds.
     pub(crate) failure: Option<String>,
@@ -261,6 +263,7 @@ impl Studio {
             meters: Default::default(),
             prompt: Default::default(),
             section: None,
+            trial: None,
             glow: Default::default(),
             roll_focus: true,
             drum_lanes: vec![],

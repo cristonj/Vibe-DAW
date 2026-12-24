@@ -130,6 +130,10 @@ impl Studio {
             && self.frames == MENU_FRAME
             && std::env::var("VIBE_MENU").as_deref() == Ok(name)
     }
+    /// A picture waits for work that takes a moment.
+    pub(crate) fn capturing(&self) -> bool {
+        self.capture.is_some()
+    }
     fn capture(&mut self, ctx: &Context) {
         let Some(path) = &self.capture else { return };
         // Only a live viewport has the native device scale. Keep the OS setting untouched.

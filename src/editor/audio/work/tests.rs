@@ -61,7 +61,7 @@ fn repair(s: &Studio) {
             .id
             .0],
     );
-    jobs::run(s, ids, Tool::Clicks);
+    jobs::run(s, ids, Tool::Clicks(0.7));
 }
 
 #[test]

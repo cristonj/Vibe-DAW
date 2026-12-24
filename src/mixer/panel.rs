@@ -3,7 +3,10 @@ use crate::{
     audio,
     dsp::analysis,
     edit,
-    editor::audio::work::{self, Reads},
+    editor::audio::{
+        trial,
+        work::{self, Reads},
+    },
     model::*,
 };
 #[derive(Default)]
@@ -123,6 +126,7 @@ impl Studio {
             }
         }
         work::poll(ctx, self);
+        trial::show(ctx, self);
         self.effects_window(ctx);
         self.instrument_window(ctx);
     }
