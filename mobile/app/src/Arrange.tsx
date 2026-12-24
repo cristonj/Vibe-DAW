@@ -21,7 +21,7 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { barBeat, beatTime, musicalPosition, timeline } from "./motion";
-import { trackLabel } from "./spoken";
+import { clipLabel, trackLabel } from "./spoken";
 import { anchorScroll, headInView, laneWidth } from "./view";
 import type { Signal } from "./Signal";
 import Svg, { Rect, Path } from "react-native-svg";
@@ -32,6 +32,7 @@ import {
   type Track,
   type Song,
 } from "./state";
+import { MASTER } from "./mixQueue";
 import { Txt, s } from "./ui";
 import { c, tabular } from "./theme";
 
@@ -291,7 +292,10 @@ export function Arrange({
   playing,
   follow,
   setFollow,
+  loop,
 }: Select & {
+  /** The part that repeats, in seconds. */
+  loop?: { from: number; to: number };
   playing: boolean;
   follow: boolean;
   setFollow: (on: boolean) => void;
@@ -535,6 +539,54 @@ export function Arrange({
       length,
     ],
   );
+  // The lanes are one picture, so screen readers get each clip here.
+  const spoken = React.useMemo(
+    () =>
+      song.tracks.flatMap((t, i) =>
+        visibleTrack(i)
+          ? t.clips.map(
+              (clip, k) =>
+                x(clip.end) > left &&
+                x(clip.start) < right && (
+                  <View
+                    key={i + ":" + k}
+                    pointerEvents="none"
+                    accessible
+                    accessibilityRole="button"
+                    accessibilityLabel={clipLabel(
+                      clip.name,
+                      t.name,
+                      musicalPosition(song, clip.start + 1e-3).bar,
+                      musicalPosition(
+                        song,
+                        Math.max(clip.start, clip.end - 1e-3),
+                      ).bar,
+                    )}
+                    accessibilityActions={[
+                      { name: "activate", label: "Go to this clip" },
+                      ...(t.kind === "midi"
+                        ? [{ name: "notes", label: "Edit notes" }]
+                        : []),
+                    ]}
+                    onAccessibilityAction={(e) => {
+                      select(i);
+                      if (e.nativeEvent.actionName === "notes") piano(i, k);
+                      else seek(clip.start);
+                    }}
+                    style={{
+                      position: "absolute",
+                      left: x(clip.start),
+                      width: Math.max(1, x(clip.end) - x(clip.start)),
+                      top: ruler + i * row,
+                      height: row,
+                    }}
+                  />
+                ),
+            )
+          : [],
+      ),
+    [song, visibleTrack, x, left, right, ruler, select, piano, seek],
+  );
   const head = x(time),
     bar = musicalPosition(song, time + 1e-6).bar;
   const reduced = useReducedMotion();
@@ -561,11 +613,7 @@ export function Arrange({
     if (playing) leave(false);
   }, [playing]);
   useEffect(() => {
-    if (
-      away &&
-      !dragging.current &&
-      headInView(head, offset.current, visible)
-    )
+    if (away && !dragging.current && headInView(head, offset.current, visible))
       leave(false);
   }, [away, head, visible]);
   useEffect(() => {
@@ -736,7 +784,8 @@ export function Arrange({
                       song,
                       Math.max(
                         1,
-                        bar + (e.nativeEvent.actionName === "increment" ? 1 : -1),
+                        bar +
+                          (e.nativeEvent.actionName === "increment" ? 1 : -1),
                       ),
                     ),
                   ),
@@ -765,6 +814,20 @@ export function Arrange({
             >
               <View pointerEvents="none" style={{ minHeight: tall }}>
                 {grid}
+                {loop && (
+                  <View
+                    style={{
+                      position: "absolute",
+                      left: x(loop.from),
+                      width: x(loop.to) - x(loop.from),
+                      top: strip,
+                      bottom: 0,
+                      backgroundColor: "#ffffff12",
+                      borderTopWidth: 3,
+                      borderColor: c.foreground,
+                    }}
+                  />
+                )}
                 <Animated.View
                   style={{
                     position: "absolute",
@@ -782,6 +845,7 @@ export function Arrange({
                 </Animated.View>
               </View>
             </Pressable>
+            {spoken}
           </View>
         </ScrollView>
       </View>
@@ -988,13 +1052,124 @@ function Slider({
     </>
   );
 }
-function Master({ signal }: { signal: Signal }) {
+/** The song's output: its meter, and its level when the computer allows it. */
+function Master({
+  signal,
+  level,
+  mix,
+}: {
+  signal: Signal;
+  level?: number;
+  mix: Mix;
+}) {
   const peak = React.useSyncExternalStore(
     signal.subscribe,
     signal.read,
     signal.read,
   );
   const db = peak ? 20 * Math.log10(peak) : -Infinity;
+  const [draft, move] = useState<number>();
+  const width = useRef(1),
+    last = useRef<number | undefined>(undefined);
+  const value = draft ?? level;
+  const set = (at: number) => {
+    const ratio = Math.min(1, Math.max(0, at / width.current));
+    // The same curve as the track faders, and zero is easy to hit.
+    const db = Math.round((72 * ratio ** 2 - 60) * 10) / 10;
+    move((last.current = Math.abs(db) < 0.4 ? 0 : db));
+  };
+  const pct = (db: number) =>
+    (Math.sqrt(Math.max(0, (60 + db) / 72)) * 100 + "%") as `${number}%`;
+  const text = (db: number) => (db <= -59.9 ? "-∞" : db.toFixed(1)) + " dB";
+  if (value !== undefined && supports("master"))
+    return (
+      <View style={[s.row, { paddingHorizontal: 12, height: 44, gap: 10 }]}>
+        <Txt role="micro" weight="bold">
+          Master
+        </Txt>
+        <View
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityLabel="Master volume"
+          accessibilityValue={{ text: text(value) }}
+          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+          onAccessibilityAction={(e) =>
+            mix(MASTER, {
+              volumeDb: Math.min(
+                12,
+                Math.max(
+                  -60,
+                  value + (e.nativeEvent.actionName === "increment" ? 1 : -1),
+                ),
+              ),
+            })
+          }
+          onLayout={(e) =>
+            (width.current = Math.max(1, e.nativeEvent.layout.width))
+          }
+          onStartShouldSetResponder={() => true}
+          onResponderGrant={(e) => set(e.nativeEvent.locationX)}
+          onResponderMove={(e) => set(e.nativeEvent.locationX)}
+          onResponderTerminationRequest={() => false}
+          onResponderTerminate={() => move((last.current = undefined))}
+          onResponderRelease={() => {
+            if (last.current !== undefined) {
+              feel("pick");
+              mix(MASTER, { volumeDb: last.current });
+            }
+            move((last.current = undefined));
+          }}
+          style={{ flex: 1, height: 44, justifyContent: "center" }}
+        >
+          <View pointerEvents="none">
+            <View
+              style={{
+                height: 8,
+                borderRadius: 4,
+                backgroundColor: "#090909",
+                overflow: "hidden",
+              }}
+            >
+              <View
+                style={{
+                  height: 8,
+                  width: pct(Math.min(12, db)),
+                  backgroundColor: db > -1 ? c.warning : c.emerald,
+                }}
+              />
+            </View>
+            <View
+              style={{
+                position: "absolute",
+                left: pct(value),
+                marginLeft: -7,
+                top: -8,
+                width: 14,
+                height: 24,
+                borderRadius: 4,
+                backgroundColor: "#a9a9a9",
+                borderTopWidth: 2,
+                borderTopColor: "#cecece",
+                borderBottomWidth: 3,
+                borderBottomColor: "#5a5a5a",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <View
+                style={{ width: 2, height: 15, backgroundColor: "#181818" }}
+              />
+            </View>
+          </View>
+        </View>
+        <Txt
+          role="micro"
+          style={[tabular, { minWidth: 54, textAlign: "right" }]}
+        >
+          {text(value)}
+        </Txt>
+      </View>
+    );
   return (
     <View style={[s.row, { paddingHorizontal: 12, height: 25 }]}>
       <Txt role="micro" weight="bold">
@@ -1157,7 +1332,7 @@ export const Mixer = memo(function Mixer({
           ),
         )}
       </ScrollView>
-      <Master signal={signal} />
+      <Master signal={signal} level={song.masterDb} mix={mix} />
     </View>
   );
 });

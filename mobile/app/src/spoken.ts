@@ -10,6 +10,15 @@ export const noteLabel = (pitch: string, place: string, beats: number) =>
   (beats === 1 ? " beat" : " beats");
 export const trackLabel = (name: string, clips: number) =>
   "Select " + name + ", " + clips + (clips === 1 ? " clip" : " clips");
+export const clipLabel = (
+  clip: string,
+  track: string,
+  first: number,
+  last: number,
+) =>
+  [clip, track, first === last ? "bar " + first : `bars ${first} to ${last}`]
+    .filter(Boolean)
+    .join(", ");
 export const clockLabel = (seconds: number) => {
   const whole = Math.max(0, Math.floor(seconds)),
     minutes = Math.floor(whole / 60);

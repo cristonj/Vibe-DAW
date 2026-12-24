@@ -68,3 +68,47 @@ export function applied(rows: RackRow[], edit: RackEdit): RackRow[] {
       : row,
   );
 }
+
+/** A bar as the computer sent it, and what someone changed in it. */
+export type RackBar = {
+  rows: RackRow[];
+  edits: RackEdits;
+  /** The song these rows came from. Steps toggle, so old rows would lie. */
+  revision?: string;
+};
+export type RackBars = Readonly<Record<number, RackBar>>;
+
+/** Everything unsaved, bar by bar. */
+export const allChanges = (bars: RackBars, names: string[]) =>
+  Object.entries(bars).flatMap(([bar, { rows, edits }]) =>
+    rackChanges(edits, rows, names, Number(bar)),
+  );
+/** Makes one bar sound like another. Bars of different lengths share what fits. */
+export function copyBar(from: RackBar, to: RackBar, names: string[]): RackBar {
+  const edits: Record<string, RowEdit> = {};
+  for (const row of to.rows) {
+    const track = names[row.track],
+      source = from.rows.find((r) => rowKey(r) === rowKey(row));
+    edits[rowKey(row)] = {
+      track,
+      wants: Object.fromEntries(
+        row.hits.map((_, i) => [
+          i,
+          source ? !!stepOn(from.edits, source, track, i) : false,
+        ]),
+      ),
+    };
+  }
+  return { ...to, edits };
+}
+export const clearRow = (
+  edits: RackEdits,
+  row: RackRow,
+  track: string,
+): RackEdits => ({
+  ...edits,
+  [rowKey(row)]: {
+    track,
+    wants: Object.fromEntries(row.hits.map((_, i) => [i, false])),
+  },
+});

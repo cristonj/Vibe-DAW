@@ -176,11 +176,23 @@ export function Wordmark({
   );
 }
 /** Header options for a bare wordmark. iOS 26 wraps header items in glass otherwise. */
-export const headerMark = (width: number, signal?: Signal) => ({
+export const headerMark = (
+  width: number,
+  signal?: Signal,
+  before?: React.ReactNode,
+) => ({
   headerRightBackgroundVisible: false,
   headerRight: () => (
     // The iOS navigation bar already insets its items.
-    <View style={{ paddingRight: native ? 0 : 16 }}>
+    <View
+      style={{
+        paddingRight: native ? 0 : 16,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+      }}
+    >
+      {before}
       <Wordmark width={width} signal={signal} />
     </View>
   ),

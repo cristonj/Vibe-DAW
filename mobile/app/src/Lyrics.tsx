@@ -113,11 +113,7 @@ function Button({
   const brand = label === "Play";
   const pause = label === "Pause";
   const ink =
-    brand || pause
-      ? c.onPrimary
-      : active === false
-        ? c.muted
-        : c.foreground;
+    brand || pause ? c.onPrimary : active === false ? c.muted : c.foreground;
   return (
     <Key
       label={spoken}
@@ -235,7 +231,8 @@ function Stage({
   seek,
   song,
   close,
-}: { lines: Line[]; close: () => void } & Omit<Props, "save">) {
+  save,
+}: { lines: Line[]; close: () => void } & Props) {
   const [recording, lock] = useState(false);
   const [d, set] = useState(displayPreferences),
     [display, show] = useState(false),
@@ -606,7 +603,7 @@ function Stage({
             </Key>
           ))}
           {Platform.OS === "ios" && (
-            <Takes {...{ song, time, playing, toggle }} busy={lock} />
+            <Takes {...{ song, time, playing, toggle, save }} busy={lock} />
           )}
         </View>
       </View>
@@ -820,7 +817,7 @@ export default function Lyrics({
       </ScrollView>
       {stage && !!lines.length && (
         <Stage
-          {...{ lines, time, playing, toggle, seek, song }}
+          {...{ lines, time, playing, toggle, seek, song, save }}
           close={() => open(false)}
         />
       )}
@@ -1104,7 +1101,8 @@ export default function Lyrics({
                             label={
                               word.pitch == null
                                 ? "Set melody"
-                                : "Clear " + pitchName(word.pitch, flatKey(song.key))
+                                : "Clear " +
+                                  pitchName(word.pitch, flatKey(song.key))
                             }
                             on={() =>
                               change({ pitch: word.pitch == null ? 60 : null })

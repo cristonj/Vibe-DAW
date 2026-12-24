@@ -210,6 +210,7 @@ impl Studio {
                 );
                 ensure!(a.answer_thread(id, text), "Producer already went on.");
             }
+            "producer.queue" => a.phone_queue(cmd)?,
             "producer.decide" => bail!("Producer's edits are already in the song."),
             _ => bail!("Unsupported Connect operation"),
         }
@@ -218,6 +219,52 @@ impl Studio {
 }
 
 impl Producer {
+    /// Edits, reorders or removes waiting messages. `was` is what the phone saw.
+    fn phone_queue(&mut self, cmd: &Value) -> Result<()> {
+        #[derive(serde::Deserialize)]
+        struct Item {
+            from: usize,
+            text: String,
+        }
+        let id = self.phone_target(cmd)?.id();
+        let a = if self.chat_id == id {
+            self
+        } else {
+            let mut chats = self.chats.iter_mut();
+            chats.find(|a| a.chat_id == id).context("Missing thread")?
+        };
+        let was: Vec<String> = serde_json::from_value(cmd["was"].clone())?;
+        let now: Vec<Item> = serde_json::from_value(cmd["now"].clone())?;
+        ensure!(
+            a.followups.iter().map(|(s, _)| s).chain(&a.queue).eq(&was),
+            "Producer already started one of these. Look at the queue again."
+        );
+        let mut seen = std::collections::BTreeSet::new();
+        for item in &now {
+            ensure!(
+                item.from < was.len() && seen.insert(item.from),
+                "Invalid queue"
+            );
+            let text = item.text.trim();
+            ensure!(
+                !text.is_empty() && text.chars().count() <= MAX_PROMPT_CHARS,
+                "Enter a shorter, non-empty message."
+            );
+        }
+        // Messages that send by themselves stay ahead of drafts kept for later.
+        let (sending, drafts) = (a.followups.clone(), a.queue.len());
+        a.followups.clear();
+        a.queue.clear();
+        for Item { from, text } in now {
+            let text = text.trim().to_owned();
+            match sending.get(from) {
+                Some((_, focus)) => a.followups.push((text, focus.clone())),
+                None => a.queue.push(text),
+            }
+        }
+        debug_assert!(a.queue.len() <= drafts);
+        Ok(())
+    }
     fn phone_choice(&self, choice: &Value) -> Result<(Provider, Connected)> {
         let provider = Provider::ALL
             .into_iter()
@@ -481,4 +528,43 @@ fn phone_parts() {
         assert!(result.iter().any(|v| v["kind"] == kind), "{kind}");
     }
     assert_eq!(result.iter().filter(|v| v["kind"] == "track").count(), 2);
+}
+
+#[test]
+fn phones_edit_the_waiting_messages() {
+    let mut a = Producer::default().fresh();
+    a.assign_phone_ids();
+    let focus = crate::producer::MessageFocus {
+        track: 3,
+        ..Default::default()
+    };
+    a.followups = vec![("One".into(), Default::default()), ("Two".into(), focus)];
+    a.queue = vec!["Draft".into()];
+    let ask = |a: &mut Producer, now: Value| {
+        let was = json!(["One", "Two", "Draft"]);
+        let thread = a.phone_id();
+        a.phone_queue(&json!({"type":"producer.queue","thread":thread,"was":was,"now":now}))
+    };
+    let kept = |a: &Producer| {
+        a.followups
+            .iter()
+            .map(|(s, f)| (s.clone(), f.track))
+            .collect::<Vec<_>>()
+    };
+    assert!(ask(&mut a, json!([{"from":0,"text":"a"},{"from":0,"text":"b"}])).is_err());
+    assert!(ask(&mut a, json!([{"from":0,"text":" "}])).is_err());
+    assert_eq!(kept(&a).len(), 2);
+    ask(
+        &mut a,
+        json!([{"from":1,"text":"Two"},{"from":2,"text":"Draft"},{"from":0,"text":"One more"}]),
+    )
+    .unwrap();
+    // A message keeps the place it was about.
+    assert_eq!(
+        kept(&a),
+        [("Two".to_owned(), 3), ("One more".to_owned(), 0)]
+    );
+    assert_eq!(a.queue, ["Draft"]);
+    // Producer moved on, so the phone looks again first.
+    assert!(ask(&mut a, json!([])).is_err());
 }

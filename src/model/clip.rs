@@ -11,13 +11,9 @@ pub fn drum_rows(clip: &Clip) -> Vec<(u8, String)> {
             present[n.pitch as usize] = true;
             rows.push((
                 n.pitch,
-                match n.pitch {
-                    35 => "Kick 2".into(),
-                    40 => "Snare 2".into(),
-                    47 => "Perc".into(),
-                    51 => "Ride".into(),
-                    70 => "Shaker".into(),
-                    n => format!("Hit {n}"),
+                match EXTRA_DRUMS.iter().find(|(pitch, _)| *pitch == n.pitch) {
+                    Some((_, name)) => (*name).into(),
+                    None => format!("Hit {}", n.pitch),
                 },
             ));
         }
@@ -33,6 +29,49 @@ pub const DRUMS: [(u8, &str); 8] = [
     (45, "Tom"),
     (37, "Rim"),
     (49, "Crash"),
+];
+
+/// The rest of the General MIDI kit, for files and drum sounds that use it.
+const EXTRA_DRUMS: [(u8, &str); 39] = [
+    (35, "Kick 2"),
+    (40, "Snare 2"),
+    (41, "Floor tom"),
+    (43, "Floor tom 2"),
+    (44, "Pedal hat"),
+    (47, "Perc"),
+    (48, "High tom"),
+    (50, "High tom 2"),
+    (51, "Ride"),
+    (52, "China"),
+    (53, "Ride bell"),
+    (54, "Tambourine"),
+    (55, "Splash"),
+    (56, "Cowbell"),
+    (57, "Crash 2"),
+    (58, "Vibraslap"),
+    (59, "Ride 2"),
+    (60, "High bongo"),
+    (61, "Low bongo"),
+    (62, "Muted conga"),
+    (63, "Open conga"),
+    (64, "Low conga"),
+    (65, "High timbale"),
+    (66, "Low timbale"),
+    (67, "High agogo"),
+    (68, "Low agogo"),
+    (69, "Cabasa"),
+    (70, "Shaker"),
+    (71, "Short whistle"),
+    (72, "Long whistle"),
+    (73, "Short guiro"),
+    (74, "Long guiro"),
+    (75, "Claves"),
+    (76, "High block"),
+    (77, "Low block"),
+    (78, "Muted cuica"),
+    (79, "Open cuica"),
+    (80, "Muted triangle"),
+    (81, "Open triangle"),
 ];
 
 /// Colors a note can carry besides its track's own.

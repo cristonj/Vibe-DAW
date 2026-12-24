@@ -2,9 +2,10 @@
 // ComposerModelControl.tsx, ThreadComposer.tsx, ThreadQueueControl.tsx and
 // floating-working-control.tsx. See THIRD_PARTY.md.
 import React, { useState } from "react";
-import { Platform, Pressable, ScrollView, TextInput, View } from "react-native";
+import { Platform, Pressable, TextInput, View } from "react-native";
 import { BrandFill } from "./Brand";
-import { Glass, IconButton, Sheet, Txt } from "./ui";
+import { Queue } from "./Queue";
+import { Glass, IconButton, Txt } from "./ui";
 import { c, font, type } from "./theme";
 import {
   IconArrowUp,
@@ -205,14 +206,16 @@ export function Floating({
   queue,
   away,
   scroll,
+  change,
 }: {
   offline: string;
   queue: string[];
+  change?: React.ComponentProps<typeof Queue>["save"];
   away: boolean;
   scroll: () => void;
 }) {
   const [open, show] = useState(false);
-  if (!offline && !queue.length && !away) return null;
+  if (!offline && !queue.length && !away && !open) return null;
   return (
     <View
       pointerEvents="box-none"
@@ -295,40 +298,7 @@ export function Floating({
           />
         </Glass>
       )}
-      <Sheet open={open} close={() => show(false)}>
-        <Txt role="title" weight="bold">
-          Queued
-        </Txt>
-        <Txt role="footnote" color={c.muted} style={{ marginTop: 4 }}>
-          Producer starts these in order when it is free.
-        </Txt>
-        <ScrollView style={{ maxHeight: 320, marginTop: 12 }}>
-          {queue.map((text, i) => (
-            <View
-              key={i}
-              style={{
-                flexDirection: "row",
-                gap: 12,
-                paddingVertical: 14,
-                borderTopWidth: i ? 1 : 0,
-                borderColor: c.border,
-              }}
-            >
-              <Txt role="footnote" color={c.muted}>
-                {i + 1}
-              </Txt>
-              <Txt role="footnote" style={{ flex: 1 }} numberOfLines={3}>
-                {text}
-              </Txt>
-            </View>
-          ))}
-          {!queue.length && (
-            <Txt role="footnote" color={c.muted}>
-              Nothing is queued.
-            </Txt>
-          )}
-        </ScrollView>
-      </Sheet>
+      {open && <Queue queue={queue} save={change} close={() => show(false)} />}
     </View>
   );
 }

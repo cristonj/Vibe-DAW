@@ -10,6 +10,10 @@ use std::{collections::HashMap, fs, time::SystemTime};
 const LISTED: usize = 1000;
 /// How long a decoded song waits in memory for the next request.
 const KEEP: Duration = Duration::from_secs(300);
+/// Songs with more decoded audio than this make room before they load again.
+const HEAVY: usize = 512 << 20;
+/// Where songs deleted from a phone go, beside the ones that stay.
+const DELETED: &str = "Deleted songs";
 
 #[derive(Clone)]
 pub(super) struct Library {
@@ -26,6 +30,7 @@ struct Shared {
     open: Mutex<Option<Open>>,
     summaries: Mutex<Vec<(PathBuf, Stamp, Vec<u8>)>>,
     snippets: Mutex<Previews>,
+    undo: Mutex<steps::Undo>,
 }
 use crate::files::FileStamp as Stamp;
 fn stamp(path: &Path) -> Result<Stamp> {
@@ -80,6 +85,7 @@ pub(super) struct Prepared {
     path: PathBuf,
     before: Stamp,
     head: Head,
+    change: Mutex<Option<steps::Change>>,
 }
 struct Open {
     path: PathBuf,
@@ -261,6 +267,7 @@ impl Library {
         let revision = cmd["revision"].clone();
         match cmd["type"].as_str() {
             Some("song.new") => self.create(cmd),
+            Some("song.copy") => self.copy(cmd),
             Some("list") => {
                 let items: Vec<_> = self.list()?.into_iter().map(|(song, _)| song).collect();
                 encode(
@@ -360,8 +367,12 @@ impl Library {
             o.used = Instant::now();
             return Ok((o.head.wire(id, &before), o.project.clone()));
         }
-        // Make room before decoding another song.
-        *open = None;
+        // Make room before decoding another song. The same song from before the
+        // computer changed it is one step back for the phone.
+        let old = open.take().filter(|o| {
+            let audio = o.project.samples.iter().map(|s| s.pcm_bytes());
+            o.path == path && audio.sum::<usize>() < HEAVY
+        });
         let bytes = files::read_limited(&path, files::MAX_FILE)?;
         let (head, project) = thread::scope(|s| {
             let head = s.spawn(|| Head::new(&bytes));
@@ -369,11 +380,22 @@ impl Library {
             (head.join(), project)
         });
         let head = head.map_err(|_| anyhow::anyhow!("Could not read this song"))??;
-        let project = project?.0;
+        let mut project = project?.0;
         ensure!(
             stamp(&path)? == before,
             "The song changed. Refresh the project list."
         );
+        if let Some(old) = old {
+            steps::share(&mut project, &old.project);
+            if old.project != project {
+                self.shared.undo.lock().unwrap().replaced(
+                    id,
+                    json!(old.head.revision),
+                    old.project,
+                    &json!(head.revision),
+                );
+            }
+        }
         let wire = head.wire(id, &before);
         *open = Some(Open {
             path,
@@ -385,11 +407,11 @@ impl Library {
         Ok((wire, project))
     }
     /// Serialize, hash and flush away from the interface and host lock.
-    pub(super) fn prepare(&self, id: &str, p: Project, revision: &Value) -> Result<Prepared> {
+    pub(super) fn prepare(&self, id: &str, p: Project, change: steps::Change) -> Result<Prepared> {
         let path = self.path(id)?;
         let (before, current) = self.head(&path)?;
         ensure!(
-            &current.revision == revision,
+            current.revision == change.from,
             "The song changed. Reopen it before editing."
         );
         let file =
@@ -415,6 +437,7 @@ impl Library {
             path,
             before,
             head,
+            change: Mutex::new(Some(change)),
         })
     }
 
@@ -440,6 +463,10 @@ impl Library {
         file.persist(path)?;
         let stamp = stamp(path)?;
         let wire = edit.head.wire(id, &stamp);
+        if let Some(change) = edit.change.lock().unwrap().take() {
+            let mut undo = self.shared.undo.lock().unwrap();
+            undo.committed(id, change, &wire["revision"]);
+        }
         if let Ok(mut heads) = self.shared.heads.try_lock()
             && let Some(heads) = heads.as_mut()
         {
@@ -462,6 +489,84 @@ impl Library {
         if open.as_ref().is_some_and(|o| o.used.elapsed() >= KEEP) {
             *open = None;
         }
+        self.shared.undo.lock().unwrap().rest();
+    }
+    /// The song one step before or after this revision.
+    pub(super) fn step(&self, id: &str, revision: &Value, redo: bool) -> Result<Project> {
+        self.shared.undo.lock().unwrap().step(id, revision, redo)
+    }
+    /// The phone's view of a song, with what Undo and Redo would do.
+    pub(super) fn summarize(&self, id: &str, head: &Value, p: &Project) -> Value {
+        let mut song = summary(head, p);
+        self.shared.undo.lock().unwrap().describe(id, &mut song);
+        json!({"type":"result","song":song})
+    }
+    /// Puts a song in the folder for deleted ones, where the computer can still
+    /// find it. Studio has checked that the song is closed.
+    pub(super) fn delete(&self, id: &str, revision: &Value, deadline: Instant) -> Result<Value> {
+        ensure!(Instant::now() < deadline, "Request expired");
+        let path = self.path(id)?;
+        let (stamp, head) = self.head(&path)?;
+        ensure!(
+            head.revision == *revision,
+            "The song changed. Refresh the list and look again before deleting it."
+        );
+        let folder = path
+            .parent()
+            .context("Missing project folder")?
+            .join(DELETED);
+        fs::create_dir_all(&folder)?;
+        let safe: String = head
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || " -_()'".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(80)
+            .collect();
+        let name = match safe.trim() {
+            "" => "Untitled",
+            name => name,
+        };
+        let to = (1..10_000)
+            .map(|n| match n {
+                1 => folder.join(format!("{name}.vibe")),
+                n => folder.join(format!("{name} {n}.vibe")),
+            })
+            .find(|p| !p.exists())
+            .context("Empty the Deleted songs folder on the computer first.")?;
+        fs::rename(&path, to)?;
+        self.shared.undo.lock().unwrap().forget(id);
+        self.shared.own.lock().unwrap().remove(id);
+        self.shared.open.lock().unwrap().take_if(|o| o.path == path);
+        Ok(head.wire(id, &stamp))
+    }
+    /// A second song that starts out the same.
+    fn copy(&self, cmd: &Value) -> Result<Vec<u8>> {
+        let from = cmd["id"].as_str().context("Missing song")?;
+        let name = cmd["name"].as_str().unwrap_or_default().trim();
+        let (_, mut p) = self.load(from)?;
+        ensure!(
+            !name.is_empty() && name != p.name,
+            "Give the copy its own name."
+        );
+        p.name = name.into();
+        self.add(p)
+    }
+    /// Saves a new song in the shared folder.
+    pub(super) fn add(&self, p: Project) -> Result<Vec<u8>> {
+        p.validate()?;
+        let id = format!("{:032x}", u128::from_le_bytes(random()?));
+        let path = self.path(&id)?;
+        files::save_checked(&p, &path, || {
+            ensure!(!path.try_exists()?, "Project already exists");
+            Ok(())
+        })?;
+        encode(self.summarize(&id, &self.read(&id)?.0, &p))
     }
     pub(super) fn song(&self, id: &str) -> Result<Vec<u8>> {
         let path = self.path(id)?;
@@ -474,7 +579,7 @@ impl Library {
             return Ok(bytes);
         }
         let (head, p) = self.load(id)?;
-        let bytes = encode(json!({"type":"result","song":summary(&head,&p)}))?;
+        let bytes = encode(self.summarize(id, &head, &p))?;
         let mut all = self.shared.summaries.lock().unwrap();
         all.retain(|(p, _, _)| *p != path);
         if all.len() >= 24 {
@@ -626,7 +731,7 @@ pub(super) fn summary(head: &Value, p: &Project) -> Value {
                 .map(|t| json!({"beat":t.beat,"second":sec(t.beat),"bpm":t.bpm,"ramp":t.ramp})),
         )
         .collect();
-    json!({"truncated":truncated,"id":head["id"],"revision":head["revision"],"name":p.name,"bpm":p.bpm,"key":p.key,"meter":[meter.numerator,meter.denominator],"tempo":tempo,"meters":p.meter.changes(),"duration":sec(end(p)),"sections":sections,"lyrics":lyrics,"tracks":tracks})
+    json!({"truncated":truncated,"id":head["id"],"revision":head["revision"],"name":p.name,"bpm":p.bpm,"key":p.key,"masterDb":p.master_db,"meter":[meter.numerator,meter.denominator],"tempo":tempo,"meters":p.meter.changes(),"duration":sec(end(p)),"sections":sections,"lyrics":lyrics,"tracks":tracks})
 }
 fn wav(frames: &[[f32; 2]]) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();

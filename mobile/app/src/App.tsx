@@ -62,6 +62,7 @@ import { library, ago, type Item } from "./state";
 import { Wordmark, Launch, headerMark } from "./Brand";
 import * as SplashScreen from "expo-splash-screen";
 import { NewSong } from "./NewSong";
+import { SongMenu } from "./SongMenu";
 import Song from "./Song";
 import Thread from "./Thread";
 void SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -242,7 +243,9 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
       };
     }, [load]),
   );
-  const usage = supports("usage");
+  const usage = supports("usage"),
+    manage = supports("songs");
+  const names = React.useMemo(() => items.map((item) => item.name), [items]);
   React.useLayoutEffect(
     () =>
       navigation.setOptions({
@@ -370,42 +373,54 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
           </>
         }
         renderItem={({ item, index: i }) => (
-          <Row
-            key={item.id}
-            inset={74}
-            last={i === results.length - 1}
-            on={() => navigation.navigate("Song", item)}
-          >
-            <View style={[s.row, { gap: 14 }]}>
-              <View
-                style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: 12,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: c.subtle,
-                }}
-              >
-                <IconMusic size={20} color={c.foreground} />
-              </View>
-              <View style={s.fill}>
-                <Txt weight="medium" numberOfLines={2}>
-                  {item.name}
+          <View>
+            <Row
+              key={item.id}
+              inset={74}
+              last={i === results.length - 1}
+              on={() => navigation.navigate("Song", item)}
+            >
+              <View style={[s.row, { gap: 14 }]}>
+                <View
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: c.subtle,
+                  }}
+                >
+                  <IconMusic size={20} color={c.foreground} />
+                </View>
+                <View style={s.fill}>
+                  <Txt weight="medium" numberOfLines={2}>
+                    {item.name}
+                  </Txt>
+                  <Txt role="label" color={c.muted} style={{ marginTop: 2 }}>
+                    {item.bpm} BPM
+                    {duplicates.has(item.name)
+                      ? " · " + new Date(item.updatedAt).toLocaleString()
+                      : ""}
+                  </Txt>
+                </View>
+                <Txt role="label" color={c.muted}>
+                  {ago(item.updatedAt)}
                 </Txt>
-                <Txt role="label" color={c.muted} style={{ marginTop: 2 }}>
-                  {item.bpm} BPM
-                  {duplicates.has(item.name)
-                    ? " · " + new Date(item.updatedAt).toLocaleString()
-                    : ""}
-                </Txt>
+                {manage ? (
+                  <View style={{ width: 28 }} />
+                ) : (
+                  <IconChevronRight size={16} color={c.muted} />
+                )}
               </View>
-              <Txt role="label" color={c.muted}>
-                {ago(item.updatedAt)}
-              </Txt>
-              <IconChevronRight size={16} color={c.muted} />
-            </View>
-          </Row>
+            </Row>
+            {/* Beside the row, not inside, so VoiceOver can reach both. */}
+            {manage && (
+              <View style={{ position: "absolute", right: 8, top: 8 }}>
+                <SongMenu item={item} names={names} reload={load} />
+              </View>
+            )}
+          </View>
         )}
       />
     </>

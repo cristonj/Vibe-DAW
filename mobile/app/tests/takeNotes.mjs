@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  beatAt,
   countIn,
+  openTracks,
   placeFinder,
   readTake,
+  takeBeat,
   takeName,
   takePlace,
   writeTake,
@@ -16,13 +19,17 @@ test("a take keeps its name, mark and place in the song", () => {
     song: "s",
     name: "Second verse",
     start: 4.5,
+    beat: 9,
+    seconds: 12.5,
+    sent: "Vocals",
     revision: "r1",
     keep: true,
   };
   assert.deepEqual(readTake("s", take.id, writeTake(take)), take);
   assert.equal(takeName(take), "Second verse");
   assert.equal(takePlace(take, song), "Starts at bar 3.2");
-  assert.equal(takePlace({ ...take, start: -0.2 }, song), "Starts at bar 1.1");
+  const early = { ...take, beat: undefined, start: -0.2 };
+  assert.equal(takePlace(early, song), "Starts at bar 1.1");
 });
 test("older and damaged takes still list, without a position", () => {
   for (const text of [undefined, "", "{broken", "null", '{"start":"4"}']) {
@@ -58,4 +65,23 @@ test("the count-in follows the tempo and meter at the playhead", () => {
     later.notes.map((n) => n.start),
     [0, 0.5, 1, 1.5, 2, 2.5],
   );
+});
+test("a take goes to its beat, earlier by the delay, on a track with room", () => {
+  const take = { id: 1, song: "s", name: "", keep: false, start: 4.5 };
+  assert.equal(takeBeat(take, song), 9);
+  // The beat was saved, so a new tempo doesn't move it.
+  assert.equal(takeBeat({ ...take, beat: 9 }, { ...song, bpm: 90 }), 9);
+  assert.ok(Math.abs(takeBeat(take, song, 100) - 8.8) < 1e-9);
+  assert.equal(beatAt(song, -0.5), -1);
+  assert.ok(
+    Math.abs(takeBeat({ ...take, start: 0.05 }, song, 100) + 0.1) < 1e-9,
+  );
+  assert.equal(takeBeat({ ...take, start: undefined }, song, 100), undefined);
+  const tracks = [
+    { kind: "audio", clips: [{ start: 0, end: 4.5 }] },
+    { kind: "audio", clips: [{ start: 5, end: 6 }] },
+    { kind: "midi", clips: [] },
+    { kind: "audio", clips: [] },
+  ];
+  assert.deepEqual(openTracks({ ...song, tracks }, 9, 3), [0, 3]);
 });

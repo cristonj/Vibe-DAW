@@ -126,6 +126,105 @@ export function quantize(edit: MidiEdit, step: number) {
   };
 }
 
+/** Names from the General MIDI kit, as the desktop writes them. */
+const drums =
+  "Kick 2,Kick,Rim,Snare,Clap,Snare 2,Floor tom,Hat,Floor tom 2,Pedal hat,Tom,Open hat,Perc,High tom,Crash,High tom 2,Ride,China,Ride bell,Tambourine,Splash,Cowbell,Crash 2,Vibraslap,Ride 2,High bongo,Low bongo,Muted conga,Open conga,Low conga,High timbale,Low timbale,High agogo,Low agogo,Cabasa,Shaker,Short whistle,Long whistle,Short guiro,Long guiro,Claves,High block,Low block,Muted cuica,Open cuica,Muted triangle,Open triangle".split(
+    ",",
+  );
+export const drumName = (pitch: number): string | undefined =>
+  drums[pitch - 35];
+
+/** Notes picked in the piano roll, by their place in the list. */
+export type Picks = readonly number[];
+const each = (edit: MidiEdit, picks: Picks, change: (n: Tone) => Tone) => {
+  const chosen = new Set(picks);
+  return {
+    ...edit,
+    notes: edit.notes.map((n, i) => (chosen.has(i) ? change(n) : n)),
+  };
+};
+/** Moves the picked notes together. The first one to reach an edge stops all
+ * of them, so a chord keeps its shape. */
+export function moveNotes(
+  edit: MidiEdit,
+  picks: Picks,
+  beats: number,
+  semitones: number,
+) {
+  const chosen = picks.map((i) => edit.notes[i]).filter(Boolean);
+  if (!chosen.length) return edit;
+  const by = clamp(
+    beats,
+    -Math.min(...chosen.map((n) => n.start)),
+    Math.max(
+      0,
+      edit.beats - Math.max(...chosen.map((n) => n.start + n.duration)),
+    ),
+  );
+  const up = clamp(
+    semitones,
+    -Math.min(...chosen.map((n) => n.pitch)),
+    127 - Math.max(...chosen.map((n) => n.pitch)),
+  );
+  return each(edit, picks, (n) => ({
+    ...n,
+    start: n.start + by,
+    pitch: n.pitch + up,
+  }));
+}
+export function stretchNotes(
+  edit: MidiEdit,
+  picks: Picks,
+  beats: number,
+  step: number,
+) {
+  return each(edit, picks, (n) => ({
+    ...n,
+    duration: clamp(
+      n.duration + beats,
+      Math.min(step, n.duration),
+      Math.max(n.duration, edit.beats - n.start),
+    ),
+  }));
+}
+export const loudness = (edit: MidiEdit, picks: Picks, velocity: number) =>
+  each(edit, picks, (n) => ({ ...n, velocity }));
+export function removeNotes(edit: MidiEdit, picks: Picks) {
+  const chosen = new Set(picks);
+  return { ...edit, notes: edit.notes.filter((_, i) => !chosen.has(i)) };
+}
+/** Repeats the picked notes right after themselves, on the grid. The copies
+ * come back picked, so pressing again carries on. */
+export function duplicateNotes(edit: MidiEdit, picks: Picks, step: number) {
+  const chosen = picks.map((i) => edit.notes[i]).filter(Boolean);
+  if (!chosen.length) return { edit, picks };
+  const from = Math.min(...chosen.map((n) => n.start)),
+    to = Math.max(...chosen.map((n) => n.start + n.duration));
+  const length = Math.max(1, Math.ceil((to - from) / step - 1e-6)) * step;
+  const copies = chosen
+    .map(({ index, ...n }) => ({ ...n, start: n.start + length }))
+    .filter((n) => n.start + n.duration <= edit.beats + 1e-6);
+  const first = edit.notes.length;
+  return {
+    edit: { ...edit, notes: [...edit.notes, ...copies] },
+    picks: copies.length ? copies.map((_, i) => first + i) : picks,
+  };
+}
+/** Notes that a drawn box touches. */
+export function boxed(
+  notes: Tone[],
+  box: { from: number; to: number; low: number; high: number },
+) {
+  return notes.flatMap((n, i) =>
+    n.start < box.to &&
+    n.start + n.duration > box.from &&
+    n.pitch >= box.low &&
+    n.pitch <= box.high
+      ? [i]
+      : [],
+  );
+}
+
 // Render one short mono PCM buffer so chords share a sample clock on mobile.
 export function wav(
   notes: (Tone & { sound?: MidiEdit["sound"] })[],

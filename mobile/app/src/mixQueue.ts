@@ -7,6 +7,9 @@ export type MixPatch = Partial<
  * against another device reordering the tracks in the meantime. */
 export type Pending = ReadonlyMap<number, { name: string; patch: MixPatch }>;
 
+/** The master's place in the queue, next to the track numbers. */
+export const MASTER = -1;
+
 export function add(
   pending: Pending,
   track: number,
@@ -24,6 +27,7 @@ export function overlay(song: Song, pending: Pending): Song {
   if (!pending.size) return song;
   return {
     ...song,
+    masterDb: pending.get(MASTER)?.patch.volumeDb ?? song.masterDb,
     tracks: song.tracks.map((t, i) => {
       const move = pending.get(i);
       return move?.name === t.name ? { ...t, ...move.patch } : t;
@@ -53,7 +57,11 @@ export function record(
   song: Song,
   track: number,
   move: { name: string; patch: MixPatch },
-): MixEdit | undefined {
+): MixEdit | { kind: "master"; volumeDb: number } | undefined {
+  if (track === MASTER) {
+    const volumeDb = move.patch.volumeDb ?? song.masterDb;
+    return volumeDb === undefined ? undefined : { kind: "master", volumeDb };
+  }
   const t = song.tracks[track];
   if (t?.name !== move.name) return;
   const { volumeDb, pan, muted, solo } = t;
@@ -100,7 +108,8 @@ export function editQueue(host: {
           try {
             if (!edit)
               throw new SongChanged(
-                move.name + " moved or was removed. Its last change was dropped.",
+                move.name +
+                  " moved or was removed. Its last change was dropped.",
               );
             song = await host.send(song.revision, edit);
             show(settle(pending, track, move.patch));
@@ -135,7 +144,7 @@ export function editQueue(host: {
     accept,
     flush,
     mix(track: number, patch: MixPatch) {
-      const name = song?.tracks[track]?.name;
+      const name = track === MASTER ? "Master" : song?.tracks[track]?.name;
       if (name === undefined) return;
       show(add(pending, track, name, patch));
       timer ??= setTimeout(() => void flush(), host.delay ?? 300);

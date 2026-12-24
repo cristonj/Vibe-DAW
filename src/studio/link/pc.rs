@@ -11,6 +11,8 @@ use tokio::time::timeout;
 mod edit;
 mod library;
 mod score;
+mod steps;
+mod takes;
 #[cfg(test)]
 mod tests;
 mod tools;
@@ -147,7 +149,9 @@ async fn answer(
     let response = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
         let mut msg: Value = serde_json::from_slice(&request)?;
         ensure!(
-            msg["type"] == "save" || request.len() <= 6_100_000,
+            msg["type"] == "save"
+                || request.len() <= 6_100_000
+                || msg["edit"]["kind"] == "take" && request.len() <= 41_000_000,
             "Request too large."
         );
         drop(request);
@@ -188,7 +192,7 @@ async fn answer(
             );
             return encode(response);
         }
-        let studio = op.starts_with("producer.") || op == "song.edit";
+        let studio = op.starts_with("producer.") || matches!(op, "song.edit" | "song.delete");
         if studio || matches!(op, "preview" | "song" | "score" | "snippet") {
             let library = h.library.clone();
             let previews = h.previews.clone();
@@ -228,6 +232,7 @@ async fn answer(
                 let (songs, song, auth) = (library.clone(), id.clone(), host.clone());
                 let commit = host.clone();
                 let pending = edit.clone();
+                let delete = (op == "song.delete").then(|| msg["revision"].clone());
                 remote
                     .try_send(Remote {
                         command: msg.clone(),
@@ -246,6 +251,10 @@ async fn answer(
                                     "Device unlinked. Pair again."
                                 );
                                 return h.library.commit(&song, stage, deadline);
+                            }
+                            if let Some(revision) = &delete {
+                                let head = songs.delete(&song, revision, deadline)?;
+                                return Ok((head, Default::default()));
                             }
                             songs.load(&song)
                         }),
@@ -275,7 +284,7 @@ async fn answer(
                         let reply = result?;
                         return match edit {
                             Some(stage) => {
-                                encode(Link::phone_summary(&reply["song"], &stage.project))
+                                encode(library.summarize(&id, &reply["song"], &stage.project))
                             }
                             None => encode(reply),
                         };
@@ -283,7 +292,7 @@ async fn answer(
                 }
             }
         }
-        if matches!(op, "list" | "open") {
+        if matches!(op, "list" | "open" | "song.copy") {
             // Reading can take a while. Only writes need everyone to wait.
             let library = h.library.clone();
             drop(h);
