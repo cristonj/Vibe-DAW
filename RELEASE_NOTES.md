@@ -45,8 +45,8 @@ Vibe has a new look, a metronome, sound controls for its own instruments and a m
 
 ### Mac and Linux
 
-- **Mac:** quitting with **Cmd+Q** saves first, like closing the window. **Control+click** is a right-click. Shortcuts that macOS keeps for itself have new keys: **Option+Space** suggests, **Cmd+Shift+H** opens the history, and **Cmd+Shift+]** and **[** switch projects.
-- **Linux:** the window has a visible edge that no longer gets in the way of its buttons. The DEB package lets `.vibe` files open with a double-click. Updates choose the right package, and more audio interfaces work.
+- **Mac:** quitting with **Cmd+Q** saves first, like closing the window. **Control+click** is a right-click. Shortcuts that macOS keeps for itself have new keys: **Option+Space** suggests, **Cmd+Shift+H** opens the history, and **Cmd+Shift+]** and **[** switch projects. Songs open from Finder and the Dock, each in its own tab.
+- **Linux:** resize the window from every side and corner. The DEB package lets `.vibe` files open with a double-click. Updates choose the right package. You can paste pictures on Wayland, and Vibe tells you when your account can't use MIDI devices.
 
 ### iPhone companion · TestFlight 2.0.0
 
