@@ -504,7 +504,7 @@ impl Studio {
             .show(ctx, |ui| {
                 ui.set_min_size(ui.available_size());
                 close = dialogs::title_row(ui, "Sheet music", 14.);
-                let n = opt.active(&self.project).count();
+                let written = opt.active(&self.project).next().is_some();
                 ui.add_space(3.);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(8., 6.);
@@ -519,7 +519,7 @@ impl Studio {
                     let narrow = ui.max_rect().width() < 860.;
                     opt.controls(ui, self, narrow);
                     opt.zooms(ui, narrow);
-                    let ready = n > 0 && self.file_job.is_none();
+                    let ready = written && self.file_job.is_none();
                     let frame = glass_menu(ui);
                     let key = ui.add_enabled(ready, InkButton::new("Export").dropdown());
                     Popup::menu(&key)
@@ -539,7 +539,8 @@ impl Studio {
                 opt.pinch(ui, page);
                 ui.scope_builder(UiBuilder::new().max_rect(page), |ui| {
                     let (p, beat, playing) = (&self.project, self.beat, self.playing);
-                    let seek = if n == 0 {
+                    // Counted again: the list beside it can just have changed.
+                    let seek = if opt.active(p).next().is_none() {
                         let text = opt.empty(p);
                         ui.centered_and_justified(|ui| label(ui, &text));
                         None

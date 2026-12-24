@@ -59,14 +59,7 @@ pub(super) struct Room {
 impl Room {
     pub fn available(p: &Project, start: f32) -> Result<Self> {
         p.validate()?;
-        ensure!(
-            p.tracks.len() < MAX_TRACKS,
-            "Remove a track to make room for a recording."
-        );
-        ensure!(
-            p.tracks.iter().map(|t| t.clips.len()).sum::<usize>() < 4096,
-            "Remove a clip before recording."
-        );
+        Self::holds(p, 1)?;
         ensure!(
             start >= 0. && MAX_BEATS - start >= 0.01,
             "Move the playhead earlier in the song to record."
@@ -93,6 +86,22 @@ impl Room {
             bytes,
             seconds,
         })
+    }
+
+    /// Whether every one of `inputs` can get a track and a clip of its own. The
+    /// first needs a new track too when its clip does not fit on the chosen one.
+    pub fn holds(p: &Project, inputs: usize) -> Result<()> {
+        let clips: usize = p.tracks.iter().map(|t| t.clips.len()).sum();
+        let all = if inputs > 1 { " for every input" } else { "" };
+        ensure!(
+            p.tracks.len() + inputs <= MAX_TRACKS,
+            "Remove a track to make room{all} before recording."
+        );
+        ensure!(
+            clips + inputs <= 4096,
+            "Remove a clip to make room{all} before recording."
+        );
+        Ok(())
     }
 
     pub fn used_minutes(self) -> f64 {
@@ -799,6 +808,12 @@ mod tests {
             .map(|_| Track::new("a", Sound::Audio))
             .collect();
         assert!(Room::available(&p, 0.).is_err());
+        // Two inputs need two tracks, and two clips.
+        p.tracks.pop();
+        assert!(Room::holds(&p, 1).is_ok() && Room::holds(&p, 2).is_err());
+        p.tracks.truncate(1);
+        p.tracks[0].clips = vec![Clip::new("a", 0., 1.); 4095].into();
+        assert!(Room::holds(&p, 1).is_ok() && Room::holds(&p, 2).is_err());
         Ok(())
     }
 }

@@ -38,6 +38,12 @@ fn arrows_move_resize_and_walk_through_clips() {
         press(&mut h, Key::ArrowLeft, Modifiers::SHIFT);
     }
     assert_eq!(shape(&h).2, 4.);
+    // One that is already shorter than a step stays as it is.
+    let (t, c) = (h.studio.track, h.studio.clip.unwrap());
+    h.studio.project.tracks[t].clips[c].length = 1.;
+    press(&mut h, Key::ArrowLeft, Modifiers::SHIFT);
+    assert_eq!(shape(&h).2, 1.);
+    h.studio.project.tracks[t].clips[c].length = 4.;
     for _ in 0..9 {
         press(&mut h, Key::ArrowLeft, Modifiers::NONE);
     }

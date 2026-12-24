@@ -721,6 +721,7 @@ impl Studio {
         } else {
             r.plan.origin
         };
+        Room::holds(&self.project, r.routes.len())?;
         let mut limit = Room::available(&self.project, r.start)?.limit(rate, &r.routes);
         r.punch_limit = None;
         if r.plan.punch {

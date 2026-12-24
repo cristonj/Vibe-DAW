@@ -322,7 +322,9 @@ impl Studio {
         };
         if m.shift && x != 0 {
             drag.edge = 1;
-            drag.delta = step.max(self.snap.nudge(&self.project.meter, start) - (end - start));
+            // Down to one step. A clip that is already shorter stays as it is.
+            let least = self.snap.nudge(&self.project.meter, start) - (end - start);
+            drag.delta = step.max(least.min(0.));
         } else if x != 0 {
             // The first of the picked clips stops at the start of the song.
             let ids = self.clip_ids(i, j);

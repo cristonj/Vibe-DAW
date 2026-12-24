@@ -1993,6 +1993,38 @@ fn right_click_track_rename_text_box_stays_open_on_click() {
 }
 
 #[test]
+fn the_sheet_music_pages_empty_when_the_last_part_goes_off() {
+    let mut h = Harness::new(1440., 1.);
+    let mut c = Clip::new("Line", 0., 4.);
+    c.add(60, 0., 1., 0.8);
+    let track = &mut h.studio.project.tracks[0];
+    (track.name, track.clips) = ("Lead line".into(), vec![c].into());
+    h.studio.project.tracks.truncate(1);
+    let ctx = h.ctx.clone();
+    h.studio.open_score(&ctx);
+    h.tick(vec![]);
+    h.click("Title & paper");
+    h.click("Parts");
+    let out = h.tick(vec![]);
+    let mut row = out.shapes.iter().filter_map(|s| match &s.shape {
+        Shape::Text(t) if t.galley.text() == "Lead line" => Some(t.visual_bounding_rect()),
+        _ => None,
+    });
+    // The switch is left of the name in the list of parts.
+    let row = row.rfind(|r| (70. ..100.).contains(&r.left()));
+    let row = row.expect("the part in the list");
+    let music = |out: &FullOutput| {
+        let clef = |t: &str| t.starts_with(|c| ('\u{e050}'..='\u{e0ff}').contains(&c));
+        let text =
+            |s: &epaint::ClippedShape| matches!(&s.shape, Shape::Text(t) if clef(t.galley.text()));
+        out.shapes.iter().any(text)
+    };
+    assert!(music(&out));
+    h.click_at(pos2(row.left() - 35., row.center().y));
+    assert!(!music(&h.tick(vec![])));
+}
+
+#[test]
 fn a_title_for_the_sheet_music_stays_with_the_song_and_can_be_undone() {
     let mut h = Harness::new(1440., 1.);
     let ctx = h.ctx.clone();
