@@ -40,9 +40,9 @@ This page describes the latest work on `main`. See the [release notes](https://g
 - **An engine that keeps up.** The audio engine is native Rust. Our [stress test](docs/development.md#performance-checks) plays 98,304 notes on 48 channels while making more than 900 edits in eight seconds, with no missing audio frames.
 - **Compose.** Piano roll, step grid, a rack for every instrument, linked patterns, ghost notes, groove extraction, strum, arpeggiate, humanize, scale tools, and bends and slides for each note. Mix odd meters, tempo ramps and key changes in one song.
 - **Tab to complete music.** Write a couple of bars and press **Alt+P** to hear a continuation in your mix. Keep a word, a bar or the whole phrase with **Tab**. It runs locally for drums, melodies, lyrics and arrangements.
-- **Record.** 24-bit takes with count-in, punch, loop passes, ratings and comping. MIDI keyboards, pads and controllers connect by themselves.
+- **Record.** 24-bit takes with a metronome, count-in, punch, loop passes, ratings and comping. MIDI keyboards, pads and controllers connect by themselves.
 - **Edit audio.** Warp markers, time-stretch, pitch and formant shifts, vocal tuning, noise repair, beat and key detection, transient slicing and estimated stem separation, all on your computer.
-- **Mix.** VST® 3 instruments and effects, buses, eight sends per track, sidechain ducking, EQ, compression, gate, limiter, LUFS and true peak. Automate anything by drawing it or performing it on a hardware knob. Freeze heavy tracks.
+- **Mix and export.** VST® 3 instruments and effects, buses, eight sends per track, sidechain ducking, EQ, compression, gate, limiter, LUFS and true peak. Automate anything by drawing it or performing it on a hardware knob. Freeze heavy tracks. Export the song or a range to a loudness target.
 - **Select anything together.** Hold **Ctrl** to pick clips, tracks, notes, automation points or lyrics, then change them in one move. Right-click for a menu on everything.
 
 ### From performance to page

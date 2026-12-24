@@ -40,7 +40,7 @@ def quits(app):
         try:
             time.sleep(12)
             if vibe.poll() is not None:
-                raise ValueError(f"Vibe ended by itself with {vibe.returncode}")
+                sys.exit(f"Vibe ended by itself with {vibe.returncode}")
             asked = subprocess.run(["osascript", "-e", f'tell application id "{BUNDLE_ID}" to quit'],
                                    capture_output=True, text=True, timeout=30)
             # Vibe answers "not yet" to the system, then closes its own window.
