@@ -91,6 +91,8 @@ pub(crate) struct StudioPrefs {
     pub web_research: bool,
     pub reopen_last: bool,
     pub autocomplete: [bool; 4],
+    /// How loud sounds from the browser are on their own, in decibels.
+    pub preview: f32,
     /// Look for a new Vibe release at launch.
     pub check_updates: bool,
 }
@@ -117,6 +119,7 @@ impl Default for StudioPrefs {
             web_research: true,
             reopen_last: false,
             autocomplete: [true; 4],
+            preview: 0.,
             check_updates: true,
         }
     }
@@ -135,6 +138,7 @@ impl StudioPrefs {
         self.velocity = fix(self.velocity, 0.05, 1., d.velocity);
         self.length = fix(self.length, 1. / 64., 16., d.length);
         self.metronome.level = fix(self.metronome.level, 0.05, 1., d.metronome.level);
+        self.preview = fix(self.preview, -40., 6., d.preview);
         self.interface = fix(self.interface, 0.75, 3., d.interface);
         self
     }

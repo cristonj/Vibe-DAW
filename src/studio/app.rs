@@ -303,6 +303,10 @@ impl Studio {
                 Ok("producer") => s.producer.example(),
                 Ok("auto") => s.producer.example_auto(),
                 Ok("samples") => s.library.example(),
+                Ok("favorites") => {
+                    s.library.example();
+                    s.library.example_favorites();
+                }
                 Ok("reply") => s.producer.example_reply(&s.project),
                 Ok("patterns") => s.library.show_patterns(),
                 Ok("plug-in") => {

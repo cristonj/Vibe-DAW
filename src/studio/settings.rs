@@ -214,6 +214,7 @@ impl Studio {
         self.panes.collapsed = p.editor_collapsed;
         self.follow = p.follow;
         self.follow_mode = p.follow_mode;
+        self.library.level = p.preview;
         self.metronome = p.metronome;
     }
 
@@ -235,6 +236,7 @@ impl Studio {
             editor_collapsed: self.panes.collapsed,
             follow: self.follow,
             follow_mode: self.follow_mode,
+            preview: self.library.level,
             metronome: self.metronome,
             ..old
         }
