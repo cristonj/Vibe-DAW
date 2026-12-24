@@ -413,45 +413,53 @@ pub fn key(frames: &[Frame], rate: u32) -> Option<(String, f32)> {
             }
         }
     }
-    let mean = chroma.iter().sum::<f32>() / 12.;
-    if mean == 0. {
-        return None;
-    }
     let names = [
         "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
     ];
+    let &(root, minor, fit) = rank_keys(&chroma).first()?;
+    let mode = if minor { "minor" } else { "major" };
+    Some((
+        format!("{} {mode}", names[usize::from(root)]),
+        fit.clamp(0., 1.),
+    ))
+}
+
+/// Every key as (root, minor, fit), best first. Silence fits none.
+pub fn rank_keys(chroma: &[f32; 12]) -> Vec<(u8, bool, f32)> {
+    let mean = chroma.iter().sum::<f32>() / 12.;
     let mut scores = Vec::new();
-    for (mode, profile) in [
+    if mean == 0. {
+        return scores;
+    }
+    for (minor, profile) in [
         (
-            "major",
+            false,
             [
                 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
             ],
         ),
         (
-            "minor",
+            true,
             [
                 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
             ],
         ),
     ] {
         let avg = profile.iter().sum::<f32>() / 12.;
-        for (root, name) in names.iter().enumerate() {
+        for root in 0..12u8 {
             let (mut xy, mut xx, mut yy) = (0., 0., 0.);
             for k in 0..12 {
-                let x = chroma[(k + root) % 12] - mean;
+                let x = chroma[(k + usize::from(root)) % 12] - mean;
                 let y = profile[k] - avg;
                 xy += x * y;
                 xx += x * x;
                 yy += y * y
             }
-            scores.push((format!("{name} {mode}"), xy / (xx * yy).sqrt().max(1e-15)))
+            scores.push((root, minor, xy / (xx * yy).sqrt().max(1e-15)))
         }
     }
+    scores.sort_by(|a, b| b.2.total_cmp(&a.2));
     scores
-        .into_iter()
-        .max_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(s, v)| (s, v.clamp(0., 1.)))
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

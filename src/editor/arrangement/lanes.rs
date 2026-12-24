@@ -10,7 +10,6 @@ pub(super) struct Range {
     clipboard: Option<edit::Section>,
     pub lane: bool,
     anchor: Option<f32>,
-    key: String,
     /// The tempos the lane spans, kept still while a point is dragged.
     scale: Option<(f32, f32)>,
     /// Where a tempo point was picked up.
@@ -217,10 +216,13 @@ impl Range {
             if menu::clicked(ui, "Add tempo point") {
                 change = Some((None, b, Some(now(b)), false))
             }
-            field(ui, &mut self.key, 130., 24);
-            if menu::clicked(ui, "Set key here") {
-                key_change = Some((b, Some(self.key.clone())))
-            }
+            context::submenu(ui, "Set key here", |ui| {
+                let id = hit.id.with("key here");
+                let now = s.project.key_at(b);
+                if let Some(key) = key_picker::key_picker(ui, id, now, &s.project) {
+                    key_change = Some((b, Some(key)))
+                }
+            });
         });
         let mut prev = pos2(x0, y(s.project.bpm));
         let mut dragging = false;
@@ -353,6 +355,12 @@ impl Range {
                 Sense::click(),
             )
             .context_menu(|ui| {
+                context::submenu(ui, "Change key", |ui| {
+                    let id = hit.id.with(("key change", i));
+                    if let Some(key) = key_picker::key_picker(ui, id, &t.key, &s.project) {
+                        key_change = Some((t.beat, Some(key)))
+                    }
+                });
                 if menu::clicked(ui, "Remove key change") {
                     key_change = Some((t.beat, None))
                 }

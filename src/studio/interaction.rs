@@ -8,6 +8,7 @@ mod editing;
 mod find;
 mod grid;
 mod keys;
+mod song_key;
 mod tempo;
 
 struct Harness {
@@ -738,39 +739,6 @@ fn status_clock_and_editable_key_share_their_visible_centers_at_each_scale() {
         let left = slash.left() - clock.right();
         let right = total.left() - slash.right();
         assert!((left - right).abs() * scale <= 1.5);
-        let key = Harness::ink(&out, "F minor");
-        let face = out
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                Shape::Rect(r)
-                    if r.rect.contains(key.center())
-                        && r.rect.width() < 100.
-                        && r.rect.width() > key.width()
-                        && r.rect.height() < 36. =>
-                {
-                    Some(r.rect)
-                }
-                _ => None,
-            })
-            .expect("missing key field");
-        let centered = |out: &FullOutput, label: &str| {
-            let x = Harness::ink(out, label).center().x;
-            pos2(x, Harness::caps(out, label)).distance(face.center()) * scale < 1.
-        };
-        assert!(centered(&out, "F minor"));
-        h.studio.project.key = "G major".into();
-        let out = h.tick(vec![]);
-        let resting = Harness::ink(&out, "G major");
-        assert!(centered(&out, "G major"));
-        h.click("G major");
-        let focused = Harness::ink(&h.tick(vec![]), "G major");
-        assert!(
-            focused.center().distance(resting.center()) * scale < 1.6,
-            "{resting:?} vs {focused:?} at {scale}"
-        );
-        h.tick(vec![Event::Text("7".into())]);
-        assert!(h.studio.project.key.contains('7'));
     }
 }
 

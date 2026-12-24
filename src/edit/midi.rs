@@ -102,7 +102,7 @@ pub fn transpose(p: &mut Project, ids: &[ClipId], amount: i16, degrees: bool) ->
             let mut pitch = n.pitch as i16;
             if degrees {
                 let key = tools::scale(project.key_at(c.start + n.start))
-                    .context("Set a major or minor key first")?;
+                    .context("Set a song key first")?;
                 for _ in 0..amount.unsigned_abs() {
                     loop {
                         pitch += amount.signum();

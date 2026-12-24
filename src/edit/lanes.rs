@@ -53,7 +53,7 @@ pub fn key(p: &mut Project, beat: f32, key: Option<&str>) -> Result<String> {
     if let Some(k) = key {
         ensure!(
             tools::scale(k).is_some(),
-            "Use a major or minor key such as F# minor"
+            "Use a key such as F# minor or D dorian"
         );
         if beat == 0. {
             p.key = k.into()

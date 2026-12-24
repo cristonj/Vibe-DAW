@@ -102,7 +102,7 @@ impl Studio {
             Tool(e) => edit::piano_edit(&mut p, &ids, e)?,
             Snap if p.keys.is_empty() => {
                 let mask = tools::scale(p.key_at(0.))
-                    .ok_or_else(|| anyhow::anyhow!("Set a major or minor key first"))?;
+                    .ok_or_else(|| anyhow::anyhow!("Set a song key first"))?;
                 edit::piano_edit(&mut p, &ids, Edit::Snap(mask))?
             }
             Snap => {
@@ -531,7 +531,7 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
             ui.close();
         }
     } else {
-        ui.label("Set a major or minor key to snap");
+        ui.label("Set a song key to snap");
     }
     ui.separator();
     if ui

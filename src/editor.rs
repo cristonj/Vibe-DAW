@@ -13,6 +13,7 @@ pub(crate) mod context;
 pub(crate) mod cues;
 mod dock;
 mod grid;
+pub(crate) mod key_picker;
 pub(crate) mod menu;
 mod note_menu;
 pub(crate) mod rack;

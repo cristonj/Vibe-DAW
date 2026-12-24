@@ -143,14 +143,7 @@ impl Phrase<'_> {
                 prev_onsets[s] = 1.0;
             }
         }
-        let scale_root = self.scale.map_or(0, |s| s.degree(0).map_or(0, |_| 0));
-        let _ = scale_root;
-        let is_minor = self
-            .at
-            .p
-            .key_at(self.at.clip().start + self.at.cursor)
-            .to_lowercase()
-            .contains("min");
+        let is_minor = self.scale.is_some_and(|s| s.minor);
         let mut out = vec![];
         for (idx, target) in targets.iter().enumerate() {
             let start = self.at.p.meter.bar_start(target.index as u32 + 1);

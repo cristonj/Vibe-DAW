@@ -1,6 +1,42 @@
 use super::*;
 use crate::studio::shortcuts::Command;
 impl Studio {
+    fn key_button(&mut self, ui: &mut Ui, name: &str, width: f32) {
+        let known = crate::model::SongKey::parse(&self.project.key).is_some();
+        let label = if name.is_empty() { "Key" } else { name };
+        let color = if known || name.is_empty() { FG } else { AMBER };
+        let button = InkButton::new(RichText::new(label).color(color))
+            .truncate()
+            .min_size(vec2(width, 0.))
+            .dropdown();
+        let hit = ui
+            .add_sized(vec2(width, ui.spacing().interact_size.y), button)
+            .on_hover_text(if known {
+                format!("Song key · {}", self.project.key)
+            } else if name.is_empty() {
+                "Song key".into()
+            } else {
+                format!(
+                    "Vibe doesn't recognize \u{201c}{}\u{201d}, so scale highlighting is off",
+                    self.project.key
+                )
+            });
+        if ui
+            .data_mut(|d| d.remove_temp::<bool>(Id::new("song key")))
+            .is_some()
+        {
+            Popup::open_id(ui.ctx(), Popup::default_response_id(&hit));
+        }
+        Popup::menu(&hit)
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                let id = hit.id.with("key");
+                let now = self.project.key.clone();
+                if let Some(key) = key_picker::key_picker(ui, id, &now, &self.project) {
+                    self.project.key = key;
+                }
+            });
+    }
     pub(super) fn arrangement_header(
         &mut self,
         ui: &mut Ui,
@@ -29,7 +65,9 @@ impl Studio {
             };
             let gap = ui.spacing().item_spacing.x;
             let button_width = |s: &str| text_width(s, 13.) + 2. * ui.spacing().button_padding.x;
-            let mut spare = width - (4. * 30. + 76. + zoom::ZOOM_WIDTH + 5. * gap + 9.);
+            let key = key_picker::short_key(&self.project.key);
+            let key_width = (button_width(&key) + 15.).clamp(76., 130.);
+            let mut spare = width - (4. * 30. + key_width + zoom::ZOOM_WIDTH + 5. * gap + 9.);
             let mut fits = |extra: f32| {
                 if spare < extra {
                     return false;
@@ -126,8 +164,7 @@ impl Studio {
             {
                 self.library.open = !self.library.open;
             }
-            aligned_field(ui, &mut self.project.key, 62., 16, Align::Center)
-                .on_hover_text("Song key");
+            self.key_button(ui, &key, key_width);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.timeline_zoom(ui, width - 10.);
                 if show_grid {

@@ -1,28 +1,24 @@
 //! Read chords from the song and predict where the progression goes next.
 use super::*;
-use crate::model::{flats, note_name, parse_key};
+use crate::model::{SongKey, note_name};
 
-/// A diatonic major or natural minor key.
+/// The seven notes of a key.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Scale {
     root: u8,
     steps: [u8; 7],
-    minor: bool,
+    pub minor: bool,
     flats: bool,
 }
 
 impl Scale {
     pub fn parse(key: &str) -> Option<Self> {
-        let (root, minor) = parse_key(key)?;
+        let key = SongKey::parse(key)?;
         Some(Self {
-            root,
-            steps: if minor {
-                [0, 2, 3, 5, 7, 8, 10]
-            } else {
-                [0, 2, 4, 5, 7, 9, 11]
-            },
-            minor,
-            flats: flats(key),
+            root: key.root(),
+            steps: key.seven(),
+            minor: key.minor(),
+            flats: key.flats(),
         })
     }
     pub fn degree(&self, pc: u8) -> Option<usize> {

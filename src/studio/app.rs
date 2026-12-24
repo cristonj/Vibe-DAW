@@ -313,6 +313,9 @@ impl Studio {
                     }
                 }
                 Ok("mix") => s.mix.open = true,
+                Ok("key") => cc
+                    .egui_ctx
+                    .data_mut(|d| d.insert_temp(Id::new("song key"), true)),
                 Ok("landing") => {
                     s.producer.example_busy();
                     let mut song = s.project.clone();
