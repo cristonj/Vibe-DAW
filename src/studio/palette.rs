@@ -2,6 +2,7 @@
 use super::settings::Page;
 use super::shortcuts::Command;
 use super::*;
+use crate::producer::places::CONTROLS;
 
 #[derive(Default)]
 pub(super) struct Palette {
@@ -17,6 +18,9 @@ enum Go {
     Open(Page),
     Thread(usize, u64),
     Project(usize),
+    Around,
+    Tour(usize),
+    Point(usize),
 }
 struct Entry {
     name: String,
@@ -55,7 +59,7 @@ pub(super) fn rank(name: &str, others: &[&str], query: &str) -> Option<usize> {
 }
 
 impl Studio {
-    fn palette_entries(&self) -> Vec<Entry> {
+    fn palette_entries(&mut self) -> Vec<Entry> {
         let mut all: Vec<Entry> = Command::all()
             .filter(|c| !matches!(c, Command::Palette | Command::AltRedo))
             .map(|c| Entry {
@@ -79,6 +83,20 @@ impl Studio {
                 go: Go::Open(page),
             });
         }
+        all.push(Entry {
+            name: "Show me around Vibe".into(),
+            note: "Tour".into(),
+            also: "help tutorial learn start guide",
+            go: Go::Around,
+        });
+        for (i, t) in self.saved_tours().iter().enumerate() {
+            all.push(Entry {
+                name: t.name.clone(),
+                note: "Tour".into(),
+                also: "saved lesson",
+                go: Go::Tour(i),
+            });
+        }
         for i in 0..self.project_count() {
             let (project, owner, _) = self.project_at(i);
             if i != self.project_index() {
@@ -98,7 +116,28 @@ impl Studio {
                 });
             }
         }
+        for (i, c) in CONTROLS.iter().enumerate() {
+            all.push(Entry {
+                name: c.name.clone(),
+                note: format!("Show · {}", c.place.title()),
+                also: c.place.words(),
+                go: Go::Point(i),
+            });
+        }
         all
+    }
+    /// What fits, best first. Doing something comes before being shown where it
+    /// is, and controls wait for a word to look for.
+    fn palette_found(&mut self, query: &str) -> Vec<Entry> {
+        let mut found: Vec<_> = self
+            .palette_entries()
+            .into_iter()
+            .map(|e| (matches!(e.go, Go::Point(_)), e))
+            .filter(|(point, _)| !point || !query.is_empty())
+            .filter_map(|(point, e)| Some(((point, e.rank(query)?), e)))
+            .collect();
+        found.sort_by_key(|(rank, _)| *rank);
+        found.into_iter().map(|(_, e)| e).collect()
     }
     fn go(&mut self, ctx: &Context, go: Go) {
         match go {
@@ -110,6 +149,13 @@ impl Studio {
             }
             Go::Thread(i, id) => self.queue(Action::Thread(i, id)),
             Go::Project(i) => self.queue(Action::SwitchProject(i)),
+            Go::Around => self.look_around(ctx),
+            Go::Tour(i) => {
+                if let Some(tour) = self.saved_tours().get(i).cloned() {
+                    self.run_tour(ctx, &tour);
+                }
+            }
+            Go::Point(i) => self.point_at(ctx, &CONTROLS[i]),
         }
     }
     pub(super) fn palette_window(&mut self, ctx: &Context) {
@@ -123,12 +169,7 @@ impl Studio {
         }
         let (up, down, enter) = (key(Key::ArrowUp), key(Key::ArrowDown), key(Key::Enter));
         let query = self.palette.query.trim().to_lowercase();
-        let mut found: Vec<_> = self
-            .palette_entries()
-            .into_iter()
-            .filter_map(|e| Some((e.rank(&query)?, e)))
-            .collect();
-        found.sort_by_key(|(rank, _)| *rank);
+        let found = self.palette_found(&query);
         let last = found.len().saturating_sub(1);
         let mut at = self.palette.at.min(last);
         if up {
@@ -137,9 +178,7 @@ impl Studio {
         if down {
             at = (at + 1).min(last);
         }
-        let mut chosen = enter
-            .then(|| found.get(at).map(|(_, e)| e.go.clone()))
-            .flatten();
+        let mut chosen = enter.then(|| found.get(at).map(|e| e.go.clone())).flatten();
         let mut open = true;
         let height = (ctx.screen_rect().height() - 200.).clamp(150., 380.);
         let mut typed = false;
@@ -167,7 +206,7 @@ impl Studio {
                             "Nothing by that name. Ask Producer instead: describe what you want.",
                         );
                     }
-                    for (i, (_, e)) in found.iter().enumerate() {
+                    for (i, e) in found.iter().enumerate() {
                         let size = vec2(ui.available_width() - 8., 30.);
                         let (r, hit) = ui.allocate_exact_size(size, Sense::click());
                         if i == at && (up || down) {
@@ -227,23 +266,16 @@ impl Studio {
 fn the_palette_finds_actions_by_everyday_words() {
     let ctx = Context::default();
     let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
-    let top = |s: &Studio, query: &str| {
-        let mut all: Vec<_> = s
-            .palette_entries()
-            .into_iter()
-            .filter_map(|e| Some((e.rank(query)?, e)))
-            .collect();
-        all.sort_by_key(|(rank, _)| *rank);
-        all.into_iter().next().map(|(_, e)| e.name)
-    };
-    assert_eq!(top(&s, "mixer").as_deref(), Some("Show mixer"));
-    assert_eq!(top(&s, "volume").as_deref(), Some("Show mixer"));
-    assert_eq!(top(&s, "render").as_deref(), Some("Export audio"));
+    let top =
+        |s: &mut Studio, query: &str| s.palette_found(query).into_iter().next().map(|e| e.name);
+    assert_eq!(top(&mut s, "mixer").as_deref(), Some("Show mixer"));
+    assert_eq!(top(&mut s, "volume").as_deref(), Some("Show mixer"));
+    assert_eq!(top(&mut s, "render").as_deref(), Some("Export audio"));
     assert_eq!(
-        top(&s, "sett prov").as_deref(),
+        top(&mut s, "sett prov").as_deref(),
         Some("Settings · Providers")
     );
-    assert_eq!(top(&s, "qqqq"), None);
+    assert_eq!(top(&mut s, "qqqq"), None);
     // Typing and pressing Enter does it, then the window goes away.
     s.palette.open = true;
     let mut frame = eframe::Frame::_new_kittest();

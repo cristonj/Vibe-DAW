@@ -878,4 +878,4 @@ mod tests {
 }
 
 mod context;
-mod labels;
+pub(super) mod labels;

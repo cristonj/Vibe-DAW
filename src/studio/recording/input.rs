@@ -1,17 +1,17 @@
 //! Device discovery and capture live off the UI thread. The input callback
 //! routes channels, meters, and publishes bounded chunks to a single consumer.
-//! It never monitors the input through the speakers, allocates, or writes files.
+//! It never allocates or writes files. Hearing the input is up to the musician.
 use crate::{audio, files, model::*};
 use anyhow::{Context, Result, bail, ensure};
 use cpal::{
     FromSample, SampleFormat, SizedSample, SupportedStreamConfig,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
+    traits::{DeviceTrait, StreamTrait},
 };
 use std::{
     io::{Cursor, Write},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
         mpsc::{self, Receiver},
     },
     thread,
@@ -26,10 +26,8 @@ pub(super) struct Input {
 }
 
 pub(super) fn inputs() -> Result<Vec<Input>> {
-    let host = cpal::default_host();
-    let default = host.default_input_device().and_then(|d| d.name().ok());
     let mut list = Vec::new();
-    for device in host.input_devices()? {
+    for (name, device) in audio::devices::inputs() {
         let Ok(config) = device.default_input_config() else {
             continue;
         };
@@ -37,9 +35,7 @@ pub(super) fn inputs() -> Result<Vec<Input>> {
             continue;
         }
         list.push(Input {
-            name: device
-                .name()
-                .unwrap_or_else(|_| format!("Input {}", list.len() + 1)),
+            name,
             config,
             device: Some(device),
         });
@@ -48,7 +44,6 @@ pub(super) fn inputs() -> Result<Vec<Input>> {
         !list.is_empty(),
         "No input found. Connect a microphone or audio interface and check microphone access in system settings."
     );
-    list.sort_by_key(|d| Some(&d.name) != default.as_ref());
     Ok(list)
 }
 
@@ -64,14 +59,7 @@ pub(super) struct Room {
 impl Room {
     pub fn available(p: &Project, start: f32) -> Result<Self> {
         p.validate()?;
-        ensure!(
-            p.tracks.len() < MAX_TRACKS,
-            "Remove a track to make room for a recording."
-        );
-        ensure!(
-            p.tracks.iter().map(|t| t.clips.len()).sum::<usize>() < 4096,
-            "Remove a clip before recording."
-        );
+        Self::holds(p, 1)?;
         ensure!(
             start >= 0. && MAX_BEATS - start >= 0.01,
             "Move the playhead earlier in the song to record."
@@ -100,19 +88,37 @@ impl Room {
         })
     }
 
+    /// Whether every one of `inputs` can get a track and a clip of its own. The
+    /// first needs a new track too when its clip does not fit on the chosen one.
+    pub fn holds(p: &Project, inputs: usize) -> Result<()> {
+        let clips: usize = p.tracks.iter().map(|t| t.clips.len()).sum();
+        let all = if inputs > 1 { " for every input" } else { "" };
+        ensure!(
+            p.tracks.len() + inputs <= MAX_TRACKS,
+            "Remove a track to make room{all} before recording."
+        );
+        ensure!(
+            clips + inputs <= 4096,
+            "Remove a clip to make room{all} before recording."
+        );
+        Ok(())
+    }
+
     pub fn used_minutes(self) -> f64 {
         files::audio_minutes(self.used_frames)
     }
 
-    pub fn limit(self, rate: u32, route: Route) -> usize {
-        self.frames
-            .min(self.bytes / (3 * route.channels()))
+    /// How many frames each of `routes` can record at the same time.
+    pub fn limit(self, rate: u32, routes: &[Route]) -> usize {
+        let channels: usize = routes.iter().map(|r| r.channels()).sum();
+        (self.frames / routes.len().max(1))
+            .min(self.bytes / (3 * channels.max(1)))
             .min((self.seconds * rate as f64) as usize)
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
-pub(super) struct Route {
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Route {
     pub first: usize,
     pub stereo: bool,
 }
@@ -122,9 +128,9 @@ impl Route {
     }
     pub fn label(self) -> String {
         if self.stereo {
-            format!("Stereo  {} + {}", self.first + 1, self.first + 2)
+            format!("Inputs {} + {} (stereo)", self.first + 1, self.first + 2)
         } else {
-            format!("Mono  {}", self.first + 1)
+            format!("Input {} (mono)", self.first + 1)
         }
     }
 }
@@ -134,9 +140,13 @@ const RECORD: u8 = 1;
 const STOP: u8 = 2;
 const DISCARD: u8 = 3;
 
-#[derive(Default)]
 struct State {
+    clock: Instant,
+    /// When the first recorded frame was heard, in nanoseconds after `clock`.
+    began: AtomicU64,
     delay: AtomicUsize,
+    /// Microseconds between a sound and its callback, by the device's count.
+    lag: AtomicU32,
     mode: AtomicU8,
     peak: AtomicU32,
     frames: AtomicUsize,
@@ -144,8 +154,25 @@ struct State {
     overflow: AtomicBool,
     disconnected: AtomicBool,
 }
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            clock: Instant::now(),
+            began: Default::default(),
+            delay: Default::default(),
+            lag: Default::default(),
+            mode: Default::default(),
+            peak: Default::default(),
+            frames: Default::default(),
+            callbacks: Default::default(),
+            overflow: Default::default(),
+            disconnected: Default::default(),
+        }
+    }
+}
 pub(super) struct Take {
-    pub sample: Arc<files::Sample>,
+    /// One for each input, all starting at the same moment.
+    pub samples: Vec<Arc<files::Sample>>,
     pub notice: Option<&'static str>,
 }
 
@@ -161,14 +188,19 @@ pub(super) struct Capture {
 impl Capture {
     pub fn start(
         input: Input,
-        route: Route,
+        routes: Vec<Route>,
         limit: usize,
         check: bool,
         playback: Option<audio::PlaybackStart>,
+        hidden: f64,
+        heard: Option<rtrb::Producer<Frame>>,
     ) -> Result<Self> {
         let rate = input.config.sample_rate().0;
         ensure!(
-            route.first + route.channels() <= input.config.channels() as usize,
+            !routes.is_empty()
+                && routes
+                    .iter()
+                    .all(|r| r.first + r.channels() <= input.config.channels() as usize),
             "Select available input channels."
         );
         ensure!(limit > 0, "No room left for this recording.");
@@ -182,7 +214,7 @@ impl Capture {
         thread::Builder::new()
             .name("Vibe input".into())
             .spawn(move || {
-                let result = run(input, route, limit, playback, status);
+                let result = run(input, routes, limit, playback, hidden, heard, status);
                 let _ = tx.send(result);
             })?;
         Ok(Self {
@@ -193,6 +225,17 @@ impl Capture {
             needs_playback,
             playing: false,
         })
+    }
+    /// Seconds between a sound and its callback, by the device's own count.
+    pub fn lag(&self) -> f64 {
+        f64::from(self.state.lag.load(Relaxed)) / 1e6
+    }
+    /// When the first recorded frame was heard.
+    pub fn began(&self) -> Option<Instant> {
+        match self.state.began.load(Relaxed) {
+            0 => None,
+            ns => Some(self.state.clock + Duration::from_nanos(ns)),
+        }
     }
     pub fn delay(&self, seconds: f64) {
         self.state
@@ -243,18 +286,52 @@ fn alignment(first: Instant, playback: Instant, rate: u32) -> (usize, usize) {
     }
 }
 
-type Frame = [f32; 2];
+pub(super) type Frame = [f32; 2];
 struct Sink {
     state: Arc<State>,
+    /// A frame of every input in turn.
     tx: rtrb::Producer<Frame>,
-    route: Route,
+    routes: Vec<Route>,
+    /// What the musician hears of it.
+    heard: Option<rtrb::Producer<Frame>>,
     width: usize,
     rate: u32,
     limit: usize,
     playback: Option<audio::PlaybackStart>,
+    /// Joins a song that already plays, so the first frame needs its time.
+    punch: bool,
+    /// Seconds of delay the devices do not report.
+    hidden: f64,
     aligned: bool,
 }
 
+/// `at`, moved by a number of seconds that can be negative.
+fn moved(at: Instant, seconds: f64) -> Instant {
+    let by = Duration::from_secs_f64(seconds.abs().min(3600.));
+    if seconds < 0. {
+        at.checked_sub(by).unwrap_or(at)
+    } else {
+        at + by
+    }
+}
+fn routed<T: SizedSample>(data: &[T], route: Route) -> Frame
+where
+    f32: FromSample<T>,
+{
+    let sample = |i: usize| {
+        let x = f32::from_sample_(data[i]);
+        if x.is_finite() { x.clamp(-1., 1.) } else { 0. }
+    };
+    let l = sample(route.first);
+    [
+        l,
+        if route.stereo {
+            sample(route.first + 1)
+        } else {
+            l
+        },
+    ]
+}
 impl Sink {
     fn receive<T: SizedSample>(&mut self, buf: &[T], first: impl FnOnce() -> Instant)
     where
@@ -266,19 +343,25 @@ impl Sink {
             return;
         }
         state.callbacks.fetch_add(1, Relaxed);
+        let (width, routes) = (self.width, &self.routes);
+        let lines = routes.len();
+        let length = buf.len() / width;
+        if let Some(heard) = &mut self.heard {
+            for data in buf.chunks_exact(width) {
+                let mut mix = [0.; 2];
+                for route in routes {
+                    let frame = routed(data, *route);
+                    mix = [mix[0] + frame[0], mix[1] + frame[1]];
+                }
+                // A full queue means nobody is listening.
+                if heard.push(mix).is_err() {
+                    break;
+                }
+            }
+        }
         let mut peak = 0.0_f32;
-        let route = self.route;
-        let mut frames = buf.chunks_exact(self.width).map(|data| {
-            let sample = |i| {
-                let x = f32::from_sample_(data[i]);
-                if x.is_finite() { x.clamp(-1., 1.) } else { 0. }
-            };
-            let l = sample(route.first);
-            let r = if route.stereo {
-                sample(route.first + 1)
-            } else {
-                l
-            };
+        let mut frames = (0..length * lines).map(|i| {
+            let [l, r] = routed(&buf[i / lines * width..][..width], routes[i % lines]);
             peak = peak.max(l.abs()).max(r.abs());
             [l, r]
         });
@@ -293,30 +376,36 @@ impl Sink {
                 };
                 alignment(
                     first(),
-                    time + std::time::Duration::from_secs_f64(
-                        state.delay.load(Relaxed) as f64 / self.rate as f64,
+                    moved(
+                        time,
+                        state.delay.load(Relaxed) as f64 / self.rate as f64 + self.hidden,
                     ),
                     self.rate,
                 )
             } else {
+                if self.punch {
+                    let at = moved(first(), -self.hidden);
+                    let ns = at.saturating_duration_since(state.clock).as_nanos();
+                    state.began.store((ns as u64).max(1), Relaxed);
+                }
                 (0, 0)
             };
-            if skip >= frames.len() {
+            if skip >= length {
                 return;
             }
             self.aligned = true;
             let seen = state.frames.load(Relaxed);
-            let count = (frames.len() - skip + pad).min(self.limit - seen);
+            let count = (length - skip + pad).min(self.limit - seen);
             if count == 0 {
                 return;
             }
-            let Ok(chunk) = self.tx.write_chunk_uninit(count) else {
+            let Ok(chunk) = self.tx.write_chunk_uninit(count * lines) else {
                 // Preserve all contiguous audio before a dropout.
                 state.overflow.store(true, Relaxed);
                 return;
             };
             chunk.fill_from_iter(
-                std::iter::repeat_n([0.; 2], pad).chain(frames.by_ref().skip(skip)),
+                std::iter::repeat_n([0.; 2], pad * lines).chain(frames.by_ref().skip(skip * lines)),
             );
             state.frames.store(seen + count, Relaxed);
         }
@@ -336,15 +425,13 @@ fn stream(input: &Input, sink: Sink) -> Result<cpal::Stream> {
             &input.config.config(),
             move |data: &[T], info| {
                 // Never query the clock after the first aligned input packet.
+                let stamp = info.timestamp();
+                let lag = stamp.callback.duration_since(&stamp.capture);
+                let lag = lag.unwrap_or_default().min(Duration::from_secs(1));
+                sink.state.lag.store(lag.as_micros() as u32, Relaxed);
                 sink.receive(data, || {
-                    let stamp = info.timestamp();
-                    let lag = stamp
-                        .callback
-                        .duration_since(&stamp.capture)
-                        .unwrap_or_default();
                     let now = Instant::now();
-                    now.checked_sub(lag.min(Duration::from_secs(1)))
-                        .unwrap_or(now)
+                    now.checked_sub(lag).unwrap_or(now)
                 });
             },
             move |_| failed.disconnected.store(true, Relaxed),
@@ -369,13 +456,15 @@ fn stream(input: &Input, sink: Sink) -> Result<cpal::Stream> {
 
 fn drain<W: Write + std::io::Seek>(
     rx: &mut rtrb::Consumer<Frame>,
-    wav: &mut hound::WavWriter<W>,
-    channels: usize,
+    wavs: &mut [hound::WavWriter<W>],
+    routes: &[Route],
 ) -> Result<()> {
-    let count = rx.slots();
+    let count = rx.slots() - rx.slots() % routes.len();
     if count != 0 {
-        for frame in rx.read_chunk(count)? {
-            for value in &frame[..channels] {
+        for (i, frame) in rx.read_chunk(count)?.into_iter().enumerate() {
+            let line = i % routes.len();
+            let wav = &mut wavs[line];
+            for value in &frame[..routes[line].channels()] {
                 wav.write_sample((value * 8_388_608.).round().min(8_388_607.) as i32)?;
             }
         }
@@ -394,21 +483,26 @@ fn spec(rate: u32, route: Route) -> hound::WavSpec {
 
 fn run(
     input: Input,
-    route: Route,
+    routes: Vec<Route>,
     limit: usize,
     playback: Option<audio::PlaybackStart>,
+    hidden: f64,
+    heard: Option<rtrb::Producer<Frame>>,
     state: Arc<State>,
 ) -> Result<Option<Take>> {
     let rate = input.config.sample_rate().0;
     let width = input.config.channels() as usize;
-    let (tx, rx) = rtrb::RingBuffer::new(rate as usize);
+    let (tx, rx) = rtrb::RingBuffer::new(rate as usize * routes.len());
     let sink = Sink {
         state: state.clone(),
         tx,
         rate,
         limit,
         width,
-        route,
+        routes: routes.clone(),
+        heard,
+        punch: playback.is_none(),
+        hidden,
         playback,
         aligned: false,
     };
@@ -421,19 +515,23 @@ fn run(
         return Ok(None);
     }
     stream.play().context("Could not start the input")?;
-    collect(stream, rx, route, rate, limit, &state)
+    collect(stream, rx, &routes, rate, limit, &state)
 }
 
 fn collect<S>(
     stream: S,
     mut rx: rtrb::Consumer<Frame>,
-    route: Route,
+    routes: &[Route],
     rate: u32,
     limit: usize,
     state: &State,
 ) -> Result<Option<Take>> {
-    let mut bytes = Vec::new();
-    let mut wav = hound::WavWriter::new(Cursor::new(&mut bytes), spec(rate, route))?;
+    let mut bytes = vec![Vec::new(); routes.len()];
+    let mut wavs = bytes
+        .iter_mut()
+        .zip(routes)
+        .map(|(bytes, route)| hound::WavWriter::new(Cursor::new(bytes), spec(rate, *route)))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut last_activity = Instant::now();
     let mut last_progress = 0;
     let mut waiting = None::<Instant>;
@@ -476,25 +574,32 @@ fn collect<S>(
         } else if last_activity.elapsed() > Duration::from_secs(8) {
             break Some("Audio stalled. Check input and playback devices.");
         }
-        drain(&mut rx, &mut wav, route.channels())?;
+        drain(&mut rx, &mut wavs, routes)?;
         thread::sleep(Duration::from_millis(8));
     };
     drop(stream);
-    drain(&mut rx, &mut wav, route.channels())?;
-    let n = wav.duration();
-    wav.finalize()?;
+    drain(&mut rx, &mut wavs, routes)?;
+    let n = wavs[0].duration();
+    for wav in wavs {
+        wav.finalize()?;
+    }
     if n == 0 {
         if let Some(reason) = notice {
             bail!("{reason} No audio was captured.");
         }
         return Ok(None);
     }
-    let sample = files::Sample::decode(bytes, limit)?;
-    let sample = sample.lossless_compress().unwrap_or(sample);
-    Ok(Some(Take { sample, notice }))
+    let samples = bytes
+        .into_iter()
+        .map(|bytes| {
+            let sample = files::Sample::decode(bytes, limit)?;
+            Ok(sample.lossless_compress().unwrap_or(sample))
+        })
+        .collect::<Result<_>>()?;
+    Ok(Some(Take { samples, notice }))
 }
 
-#[cfg(test)]
+/// A take without a microphone, for tests and pictures.
 impl Capture {
     pub(super) fn simulated() -> (Self, mpsc::Sender<Result<Option<Take>>>) {
         let state = Arc::new(State::default());
@@ -528,14 +633,18 @@ mod tests {
         capacity: usize,
     ) -> (Sink, rtrb::Consumer<Frame>) {
         let (tx, rx) = rtrb::RingBuffer::new(capacity);
+        let routes = vec![route];
         let sink = Sink {
             state: Arc::new(State::default()),
             tx,
             rate: 48_000,
             limit,
             width,
-            route,
+            routes,
+            heard: None,
             playback: None,
+            punch: false,
+            hidden: 0.,
             aligned: false,
         };
         (sink, rx)
@@ -563,9 +672,12 @@ mod tests {
         assert_eq!(f32::from_bits(sink.state.peak.load(Relaxed)), 1.);
         assert_eq!(rx.slots(), 3);
         let mut bytes = Vec::new();
-        let mut wav = hound::WavWriter::new(Cursor::new(&mut bytes), spec(sink.rate, sink.route))?;
-        drain(&mut rx, &mut wav, 2)?;
-        wav.finalize()?;
+        let form = spec(sink.rate, sink.routes[0]);
+        let mut wavs = [hound::WavWriter::new(Cursor::new(&mut bytes), form)?];
+        drain(&mut rx, &mut wavs, &sink.routes)?;
+        for wav in wavs {
+            wav.finalize()?;
+        }
         let sample = files::Sample::decode(bytes, 3)?;
         assert_eq!(sample.frames[0], [0.25, -0.75]);
         assert!(sample.frames[1][0] >= 0.99999);
@@ -599,6 +711,36 @@ mod tests {
     }
 
     #[test]
+    fn a_guitar_and_a_voice_become_two_takes_that_start_together() -> Result<()> {
+        let voice = Route::default();
+        let guitar = Route {
+            first: 2,
+            stereo: true,
+        };
+        let routes = [voice, guitar];
+        let (mut input, _) = sink(4, voice, 8, 1);
+        let (tx, rx) = rtrb::RingBuffer::new(16);
+        let (heard, mut ears) = rtrb::RingBuffer::new(16);
+        (input.tx, input.heard) = (tx, Some(heard));
+        (input.routes, input.punch) = (routes.to_vec(), true);
+        let state = input.state.clone();
+        state.mode.store(RECORD, Relaxed);
+        let at = Instant::now();
+        input.receive(&[0.25f32, 9., 0.5, -0.5, 0.125, 9., 0., 0.25], || at);
+        assert!(state.began.load(Relaxed) > 0);
+        assert_eq!(ears.pop().unwrap(), [0.75, -0.25]);
+        // The time belongs to the first packet alone.
+        input.receive(&[0f32; 4], || panic!("already placed"));
+        state.mode.store(STOP, Relaxed);
+        let take = collect(input, rx, &routes, 48_000, 8, &state)?.unwrap();
+        assert_eq!(take.samples[0].frames, [[0.25; 2], [0.125; 2], [0.; 2]]);
+        assert_eq!(take.samples[1].frames, [[0.5, -0.5], [0., 0.25], [0.; 2]]);
+        let room = Room::available(&Project::default(), 0.)?;
+        assert!(room.limit(48_000, &routes) <= room.limit(48_000, &routes[..1]) / 2);
+        Ok(())
+    }
+
+    #[test]
     fn compensate_driver_latency_before_and_after_playback_onset() {
         let onset = Instant::now();
         let period = Duration::from_millis(10);
@@ -625,12 +767,12 @@ mod tests {
                 "discard" => state.mode.store(DISCARD, Relaxed),
                 _ => {}
             }
-            let result = collect(input, rx, route, 48_000, limit, &state)?;
+            let result = collect(input, rx, &[route], 48_000, limit, &state)?;
             if reason == "discard" {
                 assert!(result.is_none());
             } else {
                 let take = result.unwrap();
-                assert_eq!(take.sample.frames, [[0.25; 2], [-0.625; 2], [0.; 2]]);
+                assert_eq!(take.samples[0].frames, [[0.25; 2], [-0.625; 2], [0.; 2]]);
                 assert_eq!(take.notice.is_none(), reason == "stop");
             }
         }
@@ -650,15 +792,15 @@ mod tests {
         };
         let room = Room::available(&p, 0.)?;
         assert_eq!(
-            room.limit(48_000, mono),
+            room.limit(48_000, &[mono]),
             files::MAX_FRAMES.min((files::MAX_FILE as usize / 2 - 68) / 3)
         );
         assert_eq!(
-            room.limit(48_000, stereo),
+            room.limit(48_000, &[stereo]),
             (files::MAX_FILE as usize / 2 - 68) / 6
         );
         assert_eq!(
-            Room::available(&p, MAX_BEATS - 1.)?.limit(48_000, mono),
+            Room::available(&p, MAX_BEATS - 1.)?.limit(48_000, &[mono]),
             24_000
         );
         assert!(Room::available(&p, MAX_BEATS).is_err());
@@ -666,6 +808,12 @@ mod tests {
             .map(|_| Track::new("a", Sound::Audio))
             .collect();
         assert!(Room::available(&p, 0.).is_err());
+        // Two inputs need two tracks, and two clips.
+        p.tracks.pop();
+        assert!(Room::holds(&p, 1).is_ok() && Room::holds(&p, 2).is_err());
+        p.tracks.truncate(1);
+        p.tracks[0].clips = vec![Clip::new("a", 0., 1.); 4095].into();
+        assert!(Room::holds(&p, 1).is_ok() && Room::holds(&p, 2).is_err());
         Ok(())
     }
 }

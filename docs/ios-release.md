@@ -56,7 +56,7 @@ Proposed answer: **Data Not Collected**. The owner must confirm it against the s
 
 - The developer runs no server for the app and receives no songs, chats or analytics. There are no accounts, ads or tracking.
 - Songs, mixes and messages travel encrypted between the phone and the paired computer.
-- The camera scans a pairing QR code. The microphone records vocal takes on request. Takes stay on the phone until the musician shares or deletes them. Local network access is used to reach the computer.
+- The camera scans a pairing QR code. The microphone records vocal takes on request. Takes stay on the phone until the musician sends them to the song, shares them or deletes them. Local network access is used to reach the computer.
 - iroh's discovery and relay services can see IP addresses and device IDs, but not the content. Apple counts data kept by third-party partners as collected, so check iroh's retention policy.
 - Producer runs on the host. The [AI provider's terms](guide.md#privacy-and-provider-terms) apply to what the host sends.
 

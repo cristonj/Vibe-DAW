@@ -8,6 +8,7 @@ import { doc, getDoc, getFirestore, serverTimestamp, setDoc, setLogLevel } from 
 import { parseLink, exchange, execute } from './channel.mjs';
 import { persistenceFor, rememberDevice, forgetDevice, readDevice, resumeLink } from './pairing.mjs';
 import { projectStore } from './store.mjs';
+import { cloudAccount, deleteAccount } from './account.mjs';
 import * as browser from './legacy.mjs';
 
 setLogLevel('silent');
@@ -32,19 +33,24 @@ function message(error) {
     case 'auth/operation-not-allowed': return 'This sign-in method is unavailable. Try another linked account.';
     case 'permission-denied':
     case 'storage/unauthorized': return 'Vibe could not verify access. Check your account and reconnect.';
+    case 'auth/user-mismatch': return 'That is a different account. Choose the one you want to delete.';
     case 'auth/network-request-failed':
     case 'unavailable': return 'Check your connection, then try again. Your local songs are safe.';
     default: return error instanceof Error && !error.code && error.name === 'Error'
       ? error.message.slice(0, 240) : 'Could not complete this request. Reconnect Vibe and try again.';
   }
 }
-function finished(text) {
+function signedIn(value) {
+  el('logout').hidden = el('leave').hidden = !value;
+  if (!value) el('deletion').hidden = true;
+}
+function finished(text, title = 'Disconnected') {
   controller?.abort();
   controller = undefined;
   el('stop').hidden = el('pair').hidden = true;
-  el('logout').hidden = !auth?.currentUser;
+  signedIn(Boolean(auth?.currentUser));
   el('home').hidden = false;
-  screen('Disconnected', text);
+  screen(title, text);
 }
 
 async function forget() {
@@ -68,7 +74,8 @@ async function session(user, saved) {
       return;
     }
     if (!link && saved) {
-      el('stop').hidden = el('logout').hidden = false;
+      el('stop').hidden = false;
+      signedIn(true);
       screen('Waiting for Vibe', 'Open the desktop app to resume. This tab can stay in the background. Disconnect to forget this computer.');
       try {
         link = await resumeLink(saved, uid, version, AbortSignal.any([signal, AbortSignal.timeout(7000)]));
@@ -98,7 +105,7 @@ async function session(user, saved) {
       delay = 750;
       el('pair').hidden = true;
       el('stop').hidden = false;
-      el('logout').hidden = !user;
+      signedIn(Boolean(user));
       screen('Return to Vibe', saved
         ? 'This computer is paired. Keep this tab open for automatic sync. Disconnect to forget it.'
         : 'Keep this tab open while you use Projects. Disconnect when you finish syncing.');
@@ -178,6 +185,47 @@ async function end(logout) {
 }
 el('stop').onclick = () => end(false);
 el('logout').onclick = () => end(true);
+
+el('leave').onclick = () => {
+  el('deletion-account').textContent = auth.currentUser?.email || auth.currentUser?.displayName || 'your account';
+  el('deletion-word').value = '';
+  el('deletion-go').disabled = true;
+  el('leave').hidden = true;
+  el('deletion').hidden = false;
+  el('deletion-word').focus();
+};
+el('deletion-word').oninput = e => {
+  el('deletion-go').disabled = e.target.value.trim().toLowerCase() !== 'delete';
+};
+el('deletion-cancel').onclick = () => {
+  el('deletion').hidden = true;
+  el('leave').hidden = false;
+  el('leave').focus();
+};
+el('deletion-go').onclick = async () => {
+  warn('');
+  const buttons = [el('deletion-go'), el('deletion-cancel'), el('deletion-word')];
+  for (const each of buttons) each.disabled = true;
+  try {
+    // Nothing leaves the page until the sign-in succeeds, so the popup must open first.
+    const io = cloudAccount(app, auth);
+    await deleteAccount({
+      ...io,
+      async mark() {
+        // Stop a song that is syncing right now from being refused halfway.
+        controller?.abort();
+        if (link) exchange(link, { type: 'bye' }, AbortSignal.timeout(18000)).catch(() => {});
+        await io.mark();
+      },
+    }, text => screen('Deleting your account', text));
+    await forget();
+    finished('Your account and everything saved to it are gone. Songs on your computers are still there.', 'Account deleted');
+  } catch (error) {
+    screen('Your account is still here', 'Nothing more will be deleted until you try again.');
+    warn(message(error));
+    for (const each of buttons) each.disabled = false;
+  }
+};
 window.addEventListener('pagehide', () => {
   if (!link || !history.state?.paired || !controller || controller.signal.aborted) return;
   controller.abort();
@@ -190,9 +238,7 @@ window.addEventListener('pageshow', e => {
 async function start() {
   if (!link && !resuming) {
     el('home').hidden = false;
-    return;
-  }
-  if (link) {
+  } else if (link) {
     screen('Connect Vibe', 'Only continue if you opened Projects on this computer and the code in Vibe matches.');
     el('code').textContent = link.code;
     el('pair').hidden = false;
@@ -209,6 +255,10 @@ async function start() {
     auth = getAuth(app);
     await auth.authStateReady();
     if (controller) return;
+    if (!link && !resuming) {
+      signedIn(Boolean(auth.currentUser));
+      return;
+    }
     if (resuming) {
       const saved = await readDevice();
       if (!auth.currentUser || saved?.uid !== auth.currentUser.uid || saved.version !== version) {
@@ -222,12 +272,12 @@ async function start() {
       el('resume').hidden = false;
       el('resume').textContent = 'Continue as ' + (auth.currentUser.email || auth.currentUser.displayName || 'Vibe user');
       el('google').classList.remove('primary');
-      el('logout').hidden = false;
+      signedIn(true);
     }
     el('cloud').hidden = false;
     for (const id of ['resume', 'google', 'apple']) el(id).onclick = () => connect(id);
   } catch {
-    if (!controller) warn('Cloud sign-in is unavailable. You can still recover projects saved in this browser.');
+    if (link && !controller) warn('Cloud sign-in is unavailable. You can still recover projects saved in this browser.');
   }
 }
 start();

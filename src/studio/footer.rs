@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn time_text(clock: &crate::model::Clock, beat: f32) -> String {
     let ms = (clock.seconds(beat as f64) * 1_000.).round() as u64;
     let (minutes, seconds) = (ms / 60_000, ms / 1_000 % 60);
-    format!("{minutes:02}:{seconds:02}.{}", ms / 100 % 10)
+    format!("{minutes}:{seconds:02}.{}", ms / 100 % 10)
 }
 
 /// What can be done about the message in the footer.
@@ -86,7 +86,7 @@ impl Studio {
             }
             hit
         }
-        let mono = FontId::monospace(12.);
+        let mono = digits(12.);
         let body = FontId::proportional(12.);
         let clock = self.project.clock();
         let duration = move |beat: f32| time_text(&clock, beat);
@@ -105,6 +105,8 @@ impl Studio {
             readout(ui, duration(self.project.beats()), mono.clone(), DIM, None);
             ui.spacing_mut().item_spacing.x = 10.;
             ui.separator();
+            // The toolbar already says whether the file is saved. This adds what it
+            // leaves out: where the song is shared, or that nothing saves it.
             let state = if self.projects.saving() {
                 if self.projects.direct() {
                     "Syncing to PC…"
@@ -113,9 +115,13 @@ impl Studio {
                 }
             } else if self.projects.awaiting_link() || self.projects.blocked() {
                 "Local · Sync paused"
-            } else if self.dirty && self.autosaving() {
-                "Saving…"
-            } else if self.dirty {
+            } else if self.path.is_none()
+                && !self.projects.linked()
+                && !self.autosaving()
+                && self.capture.is_none()
+            {
+                "Unsaved project"
+            } else if self.dirty && !self.autosaving() {
                 "Unsaved changes"
             } else if self.projects.linked() {
                 if self.projects.direct() {
@@ -123,21 +129,14 @@ impl Studio {
                 } else {
                     "Saved to cloud"
                 }
-            } else if self.path.is_some() {
-                "Saved"
-            } else if self.autosaving() || self.capture.is_some() {
-                "Autosave on"
             } else {
-                "Unsaved project"
+                ""
             };
-            readout(
-                ui,
-                state.into(),
-                body.clone(),
-                if self.dirty { AMBER } else { DIM },
-                None,
-            );
-            ui.separator();
+            if !state.is_empty() {
+                let ink = if self.dirty { AMBER } else { DIM };
+                readout(ui, state.into(), body.clone(), ink, None);
+                ui.separator();
+            }
             let mut tail = None;
             let text = if let Some(job) = &self.file_job {
                 job.label.to_owned()
@@ -170,7 +169,7 @@ impl Studio {
                         self.project.meter.bars_between(c.start, c.end())
                     )
                 } else {
-                    format!("{}   ·   {} clips", t.name, t.clips.len())
+                    format!("{}   ·   {}", t.name, units::count(t.clips.len(), "clip"))
                 }
             } else {
                 String::new()
@@ -245,9 +244,9 @@ impl Studio {
                     );
                 }
                 let meter = if db > -60. {
-                    format!("{db:.1} dBFS")
+                    format!("{}FS", units::db(db))
                 } else {
-                    "— dBFS".into()
+                    "−∞ dBFS".into()
                 };
                 // Keep the update button anchored through silence and digit changes.
                 readout(ui, meter, mono, DIM, Some(82.));

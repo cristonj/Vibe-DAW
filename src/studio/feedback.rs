@@ -1,4 +1,5 @@
 //! UI sounds go to the monitor after rendering. They never change a song.
+use super::settings::{flag, row};
 use super::*;
 use crate::audio::Feedback;
 use std::time::Instant;
@@ -88,33 +89,25 @@ impl Studio {
     pub(super) fn sound_options(&mut self, ui: &mut Ui) {
         let mut prefs = self.producer.sound_settings();
         let before = prefs;
-        ui.add(switch(&mut prefs.enabled, "Clicks and dial ticks", ACCENT));
+        let note = "They stay out of exports and audio sent to Producer.";
+        flag(ui, "Clicks and dial ticks", note, &mut prefs.enabled);
         ui.add_enabled_ui(prefs.enabled, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("Volume");
+            row(ui, "Click volume", "", |ui| {
+                let can_test = prefs.volume(self.playing).is_some();
+                if ui
+                    .add_enabled(can_test, InkButton::new("Test"))
+                    .on_disabled_hover_text("Raise the volume, or stop playback first.")
+                    .clicked()
+                {
+                    emit(ui.ctx(), Feedback::Press);
+                }
                 let mut level = prefs.volume.min(100) as f32 / 100.;
+                ui.label(format!("{}%", prefs.volume.min(100)));
                 velocity_slider(ui, &mut level, ACCENT);
                 prefs.volume = (level * 100.).round() as u8;
-                ui.label(format!("{}%", prefs.volume));
             });
-            ui.add(switch(
-                &mut prefs.during_playback,
-                "Also during playback",
-                ACCENT,
-            ));
+            flag(ui, "Click during playback", "", &mut prefs.during_playback);
         });
-        ui.add_space(5.);
-        label(ui, "Clicks stay out of exports and audio sent to Producer.");
-        let can_test = prefs.volume(self.playing).is_some();
-        if ui
-            .add_enabled(can_test, InkButton::new("Test click"))
-            .on_disabled_hover_text(
-                "Enable sounds and raise the volume. Stop playback to test if muted while playing.",
-            )
-            .clicked()
-        {
-            emit(ui.ctx(), Feedback::Press);
-        }
         if prefs != before {
             self.producer.set_sound_settings(prefs);
         }

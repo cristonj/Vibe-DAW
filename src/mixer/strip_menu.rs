@@ -18,6 +18,12 @@ impl Route {
         }
     }
 }
+/// "Bus 1", then the next number no track has.
+fn next_bus(tracks: &[crate::model::Track]) -> String {
+    let free = |name: &String| !tracks.iter().any(|t| t.name.eq_ignore_ascii_case(name));
+    (1..).map(|n| format!("Bus {n}")).find(free).unwrap()
+}
+
 impl Studio {
     /// Choose where one of a channel's connections goes. Loops are not offered.
     fn route(&mut self, ui: &mut Ui, i: usize, route: Route) {
@@ -126,7 +132,10 @@ impl Studio {
             if self.project.tracks.len() < crate::model::MAX_TRACKS
                 && menu_item(ui, "Add bus", None)
             {
-                let mut bus = crate::model::Track::new("Bus", crate::model::Sound::Audio);
+                let mut bus = crate::model::Track::new(
+                    &next_bus(&self.project.tracks),
+                    crate::model::Sound::Audio,
+                );
                 bus.bus = true;
                 bus.volume_db = 0.;
                 self.project.tracks.push(bus);

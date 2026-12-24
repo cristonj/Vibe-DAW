@@ -71,8 +71,8 @@ impl Studio {
             let rack = &mut self.rack;
             ui.spacing_mut().item_spacing.x = 4.;
             if ui
-                .add_enabled(rack.first > 1, InkButton::new("‹"))
-                .on_hover_text("Previous bars")
+                .add_enabled_ui(rack.first > 1, |ui| tool(ui, Icon::Back, "Previous bars"))
+                .inner
                 .clicked()
             {
                 rack.first = rack.first.saturating_sub(rack.bars).max(1);
@@ -86,33 +86,25 @@ impl Studio {
             };
             ui.add_sized([78., 27.], Label::new(title(name, 13.)));
             if ui
-                .add_enabled(end < last, InkButton::new("›"))
-                .on_hover_text("Next bars")
+                .add_enabled_ui(end < last, |ui| tool(ui, Icon::Unfold, "Next bars"))
+                .inner
                 .clicked()
             {
                 rack.first = (rack.first + rack.bars).min(last);
                 rack.follow = false;
             }
             ui.add_space(8.);
-            for bars in [1, 2, 4] {
-                let name = if bars == 1 {
-                    "1 bar".to_owned()
-                } else {
-                    format!("{bars} bars")
-                };
-                if ui
-                    .add(InkButton::selectable(rack.bars == bars, name))
-                    .clicked()
-                {
-                    rack.bars = bars;
-                }
-            }
+            segments(
+                ui,
+                &mut rack.bars,
+                &[(1, "1 bar"), (2, "2 bars"), (4, "4 bars")],
+            );
             ui.add_space(8.);
             let label = Snap::from(rack.shown).label();
             let same = Some("Same as editor");
             menu::grid_choice(ui, &mut rack.step, &label, same, "Step length", false);
             ui.add_space(8.);
-            ui.add(switch(&mut rack.follow, "Follow", MINT))
+            ui.add(switch(&mut rack.follow, "Follow playhead", MINT))
                 .on_hover_text("Turn the page with the song");
         });
     }
@@ -271,10 +263,10 @@ impl Studio {
                 label(ui, "Click to add a step here");
                 return;
             };
-            let mut percent = velocity * 100.;
-            number_entry(ui, "Velocity %", &mut percent, 1.0..=100.);
-            if (percent - velocity * 100.).abs() > 0.01 {
-                let v = Some(percent / 100.);
+            let mut level = velocity * 127.;
+            number_entry(ui, "Velocity", &mut level, 1.0..=127.);
+            if (level - velocity * 127.).abs() > 0.01 {
+                let v = Some(level / 127.);
                 let at = (row.track, row.pitch);
                 self.arrange_edit(|p| {
                     set_rack_step(p, at, beat, step, v)?;
@@ -327,10 +319,10 @@ impl Studio {
             p.galley(ink_origin(&g, pos2(x, r.center().y), Align::Min), g, ink);
         };
         let split = r.left() + (r.width() - 34.) * 0.56;
-        if lead {
-            let width = split - r.left() - 16.;
-            line(r.left() + 11., width, &t.name, bold(12.5), FG);
-        }
+        // Every row of a kit says whose it is, quieter after the first.
+        let width = split - r.left() - 16.;
+        let ink = if lead { FG } else { DIM };
+        line(r.left() + 11., width, &t.name, bold(12.5), ink);
         let width = r.right() - 38. - split;
         line(split, width, &row.name, FontId::proportional(12.), DIM);
         if hit.clicked() {
@@ -361,7 +353,7 @@ impl Studio {
             }
         });
         if lead {
-            let key = Rect::from_center_size(r.right_center() - vec2(20., 0.), vec2(24., 21.));
+            let key = Rect::from_center_size(r.right_center() - vec2(20., 0.), vec2(24., 24.));
             let t = &mut self.project.tracks[row.track];
             if latch(ui, id.with("mute"), key, "M", t.mute, AMBER).clicked() {
                 t.mute ^= true;

@@ -38,7 +38,7 @@ impl Studio {
                 (format!("{name}\n{version}"), self.tab_info(i).1)
             })
             .collect();
-        super::labels::places(&tabs)
+        super::labels::places(&tabs, |p| self.projects.recent.edited(p))
     }
     /// Show a tab while it closes, so the save prompt is about the song on
     /// screen, and then come back to this one.

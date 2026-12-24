@@ -147,10 +147,22 @@ fn header(p: &Painter, r: Rect, height: f32, c: &Clip, col: Color32) -> bool {
         }
         title.min.x += 19.;
     }
-    let mut job = eframe::egui::text::LayoutJob::simple_singleline(c.name.clone(), bold(11.8), ink);
-    job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(title.width().max(1.));
-    let label = p.layout_job(job);
-    if !label.elided || (!is_chord(&c.name) && label.rows[0].glyphs.len() > 3) {
+    let layout = |name: String| {
+        let mut job = eframe::egui::text::LayoutJob::simple_singleline(name, bold(11.8), ink);
+        job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(title.width().max(1.));
+        p.layout_job(job)
+    };
+    let label = layout(c.name.clone());
+    if label.elided && is_chord(&c.name) {
+        // The short spelling is the same chord. Without room for it nothing shows.
+        let short = layout(short_chord(&c.name));
+        if !short.elided {
+            let origin = ink_origin(&short, title.left_center(), Align::Min);
+            p.galley(origin, short, ink);
+        }
+        return false;
+    }
+    if !label.elided || label.rows[0].glyphs.len() > 3 {
         p.galley(
             ink_origin(&label, title.left_center(), Align::Min),
             label.clone(),
@@ -187,6 +199,15 @@ fn is_chord(name: &str) -> bool {
     true
 }
 
+/// The spelling lead sheets use, without the bass note's slash lost.
+fn short_chord(name: &str) -> String {
+    name.trim()
+        .replace("maj", "△")
+        .replace("min", "m")
+        .replace("dim", "°")
+        .replace("aug", "+")
+}
+
 #[cfg(test)]
 #[test]
 fn short_clips_drop_a_name_before_it_misleads() {
@@ -212,7 +233,8 @@ fn short_clips_drop_a_name_before_it_misleads() {
         ("Backbeat", 90., Some("Backbeat")),
         ("Backbeat", 24., None),
         ("Dbmaj9", 90., Some("Dbmaj9")),
-        ("Dbmaj9", 40., None),
+        ("Dbmaj9", 45., Some("Db△9")),
+        ("Dbmaj9", 24., None),
     ] {
         let clip = Clip::new(name, 0., 4.);
         let mut whole = false;
@@ -226,6 +248,6 @@ fn short_clips_drop_a_name_before_it_misleads() {
             _ => None,
         });
         assert_eq!(shown.as_deref(), expected, "{name} at {width}");
-        assert_eq!(whole, expected.is_some());
+        assert_eq!(whole, expected == Some(name));
     }
 }

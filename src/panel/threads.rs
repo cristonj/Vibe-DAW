@@ -38,6 +38,7 @@ pub(super) struct Chain {
     clip: Option<usize>,
     note: Option<usize>,
     beat: f32,
+    screen: String,
     skills: Skills,
 }
 
@@ -210,37 +211,23 @@ impl Producer {
         let on = |a: &&Self| a.sending && a.provider == p;
         self.all().filter(on).count()
     }
-    pub(crate) fn tag(&self) -> Option<(&'static str, Color32)> {
+    pub(crate) fn tag(&self) -> Option<(&'static str, Status)> {
         if self.question().is_some() {
-            Some(("Has a question", AMBER))
+            Some(("Has a question", Status::Asks))
         } else if self.sending {
-            Some((
-                self.job.as_ref().map_or("Working", |j| j.activity().stage),
-                MINT,
-            ))
+            let stage = self.job.as_ref().map_or("Working", |j| j.activity().stage);
+            Some((stage, Status::Works))
         } else if self.error.is_some() {
-            Some(("Stopped", PINK))
+            Some(("Stopped", Status::Stopped))
         } else if self.unread {
-            Some(("Done", ACCENT))
+            Some(("Done", Status::Done))
         } else {
             None
         }
     }
-    pub(crate) fn indicator(&self) -> Option<Color32> {
-        self.all()
-            .filter_map(Self::tag)
-            .min_by_key(|(_, c)| {
-                if *c == PINK {
-                    0
-                } else if *c == AMBER {
-                    1
-                } else if *c == MINT {
-                    2
-                } else {
-                    3
-                }
-            })
-            .map(|(_, c)| c)
+    /// The most pressing state of all its threads.
+    pub(crate) fn indicator(&self) -> Option<Status> {
+        self.all().filter_map(Self::tag).map(|(_, s)| s).min()
     }
     pub(crate) fn is_running(&self) -> bool {
         self.sending
@@ -358,6 +345,7 @@ impl Producer {
             clip: r.clip,
             note: r.note,
             beat: r.beat,
+            screen: r.screen.clone(),
             skills: r.skills,
         }
     }
@@ -394,6 +382,7 @@ impl Producer {
         scope.clip = selection.clip;
         scope.note = selection.note;
         scope.beat = selection.beat;
+        scope.screen = selection.screen;
         let prompts = std::mem::take(&mut self.followups);
         std::mem::swap(&mut self.prompt, &mut next);
         let track = scope.track.min(project.tracks.len().saturating_sub(1));
@@ -412,6 +401,7 @@ impl Producer {
                 clip,
                 note,
                 beat: scope.beat,
+                screen: scope.screen,
                 skills: scope.skills,
                 audio: false,
                 ask: self.mode != Mode::Edit,
@@ -655,7 +645,7 @@ impl Producer {
 
 fn age(updated: u64) -> String {
     if updated == 0 {
-        return String::from("—");
+        return String::new();
     }
     let age = now().saturating_sub(updated);
     match age {

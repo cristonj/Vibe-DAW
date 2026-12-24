@@ -1025,6 +1025,10 @@ impl Studio {
                 .frame(frame(PANEL, 12, 10))
                 .show(ctx, |ui| {
                     console_panel(ui, vec2(12., 10.), PANEL);
+                    self.guide.area(
+                        crate::producer::places::Place::Browser,
+                        ui.max_rect().expand2(vec2(12., 10.)),
+                    );
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.label(title("Browser", 16.));
@@ -1041,6 +1045,8 @@ impl Studio {
                 let height = (ctx.screen_rect().height() - 150.).clamp(240., 520.);
                 ui.allocate_ui(vec2(420., height), |ui| {
                     ui.set_height(height);
+                    self.guide
+                        .area(crate::producer::places::Place::Browser, ui.max_rect());
                     self.browser_body(ui);
                 });
             });
@@ -1834,7 +1840,12 @@ fn draw_row(
     let hit = ui
         .interact(r, id, sense)
         .on_hover_cursor(CursorIcon::PointingHand);
-    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &row.name));
+    let kind = match &row.kind {
+        Kind::Leaf(_) => "sound",
+        _ => "folder",
+    };
+    let label = format!("{} · {kind}", row.name);
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &label));
     let p = ui.painter();
     let over = ui.rect_contains_pointer(r);
     if heard || over {

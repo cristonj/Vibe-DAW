@@ -11,6 +11,9 @@ pub(crate) struct Section {
     ids: std::collections::HashSet<u64>,
     pub looping: bool,
     origin: f32,
+    /// Plays for the panel of an audio tool, perhaps another version of the song.
+    pub trial: bool,
+    version: Option<std::sync::Arc<Project>>,
 }
 impl Section {
     // Retain routing, automation and effects. Stable IDs survive track reordering.
@@ -55,8 +58,36 @@ impl Studio {
             ids,
             looping,
             origin: self.section.as_ref().map_or(self.beat, |s| s.origin),
+            trial: false,
+            version: None,
         };
-        let Some(song) = section.song(&self.project) else {
+        self.listen_to(section);
+    }
+    /// Loops these clips on their own, as they are in `version`. While it plays,
+    /// another version takes over at the same place.
+    pub(crate) fn listen_version(
+        &mut self,
+        ids: std::collections::HashSet<u64>,
+        version: Option<std::sync::Arc<Project>>,
+    ) {
+        if let Some(section) = self.section.as_mut().filter(|s| s.trial) {
+            (section.ids, section.version) = (ids, version);
+            self.refresh_playback();
+            return;
+        }
+        self.stop_idea();
+        let origin = self.section.as_ref().map_or(self.beat, |s| s.origin);
+        self.listen_to(Section {
+            ids,
+            looping: true,
+            origin,
+            trial: true,
+            version,
+        });
+    }
+    fn listen_to(&mut self, section: Section) {
+        let source = section.version.as_deref().unwrap_or(&self.project);
+        let Some(song) = section.song(source) else {
             return;
         };
         self.open_player();
@@ -74,7 +105,8 @@ impl Studio {
             return;
         }
         if let Some(section) = &self.section {
-            let Some(song) = section.song(&self.project) else {
+            let source = section.version.as_deref().unwrap_or(&self.project);
+            let Some(song) = section.song(source) else {
                 self.stop();
                 return;
             };
@@ -168,7 +200,7 @@ impl Studio {
         self.sync();
     }
     /// Return to where playback started. Once there, go to bar 1.
-    pub(super) fn stop(&mut self) {
+    pub(crate) fn stop(&mut self) {
         let again = !self.playing && self.beat == self.play_origin;
         self.playing = false;
         self.meters.stop();
@@ -222,6 +254,8 @@ fn selection_tracks_edits_without_changing_song_loop() {
         ids: [id].into(),
         looping: true,
         origin: 3.,
+        trial: false,
+        version: None,
     };
     let before = (p.loop_start, p.loop_end, p.repeat);
     for beat in [4., 7.] {

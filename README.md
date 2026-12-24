@@ -48,7 +48,7 @@ This page describes the latest work on `main`. See the [release notes](https://g
 ### From performance to page
 
 - **Recordings become sheet music.** Vibe listens to an instrument or a drum kit on your computer and writes down what it is sure of.
-- **Notation for players.** Guitar and bass get real tab with optional chord diagrams. Other instruments get fingerings, valves or slide positions. Transpose each part and export MusicXML.
+- **Notation for players.** Guitar and bass get real tab with optional chord diagrams. Other instruments get fingerings, valves or slide positions. Transpose each part, then print it, save a PDF or export MusicXML.
 - **Lyrics that sing.** Turn an English vocal into timed lines without uploading it. Tap along to time each word, add pronunciation cues and perform with a full-screen teleprompter.
 
 ### Version control for songs

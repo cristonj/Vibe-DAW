@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import {
   useAudioPlayer,
@@ -8,6 +8,7 @@ import {
 import { useFocusEffect } from "@react-navigation/native";
 import { call, demo } from "./connect";
 import { passage, type Song } from "./state";
+import { loopSpan, loopStep, type Loop } from "./loop";
 import { explain } from "./ui";
 
 let transferId = Date.now();
@@ -19,7 +20,12 @@ function source(path: string | number) {
     : path;
 }
 
-export function useMix(song: Song, verified: boolean, loop: boolean) {
+export function useMix(
+  song: Song,
+  verified: boolean,
+  loop: boolean,
+  range?: Loop,
+) {
   const player = useAudioPlayer(null, { updateInterval: 50 });
   const state = useAudioPlayerStatus(player);
   const excerpt = useAudioPlayer(null, { updateInterval: 50 });
@@ -68,8 +74,9 @@ export function useMix(song: Song, verified: boolean, loop: boolean) {
     excerpt.pause();
   }, [player, excerpt]);
   useEffect(() => {
-    player.loop = loop;
-  }, [loop, player]);
+    // A range goes back on its own, so the player only repeats a whole song.
+    player.loop = loop && !range;
+  }, [loop, range, player]);
   const lastSongId = useRef(song.id);
   useEffect(() => {
     if (inPassage || ready || swapping) position.current = time;
@@ -252,6 +259,21 @@ export function useMix(song: Song, verified: boolean, loop: boolean) {
     position.current = at;
     if (resume) void playFrom(at);
   }
+  const span = React.useMemo(
+    () => (loop && range && duration ? loopSpan(song, range) : undefined),
+    [loop, range, song, duration],
+  );
+  const again = useRef(seek);
+  again.current = seek;
+  useEffect(() => {
+    if (!span || !playing) return;
+    const { back, wait } = loopStep(time, span);
+    if (back) return again.current(span.from);
+    if (wait === undefined) return;
+    // The player reports about twenty times a second. Aim for the bar line.
+    const timer = setTimeout(() => again.current(span.from), wait);
+    return () => clearTimeout(timer);
+  }, [span, playing, time]);
   function toggle() {
     if (!playable || !verified) return;
     if (playing || pending) return pause();
@@ -267,7 +289,8 @@ export function useMix(song: Song, verified: boolean, loop: boolean) {
         });
       return;
     }
-    void playFrom(passage(time, duration).from);
+    const past = span && time >= span.to - 0.05;
+    void playFrom(past ? span.from : passage(time, duration).from);
   }
   return {
     player: inPassage ? excerpt : player,

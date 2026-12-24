@@ -75,6 +75,8 @@ pub struct Studio {
     pub(super) mix: super::mix::MixDialog,
     pub(super) stem_options: audio::Stems,
     pub(crate) edits: std::cell::RefCell<crate::editor::audio::work::Slot>,
+    /// An audio tool being set up.
+    pub(crate) trial: Option<crate::editor::audio::trial::Trial>,
     pub(super) exports: super::exports::Exports,
     /// Work that failed, shown until it is dismissed or something succeeds.
     pub(crate) failure: Option<String>,
@@ -142,6 +144,7 @@ pub struct Studio {
     pub(crate) meters: crate::mixer::Meters,
     pub(crate) section: Option<super::playback::Section>,
     pub(crate) glow: super::glow::Glow,
+    pub(crate) guide: super::guide::Guide,
     pub roll_focus: bool,
     pub drum_lanes: Vec<(u8, String)>,
     /// The song as it plays, for the spectrum and loudness displays.
@@ -261,7 +264,9 @@ impl Studio {
             meters: Default::default(),
             prompt: Default::default(),
             section: None,
+            trial: None,
             glow: Default::default(),
+            guide: Default::default(),
             roll_focus: true,
             drum_lanes: vec![],
             heard: Default::default(),
@@ -454,6 +459,7 @@ impl Studio {
                     s.project.tracks[1].solo = true;
                 }
                 Ok("record") => s.recording.example(),
+                Ok("recording") => s.recording.example_take(),
                 Ok("midi-input") => {
                     s.select(0, Some(0));
                     s.open_midi();
@@ -541,6 +547,10 @@ impl Studio {
             }
         }
         s.apply_prefs();
+        if s.producer.studio_prefs().calm {
+            s.wordmark = Wordmark::new(&cc.egui_ctx, true);
+        }
+        s.guide.welcome = s.capture.is_none() && !cfg!(test) && !s.producer.studio_prefs().toured;
         if s.capture.is_none() && !cfg!(test) {
             s.plugged.start(&cc.egui_ctx);
         }

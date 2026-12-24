@@ -92,6 +92,25 @@ fn console_at(panel: Rect, base: Color32, at: Pos2) -> Color32 {
     a.lerp_to_gamma(b, t).lerp_to_gamma(BLACK, l + (r - l) * u)
 }
 
+/// Moves the solid side of a fade out to a whole pixel. Clipping rounds to
+/// pixels, so at 125% content can show in a column the fade only half reaches.
+fn whole_pixels(p: &Painter, mut band: Rect, x: Option<Align>, y: Option<Align>) -> Rect {
+    let dot = p.ctx().pixels_per_point();
+    let out = |v: f32| (v * dot - 0.01).ceil() / dot;
+    let back = |v: f32| (v * dot + 0.01).floor() / dot;
+    match x {
+        Some(Align::Max) => band.max.x = out(band.max.x),
+        Some(_) => band.min.x = back(band.min.x),
+        None => {}
+    }
+    match y {
+        Some(Align::Max) => band.max.y = out(band.max.y),
+        Some(_) => band.min.y = back(band.min.y),
+        None => {}
+    }
+    band
+}
+
 /// Lets scrolled content sink into its console panel instead of ending in a
 /// straight cut. `band` is solid at `edge` and clear on its other side.
 pub fn console_fade(p: &Painter, panel: Rect, base: Color32, band: Rect, edge: Align, amount: f32) {
@@ -99,6 +118,7 @@ pub fn console_fade(p: &Painter, panel: Rect, base: Color32, band: Rect, edge: A
         return;
     }
     const STEPS: u32 = 8;
+    let band = whole_pixels(p, band, None, Some(edge));
     let bend = panel.left() + ACROSS[2].0 * panel.width();
     let columns = [
         band.left(),
@@ -138,6 +158,7 @@ pub fn console_side_fade(
         return;
     }
     const STEPS: usize = 10;
+    let band = whole_pixels(p, band, Some(solid), Some(Align::Min));
     // A row at each of the panel's own stops keeps the colors identical.
     let mut rows = vec![band.top(), band.bottom()];
     rows.extend(
@@ -573,7 +594,9 @@ pub fn latch(ui: &mut Ui, id: Id, r: Rect, key: &str, on: bool, color: Color32) 
         DIM
     };
     centered_text(p, face.center(), key, bold(12.), ink);
-    hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), active, hint));
+    hit.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), active, called(hint))
+    });
     hit.on_hover_text(hint)
 }
 
@@ -897,7 +920,8 @@ pub fn velocity_slider(ui: &mut Ui, value: &mut f32, col: Color32) {
     );
     hit.on_hover_cursor(CursorIcon::ResizeHorizontal)
         .on_hover_text(format!(
-            "Velocity {:.0}% · Shift for fine control",
-            *value * 100.
-        ));
+            "Velocity {} · Shift for fine control",
+            crate::units::velocity(*value)
+        ))
+        .named("Velocity");
 }

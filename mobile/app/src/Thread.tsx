@@ -60,8 +60,8 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
     [state, set] = useState<Thread>(),
     [version, bump] = useState(0);
   const [audio, attach] = useState<string>();
-  const [draft, type] = useState(
-      () => openingText(drafts.read(id, thread), route.params.draft),
+  const [draft, type] = useState(() =>
+      openingText(drafts.read(id, thread), route.params.draft),
     ),
     [sending, wait] = useState(false),
     [error, fail] = useState(""),
@@ -197,7 +197,8 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
   }, [dock]);
   const message = error || state?.error;
   const playback = usePlayback();
-  const activeSong = playback.song && playback.song.id === id ? playback.song : null;
+  const activeSong =
+    playback.song && playback.song.id === id ? playback.song : null;
   const [barWidth, setBarWidth] = useState(1);
   const pos = activeSong ? musicalPosition(activeSong, playback.time) : null;
   const insertContext = (snippet: string) =>
@@ -227,7 +228,9 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
             <View style={[s.row, { gap: 10 }]}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={playback.playing ? "Pause song" : "Play song"}
+                accessibilityLabel={
+                  playback.playing ? "Pause song" : "Play song"
+                }
                 onPress={playback.toggle}
                 style={{
                   width: 44,
@@ -274,7 +277,9 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
                         (e.nativeEvent.actionName === "increment" ? 5 : -5),
                     )
                   }
-                  onLayout={(e) => setBarWidth(Math.max(1, e.nativeEvent.layout.width))}
+                  onLayout={(e) =>
+                    setBarWidth(Math.max(1, e.nativeEvent.layout.width))
+                  }
                   onPress={(e) => {
                     const ratio = Math.max(
                       0,
@@ -410,6 +415,21 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           <Floating
             offline={network}
             queue={state?.queue ?? []}
+            change={
+              supports("queue") && thread
+                ? async (was, now) => {
+                    await call({
+                      type: "producer.queue",
+                      id,
+                      thread,
+                      was,
+                      now,
+                    });
+                    set((x) => x && { ...x, queue: now.map((q) => q.text) });
+                    bump((x) => x + 1);
+                  }
+                : undefined
+            }
             away={away}
             scroll={() => scroll.current?.scrollToEnd()}
           />

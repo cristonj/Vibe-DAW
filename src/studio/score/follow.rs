@@ -59,6 +59,11 @@ impl Page {
             + knots[k + 1].1 * (3. * t2 - 2. * t3)
             + tangent(k + 1) * h * (t3 - t2)
     }
+    /// How far to scroll when every beat is as wide: the page slides past a
+    /// marker that stands still, at the speed the marker would have.
+    pub fn slide(&self, beat: f32, view: f32) -> f32 {
+        (self.marker(beat) - view * 0.3).clamp(0., (self.width - view).max(0.))
+    }
     /// How far to scroll, given where the page is now. It stays put while the
     /// bar being played fits, then moves that bar to the left edge.
     pub fn still(&self, beat: f32, view: f32, now: f32) -> f32 {

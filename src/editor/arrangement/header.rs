@@ -20,7 +20,8 @@ impl Studio {
                     "Vibe doesn't recognize \u{201c}{}\u{201d}, so scale highlighting is off",
                     self.project.key
                 )
-            });
+            })
+            .named(&format!("Song key · {}", self.project.key));
         if ui
             .data_mut(|d| d.remove_temp::<bool>(Id::new("song key")))
             .is_some()
@@ -91,6 +92,13 @@ impl Studio {
             let show_add = fits(text_width("Add track", 13.) + 56. - 30.);
             let show_import = fits(text_width("Import", 13.) + 42. - 30.);
             let show_grid = fits(80. + gap);
+            // The whole name first, then the short one where it is tight.
+            let follow = if show_follow && fits(button_width("Follow playhead") - button_width("Follow"))
+            {
+                "Follow playhead"
+            } else {
+                "Follow"
+            };
             let hidden = self.panes.tracks_hidden;
             let hint = if hidden {
                 "Show track headers"
@@ -185,14 +193,14 @@ impl Studio {
                 if show_follow {
                     let tip = match self.follow_mode {
                         FollowMode::Center => {
-                            "Follow · Center playhead (Right-click to switch to Page scroll)"
+                            "Keeps the playhead in the middle. Right-click to turn pages instead."
                         }
                         FollowMode::Page => {
-                            "Follow · Page scroll (Right-click to switch to Center playhead)"
+                            "Turns the page when the playhead reaches the edge. Right-click to keep it in the middle."
                         }
                     };
                     let hit = ui
-                        .add(InkButton::selectable(self.follow, "Follow").frame_when_inactive(true))
+                        .add(InkButton::selectable(self.follow, follow).frame_when_inactive(true))
                         .on_hover_text(tip);
                     if hit.clicked() {
                         self.follow = !self.follow;
@@ -211,10 +219,11 @@ impl Studio {
                     });
                 }
                 let range = if show_range {
-                    ui.add(InkButton::new(bars).dropdown())
+                    ui.add(InkButton::new(&bars).dropdown())
                 } else {
                     tool(ui, Icon::Loop, &format!("{bars} · Loop and swing"))
-                };
+                }
+                .named(&format!("Loop range · {bars}"));
                 if show_whole
                     && ui
                         .add(InkButton::new("Whole song").frame_when_inactive(true))

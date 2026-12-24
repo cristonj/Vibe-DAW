@@ -1,14 +1,8 @@
-use super::*;
-use crate::{
-    files,
-    model::{Clip, Cue, Note, Project, Sound, Track, Word},
+use super::{
+    steps::{Change, Kind},
+    *,
 };
-
-impl Link {
-    pub(in crate::studio) fn phone_summary(head: &Value, p: &Project) -> Value {
-        json!({"type":"result","song":library::summary(head,p)})
-    }
-}
+use crate::model::{Clip, Cue, Note, Project, Sound, Track, Word};
 
 impl library::Library {
     pub(super) fn create(&self, cmd: &Value) -> Result<Vec<u8>> {
@@ -19,13 +13,7 @@ impl library::Library {
             bpm: serde_json::from_value(cmd["bpm"].clone())?,
             ..Default::default()
         };
-        let id = format!("{:032x}", u128::from_le_bytes(random()?));
-        let path = self.path(&id)?;
-        files::save_checked(&p, &path, || {
-            ensure!(!path.try_exists()?, "Project already exists");
-            Ok(())
-        })?;
-        encode(Link::phone_summary(&self.read(&id)?.0, &p))
+        self.add(p)
     }
 
     pub(super) fn prepare_edit(
@@ -39,12 +27,28 @@ impl library::Library {
             head["revision"] == cmd["revision"],
             "The song changed. Reopen it before editing."
         );
-        if let Some(lyrics) = lyrics {
+        let song = p.clone();
+        let kind = if let Some(lyrics) = lyrics {
             lyrics.write(id, &head["revision"], &mut p)?;
+            Kind::Edit("Lyrics from vocal".into(), None)
         } else {
-            apply(&mut p, serde_json::from_value(cmd["edit"].clone())?)?;
-        }
-        self.prepare(id, p, &head["revision"])
+            match cmd["edit"]["kind"].as_str() {
+                Some(kind @ ("undo" | "redo")) => {
+                    let redo = kind == "redo";
+                    p = self.step(id, &head["revision"], redo)?;
+                    if redo { Kind::Redo } else { Kind::Undo }
+                }
+                _ => {
+                    let edit: Edit = Deserialize::deserialize(&cmd["edit"])?;
+                    let (label, key) = edit.describe(&p);
+                    apply(&mut p, edit)?;
+                    p.validate()?;
+                    Kind::Edit(label, key)
+                }
+            }
+        };
+        let from = head["revision"].clone();
+        self.prepare(id, p, Change { kind, from, song })
     }
     #[cfg(test)]
     pub(super) fn edit(
@@ -64,6 +68,17 @@ impl library::Library {
     rename_all_fields = "camelCase"
 )]
 enum Edit {
+    /// Several changes that save, and undo, as one.
+    All {
+        edits: Vec<Edit>,
+    },
+    Rename {
+        name: String,
+    },
+    Master {
+        volume_db: f32,
+    },
+    Take(takes::Take),
     Insert {
         track: usize,
         slot: usize,
@@ -137,8 +152,51 @@ struct Unit {
     pitch: Option<u8>,
 }
 
+impl Edit {
+    /// What Undo calls this change. Quick repeats with one key undo together.
+    fn describe(&self, p: &Project) -> (String, Option<String>) {
+        let track = |i: &usize| p.tracks.get(*i).map_or("track", |t| t.name.as_str());
+        let plain = |label: String| (label, None);
+        match self {
+            Self::All { edits } => match edits.as_slice() {
+                [first, ..] => (first.describe(p).0, None),
+                [] => plain("Change".into()),
+            },
+            Self::Rename { .. } => plain("Rename song".into()),
+            Self::Master { .. } => ("Master level".into(), Some("master".into())),
+            Self::Take(_) => plain("Add take".into()),
+            Self::Insert { track: t, slot, .. } => {
+                let key = format!("insert/{t}/{slot}");
+                (format!("Effects on {}", track(t)), Some(key))
+            }
+            Self::Rack { .. } => plain("Rack steps".into()),
+            Self::Mix { track: t, .. } => (format!("Mix {}", track(t)), Some(format!("mix/{t}"))),
+            Self::Midi { clip: Some(_), .. } => plain("Edit notes".into()),
+            Self::Midi { .. } => plain("Add clip".into()),
+            Self::Lyrics { .. } => plain("Lyrics".into()),
+        }
+    }
+}
+
 fn apply(p: &mut Project, edit: Edit) -> Result<()> {
     match edit {
+        Edit::All { edits } => {
+            ensure!(
+                (1..=512).contains(&edits.len())
+                    && !edits.iter().any(|e| matches!(e, Edit::All { .. })),
+                "Send fewer changes at once."
+            );
+            for edit in edits {
+                apply(p, edit)?;
+            }
+        }
+        Edit::Rename { name } => {
+            let name = name.trim();
+            ensure!(!name.is_empty(), "Give the song a name.");
+            p.name = name.into();
+        }
+        Edit::Master { volume_db } => p.master_db = volume_db,
+        Edit::Take(take) => take.add(p)?,
         Edit::Insert {
             track,
             slot,
@@ -259,5 +317,5 @@ fn apply(p: &mut Project, edit: Edit) -> Result<()> {
             p.cues.sort_by(|a, b| a.start.total_cmp(&b.start));
         }
     }
-    p.validate()
+    Ok(())
 }

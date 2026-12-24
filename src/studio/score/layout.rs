@@ -145,9 +145,21 @@ pub(super) struct Bar {
     pub change: bool,
     pub left: f32,
     pub right: f32,
+    /// Room at the left for a new key or meter.
+    pub signs: f32,
     columns: Vec<(i32, f32)>,
 }
 impl Bar {
+    /// The same bar on a printed line, `by` times as wide and with `from` at zero.
+    pub fn stretched(&self, from: f32, by: f32) -> Self {
+        let x = |v: f32| (v - from) * by;
+        Self {
+            left: x(self.left),
+            right: x(self.right),
+            columns: self.columns.iter().map(|c| (c.0, x(c.1))).collect(),
+            ..*self
+        }
+    }
     pub fn at(&self, tick: i32) -> f32 {
         if tick >= self.len {
             return self.right;
@@ -233,7 +245,7 @@ struct Shared {
     first: u32,
     last: u32,
     grid: i32,
-    flags: [bool; 6],
+    flags: [bool; 7],
     meter: MeterMap,
     key: String,
     keys: SharedList<KeyChange>,
@@ -265,7 +277,9 @@ pub(super) fn page(p: &Project, o: &Score, first: u32, last: u32) -> Option<Arc<
         first,
         last,
         grid: o.grid,
-        flags: [o.concert, o.names, o.fingers, o.chords, o.muted, o.thirds],
+        flags: [
+            o.concert, o.names, o.fingers, o.chords, o.muted, o.thirds, o.even,
+        ],
         meter: p.meter.clone(),
         key: p.key.clone(),
         keys: p.keys.clone(),
@@ -349,11 +363,8 @@ pub(super) fn page(p: &Project, o: &Score, first: u32, last: u32) -> Option<Arc<
                         known.unwrap_or_else(|| Arc::new(row(&project, &part, &t, &shared, &o)));
                     (source, row)
                 });
-                let page = space(
-                    &project,
-                    &shared,
-                    rows.iter().map(|r| r.1.clone()).collect(),
-                );
+                let staves = rows.iter().map(|r| r.1.clone()).collect();
+                let page = space(&project, first, last, o.even, staves);
                 let _ = send.send((shared, rows, Arc::new(page)));
             });
         if spawned.is_ok() {
@@ -368,11 +379,8 @@ pub(super) fn page(p: &Project, o: &Score, first: u32, last: u32) -> Option<Arc<
             (source, row)
         })
         .collect();
-    let page = Arc::new(space(
-        p,
-        &shared,
-        rows.iter().map(|r| r.1.clone()).collect(),
-    ));
+    let staves = rows.iter().map(|r| r.1.clone()).collect();
+    let page = Arc::new(space(p, first, last, o.even, staves));
     *cache = Cache {
         shared: Some(shared),
         rows,
@@ -1390,12 +1398,18 @@ fn tab_bar(
 }
 
 /// Puts every moment as close as its notes allow, and no closer.
-fn space(p: &Project, shared: &Shared, rows: Vec<Arc<Row>>) -> Page {
+/// Gives every moment its place. With `even` a beat is as wide everywhere, else
+/// notes take the room that reads best.
+pub(super) fn space(p: &Project, first: u32, last: u32, even: bool, rows: Vec<Arc<Row>>) -> Page {
     let natural = |ticks: i32| 1. + 1.3 * (ticks as f32 / 6.).powf(0.6);
     let mut bars: Vec<Bar> = vec![];
     let mut x = 0.;
     let staves: Vec<&Staff> = rows.iter().flat_map(|r| &r.staves).collect();
-    for (i, number) in (shared.first..=shared.last).enumerate() {
+    // Where the first note of each bar stands, and the room each tick needs.
+    let mut leads: Vec<f32> = vec![];
+    let mut tick_width = 0.12_f32;
+    let mut open: Vec<(i32, f32)> = vec![];
+    for (i, number) in (first..=last).enumerate() {
         let beat = p.meter.bar_start(number);
         let sig = p.meter.signature_at(beat);
         let len = ticks(sig);
@@ -1415,7 +1429,7 @@ fn space(p: &Project, shared: &Shared, rows: Vec<Arc<Row>>) -> Page {
             .flat_map(|s| [&s.bars[i].room[..], &s.bars[i].above[..]])
             .filter(|r| !r.is_empty())
             .collect();
-        let first = rooms
+        let reach = rooms
             .iter()
             .map(|r| &r[0])
             .map(|r| r.left)
@@ -1434,7 +1448,7 @@ fn space(p: &Project, shared: &Shared, rows: Vec<Arc<Row>>) -> Page {
         let mut cursors = vec![0_usize; rooms.len()];
         for (k, &tick) in ticks.iter().enumerate() {
             let mut at = if k == 0 {
-                signs + 0.75 + first
+                signs + 0.75 + reach
             } else {
                 columns[k - 1].1 + natural(tick - ticks[k - 1])
             };
@@ -1456,6 +1470,22 @@ fn space(p: &Project, shared: &Shared, rows: Vec<Arc<Row>>) -> Page {
                 right = right.max(from + r.right + 0.5);
             }
         }
+        let lead = signs + 0.75 + reach;
+        if even {
+            // What the end of the bar before needs up to this first note.
+            for (ticks, width) in open.drain(..) {
+                tick_width = tick_width.max((width + lead) / ticks as f32);
+            }
+            for room in &rooms {
+                for w in room.windows(2) {
+                    let clear = w[0].right + w[1].left + GAP;
+                    tick_width = tick_width.max(clear / (w[1].tick - w[0].tick) as f32);
+                }
+                let end = &room[room.len() - 1];
+                open.push(((len - end.tick).max(1), end.right + 0.5));
+            }
+            leads.push(lead);
+        }
         for c in &mut columns {
             c.1 += x;
         }
@@ -1467,9 +1497,32 @@ fn space(p: &Project, shared: &Shared, rows: Vec<Arc<Row>>) -> Page {
             change,
             left: x,
             right: x + right,
+            signs,
             columns,
         });
         x += right;
+    }
+    if even && !bars.is_empty() {
+        for (ticks, width) in open {
+            tick_width = tick_width.max(width / ticks as f32);
+        }
+        // One straight line from time to place, for the notes and the marker.
+        let origin = leads[0] - bars[0].beat * DIV as f32 * tick_width;
+        let at = |beat: f32, tick: i32| origin + (beat * DIV as f32 + tick as f32) * tick_width;
+        let ends: Vec<f32> = (0..bars.len())
+            .map(|i| match bars.get(i + 1) {
+                Some(next) => at(next.beat, 0) - leads[i + 1],
+                None => at(bars[i].beat, bars[i].len),
+            })
+            .collect();
+        for (i, bar) in bars.iter_mut().enumerate() {
+            bar.left = at(bar.beat, 0) - leads[i];
+            bar.right = ends[i];
+            for c in &mut bar.columns {
+                c.1 = at(bar.beat, c.0);
+            }
+        }
+        x = ends[ends.len() - 1];
     }
     Page {
         bars,
@@ -1535,6 +1588,44 @@ mod tests {
                         assert!(clear > GAP - 0.01, "bar {i}: {clear}");
                     }
                 }
+            }
+        }
+    }
+
+    /// Every beat is as wide, notes stay apart and nothing speeds up on screen.
+    #[test]
+    fn even_timing_moves_at_one_speed_and_lands_on_every_note() {
+        for mut p in [song(), Project::demo()] {
+            p.set_meter(3, Some(Signature::new(3, 4))).unwrap();
+            p.set_meter(4, Some(Signature::new(7, 8))).unwrap();
+            let mut o = Score::new(&p);
+            o.even = true;
+            let page = laid(&p, &mut o);
+            for (i, bar) in page.bars.iter().enumerate() {
+                assert!(bar.left < bar.start() && bar.start() < bar.right);
+                for staff in page.rows.iter().flat_map(|r| &r.staves) {
+                    for w in staff.bars[i].room.windows(2) {
+                        let clear = bar.at(w[1].tick) - w[1].left - bar.at(w[0].tick) - w[0].right;
+                        assert!(clear > GAP - 0.02, "bar {i}: {clear}");
+                    }
+                }
+            }
+            for (beat, x) in onsets(&page) {
+                assert!((page.marker(beat) - x).abs() < 0.02);
+            }
+            let step = p.bpm / 60. / 60.;
+            let end = page.bars[page.bars.len() - 1].beat;
+            let average = (page.marker(end) - page.marker(0.)) / end * step;
+            let frames = (end / step) as usize;
+            let mut shown = f32::NEG_INFINITY;
+            for i in 0..frames - 1 {
+                let beat = i as f32 * step;
+                let moved = page.marker(beat + step) - page.marker(beat);
+                assert!((moved / average - 1.).abs() < 0.01, "{moved} {average}");
+                // On screen it moves ahead, then stands still while the page slides.
+                let now = page.marker(beat) - page.slide(beat, 60.);
+                assert!(now > shown - 0.01);
+                shown = now;
             }
         }
     }

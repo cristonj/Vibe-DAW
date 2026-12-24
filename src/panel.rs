@@ -1,6 +1,6 @@
 //! Coordinates Producer requests, thread state, and edits landing in the song as they are made.
 
-use crate::{model::Project, skin::*};
+use crate::{model::Project, skin::*, units};
 use crate::{
     producer::{
         Proposal, Request, Skills,
@@ -30,7 +30,7 @@ mod work;
 use conversations::{Conversation, Library, Turn};
 pub(crate) use picker::{PlanLeft, model_name};
 use serde::{Deserialize, Serialize};
-pub(crate) use settings::{Account, Standing, StudioPrefs, WISHES};
+pub(crate) use settings::{Account, Delay, Devices, Standing, StudioPrefs, WISHES};
 use settings::{Preferences, Settings, slot};
 use std::time::Instant;
 pub(crate) use threads::{Archive, Brief, ThreadEdit};
@@ -275,7 +275,7 @@ impl Producer {
         self.started = Instant::now().checked_sub(Duration::from_secs(16));
         self.prompt.clear();
     }
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.job.is_some() || self.sending
     }
     fn pinned(&self) -> bool {
@@ -449,6 +449,15 @@ impl Producer {
     /// What Producer waits to hear.
     fn question(&self) -> Option<crate::producer::board::Question> {
         self.job.as_ref().and_then(|j| j.board().question())
+    }
+    /// The next place a reply wants to show in this song, and when its message
+    /// was sent.
+    pub(crate) fn take_guide(&self) -> Option<(crate::producer::board::Guiding, Option<Instant>)> {
+        let threads = std::iter::once(self).chain(&self.chats);
+        threads
+            .filter_map(|a| Some((a.job.as_ref()?.board().take_guide()?, a.started)))
+            // Takes every one, and only the latest is shown.
+            .fold(None, |_, latest| Some(latest))
     }
     fn answer(&mut self, text: &str) -> bool {
         self.job
@@ -852,13 +861,15 @@ impl Studio {
         let mut toggle_column = false;
         let mut show_history = false;
         let mut new_thread = false;
+        let mut offered = false;
         let plans = self.plans();
+        let screen = self.screen_line();
         let a = &mut self.producer;
 
         let w = ui.available_width();
         ui.horizontal(|ui| {
             ui.label(title("Producer", 16.));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            trailing(ui, |ui| {
                 if tool(ui, Icon::Close, "Hide Producer").clicked() {
                     self.show_producer = false;
                 }
@@ -867,72 +878,74 @@ impl Studio {
                 let threads = ui.add(
                     InkButton::new(title("Threads", 13.).color(DIM)).frame_when_inactive(false),
                 );
-                if let Some(col) = a.indicator() {
-                    ui.painter()
-                        .circle_filled(threads.rect.right_top() + vec2(-2., 5.), 3., col);
+                let mut hint = Command::Threads.tip("Browse all threads", a);
+                if let Some(state) = a.indicator() {
+                    let (at, _) = ui.allocate_exact_size(vec2(10., 30.), Sense::hover());
+                    state.paint(ui.painter(), at.center());
+                    hint += &format!("\nOne {}", state.name());
                 }
-                browse = threads
-                    .on_hover_text(Command::Threads.tip("Browse all threads", a))
-                    .clicked();
+                browse = threads.on_hover_text(hint).clicked();
             });
         });
         // Lay out the pencil first. Even a tiny overrun here feeds into the
         // resizable side panel's saved width on every repaint.
-        ui.allocate_ui_with_layout(vec2(w, 30.), Layout::right_to_left(Align::Center), |ui| {
-            let chats = tool(ui, Icon::More, "Rename, pin or manage threads");
-            show_history = tool(
-                ui,
-                Icon::History,
-                &Command::History.tip("Project history", a),
-            )
-            .clicked();
-            toggle_column = tool(
-                ui,
-                Icon::ThreadColumn,
-                &Command::Sidebar.tip("Toggle thread column", a),
-            )
-            .clicked();
-            let name = if !a.chat_name.trim().is_empty() {
-                a.chat_name.as_str()
-            } else if self.project.name.trim().is_empty() {
-                "Untitled"
-            } else {
-                self.project.name.as_str()
-            };
-            let (row, details) =
-                ui.allocate_exact_size(vec2(ui.available_width().max(1.), 30.), Sense::click());
-            let face = quiet_face(ui.painter(), row, &details, false);
-            let text = RichText::new(name).size(13.).color(FG);
-            let label = WidgetText::from(text).into_galley(
-                ui,
-                Some(TextWrapMode::Truncate),
-                (row.width() - 27.).max(1.),
-                TextStyle::Body,
-            );
-            icon(
-                ui.painter(),
-                face.left_center() + vec2(9., 0.),
-                Icon::Producer,
-                DIM,
-            );
-            ui.painter().galley(
-                ink_origin(&label, face.left_center() + vec2(25., 0.), Align::Min),
-                label,
-                FG,
-            );
-            let details = details
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(name);
-            browse |= details
-                .on_hover_text(Command::Threads.tip("Browse all threads", a))
+        ui.allocate_ui_with_layout(vec2(w, 30.), Layout::left_to_right(Align::Center), |ui| {
+            trailing(ui, |ui| {
+                let chats = tool(ui, Icon::More, "Rename, pin or manage threads");
+                show_history = tool(
+                    ui,
+                    Icon::History,
+                    &Command::History.tip("Project history", a),
+                )
                 .clicked();
-            Popup::menu(&chats)
-                .gap(4.)
-                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| a.thread_picker(ui));
-            if capture_threads {
-                Popup::open_id(ui.ctx(), Popup::default_response_id(&chats));
-            }
+                toggle_column = tool(
+                    ui,
+                    Icon::ThreadColumn,
+                    &Command::Sidebar.tip("Toggle thread column", a),
+                )
+                .clicked();
+                let name = if !a.chat_name.trim().is_empty() {
+                    a.chat_name.as_str()
+                } else if self.project.name.trim().is_empty() {
+                    "Untitled"
+                } else {
+                    self.project.name.as_str()
+                };
+                let (row, details) =
+                    ui.allocate_exact_size(vec2(ui.available_width().max(1.), 30.), Sense::click());
+                let face = quiet_face(ui.painter(), row, &details, false);
+                let text = RichText::new(name).size(13.).color(FG);
+                let label = WidgetText::from(text).into_galley(
+                    ui,
+                    Some(TextWrapMode::Truncate),
+                    (row.width() - 27.).max(1.),
+                    TextStyle::Body,
+                );
+                icon(
+                    ui.painter(),
+                    face.left_center() + vec2(9., 0.),
+                    Icon::Producer,
+                    DIM,
+                );
+                ui.painter().galley(
+                    ink_origin(&label, face.left_center() + vec2(25., 0.), Align::Min),
+                    label,
+                    FG,
+                );
+                let details = details
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(name);
+                browse |= details
+                    .on_hover_text(Command::Threads.tip("Browse all threads", a))
+                    .clicked();
+                Popup::menu(&chats)
+                    .gap(4.)
+                    .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                    .show(|ui| a.thread_picker(ui));
+                if capture_threads {
+                    Popup::open_id(ui.ctx(), Popup::default_response_id(&chats));
+                }
+            });
         });
         ui.separator();
         let reserve = composer_height(a);
@@ -944,49 +957,50 @@ impl Studio {
             .max_height(h)
             .stick_to_bottom(
                 !a.history.is_empty() || a.pinned() || a.error.is_some() || a.note.is_some(),
-            )
-            .show(ui, |ui| {
-                ui.set_width(w - 10.);
-                if a.history.is_empty() && a.error.is_none() && a.note.is_none() && !a.pinned() {
-                    ui.add_space((h * 0.06).clamp(1., 32.));
-                    self.focus_prompt |=
-                        a.session_ideas(ui, &self.project, self.track, self.clip, self.note);
-                }
+            );
+        let chat = list(ui, chat, |ui| {
+            if a.history.is_empty() && a.error.is_none() && a.note.is_none() && !a.pinned() {
+                let gap = (h * 0.06).clamp(1., 32.);
+                ui.add_space(gap);
+                let room = h - gap - 14.;
+                self.focus_prompt |=
+                    a.session_ideas(ui, &self.project, self.track, self.clip, self.note, room);
+            }
 
-                if a.transcript(ui, &self.project, &self.history, &mut revert) {
-                    self.focus_prompt = true;
-                }
-                if a.sending {
-                    conversations::user_message(
-                        ui,
-                        &a.sent,
-                        a.inputs.sent.iter().map(|f| f.name.as_str()),
-                        &a.sent_context,
-                    );
-                    if let Some(job) = &a.job {
-                        for (text, state, context) in job.steering_updates() {
-                            conversations::steer_message(ui, &text, state, &context);
-                        }
+            if a.transcript(ui, &self.project, &self.history, &mut revert) {
+                self.focus_prompt = true;
+            }
+            if a.sending {
+                conversations::user_message(
+                    ui,
+                    &a.sent,
+                    a.inputs.sent.iter().map(|f| f.name.as_str()),
+                    &a.sent_context,
+                );
+                if let Some(job) = &a.job {
+                    for (text, state, context) in job.steering_updates() {
+                        conversations::steer_message(ui, &text, state, &context);
                     }
                 }
-                if a.busy() {
-                    activity::show(ui, a);
-                }
-                queued_prompts(ui, a, &mut self.focus_prompt);
-                request_error(ui, a);
-                if ui
-                    .data_mut(|d| d.remove_temp::<bool>(stick))
-                    .unwrap_or(false)
-                {
-                    ui.scroll_to_cursor(Some(Align::BOTTOM));
-                }
-                // The last message ends clear of the edge.
-                ui.add_space(14.);
-            });
+            }
+            if a.busy() {
+                activity::show(ui, a);
+            }
+            queued_prompts(ui, a, &mut self.focus_prompt);
+            request_error(ui, a);
+            if ui
+                .data_mut(|d| d.remove_temp::<bool>(stick))
+                .unwrap_or(false)
+            {
+                ui.scroll_to_cursor(Some(Align::BOTTOM));
+            }
+            // The last message ends clear of the edge.
+            ui.add_space(14.);
+        });
         // Scrolled content draws slightly past the view, so the fades reach as far.
         let view = chat
             .inner_rect
-            .with_max_x(chat.inner_rect.left() + w - 10.)
+            .with_max_x(chat.inner_rect.left() + w)
             .expand(ui.visuals().clip_rect_margin);
         let above = chat.state.offset.y;
         let below = chat.content_size.y - chat.inner_rect.height() - above;
@@ -1015,6 +1029,12 @@ impl Studio {
                 ui.ctx().request_repaint();
             }
         }
+        if let Some(what) = self.guide.offered() {
+            let what = format!("Show me · {what}");
+            offered = ui
+                .add(InkButton::new(what).leading(Icon::Producer, FG).truncate())
+                .clicked();
+        }
         controls::composer(
             ui,
             a,
@@ -1027,6 +1047,7 @@ impl Studio {
                 clip: self.clip,
                 note: self.note,
                 beat: self.beat,
+                screen: &screen,
                 capture_skills,
                 capture_model,
                 capture_insert,
@@ -1038,6 +1059,10 @@ impl Studio {
         a.remember();
         if std::mem::take(&mut a.plans_wanted) {
             self.ask_plans(ui.ctx());
+        }
+        if offered {
+            let ctx = ui.ctx().clone();
+            self.show_offer(&ctx);
         }
         if browse {
             self.open_threads();
@@ -1089,6 +1114,7 @@ mod tests {
             clip: None,
             note: None,
             beat: 0.,
+            screen: String::new(),
             ask: true,
             audio: false,
             history: vec![],

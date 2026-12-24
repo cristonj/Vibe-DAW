@@ -5,7 +5,7 @@ use crate::editor::{
     context,
     selection::{Mix, edge_pull},
 };
-use crate::{model::AutomationTarget as Target, skin::*, studio::*};
+use crate::{model::AutomationTarget as Target, skin::*, studio::*, units};
 use controllers::Live;
 use eframe::egui::*;
 
@@ -91,6 +91,7 @@ fn pan(
     if !automated {
         *value = displayed;
     }
+    let hit = hit.named("Pan");
     let t = (auto.unwrap_or(*value) + 1.) * 0.5;
     let v = if automated {
         t
@@ -120,10 +121,29 @@ fn pan(
         return ask.or(hit.clicked().then_some(Ask::Automation));
     }
     hit.on_hover_text(format!(
-        "Pan {:+.0} · double-click to center · Shift for precision",
-        *value * 100.
+        "Pan {} · double-click to center · Shift for precision",
+        units::signed(*value * 100., 0)
     ));
     ask
+}
+/// The marks beside a fader, equally far apart. Steps are small around unity,
+/// where a mix is made, and wider toward silence.
+const MARKS: [f32; 10] = [12., 6., 0., -6., -12., -18., -24., -36., -48., -60.];
+const GAPS: f32 = (MARKS.len() - 1) as f32;
+/// How far down the slot a level sits, from 0 at the top to 1.
+fn fader_place(db: f32) -> f32 {
+    let i = MARKS.partition_point(|m| *m > db).clamp(1, MARKS.len() - 1);
+    let (above, below) = (MARKS[i - 1], MARKS[i]);
+    ((i - 1) as f32 + (above - db) / (above - below)).clamp(0., GAPS) / GAPS
+}
+fn fader_level(place: f32) -> f32 {
+    let at = place.clamp(0., 1.) * GAPS;
+    let i = (at as usize).min(MARKS.len() - 2);
+    MARKS[i] + (MARKS[i + 1] - MARKS[i]) * (at - i as f32)
+}
+/// Every how many marks a number fits, counted from 0 dB.
+fn numbered(gap: f32) -> usize {
+    if gap * 2. >= 11. { 2 } else { 4 }
 }
 #[allow(clippy::too_many_arguments)]
 fn fader(
@@ -140,53 +160,58 @@ fn fader(
     let mut lane = auto.unwrap_or(*base);
     let db = if automated { &mut lane } else { base };
     let p = ui.painter();
-    // A narrow strip has no room to set the slot off center.
+    // Whole pixels between marks, or rounding would make the gaps differ.
+    let dot = ui.ctx().pixels_per_point();
+    let gap = (r.height() * dot / GAPS).floor().max(1.) / dot;
+    let top = ((r.center().y - gap * GAPS / 2.) * dot).round() / dot;
+    let r = Rect::from_min_size(pos2(r.left(), top), vec2(r.width(), gap * GAPS));
+    // Center the numbers, slot and meter as one group.
     let wide = r.width() > 108.;
-    let x = r.center().x - if wide { 6. } else { 0. };
+    let x = r.center().x + if wide { -6. } else { 3. };
     let target = Rect::from_min_max(
         pos2(x - 20., r.top() - 10.),
         pos2(x + 20., r.bottom() + 10.),
     );
-    let resp = mixer_hit(ui, target, id, automated, CursorIcon::ResizeVertical);
-    let pos = |db: f32| ((12. - db) / 72.).powf(1. / 1.6);
-    let old = pos(*db);
+    let resp = mixer_hit(ui, target, id, automated, CursorIcon::ResizeVertical).named("Volume");
+    let old = fader_place(*db);
     let t = if automated {
         old
     } else {
-        travel(&resp, old, r.top(), r.height(), true, pos(0.))
+        travel(&resp, old, r.top(), r.height(), true, fader_place(0.))
     };
     if t != old {
-        *db = if t == pos(0.) {
+        *db = if t == fader_place(0.) {
             0.
         } else {
-            (12. - 72. * t.powf(1.6)).clamp(-60., 12.)
+            fader_level(t)
         };
     }
-    let pos = |db: f32| r.top() + r.height() * pos(db);
+    let pos = |db: f32| r.top() + r.height() * fader_place(db);
     let y = pos(*db);
     let active = resp.hovered() || resp.dragged();
     let ask = control_menu(&resp, db, -60.0..=12., 0., Some(automated), link)
         .or((automated && resp.clicked()).then_some(Ask::Automation));
     if !automated {
         resp.on_hover_text(format!(
-            "{:.1} dB · Shift for precision · double-click for unity",
-            *db
+            "{} · Shift for precision · double-click for unity",
+            units::db(*db)
         ));
     }
-    for tick in [12., 6., 0., -6., -12., -18., -24., -36., -48., -60.] {
-        let a = pos(tick);
+    let every = numbered(gap);
+    for (i, tick) in MARKS.into_iter().enumerate() {
+        let a = r.top() + gap * i as f32 + 0.5 / dot;
         line(
             p,
             pos2(x - 19., a),
             pos2(x - 13., a),
             if tick == 0. { FG } else { DIM },
         );
-        if [0., -12., -36.].contains(&tick) {
+        if i % every == 2 % every {
             anchored_text(
                 p,
                 pos2(x - 21., a),
                 Align::Max,
-                &tick.to_string(),
+                &units::minus(tick.to_string()),
                 FontId::proportional(9.),
                 DIM,
             );
@@ -225,7 +250,7 @@ fn knob(
         *value
     };
     let previous_norm = norm;
-    let mut hit = mixer_hit(ui, r, id, automated, CursorIcon::ResizeVertical);
+    let mut hit = mixer_hit(ui, r, id, automated, CursorIcon::ResizeVertical).named(label);
     if !automated {
         hit = hit.on_hover_text("Drag vertically · Shift for precision · double-click to reset");
     }
@@ -278,7 +303,7 @@ fn knob(
             format!("{:.0} Hz", *value)
         }
     } else {
-        format!("{:.0}%", *value * 100.)
+        units::percent(*value)
     };
     value_text(p, c + vec2(0., radius + 10.), &v, FG, automated);
     control_menu(
@@ -299,6 +324,7 @@ impl Studio {
         raised(p, fx, 7.into(), PANEL.lerp_to_gamma(RAISED, 0.45), false);
         heading_icon(p, fx.min + vec2(21., 18.), Icon::Sliders, FG);
         let t = &mut self.project.tracks[self.track];
+        let _owner = owner(&t.name);
         let key = Rect::from_center_size(fx.right_top() + vec2(-37., 17.), vec2(58., 24.));
         let hit = ui.interact(key, ui.id().with("vst-rack"), Sense::click());
         let failure = t
@@ -332,7 +358,7 @@ impl Studio {
         if !on {
             icon(p, face.center() - vec2(18., 0.), Icon::Plus, ink);
         }
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "VST 3 plug-ins"));
+        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, called("VST 3 plug-ins")));
         if hit
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text("Manage VST 3 instruments and effects")
@@ -421,6 +447,11 @@ impl Studio {
                 .show(ui, |ui| {
                     let size = vec2(width * count as f32, tall);
                     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+                    let strips = self.project.tracks.iter().map(|t| t.id.0);
+                    if let Some(i) = self.guide.strip_wanted(strips) {
+                        let r = strip_at(area.min + vec2(width * i as f32, 0.));
+                        ui.scroll_to_rect(r, None);
+                    }
                     for i in 0..count {
                         let r = strip_at(area.min + vec2(width * i as f32, 0.));
                         if ui.is_rect_visible(r) {
@@ -500,9 +531,9 @@ impl Studio {
         let id = ui.id().with(("channel", i));
         let master = i == self.project.tracks.len();
         // A short strip gives the row of the effects key to the fader.
-        const KEYS: f32 = 23.;
+        const KEYS: f32 = 25.;
         let low = r.height() < 250.;
-        let key = if low { 21. } else { 27. };
+        let key = if low { 24. } else { 27. };
         let c = if master {
             AMBER
         } else {
@@ -558,8 +589,10 @@ impl Studio {
             );
             &caption
         };
+        let _owner = owner(name);
         let hit = ui
             .interact(header, id, Sense::click_and_drag())
+            .named("Channel")
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(name);
         let ink = if hit.hovered() { c } else { FG };
@@ -586,11 +619,11 @@ impl Studio {
         let idx = (!master).then_some(i);
         let effects = if low {
             let x = if master { center } else { center + KEYS };
-            Rect::from_center_size(pos2(x, bot - 16.), vec2(21., 21.))
+            Rect::from_center_size(pos2(x, bot - 16.), vec2(key, key))
         } else {
             Rect::from_center_size(
                 pos2(center, top + 65.),
-                vec2((r.width() - 10.).min(84.), 22.),
+                vec2((r.width() - 10.).min(84.), 24.),
             )
         };
         if latch(
@@ -610,6 +643,10 @@ impl Studio {
 
         let mark = idx.map_or(Mark::Master, |j| Mark::Mix(self.project.tracks[j].id.0));
         light(ui.painter(), face, 7., self.glow.level(mark));
+        if let Mark::Mix(id) = mark {
+            self.guide
+                .spot(guide::Spot::Strip(id), face, ui.clip_rect());
+        }
         let lane;
         let mut handle = (None, Target::Volume);
         let (value, reading) = if master {
@@ -656,10 +693,11 @@ impl Studio {
             );
             (&mut t.volume_db, self.meters.track(t.id.0))
         };
+        // The highest level has a row of its own under the pan or the effects key.
         // The same gain must land on the same row, including Master.
         let end = bot - 60.;
         let at = Rect::from_min_max(
-            pos2(r.left(), top + if low { 65. } else { 90. }),
+            pos2(r.left(), top + if low { 69. } else { 98. }),
             pos2(r.right(), end),
         );
         let ask = live.run(handle, value, lane, |v, auto, link| {
@@ -678,7 +716,7 @@ impl Studio {
         let db = if value <= -60. {
             "Off".into()
         } else {
-            format!("{value:.1} dB")
+            units::db(value)
         };
         let ink = if master { c } else { FG };
         value_text(
@@ -721,4 +759,16 @@ impl crate::model::BandKind {
     pub(crate) fn uses_gain(self) -> bool {
         matches!(self, Self::Peak | Self::LowShelf | Self::HighShelf)
     }
+}
+
+#[test]
+fn fader_marks_are_even_and_levels_read_back() {
+    for (i, db) in MARKS.into_iter().enumerate() {
+        assert!((fader_place(db) - i as f32 / GAPS).abs() < 1e-6, "{db}");
+    }
+    for tenth in -600..=120 {
+        let db = tenth as f32 / 10.;
+        assert!((fader_level(fader_place(db)) - db).abs() < 1e-3, "{db}");
+    }
+    assert_eq!((fader_place(20.), fader_place(-90.)), (0., 1.));
 }

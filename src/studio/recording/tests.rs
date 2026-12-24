@@ -47,7 +47,7 @@ fn sample() -> Result<Take> {
     wav.finalize()?;
     let sample = files::Sample::decode(bytes, 48_000)?;
     Ok(Take {
-        sample,
+        samples: vec![sample],
         notice: None,
     })
 }
@@ -166,10 +166,11 @@ fn record_setup_ink_and_gutters_fit_at_desktop_scales() {
                 end = r.right();
             }
         };
-        row(&["Record audio", "Start   001.1.1"]);
-        row(&["Studio microphone", "Mono  1"]);
-        row(&["Rescan", "Cancel", "Check levels", "Record"]);
-        let pos = ink(&out, "Mono  1").center();
+        row(&["Start   1.1.1", "Record audio"]);
+        row(&["Studio microphone", "Rescan"]);
+        row(&["Input 1 (mono)", "into", "New audio track"]);
+        row(&["Cancel", "Check levels"]);
+        let pos = ink(&out, "Input 1 (mono)").center();
         for pressed in [true, false] {
             tick(
                 &mut s,
@@ -187,7 +188,7 @@ fn record_setup_ink_and_gutters_fit_at_desktop_scales() {
             );
         }
         let menu = tick(&mut s, &ctx, scale, vec![]);
-        let stereo = ink(&menu, "Stereo  1 + 2");
+        let stereo = ink(&menu, "Inputs 1 + 2 (stereo)");
         assert!(stereo.bottom() < 680. && stereo.top() > pos.y);
         assert!(s.recording.live.is_none());
     }
@@ -256,7 +257,7 @@ fn takes_are_numbered_after_their_track() -> Result<()> {
     s.reset(
         Project {
             tracks: vec![vocals],
-            samples: vec![sample()?.sample],
+            samples: sample()?.samples,
             ..Default::default()
         },
         None,
@@ -264,7 +265,7 @@ fn takes_are_numbered_after_their_track() -> Result<()> {
     let record = |s: &mut Studio, beat: f32| -> Result<()> {
         s.seek(beat);
         s.recording.plan.target = Some(0);
-        s.insert_take(sample()?);
+        s.insert_take(sample()?, beat);
         s.project.validate()
     };
     for n in 1..=3 {
@@ -286,9 +287,130 @@ fn takes_are_numbered_after_their_track() -> Result<()> {
             .starts_with("No room on Vocals there. Recorded on Vocals 2")
     );
     s.recording.plan.target = None;
-    s.insert_take(sample()?);
+    let beat = s.beat;
+    s.insert_take(sample()?, beat);
     assert_eq!(s.project.tracks[2].name, "Take 01");
     s.project.tracks[0].name = "é".repeat(127);
     record(&mut s, 60.)?;
     Ok(())
+}
+
+fn keyed(key: Key) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn the_first_take_asks_and_later_ones_start_at_once() {
+    let ctx = Context::default();
+    let mut s = studio(&ctx);
+    s.reset(Project::demo(), None);
+    s.select(0, None);
+    s.record_now();
+    for _ in 0..3 {
+        tick(&mut s, &ctx, 1., vec![]);
+    }
+    let out = tick(&mut s, &ctx, 1., vec![]);
+    ink(&out, "Record audio");
+    ink(
+        &out,
+        "Next time Record starts right away. Right-click it for these options.",
+    );
+    s.recording.plan.count = 2;
+    s.recording.backing = false;
+    s.remember_recording();
+    s.recording.close();
+    let kept = s.producer.studio_prefs().record;
+    assert!(kept.sound && kept.count == 2 && !kept.backing);
+    // No options now. A microphone that will not open brings them back, and says why.
+    s.begin_recording(false, false);
+    assert!(!s.recording.direct && s.recording.plan.count == 2 && !s.recording.backing);
+    s.recording.close();
+    s.record_now();
+    assert_eq!(s.recording.notice.as_deref(), Some("Input unavailable."));
+    assert!(s.recording.open && !s.recording.direct);
+    s.recording.close();
+    // With the choice off, the options always come first.
+    let mut prefs = s.producer.studio_prefs();
+    prefs.record.direct = false;
+    s.producer.set_studio_prefs(prefs);
+    s.record_now();
+    assert!(s.recording.open && s.recording.notice.is_none());
+}
+
+#[test]
+fn a_take_that_joins_the_song_lets_it_play_on_when_record_is_pressed_again() -> Result<()> {
+    for (key, plays) in [(Key::R, true), (Key::Space, false)] {
+        let ctx = Context::default();
+        let mut s = studio(&ctx);
+        s.reset(Project::demo(), None);
+        s.recording.example();
+        let (capture, tx) = Capture::simulated();
+        s.recording.live = Some(capture);
+        (s.recording.direct, s.recording.joined, s.playing) = (true, true, true);
+        s.recording.start = 6.;
+        for _ in 0..3 {
+            tick(&mut s, &ctx, 1., vec![]);
+        }
+        let out = tick(&mut s, &ctx, 1., vec![]);
+        ink(&out, "Recording");
+        ink(&out, "Stop & keep");
+        assert!(s.playing);
+        tick(&mut s, &ctx, 1., vec![keyed(key)]);
+        assert!(s.recording.live.as_ref().unwrap().finishing());
+        assert_eq!(s.playing, plays);
+        tx.send(Ok(Some(sample()?))).unwrap();
+        tick(&mut s, &ctx, 1., vec![]);
+        assert!(!s.recording.open);
+        assert_eq!(s.project.tracks.last().unwrap().clips[0].start, 6.);
+        assert_eq!(s.playing, plays);
+    }
+    Ok(())
+}
+
+#[test]
+fn inputs_recorded_together_land_on_their_own_tracks_at_one_place() -> Result<()> {
+    let mut s = studio(&Context::default());
+    s.reset(
+        Project {
+            tracks: vec![Track::new("Vocals", Sound::Audio)],
+            ..Default::default()
+        },
+        None,
+    );
+    s.recording.plan.target = Some(0);
+    let mut take = sample()?;
+    take.samples.push(take.samples[0].clone());
+    s.insert_take(take, 4.);
+    let starts = s.project.tracks.iter().map(|t| t.clips[0].start);
+    assert_eq!(starts.collect::<Vec<_>>(), [4., 4.]);
+    assert_eq!(s.project.tracks[0].name, "Vocals");
+    assert_eq!(s.project.samples.len(), 2);
+    s.project.validate()
+}
+
+#[test]
+fn both_pages_keep_the_tabs_and_count_in_where_they_are() {
+    let ctx = Context::default();
+    let mut s = studio(&ctx);
+    s.reset(Project::demo(), None);
+    let mut spots = vec![];
+    for notes in [false, true] {
+        s.begin_recording(notes, false);
+        for _ in 0..3 {
+            tick(&mut s, &ctx, 1., vec![]);
+        }
+        let out = tick(&mut s, &ctx, 1., vec![]);
+        spots.push(
+            ["MIDI keyboard", "Count-in", "Cancel"].map(|name| ink(&out, name).center().y.round()),
+        );
+        s.recording.open = false;
+        s.recording.midi = Default::default();
+    }
+    assert_eq!(spots[0], spots[1]);
 }

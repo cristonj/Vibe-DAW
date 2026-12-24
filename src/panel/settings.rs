@@ -44,6 +44,19 @@ pub(super) struct Preferences {
 pub(crate) struct Devices {
     pub output: Option<String>,
     pub input: Option<String>,
+    pub rate: Option<u32>,
+    pub buffer: Option<u32>,
+    pub pair: u16,
+    /// What was measured with these devices.
+    pub delay: Option<Delay>,
+}
+/// How long a sound takes from Vibe to the ears and back in, in milliseconds.
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct Delay {
+    pub total: f32,
+    /// The part the devices do not report. Takes are moved earlier by it.
+    pub hidden: f32,
 }
 /// The most characters of standing wishes.
 pub(crate) const WISHES: usize = 1200;
@@ -61,6 +74,45 @@ pub(crate) struct Account {
     /// The signed-in account, when its client tells.
     pub identity: Option<String>,
     pub problem: Option<String>,
+}
+/// What Record does. The first take asks, and later ones start with its answers.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct RecordPrefs {
+    /// Start at once. Off shows the options before every take.
+    pub direct: bool,
+    /// Sound and notes have each been recorded once.
+    pub sound: bool,
+    pub notes: bool,
+    /// The last take was notes.
+    pub keys: bool,
+    pub count: u32,
+    pub backing: bool,
+    /// Hear the input while recording it.
+    pub hear: bool,
+    pub routes: Vec<crate::studio::Route>,
+    pub replace: bool,
+    pub quantize: bool,
+    pub octave: i32,
+    pub velocity: Option<u8>,
+}
+impl Default for RecordPrefs {
+    fn default() -> Self {
+        Self {
+            direct: true,
+            sound: false,
+            notes: false,
+            keys: false,
+            count: 0,
+            backing: true,
+            hear: false,
+            routes: vec![Default::default()],
+            replace: false,
+            quantize: false,
+            octave: 0,
+            velocity: None,
+        }
+    }
 }
 /// Studio-wide defaults. Every field is optional on disk, so older files load
 /// and newer fields are ignored rather than rejected.
@@ -97,8 +149,22 @@ pub(crate) struct StudioPrefs {
     pub preview: f32,
     /// Master volumes to come back to, loudest first.
     pub volumes: Vec<f32>,
+    pub record: RecordPrefs,
+    /// The paper that sheet music prints on.
+    pub sheet: crate::studio::SheetSetup,
     /// Look for a new Vibe release at launch.
     pub check_updates: bool,
+    /// Producer moves the screen to show something. Off asks every time.
+    pub guide: bool,
+    /// No moving light, glides or bounces.
+    pub calm: bool,
+    /// The first look around was offered. Anyone with older settings knows
+    /// their way already.
+    #[serde(default = "yes")]
+    pub toured: bool,
+}
+fn yes() -> bool {
+    true
 }
 impl Default for StudioPrefs {
     fn default() -> Self {
@@ -127,7 +193,12 @@ impl Default for StudioPrefs {
             autocomplete: [true; 4],
             preview: 0.,
             volumes: Vec::new(),
+            record: Default::default(),
+            sheet: Default::default(),
             check_updates: true,
+            guide: true,
+            calm: false,
+            toured: false,
         }
     }
 }

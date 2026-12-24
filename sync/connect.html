@@ -19,7 +19,7 @@
       <output id="code" aria-label="Connection code"></output>
       <form id="login">
         <div id="cloud" hidden>
-          <p class="note" id="desktop-notice">Signing in lists songs without uploading local files. Open a cloud song or choose Save to cloud in Vibe to sync edits and audio automatically. Use Save as to switch to a local copy. For account deletion, <a href="mailto:jacksoncris44@gmail.com?subject=Delete%20my%20Vibe%20account">email Vibe support</a>.</p>
+          <p class="note" id="desktop-notice">Signing in lists songs without uploading local files. Open a cloud song or choose Save to cloud in Vibe to sync edits and audio automatically. Use Save as to switch to a local copy.</p>
           <label><input aria-describedby="desktop-notice" type="checkbox" id="agree"><span>I’m 18 or older, agree to the <a href="terms.html" target="_blank" rel="noopener noreferrer">Terms</a> and acknowledge the <a href="privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a> for Vibe’s cloud service.</span></label>
           <label><input type="checkbox" id="remember"><span>Remember this computer. Reconnect automatically with this browser profile. Leave this off on shared computers.</span></label>
           <button class="primary" type="button" id="resume" hidden></button>
@@ -32,6 +32,15 @@
     </section>
     <button type="button" id="stop" hidden>Disconnect</button>
     <button type="button" id="logout" hidden>Sign out of Vibe</button>
+    <button class="link" type="button" id="leave" hidden>Delete account…</button>
+    <section id="deletion" aria-labelledby="deletion-title" hidden>
+      <h2 id="deletion-title">Delete your Vibe account?</h2>
+      <p>This permanently deletes <strong id="deletion-account">your account</strong>, the songs you saved to Vibe’s cloud and their audio. Song files on your computers stay. To keep a cloud song, open it in Vibe and choose File → Save as first.</p>
+      <label class="stacked"><span>Type <strong>delete</strong> to confirm</span><input type="text" id="deletion-word" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <button class="danger" type="button" id="deletion-go" disabled>Delete account</button>
+      <button type="button" id="deletion-cancel">Keep account</button>
+      <p class="note">If this doesn’t work, <a href="mailto:jacksoncris44@gmail.com?subject=Delete%20my%20Vibe%20account">email Vibe support</a>.</p>
+    </section>
     <p id="warning" role="alert"></p>
     <a id="home" href="/" hidden>Back to Vibe</a>
   </main>

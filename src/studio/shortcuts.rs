@@ -195,14 +195,41 @@ const FIXED: &[(&str, &str)] = &[
     ("Paste", "Ctrl+V"),
     ("Select all", "Ctrl+A"),
     ("Clear the selection", "Esc"),
-    ("Nudge notes", "Arrows"),
+    ("Move notes, clips or automation points", "Arrows"),
     ("Move notes an octave", "Shift+Up/Down"),
+    ("Change the length of notes or clips", "Shift+Left/Right"),
+    ("Go to the next note, clip or point", "Alt+Arrows"),
     ("Accept a suggestion", "Tab"),
     ("Accept part of a suggestion", "Ctrl+Right"),
     ("Send to Producer", "Enter"),
 ];
 
+/// The groups in Settings, in order.
+const PARTS: [&str; 6] = [
+    "Playback and recording",
+    "Editing",
+    "Suggestions",
+    "View",
+    "Producer",
+    "Projects and files",
+];
 impl Command {
+    /// Where Settings lists it, as a place in `PARTS`.
+    fn part(self) -> usize {
+        use Command::*;
+        match self {
+            Play | Stop | Record | LoopToggle | Metronome | BarBack | BarOn | CueBack | CueOn
+            | Listen | Loop => 0,
+            Undo | Redo | AltRedo | Duplicate | Delete | Split | Find | Mute | Solo | AddTrack
+            | DrawNotes => 1,
+            Suggest | IdeaListen | IdeaBack | IdeaOn => 2,
+            Follow | ZoomIn | ZoomOut | ZoomFit | ZoomSelection | ShowEditor | ShowRack
+            | ShowMixer | ShowAutomation | ShowCues | Teleprompter | Settings | Palette => 3,
+            Producer | Threads | NewThread | Sidebar => 4,
+            Rename | History | Projects | Open | New | Fork | Close | Next | Previous | Save
+            | SaveAs | Import | Export => 5,
+        }
+    }
     pub(super) fn all() -> impl Iterator<Item = Self> {
         ALL.iter().map(|row| row.command)
     }
@@ -328,16 +355,19 @@ impl Studio {
         })
     }
     pub(super) fn edit_keys(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.add(input_box(
-                TextEdit::singleline(&mut self.keys.search)
-                    .desired_width(ui.available_width() - 106.)
-                    .hint_text(RichText::new("Find an action or shortcut").color(DIM)),
-                true,
-            ));
+        let strip = vec2(ui.available_width(), 32.);
+        ui.allocate_ui_with_layout(strip, Layout::right_to_left(Align::Center), |ui| {
             if ui.ink_button("Reset keys").clicked() {
                 self.keys.reset = Some(Reset::Keys);
             }
+            // The button takes what it needs and the field gets the rest.
+            let room = ui.available_width() - 2. * ui.spacing().button_padding.x - 4.;
+            ui.add(input_box(
+                TextEdit::singleline(&mut self.keys.search)
+                    .desired_width(room)
+                    .hint_text(RichText::new("Find an action or shortcut").color(DIM)),
+                true,
+            ));
         });
         if let Some(i) = self.keys.recording
             && let Some(chord) = ui.input(|input| Chord::read(&input.events))
@@ -367,12 +397,19 @@ impl Studio {
             ui.colored_label(PINK, &self.keys.error);
         }
         let query = self.keys.search.trim().to_lowercase();
-        for (i, row) in ALL.iter().enumerate() {
+        let mut order: Vec<_> = ALL.iter().enumerate().collect();
+        order.sort_by_key(|(_, row)| row.command.part());
+        let mut part = None;
+        for (i, row) in order {
             let (id, name, default) = (row.id, row.label, row.preset());
             let value = row.command.keys(&self.producer);
             let text = value.map_or_else(|| "None".into(), Chord::display);
             if super::palette::rank(name, &[&text, row.words], &query).is_none() {
                 continue;
+            }
+            if part != Some(row.command.part()) {
+                part = Some(row.command.part());
+                settings::group(ui, PARTS[row.command.part()]);
             }
             ui.push_id(i, |ui| {
                 ui.horizontal(|ui| {
@@ -386,7 +423,7 @@ impl Studio {
                                     if active { "Press keys…" } else { &text },
                                 )
                                 .fill(if active { ACCENT } else { RAISED })
-                                .min_size(vec2(132., 26.)),
+                                .min_size(vec2(0., 26.)),
                             )
                             .on_hover_text(format!("Default  {}", default.display()))
                             .clicked()
@@ -408,8 +445,7 @@ impl Studio {
                 })
             });
         }
-        ui.add_space(8.);
-        label(ui, "Always the same");
+        let mut headed = false;
         for (name, keys) in FIXED {
             let keys = if cfg!(target_os = "macos") {
                 keys.replace("Ctrl+", "Cmd+")
@@ -418,6 +454,9 @@ impl Studio {
             };
             if super::palette::rank(name, &[&keys], &query).is_none() {
                 continue;
+            }
+            if !std::mem::replace(&mut headed, true) {
+                settings::group(ui, "Always the same");
             }
             ui.horizontal(|ui| {
                 ui.label(*name);
@@ -593,8 +632,7 @@ impl Studio {
             Delete => self.delete_selection(),
             Split => self.split_selection(),
             Find => ctx.data_mut(|d| d.insert_temp(Id::new("find-song"), true)),
-            Record if self.plays_notes() => self.open_midi(),
-            Record => self.open_recording(),
+            Record => self.record_now(),
             LoopToggle => self.project.repeat ^= true,
             Metronome => self.metronome.on ^= true,
             BarBack | BarOn => {

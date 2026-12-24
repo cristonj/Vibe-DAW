@@ -378,7 +378,9 @@ pub fn normalize(p: &mut Project, ids: &[ClipId], target: f32, lufs: bool) -> Re
         let gain = target - value;
         ensure!(
             (-60.0..=12.).contains(&gain),
-            "Choose a target requiring -60 to +12 dB gain"
+            "“{}” would need {gain:+.1} dB, and a clip can change by -60 to +12 dB. The loudest target it reaches is {:.1}.",
+            c.name,
+            value + 12.
         );
         p.tracks[i].clips[j].gain_db = gain;
     }

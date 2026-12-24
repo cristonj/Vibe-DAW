@@ -104,6 +104,10 @@ pub(super) fn model_button(
     if text.elided && effort.is_some() {
         text = layout(name);
     }
+    // "Choose a…" would drop the one word that matters.
+    if text.elided && connection.is_none() && a.restored_model.is_none() {
+        text = layout("Model".into());
+    }
     let size = vec2((inset + text.size().x + 23.).min(width), 30.);
     let (rect, hit) = ui.allocate_exact_size(size, Sense::click());
     hit.widget_info(|| {

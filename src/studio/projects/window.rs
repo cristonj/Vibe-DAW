@@ -304,37 +304,30 @@ impl Studio {
             let now = now_ms();
             let mut pick = None;
             ui.add_enabled_ui(available, |ui| {
-                ScrollArea::vertical()
-                    .max_height(196.)
-                    .id_salt("projects")
-                    .show(ui, |ui| {
-                        ui.set_width(423.);
-                        ui.spacing_mut().item_spacing.y = 4.;
-                        ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-                            for song in &state.items {
-                                if !query.is_empty() && !song.name.to_lowercase().contains(&query) {
-                                    continue;
-                                }
-
-                                let current = source == Source::Cloud
-                                    && match &song.path {
-                                        Some(path) => self.path.as_ref() == Some(path),
-                                        None => {
-                                            state.linked.as_ref().is_some_and(|s| s.id == song.id)
-                                        }
-                                    };
-                                let entry = InkButton::selectable(current, title(&song.name, 14.))
-                                    .right_text(
-                                        RichText::new(song.detail(now)).size(12.).color(DIM),
-                                    )
-                                    .min_size(vec2(0., 34.))
-                                    .truncate();
-                                if ui.add(entry).on_hover_text(&song.name).clicked() {
-                                    pick = Some(song.clone());
-                                }
+                let area = ScrollArea::vertical().max_height(196.).id_salt("projects");
+                list(ui, area, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.;
+                    ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+                        for song in &state.items {
+                            if !query.is_empty() && !song.name.to_lowercase().contains(&query) {
+                                continue;
                             }
-                        });
+
+                            let current = source == Source::Cloud
+                                && match &song.path {
+                                    Some(path) => self.path.as_ref() == Some(path),
+                                    None => state.linked.as_ref().is_some_and(|s| s.id == song.id),
+                                };
+                            let entry = InkButton::selectable(current, title(&song.name, 14.))
+                                .right_text(RichText::new(song.detail(now)).size(12.).color(DIM))
+                                .min_size(vec2(0., 34.))
+                                .truncate();
+                            if ui.add(entry).on_hover_text(&song.name).clicked() {
+                                pick = Some(song.clone());
+                            }
+                        }
                     });
+                });
             });
             if let Some(path) = pick.as_mut().and_then(|song| song.path.take()) {
                 selected = Some(path);
@@ -415,119 +408,105 @@ fn recent_list(
     if paths.is_empty() {
         label(ui, "No matching songs. Try a different name or folder.");
     }
-    ScrollArea::vertical()
+    let area = ScrollArea::vertical()
         .id_salt("recent projects")
-        .max_height(320.)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 3.;
-            for (i, path) in paths.into_iter().enumerate() {
-                let id = ui.id().with(path);
-                let (row, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width() - 10., 54.), Sense::hover());
-                let body = Rect::from_min_max(row.min, row.max - vec2(38., 0.));
-                let hit = ui.interact(body, id, Sense::click());
-                if i == index && (changed || up || down) {
-                    hit.scroll_to_me(None);
-                }
-                let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-                let folder = path
-                    .parent()
-                    .and_then(|p| p.file_name())
-                    .unwrap_or_default()
-                    .to_string_lossy();
-                // New songs are saved as "Name - 82307770". Leave the code out.
-                let name = match stem.rsplit_once(" - ") {
-                    Some((name, suffix))
-                        if suffix.len() == 8 && suffix.bytes().all(|b| b.is_ascii_hexdigit()) =>
-                    {
-                        name
-                    }
-                    _ => stem.as_ref(),
-                };
-                let detail = match edited.get(path) {
-                    Some(at) => format!("{folder}  ·  Edited {at}"),
-                    None => folder.into_owned(),
-                };
-                let name = titles
-                    .get(path)
-                    .map(String::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(name);
-                hit.widget_info(|| {
-                    WidgetInfo::selected(WidgetType::SelectableLabel, true, i == index, name)
-                });
-                let p = ui.painter();
-                quiet_face(p, row, &hit, i == index);
-                let center = row.left_center() + vec2(26., 0.);
-                let seed = Id::new(path).value();
-                let tint = color(seed as usize);
-                p.rect_filled(
-                    Rect::from_center_size(center, Vec2::splat(36.)),
-                    8.,
-                    PANEL.lerp_to_gamma(tint, 0.17),
-                );
-                for n in 0..5 {
-                    let height = 5. + ((seed >> (n * 4)) & 15) as f32;
-                    p.rect_filled(
-                        Rect::from_center_size(
-                            center + vec2((n as f32 - 2.) * 5., 0.),
-                            vec2(3., height),
-                        ),
-                        1.5,
-                        tint,
-                    );
-                }
-                let at = row.left_center() + vec2(56., 0.);
-                clipped(
-                    p,
-                    at - vec2(0., 9.),
-                    body.width() - 60.,
-                    name,
-                    bold(14.),
-                    FG,
-                );
-                clipped(
-                    p,
-                    at + vec2(0., 10.),
-                    body.width() - 60.,
-                    &detail,
-                    FontId::proportional(12.),
-                    DIM,
-                );
-                if hit.clicked() {
-                    pick = Some(path.clone());
-                }
-                let hit = hit
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text(path.display().to_string());
-                let more = ui
-                    .place(
-                        Rect::from_center_size(
-                            row.right_center() - vec2(20., 0.),
-                            Vec2::splat(30.),
-                        ),
-                        InkButton::new("…").frame_when_inactive(false),
-                    )
-                    .on_hover_text("Project actions");
-                let mut menu = |ui: &mut Ui| {
-                    if ui.ink_button("Copy file path").clicked() {
-                        ui.ctx().copy_text(path.display().to_string());
-                        ui.close();
-                    }
-                    if ui
-                        .ink_button("Remove from Recents")
-                        .on_hover_text("Keep the project file")
-                        .clicked()
-                    {
-                        forget = Some(path.clone());
-                        ui.close();
-                    }
-                };
-                Popup::context_menu(&hit)
-                    .frame(glass_menu(ui))
-                    .show(&mut menu);
-                Popup::menu(&more).frame(glass_menu(ui)).show(menu);
+        .max_height(320.);
+    list(ui, area, |ui| {
+        ui.spacing_mut().item_spacing.y = 3.;
+        for (i, path) in paths.into_iter().enumerate() {
+            let id = ui.id().with(path);
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.), Sense::hover());
+            let body = Rect::from_min_max(row.min, row.max - vec2(38., 0.));
+            let hit = ui.interact(body, id, Sense::click());
+            if i == index && (changed || up || down) {
+                hit.scroll_to_me(None);
             }
-        });
+            let folder = path
+                .parent()
+                .and_then(|p| p.file_name())
+                .unwrap_or_default()
+                .to_string_lossy();
+            let detail = match edited.get(path) {
+                Some(at) => format!("{folder}  ·  Edited {at}"),
+                None => folder.into_owned(),
+            };
+            let name = titles
+                .get(path)
+                .map(String::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| state.recent.name(path));
+            hit.widget_info(|| {
+                WidgetInfo::selected(WidgetType::SelectableLabel, true, i == index, name)
+            });
+            let p = ui.painter();
+            quiet_face(p, row, &hit, i == index);
+            let center = row.left_center() + vec2(26., 0.);
+            let seed = Id::new(path).value();
+            let tint = color(seed as usize);
+            p.rect_filled(
+                Rect::from_center_size(center, Vec2::splat(36.)),
+                8.,
+                PANEL.lerp_to_gamma(tint, 0.17),
+            );
+            for n in 0..5 {
+                let height = 5. + ((seed >> (n * 4)) & 15) as f32;
+                p.rect_filled(
+                    Rect::from_center_size(
+                        center + vec2((n as f32 - 2.) * 5., 0.),
+                        vec2(3., height),
+                    ),
+                    1.5,
+                    tint,
+                );
+            }
+            let at = row.left_center() + vec2(56., 0.);
+            clipped(
+                p,
+                at - vec2(0., 9.),
+                body.width() - 60.,
+                name,
+                bold(14.),
+                FG,
+            );
+            clipped(
+                p,
+                at + vec2(0., 10.),
+                body.width() - 60.,
+                &detail,
+                FontId::proportional(12.),
+                DIM,
+            );
+            if hit.clicked() {
+                pick = Some(path.clone());
+            }
+            let hit = hit
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(path.display().to_string());
+            let more = ui
+                .place(
+                    Rect::from_center_size(row.right_center() - vec2(20., 0.), Vec2::splat(30.)),
+                    InkButton::new("…").frame_when_inactive(false),
+                )
+                .on_hover_text("Project actions");
+            let mut menu = |ui: &mut Ui| {
+                if ui.ink_button("Copy file path").clicked() {
+                    ui.ctx().copy_text(path.display().to_string());
+                    ui.close();
+                }
+                if ui
+                    .ink_button("Remove from Recents")
+                    .on_hover_text("Keep the project file")
+                    .clicked()
+                {
+                    forget = Some(path.clone());
+                    ui.close();
+                }
+            };
+            Popup::context_menu(&hit)
+                .frame(glass_menu(ui))
+                .show(&mut menu);
+            Popup::menu(&more).frame(glass_menu(ui)).show(menu);
+        }
+    });
     (pick, forget)
 }

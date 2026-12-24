@@ -15,31 +15,33 @@ const LABEL: f32 = 9.;
 /// Where the key signature starts, after the clef.
 const CLEF: f32 = 4.2;
 
-struct Pen<'a> {
-    p: &'a Painter,
-    ink: Color32,
-    soft: Color32,
-    paper: Color32,
-    u: f32,
+pub(super) struct Pen<'a> {
+    pub p: &'a Painter,
+    pub ink: Color32,
+    pub soft: Color32,
+    pub paper: Color32,
+    pub u: f32,
     /// Physical pixels in a point.
-    ppp: f32,
-    shapes: RefCell<Vec<Shape>>,
-    glyphs: RefCell<HashMap<char, Arc<Galley>>>,
+    pub ppp: f32,
+    /// Chord diagrams in plain lines, which print well.
+    pub plain: bool,
+    pub shapes: RefCell<Vec<Shape>>,
+    pub glyphs: RefCell<HashMap<char, Arc<Galley>>>,
 }
 impl Pen<'_> {
-    fn add(&self, shape: impl Into<Shape>) {
+    pub fn add(&self, shape: impl Into<Shape>) {
         self.shapes.borrow_mut().push(shape.into());
     }
     fn snap(&self, v: f32) -> f32 {
         (v * self.ppp).round() / self.ppp
     }
-    fn center(&self, g: Arc<Galley>, x: f32, y: f32) {
+    pub fn center(&self, g: Arc<Galley>, x: f32, y: f32) {
         if g.mesh_bounds.is_positive() {
             let at = crate::skin::glyph_origin(&g, pos2(x, y), Align::Center);
             self.add(epaint::TextShape::new(at, g, self.ink));
         }
     }
-    fn symbol(&self, ch: char, x: f32, y: f32) {
+    pub fn symbol(&self, ch: char, x: f32, y: f32) {
         let mut glyphs = self.glyphs.borrow_mut();
         let g = glyphs.entry(ch).or_insert_with(|| self.sized(ch, 4.));
         self.center(g.clone(), x, y);
@@ -48,12 +50,12 @@ impl Pen<'_> {
         let font = FontId::new(size * self.u, FontFamily::Name("notation".into()));
         self.p.layout_no_wrap(ch.into(), font, self.ink)
     }
-    fn words(&self, text: &str, size: f32, color: Color32) -> Arc<Galley> {
+    pub fn words(&self, text: &str, size: f32, color: Color32) -> Arc<Galley> {
         let font = FontId::proportional(size * self.u);
         self.p.layout_no_wrap(text.into(), font, color)
     }
     /// A crisp line along a pixel row or column. Others are smoothed.
-    fn line(&self, a: Pos2, b: Pos2, width: f32, color: Color32) {
+    pub fn line(&self, a: Pos2, b: Pos2, width: f32, color: Color32) {
         let w = (width * self.u * self.ppp).round().max(1.) / self.ppp;
         let rect = if (a.y - b.y).abs() < 1e-3 {
             let y = self.snap(a.y - w / 2.);
@@ -307,6 +309,11 @@ impl Pen<'_> {
 
         // Rosewood, darker toward the high strings.
         let neck = Rect::from_min_max(pos2(left, first), pos2(right, end));
+        if self.plain {
+            self.plain_neck(d, neck, &across, &down, step, end);
+            self.tuning(open, n, &across, end);
+            return;
+        }
         let dark = Color32::from_rgb(34, 24, 20);
         self.add(Shape::rect_filled(neck.expand(0.14 * u), 0.35 * u, dark));
         let mut wood = Mesh::default();
@@ -427,7 +434,11 @@ impl Pen<'_> {
                 }
             }
         }
-        // What each string is tuned to, which matters most when it is not standard.
+        self.tuning(open, n, &across, end);
+    }
+    /// What each string is tuned to, which matters most when it is not standard.
+    fn tuning(&self, open: &[u8], n: usize, across: &dyn Fn(usize) -> f32, end: f32) {
+        let u = self.u;
         for (i, note) in open.iter().enumerate().take(n) {
             const LETTERS: [&str; 12] = [
                 "C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B",
@@ -436,7 +447,65 @@ impl Pen<'_> {
             self.named(LETTERS[usize::from(note % 12)], font, self.soft, at);
         }
     }
-    fn flush(self) {
+    fn plain_neck(
+        &self,
+        d: &Diagram,
+        neck: Rect,
+        across: &dyn Fn(usize) -> f32,
+        down: &dyn Fn(u8) -> f32,
+        step: f32,
+        end: f32,
+    ) {
+        let (u, n, first) = (self.u, d.strings.len(), neck.top());
+        let (left, right) = (across(n - 1), across(0));
+        for i in 0..=d.rows {
+            let y = first + f32::from(i) * step;
+            let wide = if i == 0 && d.base == 1 { 0.45 } else { 0.1 };
+            self.line(pos2(left, y), pos2(right, y), wide, self.ink);
+        }
+        if d.base > 1 {
+            let g = self.bold(&format!("{}fr", d.base), 1.35, self.ink);
+            self.center(g, left - 1.6 * u, down(d.base));
+        }
+        for i in 0..n {
+            self.line(pos2(across(i), first), pos2(across(i), end), 0.1, self.ink);
+        }
+        let r = 0.64 * u;
+        let number = |finger: u8, at: Pos2| {
+            if finger > 0 {
+                self.center(self.bold(&finger.to_string(), 1.3, self.paper), at.x, at.y);
+            }
+        };
+        let barre = d.barre();
+        if let Some((fret, a, b)) = barre {
+            let bar = Rect::from_x_y_ranges(
+                across(b) - r..=across(a) + r,
+                down(fret) - r..=down(fret) + r,
+            );
+            self.add(Shape::rect_filled(bar, r, self.ink));
+            number(1, bar.center());
+        }
+        for (i, held) in d.strings.iter().enumerate() {
+            let above = pos2(across(i), first - 1.3 * u);
+            let thin = Stroke::new(u * 0.13, self.ink);
+            match held {
+                None => {
+                    let r = 0.34 * u;
+                    for r in [vec2(r, r), vec2(r, -r)] {
+                        self.add(Shape::line_segment([above - r, above + r], thin));
+                    }
+                }
+                Some(h) if h.fret == 0 => self.add(Shape::circle_stroke(above, 0.4 * u, thin)),
+                Some(h) if barre.is_some_and(|b| b.0 == h.fret && h.finger == 1) => {}
+                Some(h) => {
+                    let at = pos2(across(i), down(h.fret));
+                    self.add(Shape::circle_filled(at, r, self.ink));
+                    number(h.finger, at);
+                }
+            }
+        }
+    }
+    pub fn flush(self) {
         self.p.extend(self.shapes.into_inner());
     }
 }
@@ -447,10 +516,253 @@ struct Ends {
 }
 
 /// Where each staff of each row starts, in points from the top.
-struct Lane {
+pub(super) struct Lane {
     top: f32,
     base: Vec<f32>,
-    bottom: f32,
+    pub bottom: f32,
+}
+impl Lane {
+    /// The bottom line of the first staff.
+    pub fn first(&self) -> f32 {
+        self.base[0]
+    }
+    pub fn scaled(&self, by: f32) -> Self {
+        Self {
+            top: self.top * by,
+            base: self.base.iter().map(|y| y * by).collect(),
+            bottom: self.bottom * by,
+        }
+    }
+}
+pub(super) fn lanes(rows: &[Arc<Row>], u: f32, snap: &dyn Fn(f32) -> f32) -> Vec<Lane> {
+    let mut at = (HEADER * u).max(2.9 * LABEL);
+    rows.iter()
+        .map(|row| {
+            let top = at;
+            let base = (row.staves.iter())
+                .map(|s| {
+                    let y = snap(at + s.top * u);
+                    at = y + s.bottom * u;
+                    y
+                })
+                .collect();
+            Lane {
+                top,
+                base,
+                bottom: at,
+            }
+        })
+        .collect()
+}
+/// The track and its instrument beside each staff.
+pub(super) fn titles(
+    painter: &Painter,
+    rows: &[Arc<Row>],
+    tracks: &[(&Part, &Track)],
+    sizes: [f32; 2],
+    [ink, soft]: [Color32; 2],
+) -> Vec<Vec<Arc<Galley>>> {
+    rows.iter()
+        .zip(tracks)
+        .map(|(row, (part, t))| {
+            let tuning = row.tuning.map(|t| format!("{} · {t}", part.instrument));
+            let detail = tuning.unwrap_or_else(|| part.instrument.clone());
+            [(t.name.clone(), ink), (detail, soft)]
+                .into_iter()
+                .zip(sizes)
+                .map(|((text, color), size)| {
+                    painter.layout_no_wrap(text, FontId::proportional(size), color)
+                })
+                .collect()
+        })
+        .collect()
+}
+/// The width of the clef and the most sharps or flats, without a meter.
+pub(super) fn signs(rows: &[Arc<Row>], bars: std::ops::Range<usize>) -> f32 {
+    let most = (rows.iter())
+        .flat_map(|r| &r.fifths[bars.clone()])
+        .map(|f| f.abs())
+        .max();
+    CLEF + most.unwrap_or(0) as f32
+}
+
+/// A line of music and where it goes: the whole song while it scrolls, or a few
+/// bars on a printed page.
+pub(super) struct Strip<'a> {
+    pub page: &'a Page,
+    /// The first bar here, counted in the staves, and the length of the one before.
+    pub skip: usize,
+    pub before: i32,
+    pub lanes: &'a [Lane],
+    pub tracks: &'a [(&'a Part, &'a Track)],
+    pub titles: &'a [Vec<Arc<Galley>>],
+    /// The bars to draw.
+    pub seen: std::ops::Range<usize>,
+    pub top: f32,
+    /// The left edge, where the staves start, then where the music does.
+    pub left: f32,
+    pub staff: f32,
+    pub edge: f32,
+    pub right: f32,
+    /// Where the page starts, before any scrolling.
+    pub origin: f32,
+    pub visible: Rangef,
+    pub printed: bool,
+    /// Whether the meter stands at the start.
+    pub meter: bool,
+    /// Ends the piece.
+    pub finish: bool,
+}
+impl Strip<'_> {
+    /// `score` slides under `fixed`, and `names` keeps to the left of both.
+    pub fn draw(&self, score: &Pen, fixed: &Pen, names: &Pen, p: &Project) {
+        let (u, ink, soft, page) = (score.u, score.ink, score.soft, self.page);
+        let on = |x: f32| self.origin + x * u;
+        if self.printed && self.lanes.len() > 1 {
+            // One line ties the staves of a score together.
+            let foot = self.lanes[self.lanes.len() - 1].base.last().unwrap();
+            let height = page.rows[0].staves[0].height() * u;
+            let top = self.top + self.lanes[0].base[0] - height;
+            let x = self.staff;
+            fixed.line(pos2(x, top), pos2(x, self.top + foot), 0.13, ink);
+        }
+        for (((lane, row), (part, t)), title) in
+            (self.lanes.iter().zip(&page.rows).zip(self.tracks)).zip(self.titles)
+        {
+            if self.top + lane.bottom < self.visible.min || self.top + lane.top > self.visible.max {
+                continue;
+            }
+            let head = self.top + lane.base[0];
+            let foot = self.top + lane.base[lane.base.len() - 1];
+            let top = head - row.staves[0].height() * u;
+            let place = p.tracks.iter().position(|t| t.id.0 == part.id);
+            let tint = track_ink(tint(t.tint, color(place.unwrap_or(0))));
+            for (staff, base) in row.staves.iter().zip(&lane.base) {
+                let y = self.top + base;
+                let (n, gap) = staff.lines();
+                for j in 0..n {
+                    let y = y - j as f32 * gap * u;
+                    let color = if self.printed {
+                        ink
+                    } else {
+                        soft.gamma_multiply(0.64)
+                    };
+                    score.line(pos2(self.edge, y), pos2(self.right, y), 0.09, color);
+                    fixed.line(pos2(self.staff, y), pos2(self.edge, y), 0.09, color);
+                }
+                if self.printed && self.skip > 0 {
+                    self.held_over(score, staff, y);
+                }
+                for i in self.seen.clone() {
+                    let b = &page.bars[i];
+                    let after = page.bars.get(i + 1);
+                    let ends = Ends {
+                        len: b.len,
+                        next: on(after.map_or(b.right, |n| n.start())),
+                        middle: on((b.start() - 0.75 + b.right) / 2.),
+                    };
+                    for (tick, d) in staff.chords(i + self.skip) {
+                        let top = y - (staff.top - 0.4) * u;
+                        debug_assert!(staff.top > DIAGRAM);
+                        score.diagram(d, staff.open, on(b.at(*tick)), top, tint);
+                    }
+                    let marks = staff.marks(i + self.skip);
+                    score.bar(staff, marks, &|tick| on(b.at(tick)), ends, y);
+                    if i > 0 && b.change {
+                        self.change(score, row, staff, i, y);
+                    }
+                }
+            }
+            for i in self.seen.clone() {
+                let x = on(page.bars[i].right);
+                if self.finish && i + 1 == page.bars.len() {
+                    score.line(pos2(x - 0.75 * u, top), pos2(x - 0.75 * u, foot), 0.13, ink);
+                    score.line(pos2(x - 0.22 * u, top), pos2(x - 0.22 * u, foot), 0.45, ink);
+                } else {
+                    score.line(pos2(x, top), pos2(x, foot), 0.13, ink);
+                }
+            }
+            self.signature(fixed, row, part, |i| self.top + lane.base[i]);
+            let x = self.staff;
+            let width = if row.staves.len() > 1 { 0.3 } else { 0.13 };
+            fixed.line(pos2(x, top), pos2(x, foot), width, ink);
+            let middle = (top + foot) / 2.;
+            let tall: f32 = title.iter().map(|g| g.size().y).sum();
+            let mut y = middle - tall / 2.;
+            for g in title {
+                // Long names keep their start.
+                let x = (x - u - g.size().x).max(self.left);
+                names.add(epaint::TextShape::new(pos2(x, y), g.clone(), ink));
+                y += g.size().y;
+            }
+        }
+    }
+    /// Ties that began on the line before end here.
+    fn held_over(&self, score: &Pen, staff: &Staff, y: f32) {
+        let u = score.u;
+        let to = self.origin + self.page.bars[self.seen.start].start() * u - 0.45 * u;
+        for m in staff.marks(self.skip - 1) {
+            if let Ink::Tie { tick, bend } = m.ink
+                && tick >= self.before
+            {
+                let (a, b) = (pos2(to - 1.5 * u, y + m.y * u), pos2(to, y + m.y * u));
+                let middle = a.lerp(b, 0.5) + vec2(0., bend * u);
+                score.add(epaint::QuadraticBezierShape::from_points_stroke(
+                    [a, middle, b],
+                    false,
+                    Color32::TRANSPARENT,
+                    Stroke::new((u * 0.15).max(0.5), score.ink),
+                ));
+            }
+        }
+    }
+    /// A new key or meter inside the line.
+    fn change(&self, score: &Pen, row: &Row, staff: &Staff, i: usize, y: f32) {
+        let (b, before) = (&self.page.bars[i], &self.page.bars[i - 1]);
+        let on = |x: f32| self.origin + x * score.u;
+        let (now, was) = (row.fifths[i + self.skip], row.fifths[i + self.skip - 1]);
+        let after = now.abs().max(was.abs()) as f32;
+        if staff.strings > 0 {
+            if row.staves.len() == 1 && b.sig != before.sig {
+                // Lined up with the parts that show a key.
+                let y = y - staff.meter_lift() * score.u;
+                score.digits(b.sig, on(b.left + after + 2.), y);
+            }
+            return;
+        }
+        if now != was {
+            let cancel = now == 0;
+            let f = if cancel { was } else { now };
+            score.key(staff.clef, f, cancel, on(b.left + 1.1), y);
+        }
+        if b.sig != before.sig {
+            score.digits(b.sig, on(b.left + after + 2.), y);
+        }
+    }
+    /// The clef, key and meter in force at the left edge.
+    fn signature(&self, pen: &Pen, row: &Row, part: &Part, y: impl Fn(usize) -> f32) {
+        let mut bar = self.seen.start;
+        if !self.printed {
+            let bars = &self.page.bars;
+            bar = bars.partition_point(|b| self.origin + b.right * pen.u < self.edge);
+            bar = bar.min(bars.len() - 1);
+        }
+        let f = row.fifths[bar + self.skip];
+        for (i, staff) in row.staves.iter().enumerate() {
+            pen.clef(staff, part.octaves(), self.staff + 1.9 * pen.u, y(i));
+            let after = CLEF + f.abs() as f32 + 1.1;
+            let x = self.staff + after * pen.u;
+            let sig = self.page.bars[bar].sig;
+            if staff.strings == 0 {
+                pen.key(staff.clef, f, false, self.staff + CLEF * pen.u, y(i));
+                if self.meter {
+                    pen.digits(sig, x, y(i));
+                }
+            } else if row.staves.len() == 1 && self.meter {
+                pen.digits(sig, x, y(i) - staff.meter_lift() * pen.u);
+            }
+        }
+    }
 }
 
 /// Whether the musician scrolled the page away from the song.
@@ -463,7 +775,14 @@ struct Loose {
 }
 
 /// Returns the beat that was clicked.
-pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool) -> Option<f32> {
+pub(super) fn show(
+    ui: &mut Ui,
+    p: &Project,
+    o: &Score,
+    title: &str,
+    beat: f32,
+    playing: bool,
+) -> Option<f32> {
     let (paper, ink, soft) = if o.paper {
         (
             Color32::from_rgb(250, 248, 241),
@@ -486,7 +805,7 @@ pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool
     let inner = sheet.shrink2(vec2(9., 7.));
     ui.horizontal(|ui| {
         ui.add_space(10.);
-        ui.label(RichText::new(&p.name).size(19.).strong().color(ink));
+        ui.label(RichText::new(title).size(19.).strong().color(ink));
         ui.add_space(8.);
         ui.label(
             RichText::new(format!(
@@ -522,35 +841,12 @@ pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool
     let tracks: Vec<_> = o.active(p).collect();
     // Names stay readable however small the music is.
     let sizes = [(1.4 * u).max(10.), (1.15 * u).max(8.5)];
-    let titles: Vec<_> = page
-        .rows
-        .iter()
-        .zip(&tracks)
-        .map(|(row, (part, t))| {
-            let tuning = row.tuning.map(|t| format!("{} · {t}", part.instrument));
-            let detail = tuning.unwrap_or_else(|| part.instrument.clone());
-            [(t.name.clone(), ink), (detail, soft)]
-                .into_iter()
-                .zip(sizes)
-                .map(|((text, color), size)| {
-                    let font = FontId::proportional(size);
-                    ui.painter().layout_no_wrap(text, font, color)
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let titles = titles(ui.painter(), &page.rows, &tracks, sizes, [ink, soft]);
     let widest = titles.iter().flatten().map(|g| g.size().x);
     let names = widest.fold(12. * u, |a, w| a.max(w + u + 16.));
     let names = snap(names.min(width * 0.28));
-    let most = page
-        .rows
-        .iter()
-        .flat_map(|r| &r.fifths)
-        .map(|f| f.abs())
-        .max()
-        .unwrap_or(0) as f32;
     // Clef, key and meter stay in view. The music slides under them.
-    let left = snap(names + (CLEF + most + 3.2) * u);
+    let left = snap(names + (signs(&page.rows, 0..page.bars.len()) + 3.2) * u);
     let view = ((width - left) / u).max(4.);
     let shown = page.bar(current).is_some() && (o.first..=o.last).contains(&current);
     // Scrolling sideways lets go of the song until it runs out of view.
@@ -566,8 +862,13 @@ pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool
     loose.seen = seen;
     let glide = (playing && o.follow && shown && !loose.free).then(|| {
         let turner = &mut loose.turner;
-        let target =
-            held(p, &page, view, beat).unwrap_or_else(|| page.still(beat, view, turner.rest()));
+        let loops = held(p, &page, view, beat);
+        if o.even && loops.is_none() {
+            let x = page.slide(beat, view);
+            turner.place(first, x);
+            return x * u;
+        }
+        let target = loops.unwrap_or_else(|| page.still(beat, view, turner.rest()));
         turner.go(first, target, view, ui.input(|i| i.time)) * u
     });
     let mut area = ScrollArea::both()
@@ -579,28 +880,8 @@ pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool
     }
     let mut seek = None;
     let out = area.show_viewport(ui, |ui, view| {
-        let mut at = (HEADER * u).max(2.9 * LABEL);
-        let lanes: Vec<Lane> = page
-            .rows
-            .iter()
-            .map(|row| {
-                let top = at;
-                let base = row
-                    .staves
-                    .iter()
-                    .map(|s| {
-                        let y = snap(at + s.top * u);
-                        at = y + s.bottom * u;
-                        y
-                    })
-                    .collect();
-                Lane {
-                    top,
-                    base,
-                    bottom: at,
-                }
-            })
-            .collect();
+        let lanes = lanes(&page.rows, u, &snap);
+        let at = lanes.last().map_or(0., |l| l.bottom);
         let size = vec2(left + page.width * u + 10., at + u);
         let (r, hit) = ui.allocate_exact_size(size, Sense::click());
         let viewport = view.translate(r.min.to_vec2());
@@ -617,6 +898,7 @@ pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool
             paper,
             u,
             ppp,
+            plain: false,
             shapes: Default::default(),
             glyphs: Default::default(),
         };
@@ -627,96 +909,34 @@ pub(super) fn show(ui: &mut Ui, p: &Project, o: &Score, beat: f32, playing: bool
         let seen = from.saturating_sub(1)..to;
         let score = pen(&music);
         let fixed = pen(&painter);
-        for (((lane, row), (part, t)), title) in
-            lanes.iter().zip(&page.rows).zip(&tracks).zip(&titles)
-        {
-            if lane.bottom < view.top() || lane.top > view.bottom() {
-                continue;
-            }
-            let head = r.top() + lane.base[0];
-            let foot = r.top() + lane.base[lane.base.len() - 1];
-            let top = head - row.staves[0].height() * u;
-            let place = p.tracks.iter().position(|t| t.id.0 == part.id);
-            let tint = track_ink(tint(t.tint, color(place.unwrap_or(0))));
-            for (staff, base) in row.staves.iter().zip(&lane.base) {
-                let y = r.top() + base;
-                let (n, gap) = staff.lines();
-                for j in 0..n {
-                    let y = y - j as f32 * gap * u;
-                    let color = soft.gamma_multiply(0.64);
-                    let end = on(page.bars[page.bars.len() - 1].right).min(viewport.right());
-                    score.line(pos2(edge, y), pos2(end, y), 0.09, color);
-                    fixed.line(pos2(viewport.left() + names, y), pos2(edge, y), 0.09, color);
-                }
-                for i in seen.clone() {
-                    let b = &page.bars[i];
-                    let after = page.bars.get(i + 1);
-                    let ends = Ends {
-                        len: b.len,
-                        next: on(after.map_or(b.right, |n| n.start())),
-                        middle: on((b.start() - 0.75 + b.right) / 2.),
-                    };
-                    for (tick, d) in staff.chords(i) {
-                        let top = y - (staff.top - 0.4) * u;
-                        debug_assert!(staff.top > DIAGRAM);
-                        score.diagram(d, staff.open, on(b.at(*tick)), top, tint);
-                    }
-                    score.bar(staff, staff.marks(i), &|tick| on(b.at(tick)), ends, y);
-                    if b.change && row.staves.len() == 1 && staff.strings > 0 {
-                        if b.sig != page.bars[i - 1].sig {
-                            // Lined up with the parts that show a key.
-                            let after = row.fifths[i].abs().max(row.fifths[i - 1].abs()) as f32;
-                            score.digits(
-                                b.sig,
-                                on(b.left + after + 2.),
-                                y - staff.meter_lift() * u,
-                            );
-                        }
-                    } else if b.change && staff.strings == 0 {
-                        let (now, was) = (row.fifths[i], row.fifths[i - 1]);
-                        if now != was {
-                            let cancel = now == 0;
-                            let f = if cancel { was } else { now };
-                            score.key(staff.clef, f, cancel, on(b.left + 1.1), y);
-                        }
-                        if b.sig != page.bars[i - 1].sig {
-                            let after = now.abs().max(was.abs()) as f32;
-                            score.digits(b.sig, on(b.left + after + 2.), y);
-                        }
-                    }
-                }
-            }
-            for b in &page.bars[seen.clone()] {
-                let x = on(b.right);
-                score.line(pos2(x, top), pos2(x, foot), 0.13, ink);
-            }
-            signature(
-                &fixed,
-                row,
-                &page,
-                from,
-                part,
-                viewport.left() + names,
-                |i| r.top() + lane.base[i],
-            );
-            let x = viewport.left() + names;
-            let width = if row.staves.len() > 1 { 0.3 } else { 0.13 };
-            fixed.line(pos2(x, top), pos2(x, foot), width, ink);
-            let middle = (top + foot) / 2.;
-            let labels = painter.with_clip_rect(
-                painter
-                    .clip_rect()
-                    .intersect(painter.clip_rect().with_max_x(x - u * 0.5)),
-            );
-            let tall: f32 = title.iter().map(|g| g.size().y).sum();
-            let mut y = middle - tall / 2.;
-            for g in title {
-                // Long names keep their start.
-                let x = (x - u - g.size().x).max(viewport.left() + 14.);
-                labels.galley(pos2(x, y), g.clone(), ink);
-                y += g.size().y;
-            }
-        }
+        let staff = viewport.left() + names;
+        let labels = painter.with_clip_rect(
+            painter
+                .clip_rect()
+                .intersect(painter.clip_rect().with_max_x(staff - u * 0.5)),
+        );
+        let beside = pen(&labels);
+        let strip = Strip {
+            page: &page,
+            skip: 0,
+            before: 0,
+            lanes: &lanes,
+            tracks: &tracks,
+            titles: &titles,
+            seen,
+            top: r.top(),
+            left: viewport.left() + 14.,
+            staff,
+            edge,
+            right: on(page.bars[page.bars.len() - 1].right).min(viewport.right()),
+            origin,
+            visible: viewport.y_range(),
+            printed: false,
+            meter: true,
+            finish: false,
+        };
+        strip.draw(&score, &fixed, &beside, p);
+        beside.flush();
         // Where each row of labels is free again, the lower one first. Starting
         // well before the view keeps every label in its row while it scrolls.
         let mut busy = [f32::NEG_INFINITY; 2];
@@ -798,28 +1018,25 @@ fn held(p: &Project, page: &Page, view: f32, beat: f32) -> Option<f32> {
         .then(|| (a - (view - (b - a)) / 2.).clamp(0., (page.width - view).max(0.)))
 }
 
-/// The clef, key and meter in force at the left edge.
-fn signature(
-    pen: &Pen,
-    row: &Row,
-    page: &Page,
-    bar: usize,
-    part: &Part,
-    x: f32,
-    y: impl Fn(usize) -> f32,
-) {
-    let bar = bar.min(page.bars.len() - 1);
-    let f = row.fifths[bar];
-    for (i, staff) in row.staves.iter().enumerate() {
-        pen.clef(staff, part.octaves(), x + 1.9 * pen.u, y(i));
-        if staff.strings == 0 {
-            pen.key(staff.clef, f, false, x + CLEF * pen.u, y(i));
-            let after = CLEF + f.abs() as f32 + 1.1;
-            pen.digits(page.bars[bar].sig, x + after * pen.u, y(i));
-        } else if row.staves.len() == 1 {
-            let y = y(i) - staff.meter_lift() * pen.u;
-            let after = CLEF + f.abs() as f32 + 1.1;
-            pen.digits(page.bars[bar].sig, x + after * pen.u, y);
+/// The rasterizer loses the first row of an outline that starts exactly on the
+/// edge of a pixel, and then fills the rest of the sign.
+#[test]
+fn every_sign_is_drawn_whole_at_every_size() {
+    use ab_glyph::{Font, FontRef, point};
+    let font = FontRef::try_from_slice(include_bytes!("notation.ttf")).unwrap();
+    for (id, ch) in font.codepoint_ids() {
+        let ink = |size: f32| {
+            let glyph = id.with_scale_and_position(size, point(0., 0.));
+            let mut sum = 0.;
+            if let Some(outline) = font.outline_glyph(glyph) {
+                outline.draw(|_, _, v| sum += v.clamp(0., 1.));
+            }
+            sum / size / size
+        };
+        let whole = ink(300.);
+        for size in 10..120 {
+            let off = (ink(size as f32) / whole - 1.).abs();
+            assert!(whole == 0. || off < 0.12, "{ch:?} at {size}: {off}");
         }
     }
 }

@@ -11,7 +11,19 @@ export function advertised(values?: string[]) {
 }
 export function supports(
   feature:
-    "voice" | "lyrics" | "chords" | "inserts" | "usage" | "rack" | "reading",
+    | "voice"
+    | "lyrics"
+    | "chords"
+    | "inserts"
+    | "usage"
+    | "rack"
+    | "reading"
+    | "takes"
+    | "undo"
+    | "songs"
+    | "queue"
+    | "master"
+    | "together",
 ) {
   return demo
     ? feature !== "voice" && feature !== "reading"

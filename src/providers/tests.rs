@@ -431,6 +431,7 @@ fn request(audio: bool) -> Request {
         note: None,
         skills: Default::default(),
         beat: 1.,
+        screen: String::new(),
         audio,
         ask: false,
         prompt: "Listen".into(),
@@ -840,6 +841,53 @@ fn a_kept_session_continues_only_its_own_conversation() -> Result<()> {
         };
         assert_eq!(p.message, (turns + 1).to_string());
         assert!(job.submitted.load(SeqCst));
+    }
+    Ok(())
+}
+/// Asks a real model to show something and times it. `VIBE_SMOKE_EXE` is a built
+/// Vibe, `VIBE_SMOKE_ASK` the message with `VIBE_SMOKE_MODEL` and `VIBE_SMOKE_EFFORT`.
+#[test]
+#[ignore = "sends one message with the ChatGPT account on this computer"]
+fn live_show() -> Result<()> {
+    let wait = |job: &Job| job.result.recv_timeout(Duration::from_secs(60)).unwrap();
+    let Output::Connected(mut account) = wait(&Job::resume(Provider::OpenAI))? else {
+        bail!("Sign in first")
+    };
+    if let Ok(model) = env::var("VIBE_SMOKE_MODEL") {
+        assert!(account.select_model(&model));
+    }
+    account.effort = env::var("VIBE_SMOKE_EFFORT").ok();
+    let ask = env::var("VIBE_SMOKE_ASK")?;
+    let mut request = request(false);
+    request.project = Project::demo();
+    request.prompt = ask.clone();
+    let start = Instant::now();
+    let job = Job::start(Provider::OpenAI, Some(request), Some(account));
+    let mut shown = vec![];
+    let reply = loop {
+        if let Some((guide, reply)) = job.board().take_guide() {
+            let title = guide.title();
+            let asked = guide.asked();
+            shown.push(format!(
+                "{:.1?} {title} asked {asked} {guide:?}",
+                start.elapsed()
+            ));
+            let _ = reply.send(Ok(format!("Showing {title}.")));
+        }
+        if let Ok(done) = job.result.recv_timeout(Duration::from_millis(20)) {
+            break done?;
+        }
+        ensure!(start.elapsed() < Duration::from_secs(120), "Too slow");
+    };
+    println!(
+        "ASKED {ask}\nTOOK {:.1?}\nSHOWN {shown:#?}",
+        start.elapsed()
+    );
+    for row in job.rows(true) {
+        println!("ROW {}", row.label);
+    }
+    if let Output::Reply(reply) = reply {
+        println!("SAID {}", reply.message);
     }
     Ok(())
 }

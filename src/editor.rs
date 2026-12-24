@@ -1,7 +1,7 @@
 //! Shared editor UI primitives and entry points for timeline consumers.
 
 use crate::skin::*;
-use crate::{model::*, studio::*};
+use crate::{model::*, studio::*, units};
 use eframe::egui::*;
 
 pub(crate) mod arrangement;
@@ -30,7 +30,7 @@ mod wave_paint;
 pub(crate) mod zoom;
 
 pub(crate) use grid::Snap;
-pub(crate) use position::position_field;
+pub(crate) use position::{length_value, position_field};
 pub(crate) use roll::NoteGrip;
 pub(crate) use timeline::timeline_grid;
 use timeline::{pattern, playhead};
@@ -56,7 +56,13 @@ fn inspector(
         ui.set_width(180.);
         label(ui, name);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(DragValue::new(x).range(range).speed(speed).max_decimals(3));
+            ui.add(if name == "Length" {
+                length_value(x).range(range)
+            } else {
+                DragValue::new(x).range(range).speed(speed).max_decimals(3)
+            });
         });
-    });
+    })
+    .response
+    .grouped(name);
 }

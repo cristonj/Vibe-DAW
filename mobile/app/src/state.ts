@@ -61,7 +61,22 @@ export type RackEdit = {
   pitch: number;
   steps: number[];
 };
+/** A recording from this phone, for the computer to put in the song. */
+export type TakeEdit = {
+  kind: "take";
+  name: string;
+  audio: string;
+  /** Below zero when recording ran before bar 1. */
+  startBeat: number;
+  /** An audio track with room there, or a new one. */
+  track: number | null;
+};
 export type SongEdit =
+  | { kind: "all"; edits: SongEdit[] }
+  | { kind: "rename"; name: string }
+  | { kind: "master"; volumeDb: number }
+  | { kind: "undo" | "redo" }
+  | TakeEdit
   | RackEdit
   | InsertEdit
   | { kind: "heard"; job: string }
@@ -198,6 +213,11 @@ export type Song = Item & {
   tracks: Track[];
   meter: [number, number];
   truncated?: boolean;
+  /** Hosts without a phone master level leave this out. */
+  masterDb?: number;
+  /** What Undo and Redo would change, or null when there is nothing. */
+  undo?: string | null;
+  redo?: string | null;
 };
 export type Row = Pick<Thread, "title" | "thread" | "busy"> & {
   archived?: boolean;
@@ -352,4 +372,25 @@ export function speechProgress(
       ? "…"
       : " · " + Math.round(Math.min(1, Math.max(0, progress)) * 100) + "%")
   );
+}
+
+/** A name for a copy that no other song has. */
+export function copyName(name: string, names: string[]) {
+  const base = name.replace(/ copy( \d+)?$/, "") + " copy";
+  if (!names.includes(base)) return base;
+  let n = 2;
+  while (names.includes(base + " " + n)) n++;
+  return base + " " + n;
+}
+
+/** A waiting message and its place in the queue the computer last sent. */
+export type Waiting = { from: number; text: string };
+export const waiting = (queue: string[]): Waiting[] =>
+  queue.map((text, from) => ({ from, text }));
+export function shift<T>(items: T[], from: number, by: number): T[] {
+  const to = from + by;
+  if (to < 0 || to >= items.length) return items;
+  const next = items.slice();
+  next.splice(to, 0, ...next.splice(from, 1));
+  return next;
 }

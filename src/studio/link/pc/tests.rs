@@ -215,3 +215,111 @@ fn phone_edits_round_trip() -> Result<()> {
     assert_eq!(c["notes"][0]["duration"], 2.);
     Ok(())
 }
+
+#[test]
+fn phone_changes_undo_and_redo() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let lib = library::Library::at(dir.path().into());
+    let read = |bytes: Vec<u8>| -> Result<Value> {
+        Ok(serde_json::from_slice::<Value>(&bytes)?["song"].take())
+    };
+    let created = read(lib.execute(&mut json!({
+        "type":"song.new","name":"Demo","bpm":120
+    }))?)?;
+    let id = created["id"].as_str().unwrap();
+    assert_eq!(created["undo"], Value::Null);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let edit = |edit: Value| -> Result<Value> {
+        let revision = lib.read(id)?.0["revision"].clone();
+        lib.edit(id, &json!({"revision":revision,"edit":edit}), deadline)?;
+        read(lib.song(id)?)
+    };
+    let part = json!({"kind":"midi","track":null,"clip":null,"sound":"keys","name":"Part",
+        "startBeat":0,"beats":4,"notes":[{"pitch":60,"start":0,"duration":1,"velocity":0.5}]});
+    let song = edit(part)?;
+    assert_eq!(
+        (&song["undo"], &song["redo"]),
+        (&json!("Add clip"), &Value::Null)
+    );
+    // A fader ride is one step, however many saves it took.
+    let mix =
+        |db: f32| json!({"kind":"mix","track":0,"volumeDb":db,"pan":0,"muted":false,"solo":false});
+    for db in [-1., -2., -3.] {
+        edit(mix(db))?;
+    }
+    let song = edit(json!({"kind":"undo"}))?;
+    assert_eq!(song["tracks"][0]["volumeDb"], -6.);
+    assert_eq!(song["redo"], "Mix Part");
+    let song = edit(json!({"kind":"redo"}))?;
+    assert_eq!(song["tracks"][0]["volumeDb"], -3.);
+    assert_eq!(song["redo"], Value::Null);
+    // Several changes save together or not at all.
+    let both = json!([mix(-9.), {"kind":"master","volumeDb":-1.5}]);
+    let song = edit(json!({"kind":"all","edits":both}))?;
+    assert_eq!(
+        (&song["masterDb"], &song["tracks"][0]["volumeDb"]),
+        (&json!(-1.5), &json!(-9.))
+    );
+    let bad = json!([mix(-20.), {"kind":"master","volumeDb":50}]);
+    assert!(edit(json!({"kind":"all","edits":bad})).is_err());
+    let song = edit(json!({"kind":"undo"}))?;
+    assert_eq!(
+        (&song["masterDb"], &song["tracks"][0]["volumeDb"]),
+        (&json!(0.), &json!(-3.))
+    );
+    // Producer or someone at the computer changed it. That undoes too.
+    let (_, mut p) = lib.load(id)?;
+    p.bpm = 90.;
+    files::save(&p, &lib.path(id)?)?;
+    let song = read(lib.song(id)?)?;
+    assert_eq!(
+        (&song["undo"], &song["bpm"]),
+        (&json!("Changes on the computer"), &json!(90.))
+    );
+    let song = edit(json!({"kind":"undo"}))?;
+    assert_eq!(
+        (&song["undo"], &song["bpm"]),
+        (&json!("Mix Part"), &json!(120.))
+    );
+    edit(json!({"kind":"undo"}))?;
+    let song = edit(json!({"kind":"undo"}))?;
+    assert_eq!(song["tracks"], json!([]));
+    let error = edit(json!({"kind":"undo"})).unwrap_err().to_string();
+    assert!(error.starts_with("Nothing left to undo"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn phones_rename_copy_and_delete_songs() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let lib = library::Library::at(dir.path().into());
+    let run =
+        |mut cmd: Value| -> Result<Value> { Ok(serde_json::from_slice(&lib.execute(&mut cmd)?)?) };
+    let song = run(json!({"type":"song.new","name":"First: idea?","bpm":120}))?["song"].take();
+    let id = song["id"].as_str().unwrap();
+    let names = || -> Result<Vec<String>> {
+        let mut names: Vec<_> = lib
+            .list()?
+            .iter()
+            .map(|s| s.0["name"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        Ok(names)
+    };
+    assert!(run(json!({"type":"song.copy","id":id,"name":"First: idea?"})).is_err());
+    let copy = run(json!({"type":"song.copy","id":id,"name":"Second"}))?["song"].take();
+    assert_ne!(copy["id"], song["id"]);
+    assert_eq!(names()?, ["First: idea?", "Second"]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let rename = json!({"revision":copy["revision"],"edit":{"kind":"rename","name":" Third "}});
+    let (head, _) = lib.edit(copy["id"].as_str().unwrap(), &rename, deadline)?;
+    assert_eq!(head["name"], "Third");
+    // Deleting needs the song as the phone saw it, and keeps the file.
+    assert!(lib.delete(id, &json!("old"), deadline).is_err());
+    lib.delete(id, &song["revision"], deadline)?;
+    assert_eq!(names()?, ["Third"]);
+    assert!(lib.song(id).is_err());
+    let kept = dir.path().join("Deleted songs/First_ idea_.vibe");
+    assert_eq!(files::load(&kept)?.0.name, "First: idea?");
+    Ok(())
+}

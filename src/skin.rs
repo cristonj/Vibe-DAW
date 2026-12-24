@@ -5,16 +5,24 @@ mod value_menu;
 pub(crate) use value_menu::*;
 mod hardware;
 mod legal;
+mod light;
+mod names;
 mod theme;
 mod widgets;
 pub use action::*;
 use eframe::egui::*;
 pub use hardware::*;
 pub use legal::*;
+pub use light::*;
+pub use names::*;
 pub use theme::*;
 pub use widgets::*;
 
 pub fn install_fonts(ctx: &Context) {
+    ctx.set_fonts(fonts());
+}
+/// Every face Vibe writes with, on screen and in a PDF.
+pub fn fonts() -> FontDefinitions {
     let mut f = FontDefinitions::default();
     // Medium for words and Bold for names, so small labels stay strong on black.
     // The same faces on every system keep each label's width independent of the
@@ -31,6 +39,15 @@ pub fn install_fonts(ctx: &Context) {
     let heavy = faces(
         "inter-bold",
         FontData::from_static(include_bytes!("skin/inter/Inter-Bold.ttf")),
+    );
+    // The same letters with digits of one width, for numbers that keep changing.
+    let digits = faces(
+        "inter-digits",
+        FontData::from_static(include_bytes!("skin/inter/Digits-Medium.ttf")),
+    );
+    let bold_digits = faces(
+        "inter-bold-digits",
+        FontData::from_static(include_bytes!("skin/inter/Digits-Bold.ttf")),
     );
     let mut fallback = plain;
     // Has the lines and boxes that the others lack.
@@ -73,6 +90,14 @@ pub fn install_fonts(ctx: &Context) {
             .chain(fallback.clone())
             .collect::<Vec<_>>()
     };
+    for (name, digits, words) in [
+        ("digits", digits, &medium),
+        ("bold digits", bold_digits, &heavy),
+    ] {
+        let mut list = family(words.clone());
+        list.insert(0, digits);
+        f.families.insert(FontFamily::Name(name.into()), list);
+    }
     f.families.insert(FontFamily::Proportional, family(medium));
     f.families
         .insert(FontFamily::Name("bold".into()), family(heavy));
@@ -82,7 +107,7 @@ pub fn install_fonts(ctx: &Context) {
     );
     f.families
         .insert(FontFamily::Name("notation".into()), vec!["notation".into()]);
-    ctx.set_fonts(f);
+    f
 }
 #[test]
 fn letters_of_other_languages_and_lines_have_a_shape() {
@@ -98,11 +123,32 @@ fn letters_of_other_languages_and_lines_have_a_shape() {
 pub fn bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("bold".into()))
 }
+/// For a number that changes while you watch it.
+pub fn digits(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("digits".into()))
+}
+pub fn bold_digits(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("bold digits".into()))
+}
+#[test]
+fn counting_digits_share_one_width() {
+    let ctx = Context::default();
+    install_fonts(&ctx);
+    let _ = ctx.run(RawInput::default(), |ctx| {
+        for font in [digits(12.), bold_digits(17.5)] {
+            let width = |c| ctx.fonts(|f| f.glyph_width(&font, c));
+            for c in "0123456789−+".chars() {
+                assert_eq!(width(c), width('0'), "{c}");
+            }
+        }
+    });
+}
 pub fn title(s: impl Into<String>, size: f32) -> RichText {
     RichText::new(s).font(bold(size))
 }
 mod wordmark;
 pub use wordmark::Wordmark;
+pub(crate) use wordmark::motion_allowed;
 mod icons;
 pub use icons::{Icon, heading_icon, icon};
 
@@ -422,6 +468,118 @@ pub fn quiet_face(p: &Painter, r: Rect, hit: &Response, selected: bool) -> Rect 
     }
     r
 }
+/// How far the glyph of an icon button sits inside its hover face.
+const GLYPH_INSET: f32 = 8.;
+/// Buttons at the right end of a row, last one first. The glyph of an icon
+/// button ends where the lists and dividers below it do. Its hover face reaches
+/// into the margin, without telling the panel that it grew.
+pub fn trailing<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    beyond(
+        ui,
+        GLYPH_INSET,
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            add(ui)
+        },
+    )
+}
+/// A scrolling list whose rows end where everything above it does. Its scrollbar
+/// has the margin beside it.
+pub fn list<R>(
+    ui: &mut Ui,
+    area: ScrollArea,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> scroll_area::ScrollAreaOutput<R> {
+    let width = ui.available_width();
+    beyond(ui, 10., *ui.layout(), |ui| {
+        let clip = ui.clip_rect();
+        let room = clip.with_max_x(clip.right().max(ui.max_rect().right()));
+        ui.set_clip_rect(room.intersect(ui.ctx().screen_rect()));
+        area.show(ui, |ui| {
+            ui.set_width(width);
+            add(ui)
+        })
+    })
+}
+fn beyond<R>(ui: &mut Ui, by: f32, layout: Layout, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut room = ui.available_rect_before_wrap();
+    let edge = room.right();
+    room.max.x += by;
+    let mut inner = ui.new_child(UiBuilder::new().max_rect(room).layout(layout));
+    let out = add(&mut inner);
+    let used = inner.min_rect();
+    ui.advance_cursor_after_rect(used.with_max_x(used.right().min(edge)));
+    out
+}
+
+/// A quiet button at the left end of a row. Its words start where the text above
+/// it does, and its hover face reaches into the margin.
+pub fn leading<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut room = ui.available_rect_before_wrap();
+    let edge = room.left();
+    room.min.x -= ui.spacing().button_padding.x;
+    let row = Layout::left_to_right(Align::Center);
+    let mut inner = ui.new_child(UiBuilder::new().max_rect(room).layout(row));
+    let out = add(&mut inner);
+    let used = inner.min_rect();
+    ui.advance_cursor_after_rect(used.with_min_x(used.left().max(edge)));
+    out
+}
+
+/// What a thread is up to. The first one is the most pressing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Status {
+    Stopped,
+    Asks,
+    Works,
+    Done,
+}
+impl Status {
+    pub fn ink(self) -> Color32 {
+        match self {
+            Self::Stopped => PINK,
+            Self::Asks => AMBER,
+            Self::Works => MINT,
+            Self::Done => ACCENT,
+        }
+    }
+    /// For screen readers and hover texts.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Asks => "has a question",
+            Self::Works => "working",
+            Self::Done => "done",
+        }
+    }
+    /// A mark about 10 points wide. Each has its own shape, so it reads without color.
+    pub fn paint(self, p: &Painter, at: Pos2) {
+        let ink = self.ink();
+        let pen = Stroke::new(1.9_f32, ink);
+        match self {
+            // An unfinished ring.
+            Self::Works => {
+                let arc = (0..=18).map(|i| {
+                    let turn = -0.25 + 0.75 * i as f32 / 18.;
+                    at + Vec2::angled(turn * std::f32::consts::TAU) * 3.9
+                });
+                p.add(Shape::line(arc.collect(), pen));
+            }
+            Self::Done => {
+                let tick = [vec2(-4., 0.2), vec2(-1.2, 3.), vec2(4., -3.)];
+                p.add(Shape::line(tick.map(|v| at + v).to_vec(), pen));
+            }
+            Self::Asks => {
+                centered_text(p, at, "?", bold(13.), ink);
+            }
+            Self::Stopped => {
+                centered_text(p, at, "!", bold(13.), ink);
+            }
+        }
+    }
+}
+
 pub fn tool(ui: &mut Ui, i: Icon, hint: &str) -> Response {
     control(ui, i, "", hint, Color32::TRANSPARENT, DIM)
 }

@@ -1,5 +1,9 @@
 use super::*;
 
+/// Whether a recording can go into this track.
+pub(super) fn takes_sound(t: &Track) -> bool {
+    t.sound == Sound::Audio && !t.bus && !t.disabled && t.frozen.is_none()
+}
 #[derive(Default)]
 pub(super) struct Plan {
     pub count: u32,
@@ -9,62 +13,50 @@ pub(super) struct Plan {
     pub looping: bool,
     pub target: Option<usize>,
     pub origin: f32,
+    /// A take that joined the song knows where it began.
+    pub placed: bool,
 }
 impl Plan {
-    pub fn setup(&mut self, ui: &mut Ui, p: &Project) {
-        if crate::audio::muted() {
-            ui.colored_label(
-                AMBER,
-                "Speakers muted. You won’t hear the song or the count-in.",
-            );
-        }
+    /// Recording between two bars, once or over and over.
+    pub fn punch(&mut self, ui: &mut Ui, p: &Project) {
         ui.horizontal(|ui| {
-            ui.label("Count-in");
-            for (n, label) in ["Off", "1 bar", "2 bars"].iter().enumerate() {
-                if choice_key(ui, label, self.count == n as u32).clicked() {
-                    self.count = n as u32;
-                }
-            }
-            ui.separator();
-            ui.add(switch(&mut self.punch, "Punch", MINT));
+            ui.add(switch(&mut self.punch, "Between bars", MINT));
             if !self.punch {
                 self.looping = false;
+                return;
             }
-            ui.add_enabled(self.punch, switch(&mut self.looping, "Loop", MINT));
+            let last = p.meter.bar_at(MAX_BEATS).max(2);
+            ui.add(number_key(
+                DragValue::new(&mut self.from).range(1..=last - 1),
+            ));
+            ui.label("and");
+            ui.add(number_key(
+                DragValue::new(&mut self.to).range(self.from + 1..=last),
+            ));
+            ui.add(switch(&mut self.looping, "Repeat", MINT));
         });
-        if self.punch {
-            ui.horizontal(|ui| {
-                let last = p.meter.bar_at(MAX_BEATS).max(2);
-                ui.label("From bar");
-                ui.add(DragValue::new(&mut self.from).range(1..=last - 1));
-                ui.label("Until bar");
-                ui.add(DragValue::new(&mut self.to).range(self.from + 1..=last));
-            });
-        }
-        ui.horizontal(|ui| {
-            ui.label("Record into");
-            let title = self
-                .target
-                .and_then(|i| p.tracks.get(i))
-                .map_or("New audio track", |t| t.name.as_str());
-            ui.ink_menu_button(title, |ui| {
-                if ui.ink_button("New audio track").clicked() {
-                    self.target = None;
+    }
+    /// The menu of tracks a take can go to.
+    pub fn target(&mut self, ui: &mut Ui, p: &Project) {
+        let title = self
+            .target
+            .and_then(|i| p.tracks.get(i))
+            .map_or("New audio track", |t| t.name.as_str());
+        ui.ink_menu_button(title, |ui| {
+            if ui.ink_button("New audio track").clicked() {
+                self.target = None;
+                ui.close();
+            }
+            for (i, t) in p.tracks.iter().enumerate().filter(|(_, t)| takes_sound(t)) {
+                if ui
+                    .ink_button(&t.name)
+                    .on_hover_text("Record into this track")
+                    .clicked()
+                {
+                    self.target = Some(i);
                     ui.close();
                 }
-                for (i, t) in p.tracks.iter().enumerate().filter(|(_, t)| {
-                    t.sound == Sound::Audio && !t.bus && !t.disabled && t.frozen.is_none()
-                }) {
-                    if ui
-                        .ink_button(&t.name)
-                        .on_hover_text("Record into this track")
-                        .clicked()
-                    {
-                        self.target = Some(i);
-                        ui.close();
-                    }
-                }
-            });
+            }
         });
     }
     pub fn end(&self, p: &Project) -> f32 {

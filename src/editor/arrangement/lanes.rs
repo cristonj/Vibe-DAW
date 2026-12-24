@@ -432,7 +432,7 @@ pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
                 results.push((msg, i, b))
             }
             if results.is_empty() {
-                label(ui, "No results")
+                label(ui, "No problems found")
             }
             ScrollArea::vertical().max_height(260.).show(ui, |ui| {
                 for (msg, i, b) in results {
@@ -463,10 +463,7 @@ pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
             );
             open = state.open;
         } else {
-            Window::new(title)
-                .open(&mut open)
-                .default_width(360.)
-                .show(ctx, content);
+            crate::studio::studio_window(ctx, title, &mut open, 360., content);
         }
         if let Some(Jump {
             track,

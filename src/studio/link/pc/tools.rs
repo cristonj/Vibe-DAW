@@ -20,6 +20,12 @@ pub(super) const FEATURES: &[&str] = &[
     "inserts.1",
     "usage.1",
     "rack.1",
+    "takes.1",
+    "undo.1",
+    "songs.1",
+    "queue.1",
+    "master.1",
+    "together.1",
 ];
 
 fn pcm(data: &Value, seconds: u32) -> Result<Vec<u8>> {

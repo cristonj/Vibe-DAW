@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMix } from "./useMix";
+import type { Loop } from "./loop";
 import { musicalPosition } from "./motion";
 import { IconPause, IconPlay } from "./icons";
 import { Txt, s } from "./ui";
@@ -28,7 +29,9 @@ type PlaybackValue = Mix & {
   song: Song | null;
   verified: boolean;
   loop: boolean;
-  setLoop: (v: boolean) => void;
+  /** Bars that repeat instead of the whole song. */
+  range?: Loop;
+  setLoop: (on: boolean, range?: Loop) => void;
   bind: (song: Song, verified: boolean) => void;
 };
 
@@ -37,7 +40,16 @@ const PlaybackContext = createContext<PlaybackValue | null>(null);
 export function PlaybackProvider({ children }: { children: React.ReactNode }) {
   const [song, setSong] = useState<Song | null>(null);
   const [verified, setVerified] = useState(false);
-  const [loop, setLoop] = useState(false);
+  const [{ loop, range }, repeat] = useState<{ loop: boolean; range?: Loop }>({
+    loop: false,
+  });
+  const setLoop = useCallback(
+    (loop: boolean, range?: Loop) => repeat({ loop, range }),
+    [],
+  );
+  const id = song?.id;
+  // Bars from one song mean nothing in another.
+  React.useEffect(() => repeat({ loop: false }), [id]);
   const bind = useCallback((next: Song, isVerified: boolean) => {
     setSong((prev) =>
       prev &&
@@ -49,10 +61,10 @@ export function PlaybackProvider({ children }: { children: React.ReactNode }) {
     );
     setVerified(isVerified);
   }, []);
-  const mix = useMix(song ?? EMPTY, verified && song !== null, loop);
+  const mix = useMix(song ?? EMPTY, verified && song !== null, loop, range);
   return (
     <PlaybackContext.Provider
-      value={{ ...mix, song, verified, loop, setLoop, bind }}
+      value={{ ...mix, song, verified, loop, range, setLoop, bind }}
     >
       {children}
     </PlaybackContext.Provider>

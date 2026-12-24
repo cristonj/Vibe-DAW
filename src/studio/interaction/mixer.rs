@@ -34,9 +34,14 @@ fn strip(out: &FullOutput, name: &str) -> Rect {
 
 #[test]
 fn the_master_stays_in_view_with_many_tracks() {
-    for width in [800., 1100., 1440.] {
+    // Windows scales in between put the edge of the tracks inside a pixel.
+    let scales = [1., 1.25, 1.5, 1.75];
+    let widths = [800., 811., 1100., 1440.];
+    for (width, scale) in widths.into_iter().flat_map(|w| scales.map(|s| (w, s))) {
         let mut h = mixer(width, 12);
+        h.scale = scale;
         h.studio.show_producer = false;
+        h.tick(vec![]);
         h.tick(vec![]);
         let out = h.tick(vec![]);
         let master = strip(&out, "Master");
@@ -56,7 +61,10 @@ fn the_master_stays_in_view_with_many_tracks() {
             Shape::Mesh(m) => {
                 let r = m.calc_bounds();
                 let end = m.vertices.iter().filter(|v| v.pos.x == r.right());
-                r.right() >= clip.right()
+                // Clipping rounds to whole pixels, and a pixel is filled when
+                // the fade reaches past its middle.
+                let last = (clip.right() * scale).round() - 0.5;
+                r.right() * scale > last
                     && r.left() > clip.right() - 60.
                     && r.top() < master.top()
                     && r.bottom() >= clip.bottom() - 2.
@@ -66,7 +74,7 @@ fn the_master_stays_in_view_with_many_tracks() {
             _ => false,
         });
         // All twelve fit in the widest window.
-        assert_eq!(covered, width < 1440., "{width}: {clip:?}");
+        assert_eq!(covered, width < 1440., "{width} at {scale}: {clip:?}");
     }
 }
 
@@ -125,7 +133,7 @@ fn the_master_lane_is_drawn_like_any_other() {
         h.tick(vec![]);
     }
     let out = h.tick(vec![]);
-    let place = strip(&out, "-24.0 dB").right_center() + vec2(300., 0.);
+    let place = strip(&out, "−24.0 dB").right_center() + vec2(300., 0.);
     h.click_at(place);
     let lane = h.studio.project.master_automation.lanes().next().unwrap();
     assert_eq!(lane.points.len(), 2, "an anchor and the new point");
@@ -156,7 +164,7 @@ fn the_pencil_draws_in_one_undo_step_and_other_lanes_open_by_name() {
     h.key(Key::B);
     assert!(h.studio.lane.pencil && !h.studio.draw_notes);
     let out = h.tick(vec![]);
-    let from = strip(&out, "-24.0 dB").right_center() + vec2(100., 0.);
+    let from = strip(&out, "−24.0 dB").right_center() + vec2(100., 0.);
     h.drag(from, from + vec2(240., -30.));
     let volume = |h: &Harness| {
         let lanes = &h.studio.project.tracks[0].automation;
@@ -247,7 +255,7 @@ fn the_master_volume_is_in_view_at_every_width_and_the_loop_resets_in_one_click(
             let next = Harness::ink(&out, "Save").left() - 26.;
             pos2(next - 116., 24.)
         } else {
-            let level = Harness::ink(&out, "— dBFS");
+            let level = Harness::ink(&out, "−∞ dBFS");
             pos2(level.left() - 166., level.center().y)
         };
         let before = h.studio.project.master_db;
@@ -268,7 +276,7 @@ fn the_master_volume_is_in_view_at_every_width_and_the_loop_resets_in_one_click(
         // The number right of it opens presets and favorites.
         h.click_at(rail + vec2(84., 0.));
         h.tick(vec![]);
-        h.click("-6 dB");
+        h.click("−6 dB");
         assert_eq!(h.studio.project.master_db, -6., "{width}");
         let number = Harness::ink(&h.tick(vec![]), "Master volume");
         let star = pos2(number.left() + 287., number.center().y);
@@ -301,4 +309,36 @@ fn the_master_volume_is_in_view_at_every_width_and_the_loop_resets_in_one_click(
     let p = &h.studio.project;
     assert_eq!((p.loop_start, p.loop_end), whole);
     assert!(h.studio.selected_range.is_none() && !shown(&h.tick(vec![])));
+}
+
+#[test]
+fn the_highest_level_stays_clear_of_the_keys_above_it() {
+    for (height, tall) in [(680., false), (1100., true)] {
+        let mut h = mixer(1440., 3);
+        h.size.y = height;
+        h.tick(vec![]);
+        if tall {
+            let key = Id::new(("dock", h.studio.workspace.id, h.studio.panes.collapsed));
+            let dock = containers::panel::PanelState::load(&h.ctx, key).unwrap();
+            let edge = dock.rect.center_top();
+            h.drag(edge, edge - vec2(0., 200.));
+        }
+        let mut levels = crate::audio::Levels::default();
+        levels.tracks[..3].fill([0.5; 2]);
+        (levels.mix, levels.over) = ([0.5; 2], 0.5);
+        let ids: Vec<_> = h.studio.project.tracks.iter().map(|t| t.id.0).collect();
+        h.studio.meters.hear(ids.into_iter(), &levels, 0.02);
+        h.tick(vec![]);
+        let out = h.tick(vec![]);
+        let all = |text: &str| Harness::spots(&out, text);
+        let numbers = all("−6.0");
+        assert_eq!(numbers.len(), 4, "{height}");
+        // The face behind a number over 0 dB is 13 points high.
+        let top = numbers.iter().map(|at| at.y).fold(f32::MAX, f32::min) - 6.5;
+        let keys = all("Effects");
+        let keys = keys.iter().filter(|at| at.x > 330.).map(|at| at.y + 12.);
+        assert_eq!(keys.clone().count() > 1, tall, "{height}");
+        let above = keys.fold(all("STEREO")[0].y + 5., f32::max);
+        assert!(top - above > 3., "{height}: {above} to {top}");
+    }
 }

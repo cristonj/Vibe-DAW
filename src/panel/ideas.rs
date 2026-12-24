@@ -658,6 +658,7 @@ impl Producer {
         track: usize,
         clip: Option<usize>,
         note: Option<usize>,
+        room: f32,
     ) -> bool {
         let mode = self.mode;
         let scope = Scope {
@@ -677,9 +678,13 @@ impl Producer {
         let ideas = self
             .ideas
             .get_or_insert_with(|| Ideas::generate(song, scope));
+        // Only as many as show whole. The button brings the others.
+        let gap = ui.spacing().item_spacing.y;
+        let shown = (((room - 30. - gap) / (42. + gap)) as usize).clamp(1, VISIBLE);
         ui.horizontal(|ui| {
+            ui.set_min_height(30.);
             ui.label(title("Session ideas", 16.));
-            if ideas.rows.len() > VISIBLE {
+            if ideas.rows.len() > shown {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let refresh = ui.add(InkButton::new(title("Refresh", 13.).color(ACCENT.lerp_to_gamma(FG, 0.4))).frame(false));
                     if refresh.hovered() || refresh.has_focus() {
@@ -689,7 +694,7 @@ impl Producer {
                     if refresh.on_hover_cursor(CursorIcon::PointingHand)
                         .on_hover_text("Show more ideas from this song. Runs locally without using your provider.")
                         .clicked() {
-                        ideas.rows.rotate_left(VISIBLE);
+                        ideas.rows.rotate_left(shown);
                     }
                 });
             }
@@ -698,7 +703,7 @@ impl Producer {
             label(ui, "Select a MIDI clip for ideas about its notes.");
         }
         let mut inserted = false;
-        for idea in ideas.rows.iter().take(VISIBLE) {
+        for idea in ideas.rows.iter().take(shown) {
             if ui
                 .add_enabled(idea.fits(&self.prompt), |ui: &mut Ui| idea.show(ui))
                 .clicked()
@@ -879,7 +884,7 @@ mod tests {
                 },
                 |ctx| {
                     CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-                        inserted = a.session_ideas(ui, &song, 0, None, None);
+                        inserted = a.session_ideas(ui, &song, 0, None, None, 262.);
                         assert!(ui.min_rect().right() <= 248.);
                     });
                 },

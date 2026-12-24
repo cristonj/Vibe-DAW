@@ -30,7 +30,7 @@ pub fn rack_rows(p: &Project, chosen: impl Fn(u64) -> Option<u8>) -> Vec<RackRow
             rows.push(RackRow {
                 track,
                 pitch,
-                name: pitch_name(pitch),
+                name: pitch_name_in(pitch, p.key_at(0.)),
             });
             continue;
         }

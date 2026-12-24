@@ -147,23 +147,27 @@ pub(super) fn highest(ui: &mut Ui, id: Id, at: Rect, reading: &Reading, master: 
     }
     if known {
         let text = if db.abs() < 9.95 {
-            format!("{db:+.1}")
+            units::signed(db, 1)
         } else {
-            format!("{db:.0}")
+            units::minus(format!("{db:.0}"))
         };
         let ink = if over { BASE } else { DIM };
         centered_text(p, at.center(), &text, bold(10.5), ink);
     } else {
         centered_text(p, at.center(), "–", bold(10.5), DIM);
     }
+    let highest = units::signed_db(db);
     let about = match (known, over, master) {
         (false, ..) => "Highest level. Nothing has played yet.".into(),
-        (_, false, _) => format!("Highest {db:+.1} dB. Click to reset."),
-        (_, _, true) => format!("Clipped. Highest {db:+.1} dB. Click to reset."),
+        (_, false, _) => format!("Highest {highest}. Click to reset."),
+        (_, _, true) => format!("Clipped. Highest {highest}. Click to reset."),
         // Tracks have room above 0 dB. Only the master can clip.
-        (_, _, false) => format!("Over 0 dB. Highest {db:+.1} dB. Click to reset."),
+        (_, _, false) => format!("Over 0 dB. Highest {highest}. Click to reset."),
     };
-    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &about));
+    hit.widget_info(|| {
+        let name = format!("Highest level · {about}");
+        WidgetInfo::labeled(WidgetType::Button, true, called(&name))
+    });
     hit.on_hover_text(about).clicked()
 }
 /// How many decibels an effect takes off, growing from the right.
@@ -181,7 +185,7 @@ pub(super) fn reduction(ui: &mut Ui, db: f32) {
     let text = if db < 0.05 {
         "0 dB".into()
     } else {
-        format!("−{db:.1} dB")
+        units::db(-db)
     };
     ui.add_sized([58., 18.], Label::new(RichText::new(text).color(DIM)));
 }

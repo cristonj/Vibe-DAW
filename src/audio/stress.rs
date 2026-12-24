@@ -126,7 +126,7 @@ fn tweak(song: &mut Project, n: usize) {
 #[test]
 #[ignore = "requires a real default output device"]
 fn silent_device_edits() -> Result<()> {
-    let device = cpal::default_host()
+    let device = super::devices::system()
         .default_output_device()
         .context("No output device")?;
     let cfg = device.default_output_config()?;
@@ -224,7 +224,7 @@ fn silent_device_edits() -> Result<()> {
 #[test]
 #[ignore = "uses every core for ten seconds and needs an output device"]
 fn playback_survives_a_busy_computer() -> Result<()> {
-    let device = cpal::default_host()
+    let device = super::devices::system()
         .default_output_device()
         .context("No output device")?;
     let cfg = device.default_output_config()?;
@@ -236,8 +236,10 @@ fn playback_survives_a_busy_computer() -> Result<()> {
     let mut last: Option<Instant> = None;
     let gap = Arc::new(AtomicU32::new(0));
     let seen = gap.clone();
+    let mut config = cfg.config();
+    steady(&mut config);
     let stream = device.build_output_stream(
-        &steady(&cfg),
+        &config,
         move |out: &mut [f32], info| {
             let now = Instant::now();
             if let Some(last) = last.replace(now) {

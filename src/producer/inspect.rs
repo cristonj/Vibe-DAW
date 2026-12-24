@@ -80,6 +80,11 @@ pub(super) enum Inspect {
         online: bool,
     },
     Lyrics,
+    /// Controls and places by name, for show and tour.
+    Controls {
+        #[serde(default)]
+        query: String,
+    },
 }
 /// One clip on its own, through its channel.
 pub(super) fn alone(
@@ -243,6 +248,7 @@ impl Inspect {
             Self::Samples { online: true, .. } => "Searching for sounds online",
             Self::Samples { .. } => "Searched recordings",
             Self::Lyrics => "Read lyrics",
+            Self::Controls { .. } => "Looked up controls",
         }
     }
     pub fn run(
@@ -296,6 +302,7 @@ impl Inspect {
                 changes(&crate::versions::diff(&from, &to))
             }
             Self::Lyrics => json!(context::cues(p)),
+            Self::Controls { query } => places::search(query),
             Self::Samples {
                 query,
                 online: true,

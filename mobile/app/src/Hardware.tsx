@@ -233,7 +233,7 @@ export function Key({
       accessibilityLabel={label}
       disabled={disabled}
       accessibilityState={{ disabled, selected: active }}
-      hitSlop={{ left: 2, right: 2, top: 4, bottom: 4 }}
+      hitSlop={{ left: 2, right: 2, top: 5, bottom: 5 }}
       onPress={() => {
         feel(active === undefined ? "tap" : "pick");
         on();

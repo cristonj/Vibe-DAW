@@ -1,8 +1,9 @@
-"""Refresh the pictures that the landing page pans across, from native Vibe demo views.
+"""Refresh the pictures in the landing page's tour, from native Vibe demo views.
 
-Each one is a whole window of 1280 x 768 points at 2.25 times that size, so the
-page can zoom in and stay sharp. The crops are in site/style.css. The songs are
-written below. Requires NumPy and Pillow.
+Each one is captured as a whole window of 1280 x 768 points at 2.25 times that
+size. site/style.css says which part each figure frames, and only that part is
+published, at two sizes, with another cut where a phone frames it differently.
+The songs are written below. Requires NumPy and Pillow.
 """
 import argparse
 import base64
@@ -14,6 +15,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 import wave
@@ -68,6 +70,14 @@ SHOTS = (
     ("export", "mix", DEMO, {}),
     ("mixer", "team", "desk", {"LEVELS": 1, "TRAY": 440, "TRACK": 0, "BEAT": 0}),
 )
+# Figures that show something other than the picture of the same name.
+FIGURES = {"live-all": "live", "live-panel": "live", "live-mixer": "live", "restore": "history", "notation": "score"}
+CLASSES = {"working": "swarm", "merged": "swarm"} | dict.fromkeys(
+    ("clip-first", "clip-yours", "clip-theirs", "clip-both"), "clip")
+NAMES = (*(name for name, *_ in SHOTS if name not in ("live", "score", "mixer")), *FIGURES)
+PHONE = "(max-width:760px)"
+# The page never shows a figure wider than this many times its size in points.
+SMALL = 1.45
 RATE = 48000
 
 
@@ -332,19 +342,87 @@ def capture(exe, folder, shot):
         return name, frame.convert("RGB").crop(STRIPS if source == "desk" else (0, 0, *size))
 
 
+def frames(css):
+    """The part of the window each figure shows, on a wide screen and on a phone."""
+    wide, phone = {}, {}
+    start = css.index(".stops {--x")
+    media = css.index("@media(max-width:760px)", start)
+    for rules, found in ((css[start:media], wide), (css[media:css.index("\n}", media)], phone)):
+        for names, body in re.findall(r"^ *(\.[\w.,-]+) {(--[^}]*)}", rules, re.M):
+            for name in names.split(","):
+                found.setdefault(name[1:], {}).update((k, int(v)) for k, v in re.findall(r"--([xywh]):(\d+)", body))
+
+    def part(name, *layers):
+        merged = wide["stops"] | {k: v for layer in layers for k, v in layer.get(CLASSES.get(name, name), {}).items()}
+        return tuple(merged[k] for k in "xywh")
+    return {name: (part(name, wide), part(name, wide, phone)) for name in NAMES}
+
+
+def cuts(name, css):
+    """File name, crop in pixels and published width for every cut of a figure."""
+    wide, phone = frames(css)[name]
+    for suffix, part in (("", wide), *([("-phone", phone)] if phone != wide else [])):
+        x, y, w, h = part
+        box = tuple(round(n * SCALE) for n in (x, y, x + w, y + h))
+        yield suffix, part, box, tuple((f"{name}{suffix}-{px}.webp", px) for px in (round(w * SMALL), box[2] - box[0]))
+
+
+def picture(name, css, alt):
+    """The markup for a figure. The browser picks the cut and the size it needs."""
+    tags = []
+    for suffix, (_, _, w, _), box, files in reversed(list(cuts(name, css))):
+        width, height = box[2] - box[0], box[3] - box[1]
+        sources = ", ".join(f"tour/{file} {px}w" for file, px in files)
+        sizes = f"min(calc(100vw - 40px),{min(1040, round(w * SMALL))}px)"
+        tags.append(f'<source media="{PHONE}" srcset="{sources}" sizes="{sizes}" width="{width}" height="{height}">' if suffix else
+                    f'<img src="tour/{files[-1][0]}" srcset="{sources}" sizes="{sizes}" width="{width}" height="{height}" loading="lazy" alt="{alt}">')
+    return f"<picture>{''.join(tags)}</picture>" if len(tags) > 1 else tags[0]
+
+
+def files(css):
+    """Everything the tour publishes."""
+    return sorted([file for name in NAMES for *_, sizes in cuts(name, css) for file, _ in sizes] + ["mixer-3870.webp", "mixer-7740.webp"])
+
+
+def publish(shot, image, css, out):
+    save = lambda picture, file: picture.save(out / file, quality=82, method=6)
+    if shot == "mixer":
+        for px in (image.width // 2, image.width):
+            save(image.resize((px, image.height * px // image.width), Image.LANCZOS), f"mixer-{px}.webp")
+    for name in NAMES:
+        if FIGURES.get(name, name) != shot:
+            continue
+        for *_, box, sizes in cuts(name, css):
+            part = image.crop(box)
+            for file, px in sizes:
+                save(part if px == part.width else part.resize((px, round(part.height * px / part.width)), Image.LANCZOS), file)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path,
                         default=Path(os.environ["LOCALAPPDATA"]) / "Programs/Vibe/Vibe.exe")
     parser.add_argument("--out", type=Path, default=SITE / "tour")
-    parser.add_argument("names", nargs="*", help="Only these pictures")
+    parser.add_argument("names", nargs="*", help="Only these figures")
     args = parser.parse_args()
-    shots = [shot for shot in SHOTS if not args.names or shot[0] in args.names]
+    wanted = {FIGURES.get(name, name) for name in args.names}
+    shots = [shot for shot in SHOTS if not wanted or shot[0] in wanted]
     with TemporaryDirectory() as folder, ThreadPoolExecutor(4) as pool:
         folder = Path(folder)
         write(folder)
         # Nothing is replaced until every picture is ready.
         ready = list(pool.map(lambda shot: capture(args.exe.resolve(), folder, shot), shots))
         args.out.mkdir(parents=True, exist_ok=True)
-        list(pool.map(lambda row: row[1].save(args.out / f"{row[0]}.webp", quality=82, method=6), ready))
+        css = (SITE / "style.css").read_text(encoding="utf-8")
+        list(pool.map(lambda row: publish(*row, css, args.out), ready))
+        if not args.names:
+            for old in set(args.out.glob("*.webp")) - {args.out / name for name in files(css)}:
+                old.unlink()
+        page = SITE / "index.html"
+        html = page.read_text(encoding="utf-8")
+        for name in NAMES:
+            # A figure's markup follows its crop, so the two can't disagree.
+            html = re.sub(rf'(?:<picture>(?:(?!</picture>).)*?)?<img src="tour/{name}-\d+[.]webp"[^>]*?alt="([^"]*)">(?:</picture>)?',
+                          lambda m: picture(name, css, m[1]), html)
+        page.write_text(html, encoding="utf-8", newline="\n")
         print(*(f"{name} {image.size}" for name, image in ready), sep="\n")

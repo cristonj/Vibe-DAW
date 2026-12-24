@@ -8,7 +8,7 @@ enum Target {
 }
 fn correction(text: &str, s: &MessageFocus) -> Value {
     json!({"musician_request":text,"selection":{
-        "track":s.track,"clip":s.clip,"note":s.note,"playhead":s.beat,
+        "track":s.track,"clip":s.clip,"note":s.note,"playhead":s.beat,"screen":s.screen,
         "range_beats":s.focus.range.map(|(start,end)|json!({"start":start,"end_exclusive":end})),
         "clips":s.focus.clips.iter().map(|&(track,clip)|json!({"track":track,"clip":clip})).collect::<Vec<_>>(),
         "notes_in_primary_clip":s.focus.notes

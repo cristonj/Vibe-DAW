@@ -39,6 +39,19 @@ impl Exports {
         })
     }
 }
+/// Open a file in the program that handles it.
+pub(super) fn launch(path: &Path) -> std::io::Result<()> {
+    use std::process::Command;
+    #[cfg(windows)]
+    let program = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let program = "xdg-open";
+    let mut child = Command::new(program).arg(path).spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
 /// Show a file selected in its folder, or open a folder.
 pub(super) fn reveal(path: &Path) -> std::io::Result<()> {
     use std::process::Command;

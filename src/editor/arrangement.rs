@@ -108,6 +108,10 @@ impl Studio {
             self.zoom_to(width, range);
         }
         let mut turned = None;
+        let gliding = self.glide_timeline(ui.ctx(), width);
+        let whole = ui.max_rect().expand2(vec2(10., 9.));
+        self.guide
+            .area(crate::producer::places::Place::Arrangement, whole);
         {
             let area = ui.available_rect_before_wrap();
             let area = area.with_min_x(area.left() + self.panes.headers(width));
@@ -164,6 +168,12 @@ impl Studio {
             self.panes.track_height = Some(next);
             row = next;
         }
+        // The last row in view is a whole one, so the divider never cuts through
+        // a name. Rows give or take a few points to fill the space.
+        let space = room(w > width) - 32. - cue_h;
+        if visible.tracks.len() as f32 * row > space {
+            row = (space / (space / row).round().max(1.)).clamp(28., 220.);
+        }
         let rows = folders::Rows::new(ui.ctx(), visible, row);
         let h = height.max(32. + cue_h + rows.height);
         let previous = std::mem::replace(&mut ui.spacing_mut().scroll, bars);
@@ -195,7 +205,10 @@ impl Studio {
             }
         }
         let follow_id = ui.id().with(("follow", self.active_tab_id()));
-        if let Some(to) = self.follow(
+        if gliding {
+            // Let go of the playhead, or it would pull the view straight back.
+            self.let_go(ui, follow_id, self.lane.offset, width - left, w - left);
+        } else if let Some(to) = self.follow(
             ui,
             follow_id,
             self.lane.offset,
@@ -219,9 +232,15 @@ impl Studio {
                 offset.clamp(Vec2::ZERO, vec2((w - width).max(0.), (h - height).max(0.))),
             );
         }
-        if let Some(y) = self.lane.reveal.take() {
+        let head = 31. + cue_h;
+        let below = self.glide_rows(ui.ctx(), state.scroll_y, height - head, h - head, |i| {
+            let top = rows.positions.get(i).copied().flatten()?;
+            Some((top, top + row))
+        });
+        if let Some(y) = self.lane.reveal.take().or(below) {
             area = area.vertical_scroll_offset(y);
         }
+        self.guide.timeline(self.lane.offset, width - left, ppb);
         let scroll = area
             .auto_shrink([false, false])
             .show_viewport(ui, |ui, viewport| {
@@ -238,6 +257,7 @@ impl Studio {
                 let header = ui.painter().clone();
                 let view = Rect::from_min_max(pos2(pinned.x + left, r.top()), r.max);
                 let p = header.with_clip_rect(header.clip_rect().intersect(view));
+                self.guide.ruler(x0, ppb, p.clip_rect());
                 let ruler =
                     Rect::from_min_max(pos2(x0, pinned.y + cue_h), pos2(r.right(), lane_top));
                 // Keep the label gutter continuous with the toolbar, even when
@@ -271,7 +291,7 @@ impl Studio {
                             &header,
                             mid + vec2(17., 0.),
                             Align::Min,
-                            "Notes & lyrics",
+                            "Markers",
                             FontId::proportional(12.),
                             DIM,
                         );
@@ -545,6 +565,8 @@ impl Studio {
                         {
                             drop_track = Some((i, to));
                         }
+                        let _owner = owner(&self.project.tracks[i].name);
+                        let name_hit = name_hit.named("Track");
                         menu.track(&name_hit, self, i);
                         let name_hit = name_hit.on_hover_cursor(CursorIcon::PointingHand);
                         if name_hit.clicked() {
@@ -609,6 +631,9 @@ impl Studio {
                         .into_iter()
                         .fold(0., f32::max);
                     light(hp, head.shrink(2.), 4., lit);
+                    let whole = Rect::from_min_max(head.min, pos2(r.right(), head.bottom()));
+                    self.guide
+                        .spot(guide::Spot::Track(id_now), whole, hp.clip_rect());
                     let lane = Rect::from_min_max(pos2(x0, y), pos2(r.right(), y + row));
                     let empty = ui.interact(
                         lane.intersect(view),
@@ -659,6 +684,12 @@ impl Studio {
                         let mut response = ui
                             .interact(rect.intersect(view), id.with(j), Sense::click_and_drag())
                             .on_hover_cursor(CursorIcon::Grab);
+                        response.widget_info(|| {
+                            let c = &t.clips[j];
+                            let bar = meter.bar_at(c.start);
+                            let name = format!("Clip · {} · {} · bar {bar}", c.name, t.name);
+                            WidgetInfo::labeled(WidgetType::Button, true, name)
+                        });
                         menu.clip(&response, self, (i, j), x0, ppb);
                         // Alt shows where a click cuts, and still copies when dragged.
                         if ui.input(|i| i.modifiers.alt)
@@ -703,6 +734,8 @@ impl Studio {
                                 response = response.on_hover_text(&c.name);
                             }
                             light(&p, rect, 4., self.glow.level(Mark::Clip(c.id.0)));
+                            self.guide
+                                .spot(guide::Spot::Clip(c.id.0), rect, p.clip_rect());
                         }
                         let left_edge =
                             |pos: Pos2| pos.x < rect.left() + RESIZE_WIDTH.min(rect.width() / 3.);
@@ -1158,7 +1191,8 @@ fn volume(ui: &Ui, id: Id, r: Rect, db: &mut f32, col: Color32) {
     const VOLUME: AutomationTarget = AutomationTarget::Volume;
     let hit = ui
         .interact(r, id, Sense::click_and_drag())
-        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+        .on_hover_cursor(CursorIcon::ResizeHorizontal)
+        .named("Volume");
     let at = VOLUME.normalize(*db).clamp(0., 1.);
     let zero = VOLUME.normalize(0.);
     let next = travel(&hit, at, r.left(), r.width(), false, zero);
@@ -1167,5 +1201,5 @@ fn volume(ui: &Ui, id: Id, r: Rect, db: &mut f32, col: Color32) {
     }
     let active = hit.hovered() || hit.dragged();
     slider_thumb(ui.painter(), r, next, col, active, false);
-    hit.on_hover_text(format!("Volume {db:.1} dB · Double-click for 0 dB"));
+    hit.on_hover_text(format!("Volume {} · Double-click for 0 dB", units::db(*db)));
 }

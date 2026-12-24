@@ -53,7 +53,7 @@ pub(crate) fn record(
 fn capture(stop: Receiver<()>, seconds: usize, ready: impl Fn()) -> Result<Arc<Sample>> {
     let input = input::inputs()?.remove(0);
     let limit = input.config.sample_rate().0 as usize * seconds;
-    let capture = Capture::start(input, Route::default(), limit, false, None)?;
+    let capture = Capture::start(input, vec![Route::default()], limit, false, None, 0., None)?;
     let mut listening = false;
     loop {
         if !listening && capture.ready() {
@@ -66,7 +66,10 @@ fn capture(stop: Receiver<()>, seconds: usize, ready: impl Fn()) -> Result<Arc<S
             _ => {}
         }
         match capture.result.recv_timeout(Duration::from_millis(30)) {
-            Ok(result) => return Ok(result?.context("Nothing was recorded")?.sample),
+            Ok(result) => {
+                let mut take = result?.context("Nothing was recorded")?;
+                return Ok(take.samples.remove(0));
+            }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
             Err(_) => anyhow::bail!("Microphone stopped"),
         }

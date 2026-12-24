@@ -124,7 +124,7 @@ impl Studio {
         let mut back = false;
         ui.horizontal(|ui| {
             back = heading(ui);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            trailing(ui, |ui| {
                 if tool(
                     ui,
                     Icon::Plus,

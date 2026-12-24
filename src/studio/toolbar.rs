@@ -128,13 +128,15 @@ fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) -> Response {
     if !editing {
         cell.set_opacity(0.);
     }
-    let hit = cell.add(
-        DragValue::new(bpm)
-            .speed(0.25)
-            .range(30.0..=300.)
-            .max_decimals(2)
-            .update_while_editing(false),
-    );
+    let hit = cell
+        .add(
+            DragValue::new(bpm)
+                .speed(0.25)
+                .range(30.0..=300.)
+                .max_decimals(2)
+                .update_while_editing(false),
+        )
+        .named("Tempo");
     if !editing {
         let p = ui.painter();
         let stacked = r.height() < 25.;
@@ -487,14 +489,14 @@ impl Studio {
             .get(self.track)
             .is_some_and(|t| t.sound != Sound::Audio && !t.bus)
         {
-            let hit = self.midi_menu_row(ui, "MIDI selection", true);
+            let hit = self.midi_menu_row(ui, "Selected MIDI", true);
             eframe::egui::containers::menu::SubMenu::new().show(ui, &hit, |ui| {
                 ui.set_width(180.);
-                if action_item(ui, "Selected track", "") {
+                if action_item(ui, "Track…", "") {
                     self.queue(Action::MidiTrack);
                     ui.close();
                 }
-                if self.clip.is_some() && action_item(ui, "Selected clip", "") {
+                if self.clip.is_some() && action_item(ui, "Clip…", "") {
                     self.queue(Action::MidiClip);
                     ui.close();
                 }
@@ -508,11 +510,11 @@ impl Studio {
         Popup::menu(&hit).frame(glass_menu(ui)).gap(6.).show(|ui| {
             ui.set_width(211.);
             ui.spacing_mut().item_spacing.y = 2.;
-            self.stem_menu(ui);
             if action_item(ui, "Audio mix…", &self.key_hint(Hotkey::Export)) {
                 self.queue(Action::Wav);
                 ui.close();
             }
+            self.stem_menu(ui);
             if action_item(ui, "Vibe project…", "") {
                 self.queue(Action::ExportProject);
                 ui.close();
@@ -522,7 +524,7 @@ impl Studio {
                 ui.close();
             }
             self.midi_scope(ui);
-            if action_item(ui, "MIDI · All notes", "") {
+            if action_item(ui, "All MIDI…", "") {
                 self.queue(Action::Midi);
                 ui.close();
             }
@@ -556,7 +558,7 @@ impl Studio {
             WidgetInfo::labeled(
                 WidgetType::Button,
                 ui.is_enabled(),
-                format!("Time signature {current}"),
+                format!("Time signature · {current}"),
             )
         });
         let hit = hit
@@ -570,7 +572,10 @@ impl Studio {
         self.capture_menu(&hit, "meter");
         Popup::menu(&hit)
             .gap(18.)
-            .frame(Frame::popup(ui.style()).inner_margin(11))
+            .frame(Frame::popup(ui.style()).inner_margin(Margin {
+                top: 0,
+                ..Margin::same(11)
+            }))
             .style(|style: &mut Style| {
                 style.spacing.button_padding = vec2(9., 4.);
                 style.spacing.interact_size = vec2(44., 28.);
@@ -582,9 +587,12 @@ impl Studio {
                 let meter = &self.project.meter;
                 ui.set_width(276.);
                 ui.spacing_mut().item_spacing = vec2(5., 8.);
+                if dialogs::title_row(ui, "Time signature", 11.) {
+                    ui.close();
+                }
                 ui.horizontal(|ui| {
-                    meter_label(ui, "Time signature", true);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    meter_label(ui, "From bar", false);
+                    {
                         if ui
                             .add(
                                 DragValue::new(&mut bar)
@@ -597,8 +605,7 @@ impl Studio {
                         {
                             sig = meter.signature_at(meter.bar_start(bar));
                         }
-                        meter_label(ui, "From bar", false);
-                    });
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.spacing_mut().button_padding.x = 4.;
@@ -703,7 +710,14 @@ impl Studio {
                 .is_none_or(|range| range == (self.project.loop_start, self.project.loop_end));
         let stop = format!("Stop · {}\nAgain for bar 1", self.key_hint(Hotkey::Stop));
         let play = format!("Play or pause · {}", self.key_hint(Hotkey::Play));
-        let looping = Hotkey::LoopToggle.tip("Loop selected bars", &self.producer);
+        let looping = Hotkey::LoopToggle.tip(
+            match (self.selected_range.is_some(), repeat) {
+                (true, false) => "Loop the selected bars",
+                (_, true) => "Stop looping",
+                (false, false) => "Loop playback",
+            },
+            &self.producer,
+        );
         let keys = [
             (Icon::Start, "Return to the beginning"),
             (Icon::Stop, stop.as_str()),
@@ -728,6 +742,7 @@ impl Studio {
         };
         for (i, (glyph, hint)) in keys.into_iter().enumerate() {
             if i == 3 {
+                self.recording.place(r);
                 self.record_button(ui, slot(3));
             }
             let key = slot(if i == 3 { 4 } else { i });
@@ -816,24 +831,22 @@ impl Studio {
             )
         } else {
             (
-                self.transport_meter().position(beat),
+                self.transport_meter().place(beat),
                 "Bar · beat · sixteenth · Click for minutes and seconds",
             )
         };
         let hit = ui
             .interact(clock, ui.id().with("position"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &time));
-        // The digits that count stand out. Leading zeros only hold their place.
-        let quiet = time
-            .find(|c: char| matches!(c, '1'..='9'))
-            .unwrap_or(time.len().saturating_sub(1));
-        let font = bold(if compact || time.len() > 9 { 14. } else { 17.5 });
-        let mut job = text::LayoutJob::default();
-        for (part, ink) in [(&time[..quiet], DIM), (&time[quiet..], FG)] {
-            job.append(part, 0., TextFormat::simple(font.clone(), ink));
-        }
-        let g = p.layout_job(job);
+        hit.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                ui.is_enabled(),
+                format!("Position · {time}"),
+            )
+        });
+        let size = if compact || time.len() > 9 { 14. } else { 17.5 };
+        let g = p.layout_no_wrap(time, bold_digits(size), FG);
         let at = pos2(clock.center().x, c.y - line_offset);
         p.galley(ink_origin(&g, at, Align::Center), g, FG);
         if hit.on_hover_text(hint).clicked() {

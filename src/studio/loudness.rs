@@ -21,7 +21,7 @@ fn decibels(db: f32) -> String {
     if db <= -60. {
         "Off".into()
     } else {
-        format!("{db:.1} dB")
+        units::db(db)
     }
 }
 
@@ -177,7 +177,13 @@ impl Studio {
             12.,
             ink,
         );
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &now));
+        hit.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                ui.is_enabled(),
+                format!("Speakers and metering · {now}"),
+            )
+        });
         if self.capture_target("volume") {
             Popup::open_id(ui.ctx(), Popup::default_response_id(&hit));
             self.speakers.muted = true;
@@ -286,7 +292,7 @@ fn volume_options(ui: &mut Ui, db: &mut f32, kept: &mut Vec<f32>) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().button_padding.x = 7.;
             for &v in volumes {
-                if tab(ui, &format!("{v} dB"), (*db - v).abs() < 0.05).clicked() {
+                if tab(ui, &units::minus(format!("{v} dB")), (*db - v).abs() < 0.05).clicked() {
                     *db = v;
                 }
             }

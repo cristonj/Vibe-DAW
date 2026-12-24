@@ -1,12 +1,17 @@
 import { Rack } from "./Rack";
+import Takes from "./Takes";
+import { LoopSheet } from "./LoopSheet";
+import { barsLabel, loopSpan } from "./loop";
 import { supports } from "./connect";
 import { Key, feel, Bevel, edge } from "./Hardware";
 // Thread rows adapted from T3 Code mobile thread-list-items.tsx (ThreadRowLines,
 // ThreadRowStatus). See THIRD_PARTY.md.
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   AppState,
+  Platform,
   Pressable,
   ScrollView,
   Modal,
@@ -101,7 +106,34 @@ function Studio({
   const [tab, show] = useState<(typeof tabs)[number]>("Arrange");
   const [expanded, expand] = useState(false);
   const reading = tab === "Score" && expanded;
-  const [rack, setRack] = useState(false);
+  const [rack, setRack] = useState(false),
+    [looping, chooseLoop] = useState(false);
+  // Leaving the arrangement would cut a recording off.
+  const [recording, lock] = useState(false);
+  const [told, tell] = useState("");
+  useEffect(() => {
+    if (!told) return;
+    const timer = setTimeout(() => tell(""), 2200);
+    return () => clearTimeout(timer);
+  }, [told]);
+  const stepping = useRef(false);
+  const step = useCallback(
+    async (kind: "undo" | "redo", label: string) => {
+      if (stepping.current) return;
+      stepping.current = true;
+      try {
+        await save({ kind });
+        const done = (kind === "undo" ? "Undid: " : "Redid: ") + label;
+        tell(done);
+        AccessibilityInfo.announceForAccessibility(done);
+      } catch (e) {
+        mixFail(explain(e));
+      } finally {
+        stepping.current = false;
+      }
+    },
+    [save, mixFail],
+  );
   const [follow, setFollow] = useState(true);
   const insets = useSafeAreaInsets();
   const [focus, highlight] = useState<number>();
@@ -128,6 +160,7 @@ function Studio({
     error,
     retryMix,
     loop,
+    range,
     setLoop: repeat,
     bind,
   } = playback;
@@ -140,19 +173,60 @@ function Studio({
   }>();
   const { height, width, fontScale } = useWindowDimensions();
   const [signal] = useState(createSignal);
+  const { undo, redo } = song;
+  // A mixer move that is still on its way can be undone too.
+  const undoable = undo ?? (moves.size ? "Mixer change" : null);
+  const steps = supports("undo");
   React.useLayoutEffect(
     () =>
       navigation.setOptions({
-        ...headerMark(width < 360 ? 72 : 82, signal),
+        ...headerMark(
+          width < 360 ? 58 : steps ? 70 : 82,
+          signal,
+          steps && (
+            <>
+              <IconButton
+                icon={icons.Undo}
+                label={undoable ? "Undo " + undoable : "Undo"}
+                size={36}
+                glyph={22}
+                disabled={!undoable || !verified || recording}
+                on={() => void step("undo", undoable!)}
+              />
+              <IconButton
+                icon={icons.Redo}
+                label={redo ? "Redo " + redo : "Redo"}
+                size={36}
+                glyph={22}
+                disabled={!redo || !verified || recording}
+                on={() => void step("redo", redo!)}
+              />
+            </>
+          ),
+        ),
         headerShown: !reading,
+        headerBackVisible: !recording,
+        gestureEnabled: !recording,
       }),
-    [navigation, width, signal, reading],
+    [
+      navigation,
+      width,
+      signal,
+      reading,
+      recording,
+      steps,
+      undoable,
+      redo,
+      verified,
+      step,
+    ],
   );
   const duration = song.duration;
   const position = musicalPosition(song, time);
   // Playback keeps the confirmed song. Only the controls show pending moves.
   const shown = React.useMemo(() => overlay(song, moves), [song, moves]);
   function piano(track: number | null, clip: number | null) {
+    if (recording) return;
     pause();
     edit({ track, clip });
   }
@@ -245,7 +319,11 @@ function Studio({
         <Key
           label={loop ? "Loop off" : "Loop on"}
           active={loop}
-          on={() => repeat(!loop)}
+          on={() => {
+            if (loop) return repeat(false, range);
+            repeat(true, range);
+            chooseLoop(true);
+          }}
           style={transport}
         >
           <IconRepeat size={22} />
@@ -276,6 +354,42 @@ function Studio({
           </Txt>
         </View>
       </View>
+      {loop && !reading && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            "Looping " +
+            (range
+              ? [range.name, barsLabel(range)].filter(Boolean).join(", ")
+              : "the whole song") +
+            ". Change"
+          }
+          onPress={() => chooseLoop(true)}
+          style={[
+            s.row,
+            {
+              minHeight: 44,
+              paddingHorizontal: 14,
+              gap: 8,
+              marginVertical: -4,
+            },
+          ]}
+        >
+          <IconRepeat size={17} color={c.foreground} />
+          <Txt role="label" weight="bold" numberOfLines={1}>
+            {range ? range.name || barsLabel(range) : "Whole song"}
+          </Txt>
+          {!!range?.name && (
+            <Txt role="label" color={c.muted} numberOfLines={1}>
+              {barsLabel(range)}
+            </Txt>
+          )}
+          <View style={s.fill} />
+          <Txt role="label" color={c.muted}>
+            Change
+          </Txt>
+        </Pressable>
+      )}
       {loading && verified && (
         <View style={[s.row, { paddingHorizontal: 14, paddingVertical: 5 }]}>
           <ActivityIndicator size="small" color={c.muted} />
@@ -314,7 +428,11 @@ function Studio({
           <Pressable
             key={name}
             accessibilityRole="tab"
-            accessibilityState={{ selected: tab === name }}
+            accessibilityState={{
+              selected: tab === name,
+              disabled: recording && tab !== name,
+            }}
+            disabled={recording}
             onPress={() => {
               feel("pick");
               show(name);
@@ -358,46 +476,54 @@ function Studio({
               { paddingHorizontal: 8, gap: 6, paddingBottom: 7 },
             ]}
           >
-            {(
-              [
-                ["+ MIDI", () => piano(null, null)],
-                ...(supports("rack") &&
-                song.tracks.some((t) => t.kind === "midi")
-                  ? [["Rack", () => setRack(true)]]
-                  : []),
-                ...(selected?.kind === "midi"
-                  ? [
-                      [
-                        "Piano roll",
-                        () =>
-                          piano(
-                            index,
-                            clip >= 0 ? clip : selected.clips.length ? 0 : null,
-                          ),
-                      ],
-                      ["+ Clip", () => piano(index, null)],
-                    ]
-                  : []),
-                ["Ask Producer", proposal],
-              ] as [string, () => void][]
-            ).map(([label, action]) => (
-              <Key
-                key={label}
-                label={label}
-                on={action}
-                style={{
-                  paddingHorizontal: width < 365 ? 5 : 8,
-                  minHeight: 44,
-                }}
-              >
-                {label.startsWith("+ ") && (
-                  <icons.Plus size={17} color={c.foreground} />
-                )}
-                <Txt role="caption" weight="bold" color={c.foreground}>
-                  {label.replace(/^\+ /, "")}
-                </Txt>
-              </Key>
-            ))}
+            {Platform.OS === "ios" && verified && (
+              <Takes {...{ song, time, playing, toggle, save }} busy={lock} />
+            )}
+            {!recording &&
+              (
+                [
+                  ["+ MIDI", () => piano(null, null)],
+                  ...(supports("rack") &&
+                  song.tracks.some((t) => t.kind === "midi")
+                    ? [["Rack", () => setRack(true)]]
+                    : []),
+                  ...(selected?.kind === "midi"
+                    ? [
+                        [
+                          "Piano roll",
+                          () =>
+                            piano(
+                              index,
+                              clip >= 0
+                                ? clip
+                                : selected.clips.length
+                                  ? 0
+                                  : null,
+                            ),
+                        ],
+                        ["+ Clip", () => piano(index, null)],
+                      ]
+                    : []),
+                  ["Ask Producer", proposal],
+                ] as [string, () => void][]
+              ).map(([label, action]) => (
+                <Key
+                  key={label}
+                  label={label}
+                  on={action}
+                  style={{
+                    paddingHorizontal: width < 365 ? 5 : 8,
+                    minHeight: 44,
+                  }}
+                >
+                  {label.startsWith("+ ") && (
+                    <icons.Plus size={17} color={c.foreground} />
+                  )}
+                  <Txt role="caption" weight="bold" color={c.foreground}>
+                    {label.replace(/^\+ /, "")}
+                  </Txt>
+                </Key>
+              ))}
           </ScrollView>
           {song.tracks.length ? (
             <Arrange
@@ -411,6 +537,7 @@ function Studio({
               select={highlight}
               mix={mix}
               piano={piano}
+              loop={loop && range ? loopSpan(song, range) : undefined}
             />
           ) : (
             <View
@@ -487,13 +614,48 @@ function Studio({
           save={save}
         />
       )}
-      {rack && (
-        <Rack
+      {looping && (
+        <LoopSheet
           song={song}
-          save={save}
-          close={() => setRack(false)}
+          bar={position.bar}
+          on={loop}
+          range={range}
+          choose={(on, next) => {
+            repeat(on, next);
+            const span = on && next && loopSpan(song, next);
+            if (span && (time < span.from || time >= span.to)) seek(span.from);
+          }}
+          close={() => chooseLoop(false)}
         />
       )}
+      {!!told && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            bottom: insets.bottom + 60,
+            left: 24,
+            right: 24,
+            alignItems: "center",
+          }}
+        >
+          <View
+            style={{
+              backgroundColor: c.groupedCard,
+              borderColor: c.border,
+              borderWidth: 1,
+              borderRadius: 20,
+              paddingHorizontal: 16,
+              paddingVertical: 9,
+            }}
+          >
+            <Txt role="label" weight="medium" numberOfLines={1}>
+              {told}
+            </Txt>
+          </View>
+        </View>
+      )}
+      {rack && <Rack song={song} save={save} close={() => setRack(false)} />}
       {editor && (
         <Modal
           visible
@@ -702,7 +864,10 @@ function OpenSong(props: Screen<"Song">) {
         }
       },
       open: async () =>
-        refreshedSong(undefined, await call<{ song?: Song }>({ type: "song", id })),
+        refreshedSong(
+          undefined,
+          await call<{ song?: Song }>({ type: "song", id }),
+        ),
       confirmed(next) {
         remember(next);
         set(next);

@@ -198,7 +198,7 @@ jobs:
         run: |
           git merge-base --is-ancestor HEAD origin/main
           python scripts/release.py --stage-links "$GITHUB_REF_NAME"
-          python -m pip install Pillow
+          python -m pip install Pillow numpy
           python scripts/test_portal.py
       - uses: actions/download-artifact@v7
         with:

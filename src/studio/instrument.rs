@@ -207,7 +207,7 @@ fn wave(ui: &mut Ui, s: &Sample, z: &mut Zone) {
         l.crossfade = (l.end - fade).clamp(0., (l.end - l.start) * 0.5);
     }
     ui.horizontal_wrapped(|ui| {
-        ui.label(format!("{:.3} - {:.3} s", z.start, end));
+        ui.label(format!("{:.2} – {:.2} s", z.start, end));
         let mut on = z.looped.is_some();
         if ui.add(switch(&mut on, "Loop", MINT)).changed() {
             z.looped = on.then_some(LoopRegion {
@@ -218,7 +218,7 @@ fn wave(ui: &mut Ui, s: &Sample, z: &mut Zone) {
         }
         if let Some(l) = &mut z.looped {
             ui.label(format!(
-                "{:.3} - {:.3} s    Fade {:.3} s",
+                "{:.2} – {:.2} s    Fade {:.2} s",
                 l.start, l.end, l.crossfade
             ));
         }

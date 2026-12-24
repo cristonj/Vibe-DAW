@@ -49,10 +49,12 @@ Vibe checks GitHub for a new release when it starts. When one is out, an **Updat
 
 ## First session
 
+The first time Vibe opens, it offers a two-minute look around: playing the demo, tracks and clips, the editor and mixer, recording, sounds and signing in to an AI app for Producer. Each step waits for you to do it or press **Next**. **Back** returns to the step before and **Show me** does it for you. **Skip**, **Skip tour** or **Esc** leaves at any point. Take it again from **Settings → Updates & about → Look around**, or type "show me around" in **Find any action**.
+
 1. **Play the demo.** Press **Space** to play or pause Afterglow. **Home** stops and goes back to where playback started. Press it again for bar 1.
 2. **Move around.** Click a ruler to seek immediately. Drag the timeline or piano roll ruler to preview a position while the music keeps playing, then release to jump there. **Metronome** (**K**) clicks on every beat with a higher click on the first beat of the bar, following meter and tempo changes. Right-click it for its volume or to hear it only while recording. It is never part of an export. **Loop** repeats the bar range shown above the timeline. Open that range to change it or adjust swing. **Whole song** beside it appears when the loop is shorter than the song and sets it back. Click the speaker to mute everything you hear, keys and previews included, and again to bring it back. This never changes the song or its exports. The slider beside it is the volume of the whole song, the same as the **Master** fader in the mixer. It is in the top bar, or at the bottom of a narrow window. Double-click it for 0 dB, or hold **Shift** while dragging for small steps. Click the number for an exact volume, presets and your own favorites, which the bookmark adds and removes.
 3. **Start your own.** **File → New project** opens a blank session. Choose **+ Add track**, drag in files or use **Import**. Several files come in together as one undo step. Files dropped on the arrangement land at that bar, and audio joins the audio track under the pointer when it has room. With **Import**, audio starts at the playhead and MIDI becomes editable tracks from beat zero.
-4. **Arrange clips.** Double-click an empty bar to create a clip. On an audio track that offers **Record here** and **Import here…**. Hover over a short clip to see its full name. The grid menu beside the zoom control sets where clips land. Hold **Shift** while dragging to ignore the grid. Hold a clip or a file at the edge to scroll. Drag a clip to move it, or its right edge to resize it. **Ctrl+D** duplicates the selected clip into the adjacent empty span. **Ctrl+C** and **Ctrl+V** copy clips to the playhead, also into another project. Use separate tracks to layer parts at the same time.
+4. **Arrange clips.** Double-click an empty bar to create a clip. On an audio track that offers **Record here** and **Import here…**. Hover over a short clip to see its full name. The grid menu beside the zoom control sets where clips land. Hold **Shift** while dragging to ignore the grid. Hold a clip or a file at the edge to scroll. Drag a clip to move it, or its right edge to resize it. With a clip selected, the **arrow keys** move it along the grid or to another track, **Shift+Left** and **Shift+Right** change its length and **Alt+arrows** go to the next clip. The same keys work on notes in the piano roll and on automation points. **Ctrl+D** duplicates the selected clip into the adjacent empty span. **Ctrl+C** and **Ctrl+V** copy clips to the playhead, also into another project. Use separate tracks to layer parts at the same time.
 5. **Come back tomorrow.** Close Vibe and reopen it. Your tabs come back in order with the same song in front. Vibe restores the window, panel sizes, editor, selection, zoom and playhead. Playback stays stopped.
 
 ### Where your work goes
@@ -96,11 +98,22 @@ Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up 
 
 ### Record a take
 
-Move the playhead to the punch-in point and click the round **Record** button beside Play. Choose your microphone or interface, or set a usual one under **Settings → Audio & MIDI**, then a mono channel or stereo pair. **Check levels** shows the input meter without saving audio. If your operating system asks, grant microphone access to Vibe.
+Move the playhead to where the take should start and click the round **Record** button beside Play, or press **R**. The first time, Vibe asks what to record. Choose your microphone or interface and an input. After that take, **Record** starts at once with the same choices. Right-click it and choose **Audio options…** to change them. **Settings → Audio & MIDI → Record starts right away** turns this off.
 
-Enable **Play arrangement while recording** to hear the backing track. Choose a one- or two-bar count-in for clicks before capture begins. The song plays through the count-in too, except before bar 1. **Punch** starts at the first bar and stops at the beginning of the end bar. Enable **Loop** for repeated passes. The audio dock lists up to 64 complete passes with the last selected. Play, choose, rate or delete passes there. If you stop during the first pass, Vibe keeps that partial recording. Once a pass completes, the unfinished tail is outside the selected clip.
+Press **Record** while the song plays and the take joins in without stopping it. Press it again to keep the take and play on. **Space** or **Stop & keep** keeps the take and stops. The bar at the bottom shows the time and the recent input level, and leaves the song in view.
 
-Use **Record into** to choose an existing audio track with room for the take. Takes are numbered after the track, such as **Vocals · take 3**. If something is already there, the take goes to a new track and Vibe says which. Lyrics appear above the level meter while recording. Use headphones to keep that playback out of the mic. Click **Record**, then **Stop & keep** or press **Space**. **Keep & retry** keeps the take and returns to setup at the same start. Press Record when ready. Watch the recent input peaks and the pass counter during loop recording. By default Vibe places the 24-bit take on a new audio track. Undo removes the take in one step. If a take extends beyond the loop, Vibe turns repeat off so you can hear the whole performance.
+- **Inputs.** Record one mono channel or a stereo pair. The **+** beside it adds another input, so a guitar and a voice become two takes on their own tracks that start together.
+- **Record into** a track with room for the take, or a new one. If something is already there, the take goes to a new track and Vibe says which. Takes are numbered after the track, such as **Vocals · take 3**.
+- **Count-in** plays one or two bars of clicks first. The song plays through it too, except before bar 1.
+- **Between bars** starts at the first bar and stops at the beginning of the end bar.
+- **Loop** in the top bar repeats the passes. The audio dock lists up to 64 complete passes with the last selected. Play, choose, rate or delete them there. If you stop during the first pass, Vibe keeps that partial recording. Later, an unfinished last pass stays outside the selected clip.
+- **Check levels** shows the input meter without saving audio.
+- **Play the song while recording** gives you the backing track. Use headphones to keep it out of the microphone.
+- **Hear the input** plays your voice or instrument back to you. A smaller **Buffer** in Settings shortens the delay. If your interface can do this itself, use that instead: it has no delay at all.
+
+**Keep & retry** keeps the take and gets ready at the same start. Undo removes a take in one step, with all its inputs. Lyrics appear above the bar while you record. Vibe saves 24-bit audio. If a take runs past the loop, Vibe turns repeat off so you can hear all of it. If your operating system asks, let Vibe use the microphone.
+
+If your takes land early or late against the song, open **Settings → Audio & MIDI → Round-trip delay**, hold the microphone near the speaker or connect an output to an input, and choose **Measure**. Vibe plays a few clicks, finds them in the recording and moves later takes by the difference. The same page sets the sample rate, the buffer and which outputs an interface plays through.
 
 ![Recording setup with channel selection, meter and backing-track switch](../site/recording.webp)
 
@@ -130,7 +143,7 @@ Select notes to adjust the incoming and outgoing bend, pressure, timbre, pan and
 
 ### Record MIDI
 
-Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **Record MIDI**, then play the computer keys from A through P. A starts on middle C. **Z** and **X** move the keys down or up an octave, **C** and **V** play softer or harder. On Linux, if Vibe says that MIDI devices are blocked, run `sudo usermod -aG audio $USER` and restart the computer.
+Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **MIDI options…**, then play the computer keys from A through P. A starts on middle C. **Z** and **X** move the keys down or up an octave, **C** and **V** play softer or harder. On Linux, if Vibe says that MIDI devices are blocked, run `sudo usermod -aG audio $USER` and restart the computer.
 
 Choose a one- or two-bar count-in and optional timing snap to the piano grid. Snap moves where a note starts and keeps the length you played. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
 
@@ -307,7 +320,11 @@ Select an audio clip and open **Audio**. Use the magnifiers or drag the percenta
 
 **Match song tempo** lets you correct detected BPM, halve or double it, follow tempo changes, or fit a bar count. Stretch preserves pitch. Varispeed changes pitch and speed together. Enable **Keep voice character** to adjust formants independently. While processing, the raw waveform remains visible.
 
-**Audio tools** includes repair, tuning, alignment, estimated stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal. Repair and tuning use the original recording and preserve timing edits. Undo restores the previous recording. Alignment works between recordings with different sample rates. You can keep editing while a tool runs. Its result lands next to your edits. If you change the clip it is working on, Vibe asks whether to use the result anyway or run it again.
+**Audio tools** includes repair, tuning, alignment, estimated stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal.
+
+Repair, tuning, normalizing, quantizing and silence removal open a small panel first. Set the strength with a slider or type it. The loop button plays the clip on its own while you switch between **Before** and **After**, and the song changes only when you press **Apply**. For noise, clicks, hum, sibilance and breaths, **Removed** plays just what the tool takes out, so you can hear whether it takes too much. **Normalize** has targets for streaming, podcasts and broadcast, or type your own. The panel starts with the settings you applied last.
+
+Repair and tuning use the original recording and preserve timing edits. Undo restores the previous recording. Alignment works between recordings with different sample rates. You can keep editing while a tool runs. Its result lands next to your edits. If you change the clip it is working on, Vibe asks whether to use the result anyway or run it again.
 
 ### Formats and limits
 
@@ -329,15 +346,19 @@ The logo responds to the pointer and follows the beat during playback. It stays 
 
 ## Sheet music
 
-Open **File → Sheet music** or use the button in **Notes & lyrics**. In a compact File menu, look under **Arrangement**. Select clips in the arrangement and choose **Selected** to see just their tracks. **Only current** isolates one staff. Switch individual parts on or off and select the part name to edit its notation.
+Open **File → Sheet music** or use the button in **Notes & lyrics**. In a compact File menu, look under **Arrangement**. Select clips in the arrangement and choose **Selected** to see just their tracks. **Current** isolates one staff. Switch individual parts on or off and select the part name to edit its notation.
 
 Vibe can also write down recordings. Audio tracks are on from the start. Vibe listens to them in the background, then adds their notes to the page. Switch off any you do not want written down. The notes follow the clip's trim, loop, stretch and pitch, and the recording stays unchanged. It works best on one voice or instrument at a time, playing a line or simple chords. A recorded drum kit is written on a percussion staff: kick, snare, hats, toms and cymbals. Noise and full mixes have no clear notes to write. Vibe leaves out what it is not sure about. Check fast runs, dense chords and quiet notes by ear.
 
-**Section** offers the whole song, current clip, loop, selected bars and named markers. You can also enter inclusive start and end bars. Click a bar to seek. Display options control paper color, note labels, playback following, markers and muted clips. During playback the marker glides from note to note while the page stays still, then the page moves ahead when the next bar needs room. The clef, key and meter stay at the left edge. Zoom from 25% to 200%.
+**Section** offers the whole song, current clip, loop, selected bars and named markers. You can also enter inclusive start and end bars. Click a bar to seek. Display options control paper color, note labels, playback following, markers and muted clips. During playback the marker glides from note to note while the page stays still, then the page moves ahead when the next bar needs room. The clef, key and meter stay at the left edge. **Display → Even timing** gives every beat the same room instead, so the music slides past at one speed. Zoom from 25% to 200% with the buttons, a pinch or Ctrl+wheel.
+
+**Pages** shows the music as it prints, with the marker moving from line to line. Click a bar to seek. **Title & paper** sets the title, subtitle, composer and a footer, which are saved with the song. Choose A4 or Letter, the size of the notes, and whether each part gets its own pages to hand out.
+
+**Export** has three choices for the chosen parts and bars. **PDF** saves the pages with sharp lines and text you can search. **Print** opens those pages in your PDF viewer, ready to print. **MusicXML** is for editing the notes in another notation program.
 
 **Grid** sets the shortest note Vibe writes. With **Triplets** on, beats played in thirds are written as triplets.
 
-Pick an instrument to set the clef and written transposition, or supply your own name, clef and offset. Turn off **Concert pitch** to see transposed parts. Piano parts get two staves, with the notes shared between the hands.
+Pick an instrument to set the clef and written transposition, or supply your own name, clef and offset. Turn off **Concert pitch** to see transposed parts. **Written pitch** shows how far above or below the sound the player reads, such as +2 semitones for a trumpet in B♭. Piano parts get two staves, with the notes shared between the hands.
 
 Guitar and bass guitar show tablature under the notes. Lines are strings with the lowest at the bottom, and numbers are frets. A number in brackets is still ringing from before. **Show** switches between notes, tab or both. **Tuning** picks the simplest tuning that reaches every note, or you can choose one, such as drop D or five strings. Vibe places the frets so the hand moves as little as it can.
 
@@ -345,7 +366,7 @@ Guitar and bass guitar show tablature under the notes. Lines are strings with th
 
 **Fingering** adds finger numbers for piano, violin, viola, cello and double bass, valves for trumpet and tuba, and slide positions for trombone. The line under the switch explains the numbers. They are a starting point. Check them against the phrase and your own hands.
 
-**Export MusicXML** writes the chosen parts and bars with the displayed rhythm grid, key and meter. The grid rounds performance timing for reading. Sustained notes crossing other attacks are tied. Tab, tuning, triplets and fingering are included. Use a notation editor for final engraving and printing. Score settings leave the arrangement and playback unchanged.
+A MusicXML file has the chosen parts and bars with the displayed rhythm grid, key and meter, and the title, composer and footer. The grid rounds performance timing for reading. Sustained notes crossing other attacks are tied. Tab, tuning, triplets and fingering are included. Score settings leave the arrangement and playback unchanged.
 
 ## Producer setup
 
@@ -445,13 +466,30 @@ Producer can write tracks, sampled audio clips, MIDI clips, note changes, drum p
 
 **Attach mix** is off by default and resets after each send. It sends up to 12 seconds of mono WAV from the position captured when attached, along with its peak and RMS levels. Vibe attaches audio only when the Codex model or Antigravity client advertises audio input. Client versions and model access vary, and a declined attachment stops the request. Producer reviews audio and proposes editable parts. Vibe synthesizes and mixes the sound locally. Treat its mix advice as a starting point and judge the result by ear.
 
+### Let Producer show you
+
+Ask where something is or how to do it, and Producer opens the right place and outlines it. The music, your selection and undo are left alone. Try:
+
+- "Where do I change how loud my export is?"
+- "Show me the notes that clash in the chorus."
+- "How do I make the bass duck under the kick? Walk me through it."
+- "Give me a tour of the mixer using this song."
+
+**Back** in the line at the bottom returns to where you were. Scroll or press a key and the view stops moving. If you are in the middle of something, Vibe asks first with **Show me** and **Not now**. After **Not now** a button stays in the chat.
+
+Longer answers come as a tour, a few steps you do yourself in your own song. **Show me** on a step makes that change for you, and one undo takes it back. **Save tour** on the last step keeps it, and **Find any action** runs it again.
+
+**Settings → Behavior → Show things on screen** sets whether Vibe goes there by itself or always asks. **Settings → General → Reduce motion** turns off the gliding and drawing.
+
+**Find any action** also finds controls. Type what you are looking for, such as "loudness", and choose the **Show** line to be taken to it.
+
 ### Working at the same time
 
 Threads edit their own project even while another tab is active, and several threads can work on one song. When you and Producer change the same thing, Vibe keeps both where it can and names the conflict in the reply. Edits wait while you hold the mouse button or record, then land when you let go. To protect everything except one part, choose **Paperclip → Pinned skills & clip lock → Edit selected clip only**.
 
 ## Privacy and provider terms
 
-**The iPhone app collects nothing.** It has no account and no analytics. It talks only to the computer you pair it with, over the same encrypted Vibe Connect link, and keeps its device key and cached previews on the phone. Messages you send to Producer go to that computer, which sends them with the song's structure and recent conversation to the AI provider connected there. The camera scans the pairing code. The microphone is used when you start a vocal take. Takes are stored on the phone and you choose whether to share them. **Unlink this phone** in the app deletes its key.
+**The iPhone app collects nothing.** It has no account and no analytics. It talks only to the computer you pair it with, over the same encrypted Vibe Connect link, and keeps its device key and cached previews on the phone. Messages you send to Producer go to that computer, which sends them with the song's structure and recent conversation to the AI provider connected there. The camera scans the pairing code. The microphone is used when you start a vocal take. Takes are stored on the phone and you choose whether to share them or send them to your song. **Unlink this phone** in the app deletes its key.
 
 **Project sync is optional.** Vibe starts locally. Vibe Connect stores shared projects on the computer you choose. Paired devices use encrypted connections and retain local copies of open sessions. Discovery and relay services can see connection metadata such as IP addresses and device IDs. When you choose a cloud destination, that song and its audio sync automatically through the signed-in browser. Firebase sign-in stays in the browser. Producer chats, preferences and provider credentials stay out of cloud projects. Recent file paths live in `~/.vibe/recent.json`. See the [cloud terms](https://vibedaw.org/connect/terms.html) and [privacy policy](https://vibedaw.org/connect/privacy.html).
 
@@ -513,17 +551,21 @@ The iPhone app is in testing and not on the App Store yet. Choose **Pair a devic
 
 Open a song to see its arrangement. The phone can show a saved copy while it checks for changes. Once the arrangement is current you can edit while the computer prepares the mix. Tap **Play** at any time after that check. If the mix is still loading, the phone asks for a short passage from the playhead and switches to the full mix when it arrives. Tap the arrangement to seek. Drag it to look ahead. **Follow** picks up again when you press Play or bring the playhead back into view. Adjust levels, pan, mute and solo in **Mixer**. Open **Score** to read MIDI or choose a recording to have the computer write out the notes. The magnifiers zoom from 25% to 200%.
 
-Choose **New song** to start a project. In **Arrange**, choose **+ MIDI** to make a track. Tap a track name and choose **Piano roll** to edit the clip under the playhead or hold a clip to open it directly. **+ Clip** adds a new pattern to the selected MIDI track. Tap the grid to place notes, drag to move them, then audition, quantize or duplicate the pattern. Save writes the change to your computer. Save any desktop changes first. If a save conflicts with a computer edit, the phone refreshes the song and keeps your draft open. If the same MIDI clip changed, choose **Save copy** to keep your version on a new track.
+Choose **New song** to start a project. In **Arrange**, choose **+ MIDI** to make a track. Tap a track name and choose **Piano roll** to edit the clip under the playhead or hold a clip to open it directly. **+ Clip** adds a new pattern to the selected MIDI track. Tap the grid to place notes, drag to move them, then audition, quantize or duplicate the pattern. Choose **Select** to draw a box around several notes, then move, stretch, copy or delete them together or set their velocity. **8 steps** switches the page to 16 or 32. Save writes the change to your computer. Save any desktop changes first. If a save conflicts with a computer edit, the phone refreshes the song and keeps your draft open. If the same MIDI clip changed, choose **Save copy** to keep your version on a new track.
 
-In **Arrange**, open **Rack**, choose an instrument or drum, and tap sixteenth notes to switch them on or off. You can change several instruments before saving. **Save steps** writes one bar of changes to the same notes you see in the piano roll. In **Mixer**, tap **Inserts** to adjust Drive, Delay, Space or an existing compressor’s mix. Tap the effect name to bypass it. Open plug-in windows on the computer.
+In **Arrange**, open **Rack**, choose an instrument or drum, and tap sixteenth notes to switch them on or off. You can change several instruments before saving. The arrows move between bars, and **Copy to next bar** repeats a pattern. **Save** writes every bar you changed to the same notes you see in the piano roll. In **Mixer**, the bar at the bottom sets the master level. Also in **Mixer**, tap **Inserts** to adjust Drive, Delay, Space or an existing compressor’s mix. Tap the effect name to bypass it. Open plug-in windows on the computer.
+
+The arrows at the top of a song undo and redo what you changed from the phone, one step at a time. A change made on the computer in between counts as a step too. Tap the repeat button beside **Play** to loop the whole song, a section or any bars.
+
+Tap the three dots beside a song to rename, duplicate or delete it. Deleting moves the file into a **Deleted songs** folder next to your other songs on the computer. Move it back to restore it.
 
 In **Score**, tap a measure to seek. Choose **Focus** for more room or open **Score settings** for light paper, playback following and section jumps. With a current desktop host, select a bar range, grid and triplets, concert or written pitch, note names, fingering, markers and muted clips. Each part can use its own instrument, clef and transposition. String parts also offer staff, tab and tuning choices. These settings change the page without editing the performance. Turn on **Chords** to see names by bar. Guitar parts include fingerings, with the bass string on the left. A repeated shape within eight bars shows just its name.
 
-In **Lyrics**, use **+ Lyric** to write, paste or import timestamped lines. Tap **Edit** to set the singer, pronunciation, pitch, syllables and timing. **Tap along** times words as the song plays: hold each one, or choose **Tap** to tap once as each word starts. In **Prompter**, tap a word to seek, loop a line or open **Display** to change the lead time and mirror the text. The record dot captures a local vocal take on iPhone, after a one-bar count-in you can switch off under **Takes**. Use headphones. Open **Takes** to play, share or delete them, tap a name to rename one, or bookmark the ones to keep. Each take notes the bar where it starts. That position is approximate, because phones and Bluetooth headphones add delay. Takes stay separate from the desktop arrangement.
+In **Lyrics**, use **+ Lyric** to write, paste or import timestamped lines. Tap **Edit** to set the singer, pronunciation, pitch, syllables and timing. **Tap along** times words as the song plays: hold each one, or choose **Tap** to tap once as each word starts. In **Prompter**, tap a word to seek, loop a line or open **Display** to change the lead time and mirror the text. The record dot captures a local vocal take on iPhone, after a one-bar count-in you can switch off under **Takes**. Use headphones. Open **Takes** to play, share or delete them, tap a name to rename one, or bookmark the ones to keep. Each take notes the bar where it starts. **Send to song** puts a take in the arrangement at that spot, on an audio track with room or a new one. Phones and Bluetooth headphones add delay, so if takes land late set **Move earlier**. The phone remembers it. A take stays on the phone until you delete it.
 
 Choose **Write lyrics from vocal** and pick a recorded voice track up to ten minutes long. The computer writes timed lines where there’s room, keeping existing lyrics. If the song is open on the computer you can undo the edit there.
 
-In **Producer**, search the song’s threads and messages, open an archived conversation or start a new one. Ask a question, request a plan or describe a change in the same message field. Producer runs on the computer using its AI connection. Its edits land in the song as they are made. Tap the model name above the keyboard to choose a connected provider, model and reasoning effort for this thread. Sending includes song details and recent chat with that provider. Follow a plan as it runs, answer a question by tapping an option or typing a reply, and check **Changes** under an edit. Use **@ Track** and **$ Skill** to add context. Tap a track name in a reply to find its lane, or switch between piano roll and sheet music. See the [protocol](connect-protocol.md) for details.
+In **Producer**, search the song’s threads and messages, open an archived conversation or start a new one. Ask a question, request a plan or describe a change in the same message field. Producer runs on the computer using its AI connection. Its edits land in the song as they are made. Tap the model name above the keyboard to choose a connected provider, model and reasoning effort for this thread. Sending includes song details and recent chat with that provider. Follow a plan as it runs, answer a question by tapping an option or typing a reply, and check **Changes** under an edit. Use **@ Track** and **$ Skill** to add context. While Producer is busy, the messages you send wait in line. Tap the count above the keyboard to edit, reorder or remove them. Tap a track name in a reply to find its lane, or switch between piano roll and sheet music. See the [protocol](connect-protocol.md) for details.
 
 Tap the microphone in an idle chat. **Dictate message** sends up to 90 seconds to your paired computer for local transcription. Edit the text before sending. The first transcription downloads a speech model on the computer. **Record audio file** keeps up to 30 seconds on the phone until you send the attachment to Producer and its selected provider.
 
@@ -578,7 +620,7 @@ Use the same sign-in method and browser profile you used for the web studio. Kee
 
 Older songs open as separate desktop copies and save locally. Choose **Save to cloud** if you want to sync one. The original web project stays intact. Check the instruments, timing and effects. Look in **Notes & lyrics** for missing or unreadable recordings.
 
-For recovery help, account deletion or data requests, [contact support](mailto:jacksoncris44@gmail.com?subject=Vibe%20web%20account). Never email passwords or sign-in codes.
+To delete your account, sign in on that page and choose **Delete account…**. It removes your cloud songs and their audio, and leaves the files on your computers. For recovery help or data requests, [contact support](mailto:jacksoncris44@gmail.com?subject=Vibe%20web%20account). Never email passwords or sign-in codes.
 
 | Web project | In the desktop app |
 | --- | --- |

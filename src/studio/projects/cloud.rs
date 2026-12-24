@@ -325,6 +325,14 @@ impl Studio {
             thread_store::Key::local,
         );
         let previous = self.project_index();
+        if cmd["type"] == "song.delete" {
+            if let Some(index) = self.key_in_use(&key) {
+                self.close_for_phone(index)?;
+            }
+            let (head, _) = (remote.load)()?;
+            self.projects.items.retain(|s| s.id != id);
+            return Ok(json!({"type":"result","song":head}));
+        }
         if cmd["type"] == "song.edit" {
             let open = self.key_in_use(&key);
             if let Some(index) = open {
@@ -449,6 +457,35 @@ impl Studio {
         let result = self.phone_write(cmd, remote.recording);
         self.mark_threads();
         result
+    }
+
+    /// Closes a tab whose song is about to go. Nothing unsaved is ever lost.
+    fn close_for_phone(&mut self, index: usize) -> Result<()> {
+        ensure!(
+            !self.recording.open
+                && self.file_job.is_none()
+                && !self.projects.busy()
+                && self.pending.is_none()
+                && !self.restoring_threads(),
+            "Studio busy. Try again shortly."
+        );
+        let previous = self.project_index();
+        let (_, producer, dirty) = self.project_at(index);
+        let working = producer.all().any(|a| a.is_running());
+        ensure!(
+            !dirty && !working && !self.temporary_threads(index),
+            "This song is open on the computer with unsaved work. Save or close it there first."
+        );
+        ensure!(
+            index != previous || !self.playing,
+            "This song is playing on the computer. Stop it there first."
+        );
+        self.switch_project(index);
+        self.close_project();
+        if previous != index {
+            self.switch_project(previous - usize::from(previous > index));
+        }
+        Ok(())
     }
 
     /// Another device's edit becomes the open song. Undo brings back the old one.

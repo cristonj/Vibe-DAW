@@ -19,7 +19,7 @@ pub(in crate::editor) fn fields(ui: &mut Ui, e: &mut Expression) {
         ("Timbre ", &mut e.timbre, 0.0..=1.),
         ("Pan ", &mut e.pan, -1.0..=1.),
     ] {
-        ui.add(
+        ui.add(number_key(
             DragValue::new(v)
                 .range(range)
                 .speed(if name == "In " || name == "Out " {
@@ -27,18 +27,23 @@ pub(in crate::editor) fn fields(ui: &mut Ui, e: &mut Expression) {
                 } else {
                     0.01
                 })
+                .max_decimals(if name == "In " || name == "Out " {
+                    1
+                } else {
+                    2
+                })
                 .prefix(name),
-        );
+        ));
     }
     if e.articulation == Slide {
-        ui.add(
+        ui.add(number_key(
             DragValue::new(&mut e.glide)
                 .range(0.02..=1.)
                 .speed(0.01)
                 .custom_formatter(|v, _| format!("{:.0}%", v * 100.))
                 .custom_parser(|s| Some(s.trim_end_matches('%').trim().parse::<f64>().ok()? / 100.))
                 .prefix("Glide "),
-        )
+        ))
         .on_hover_text("How much of the note its pitch takes to arrive");
     }
     let name = format!("{:?}", e.articulation);

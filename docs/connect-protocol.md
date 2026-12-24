@@ -70,7 +70,8 @@ create an empty song (30-300 BPM). Send one edit per request with
 `{"type":"song.edit","id":"...","revision":"...","edit":{...}}`. Both return
 `{"type":"result","song":{...}}` with the updated summary. Use its revision
 for the next edit. On conflict, reload the song and reconcile changes.
-Unsaved desktop changes block edits. Open songs support desktop undo.
+Unsaved desktop changes block edits. Open songs support desktop undo, and
+hosts with `undo.1` let the phone undo as well.
 
 - `{"kind":"mix","track":0,"volumeDb":-3,"pan":0,"muted":false,"solo":true}`
   sets the four mixer values. Gain is -60 to +12 dB and pan is -1 to +1.
@@ -101,6 +102,12 @@ The optional `capabilities` array in `list` advertises independently versioned f
 - `inserts.1` adds optional per-track `effects`. A numeric `amount` means an editable wet level from 0 to 1. Use `{"kind":"insert","track":0,"slot":1,"amount":0.25}` in `song.edit`. Slots are zero-based. Zero bypasses the effect. Read-only entries include plug-in names and optional `bypass`.
 - `rack.1` accepts `rack` with `id`, `revision` and one-based `bar`. It returns the last bar as `last` and `rows` with `track`, `pitch`, `name` and boolean sixteenth-note `hits`. A `song.edit` such as `{"kind":"rack","bar":1,"track":0,"pitch":36,"steps":[0,4]}` toggles distinct zero-based steps on one available row.
 - `usage.1` accepts `usage` without a song ID. Each entry in `spans` has `days` (7, 30 or 0 for all time) and `rows` grouped by provider with `turns`, `input`, `cached`, `output` and `seconds`. Cached tokens are included in input. The response excludes account identities and model names.
+- `master.1` adds `masterDb` to the summary and the edit `{"kind":"master","volumeDb":-3}`, from -60 to +12 dB.
+- `together.1` accepts `{"kind":"all","edits":[...]}` with 1 to 512 of the other edits. They apply in order, save once and undo as one change. If one fails, none apply. These cannot be nested.
+- `undo.1` adds optional `undo` and `redo` to the summary, each the name of the change it would step over, such as `Mix Bass`. Send `{"kind":"undo"}` or `{"kind":"redo"}` in `song.edit`. The host remembers up to 30 steps for each of the last four songs, for an hour. Level moves on one control within four seconds undo together. If the computer saved something after the phone's last change, that shows up as a step of its own.
+- `takes.1` accepts a recording as `{"kind":"take","name":"Take 3","audio":"...","startBeat":16,"track":null}`. The audio is base64 of the file the phone recorded, and the whole request may be up to 41 MB. `startBeat` is where the first recorded sample belongs. Sound before bar 1 is trimmed. A null track makes a new one. A given track must be an audio track with room there. The host removes the silence an AAC encoder adds in front.
+- `songs.1` accepts the edit `{"kind":"rename","name":"..."}` and two requests. `song.copy` takes `id` and a new `name` and returns the summary of the copy. `song.delete` takes `id` and `revision` and moves the file into a **Deleted songs** folder beside it, so nothing is erased. The host refuses while the song is playing or has unsaved changes on the computer.
+- `queue.1` accepts `producer.queue` with `id`, `thread`, `was` and `now`. `was` lists the waiting messages the phone showed. `now` lists what should remain, in order, as `{"from":0,"text":"..."}` where `from` is a position in `was`. The host refuses if Producer has already started one of them.
 
 ### Mix preview (phone)
 

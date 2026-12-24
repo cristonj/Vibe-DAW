@@ -112,6 +112,7 @@ impl Studio {
         let scrolled = !resized && (offset - last.offset).abs() >= 1.;
         let max_offset = (content - room).max(0.);
         let mode = self.follow_mode;
+        let rolling = self.rolling();
         let switched = mode != last.mode;
         let (to, locked, ahead, held) = match mode {
             FollowMode::Center => {
@@ -120,7 +121,7 @@ impl Studio {
                 let crossed = !resized && !switched && ahead != last.ahead;
                 let locked = !last.playing || switched || last.locked && !scrolled || crossed;
                 let to = head
-                    .filter(|_| self.follow && self.playing && locked && content > room)
+                    .filter(|_| self.follow && rolling && locked && content > room)
                     .map(|x| snap((x - middle).clamp(0., max_offset)));
                 let next_ahead = match (head, to) {
                     (Some(x), Some(to)) => x > to + middle,
@@ -131,7 +132,7 @@ impl Studio {
             FollowMode::Page => {
                 let in_view = head.is_none_or(|x| (offset..offset + room).contains(&x));
                 let turn = self.follow
-                    && self.playing
+                    && rolling
                     && !in_view
                     && (!last.playing || switched || (last.held && !scrolled))
                     && content > room;
@@ -148,12 +149,35 @@ impl Studio {
             locked,
             ahead,
             held,
-            playing: self.playing,
+            playing: rolling,
             mode,
             moved: to.is_some(),
         };
         ui.data_mut(|d| d.insert_temp(id, page));
         to
+    }
+
+    /// Something else moved this timeline, so it stops following the playhead
+    /// until the two meet again.
+    pub(super) fn let_go(&self, ui: &Ui, id: Id, offset: f32, room: f32, content: f32) {
+        let head = self.cursor_beat();
+        ui.data_mut(|d| {
+            let ppb = content / self.timeline_beats().max(1.);
+            d.insert_temp(
+                id,
+                Page {
+                    offset,
+                    room,
+                    content,
+                    locked: false,
+                    ahead: head * ppb > offset + room * 0.5,
+                    held: false,
+                    playing: self.rolling(),
+                    mode: self.follow_mode,
+                    moved: true,
+                },
+            );
+        });
     }
 
     /// Records the offset ScrollArea actually settled on after Follow moved it,
@@ -267,7 +291,11 @@ fn zoom_controls(ui: &mut Ui, zoom: &mut f32, min: f32, fit: f32) {
     let face = key_face(p, r, &hit, RAISED, false);
     let text = format!("{:.0}%", *zoom * 100.);
     hit.widget_info(|| {
-        WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), format!("Zoom {text}"))
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            format!("Zoom · {text}"),
+        )
     });
     let g = p.layout_no_wrap(text, bold(13.), FG);
     p.galley(ink_origin(&g, face.center(), Align::Center), g, FG);

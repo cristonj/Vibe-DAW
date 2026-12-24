@@ -1,8 +1,37 @@
 // Keep demo sessions on the same cycle as skin::color.
 const trackColor = (index: number) =>
   ["#a458ff", "#00f09c", "#ffb000", "#14b0ff", "#ff3080", "#beff1e"][index % 6];
+import { pitchName } from "./midi/model.ts";
 import type { Thread, Turn, Track, Part, Song, SongEdit } from "./state";
 const edits = new Map<string, Song>();
+type Past = { label: string; song: Song };
+const past = new Map<string, { back: Past[]; ahead: Past[] }>();
+function steps(id: string) {
+  if (!past.has(id)) past.set(id, { back: [], ahead: [] });
+  return past.get(id)!;
+}
+function describe(e: SongEdit, song: Song): string {
+  switch (e.kind) {
+    case "all":
+      return describe(e.edits[0], song);
+    case "mix":
+      return "Mix " + song.tracks[e.track]?.name;
+    case "insert":
+      return "Effects on " + song.tracks[e.track]?.name;
+    case "master":
+      return "Master level";
+    case "rack":
+      return "Rack steps";
+    case "midi":
+      return e.clip === null ? "Add clip" : "Edit notes";
+    case "rename":
+      return "Rename song";
+    case "take":
+      return "Add take";
+    default:
+      return "Lyrics";
+  }
+}
 const items = ["Last Light", "Radio Silence", "The Long Way"].map(
   (name, i) => ({
     name,
@@ -94,7 +123,7 @@ const tracks: Track[] = [
         pitch:
           i < 4
             ? [45, 40, 45, 36, 41, 36, 41, 48][k] + (i === 3 ? 24 : 0)
-            : 36 + i,
+            : [36, 38, 42][i - 4],
         start: start + (5 * k) / count,
         end: start + (5 * (k + 0.77)) / count,
         velocity: 0.8,
@@ -182,6 +211,9 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
     const song: Song = {
       ...item,
       duration: (16 * 60) / item.bpm,
+      masterDb: 0,
+      undo: null,
+      redo: null,
       key: "C major",
       meter: [4, 4],
       sections: [],
@@ -191,6 +223,26 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
     edits.set(item.id, song);
     history.set(item.id, []);
     return JSON.parse(JSON.stringify({ song }));
+  }
+  if (r.type === "song.copy") {
+    const { song } = await demoCall<{ song: Song }>({ type: "song", id: r.id });
+    const item = {
+      id: String(Date.now()),
+      name: r.name!,
+      bpm: song.bpm,
+      revision: "demo",
+      updatedAt: Date.now(),
+    };
+    items.unshift(item);
+    const copy = { ...song, ...item, undo: null, redo: null };
+    edits.set(item.id, copy);
+    return JSON.parse(JSON.stringify({ song: copy }));
+  }
+  if (r.type === "song.delete") {
+    const at = items.findIndex((i) => i.id === r.id);
+    if (at >= 0) items.splice(at, 1);
+    edits.delete(r.id);
+    return {} as T;
   }
   const item = items.find((i) => i.id === r.id);
   if (!history.has(r.id))
@@ -374,7 +426,8 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
             {
               track,
               pitch,
-              name: "MIDI " + pitch,
+              name:
+                t.sound === "drums" ? t.name : t.name + " " + pitchName(pitch),
               hits: Array.from({ length: 16 }, (_, i) =>
                 notes.some(
                   (n) =>
@@ -407,90 +460,128 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
       result = { items };
       break;
     case "song.edit": {
-      const { song } = await demoCall<{ song: Song }>({
-        type: "song",
-        id: r.id,
-      });
+      const found = await demoCall<{ song: Song }>({ type: "song", id: r.id });
+      let { song } = found;
       if (!item || song.revision !== r.revision)
         throw Error("Song changed. Reopen it to edit.");
-      const e = r.edit!;
-      if (e.kind === "rack") {
-        const clips = song.tracks[e.track].clips,
-          step = 15 / song.bpm,
-          bar = (e.bar - 1) * 16 * step;
-        for (const i of e.steps) {
-          const start = bar + i * step;
-          let clip = clips.find((c) => start >= c.start && start < c.end);
-          if (!clip) {
-            clip = {
-              name: "Pattern",
-              start: bar,
-              end: bar + 16 * step,
-              notes: [],
-            };
-            clips.push(clip);
-          }
-          const notes = (clip.notes ??= []);
-          const keep = notes.filter(
-            (n) =>
-              n.pitch !== e.pitch ||
-              Math.floor((n.start - bar) / step + 0.001) !== i,
-          );
-          if (keep.length === notes.length)
-            keep.push({
-              pitch: e.pitch,
-              start,
-              end: start + step,
-              velocity: 0.8,
+      const { back, ahead } = steps(r.id),
+        was: Song = JSON.parse(JSON.stringify(song));
+      const undoing = r.edit!.kind === "undo";
+      if (undoing || r.edit!.kind === "redo") {
+        const step = (undoing ? back : ahead).pop();
+        if (!step) throw Error("Nothing left to " + r.edit!.kind + ".");
+        (undoing ? ahead : back).push({ label: step.label, song: was });
+        song = step.song;
+      } else {
+        const label = describe(r.edit!, song);
+        // A fader ride undoes as one change.
+        if (!label.startsWith("M") || back.at(-1)?.label !== label)
+          back.push({ label, song: was });
+        ahead.length = 0;
+      }
+      for (const e of r.edit!.kind === "all" ? r.edit!.edits : [r.edit!]) {
+        if (e.kind === "rename") song.name = e.name;
+        if (e.kind === "master") song.masterDb = e.volumeDb;
+        if (e.kind === "take") {
+          const start = Math.max(0, (e.startBeat * 60) / song.bpm);
+          const clip = { name: e.name, start, end: start + 5 };
+          const t = e.track === null ? undefined : song.tracks[e.track];
+          if (t) t.clips.push(clip);
+          else
+            song.tracks.push({
+              name: e.name,
+              kind: "audio",
+              color: trackColor(song.tracks.length),
+              solo: false,
+              muted: false,
+              volumeDb: 0,
+              pan: 0,
+              clips: [clip],
             });
-          clip.notes = keep;
+        }
+        if (e.kind === "rack") {
+          const clips = song.tracks[e.track].clips,
+            step = 15 / song.bpm,
+            bar = (e.bar - 1) * 16 * step;
+          for (const i of e.steps) {
+            const start = bar + i * step;
+            let clip = clips.find((c) => start >= c.start && start < c.end);
+            if (!clip) {
+              clip = {
+                name: "Pattern",
+                start: bar,
+                end: bar + 16 * step,
+                notes: [],
+              };
+              clips.push(clip);
+            }
+            const notes = (clip.notes ??= []);
+            const keep = notes.filter(
+              (n) =>
+                n.pitch !== e.pitch ||
+                Math.floor((n.start - bar) / step + 0.001) !== i,
+            );
+            if (keep.length === notes.length)
+              keep.push({
+                pitch: e.pitch,
+                start,
+                end: start + step,
+                velocity: 0.8,
+              });
+            clip.notes = keep;
+          }
+        }
+        if (e.kind === "insert")
+          song.tracks[e.track].effects![e.slot].amount = e.amount;
+        if (e.kind === "heard") {
+          if (song.lyrics.length)
+            throw Error("These bars already have lyrics.");
+          song.lyrics = lyrics;
+        }
+        if (e.kind === "lyrics") song.lyrics = e.lines;
+        if (e.kind === "mix") {
+          const { kind, track, ...patch } = e;
+          Object.assign(song.tracks[track], patch);
+        }
+        if (e.kind === "midi") {
+          if (e.track === null)
+            song.tracks.push({
+              name: e.name,
+              kind: "midi",
+              sound: e.sound,
+              color: trackColor(song.tracks.length),
+              solo: false,
+              muted: false,
+              volumeDb: 0,
+              pan: 0,
+              clips: [],
+            });
+          const t = song.tracks[e.track ?? song.tracks.length - 1];
+          const sec = 60 / song.bpm;
+          const start = e.startBeat * sec,
+            end = start + e.beats * sec;
+          t.clips[e.clip ?? t.clips.length] = {
+            name: e.name,
+            startBeat: e.startBeat,
+            beats: e.beats,
+            start,
+            end,
+            notes: e.notes.map((n) => ({
+              pitch: n.pitch,
+              velocity: n.velocity,
+              start: start + n.start * sec,
+              end: start + (n.start + n.duration) * sec,
+              beat: n.start,
+              duration: n.duration,
+            })),
+          };
+          song.duration = Math.max(song.duration, end);
         }
       }
-      if (e.kind === "insert")
-        song.tracks[e.track].effects![e.slot].amount = e.amount;
-      if (e.kind === "heard") {
-        if (song.lyrics.length) throw Error("These bars already have lyrics.");
-        song.lyrics = lyrics;
-      }
-      if (e.kind === "lyrics") song.lyrics = e.lines;
-      if (e.kind === "mix") {
-        const { kind, track, ...patch } = e;
-        Object.assign(song.tracks[track], patch);
-      }
-      if (e.kind === "midi") {
-        if (e.track === null)
-          song.tracks.push({
-            name: e.name,
-            kind: "midi",
-            sound: e.sound,
-            color: trackColor(song.tracks.length),
-            solo: false,
-            muted: false,
-            volumeDb: 0,
-            pan: 0,
-            clips: [],
-          });
-        const t = song.tracks[e.track ?? song.tracks.length - 1];
-        const sec = 60 / song.bpm;
-        const start = e.startBeat * sec,
-          end = start + e.beats * sec;
-        t.clips[e.clip ?? t.clips.length] = {
-          name: e.name,
-          startBeat: e.startBeat,
-          beats: e.beats,
-          start,
-          end,
-          notes: e.notes.map((n) => ({
-            pitch: n.pitch,
-            velocity: n.velocity,
-            start: start + n.start * sec,
-            end: start + (n.start + n.duration) * sec,
-            beat: n.start,
-            duration: n.duration,
-          })),
-        };
-        song.duration = Math.max(song.duration, end);
-      }
+      item.name = song.name;
+      item.updatedAt = Date.now();
+      song.undo = back.at(-1)?.label ?? null;
+      song.redo = ahead.at(-1)?.label ?? null;
       song.duration = Math.max(song.duration, ...song.lyrics.map((l) => l.end));
       item.revision = song.revision = String(Date.now());
       edits.set(song.id, song);
@@ -503,6 +594,9 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
         : {
             song: {
               ...item,
+              masterDb: 0,
+              undo: null,
+              redo: null,
               key: "A minor",
               duration: 20,
               lyrics,
@@ -586,6 +680,11 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
       if (t) t.question = null;
       result = {};
       break;
+    case "producer.queue":
+      if (JSON.stringify(t.queue) !== JSON.stringify(r.was))
+        throw Error("Producer already started one of these.");
+      t.queue = r.now!.map((q) => q.text);
+      break;
     case "producer.stop":
       clearTimeout(timers.get(t));
       t.busy = false;
@@ -623,4 +722,6 @@ export type RequestData = {
   from?: number;
   to?: number;
   version?: "current";
+  was?: string[];
+  now?: import("./state").Waiting[];
 };

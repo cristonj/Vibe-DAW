@@ -88,17 +88,15 @@ impl Lane {
                     }
                 });
             });
-        for (m, name) in [
+        let mut modes = vec![
             (Mode::Draw, "Draw"),
             (Mode::Line, "Line"),
             (Mode::Steps, "Steps"),
             (Mode::Move, "Move"),
             (Mode::Erase, "Erase"),
-        ] {
-            if self.control.is_some() || m != Mode::Move {
-                ui.ink_selectable_value(&mut self.mode, m, name);
-            }
-        }
+        ];
+        modes.retain(|&(m, _)| self.control.is_some() || m != Mode::Move);
+        segments(ui, &mut self.mode, &modes);
         if self.control.is_some() {
             tick(ui, &mut self.glide, "Glide");
         } else if self.mode == Mode::Move {
@@ -143,7 +141,10 @@ impl Lane {
                 p,
                 pos2(r.left() - 8., point(0., v).y),
                 Align2::RIGHT_CENTER,
-                format!("{v}"),
+                match self.control {
+                    None => units::velocity(v),
+                    _ => units::minus(format!("{v}")),
+                },
                 10.,
                 DIM,
             );
@@ -259,7 +260,9 @@ impl Lane {
                 ui.add(
                     DragValue::new(&mut n.velocity)
                         .range(0.0..=1.)
-                        .speed(0.01)
+                        .speed(1. / 127.)
+                        .custom_formatter(|v, _| units::velocity(v as f32))
+                        .custom_parser(units::read_velocity)
                         .prefix("Velocity "),
                 );
             }

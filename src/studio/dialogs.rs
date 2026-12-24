@@ -174,8 +174,74 @@ pub(crate) fn floating_window(
     }
 }
 
-/// Fixed studio dialogs use a real title row. The visible type and close glyph
-/// share one midline, independent of the font's leading or the body layout.
+/// Work that goes on while you keep editing. It sits above the footer, clear of
+/// the song, and has no close button because its own buttons end it.
+pub(crate) fn notice_window(ctx: &Context, id: Id, name: &str, content: impl FnOnce(&mut Ui)) {
+    Window::new(name)
+        .id(id)
+        .title_bar(false)
+        .resizable(false)
+        .collapsible(false)
+        .anchor(Align2::CENTER_BOTTOM, vec2(0., -40.))
+        .frame(
+            Frame::window(&ctx.style())
+                .fill(FLOATING)
+                .inner_margin(Margin::symmetric(14, 11)),
+        )
+        .show(ctx, |ui| {
+            ui.label(title(name, 14.));
+            content(ui);
+        });
+}
+
+/// The title and close button at the top of every dialog. The visible type and
+/// close glyph share one midline, independent of the font's leading or the body
+/// layout. `margin` is the space between the row and the window's border. True
+/// when the button is pressed.
+pub(super) fn title_row(ui: &mut Ui, name: &str, margin: f32) -> bool {
+    let width = ui.available_width();
+    let (header, _) = ui.allocate_exact_size(vec2(width, 48.), Sense::hover());
+    // Follow the inside of the window border, including its rounded corners.
+    let band = header.expand2(vec2(margin, 0.));
+    let mut chrome = ui.painter().clone();
+    chrome.set_clip_rect(band.expand(0.5).intersect(ui.ctx().screen_rect()));
+    let light = Color32::from_white_alpha(5);
+    let radius = ui.visuals().window_corner_radius.nw.saturating_sub(1);
+    let seam = band.top() + f32::from(radius) + 1.;
+    chrome.rect_filled(
+        band.with_max_y(seam),
+        CornerRadius {
+            nw: radius,
+            ne: radius,
+            ..CornerRadius::ZERO
+        },
+        light,
+    );
+    surface(
+        &chrome,
+        band.with_min_y(seam),
+        &[light, Color32::TRANSPARENT],
+    );
+    let close = Rect::from_center_size(header.right_center() - vec2(15., 0.), vec2(30., 30.));
+    let hit = ui.interact(close, ui.id().with("dismiss"), Sense::click());
+    let p = ui.painter();
+    centered_text(p, header.center(), name, bold(17.), FG);
+    let face = quiet_face(p, close, &hit, false);
+    let ink = if hit.hovered() { FG } else { DIM };
+    icon(p, face.center(), Icon::Close, ink);
+    line(
+        &chrome,
+        band.left_bottom(),
+        band.right_bottom(),
+        Color32::from_white_alpha(34),
+    );
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Close"));
+    hit.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Close")
+        .clicked()
+}
+
+/// A window with a title row, for everything that is not a question.
 pub(crate) fn studio_window(
     ctx: &Context,
     name: &str,
@@ -216,51 +282,7 @@ pub(crate) fn studio_window(
             v.widgets.inactive.bg_stroke = Stroke::new(1_f32, Color32::from_white_alpha(24));
             v.widgets.hovered.bg_stroke = Stroke::new(1_f32, Color32::from_white_alpha(48));
             v.override_text_color = Some(FG.gamma_multiply(0.96));
-            let (header, _) = ui.allocate_exact_size(vec2(width, 48.), Sense::hover());
-            // Follow the inside of the window border, including its rounded corners.
-            let band = header.expand2(vec2(14., 0.));
-            let mut chrome = ui.painter().clone();
-            chrome.set_clip_rect(band.expand(0.5).intersect(ctx.screen_rect()));
-            let light = Color32::from_white_alpha(5);
-            let radius = ui.visuals().window_corner_radius.nw.saturating_sub(1);
-            let seam = band.top() + f32::from(radius) + 1.;
-            chrome.rect_filled(
-                band.with_max_y(seam),
-                CornerRadius {
-                    nw: radius,
-                    ne: radius,
-                    ..CornerRadius::ZERO
-                },
-                light,
-            );
-            surface(
-                &chrome,
-                band.with_min_y(seam),
-                &[light, Color32::TRANSPARENT],
-            );
-            let close =
-                Rect::from_center_size(header.right_center() - vec2(15., 0.), vec2(30., 30.));
-            let hit = ui.interact(close, ui.id().with("dismiss"), Sense::click());
-            let p = ui.painter();
-            centered_text(p, header.center(), name, bold(17.), FG);
-            let face = quiet_face(p, close, &hit, false);
-            icon(
-                p,
-                face.center(),
-                Icon::Close,
-                if hit.hovered() { FG } else { DIM },
-            );
-            line(
-                &chrome,
-                band.left_bottom(),
-                band.right_bottom(),
-                Color32::from_white_alpha(34),
-            );
-            hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Close"));
-            dismiss = hit
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Close")
-                .clicked();
+            dismiss = title_row(ui, name, 14.);
             ui.add_space(4.);
             content(ui);
         });
@@ -274,11 +296,23 @@ impl Studio {
         if let Some(message) = self.error.clone() {
             Modal::new("notice".into()).show(ctx, |ui| {
                 ui.set_width(380.);
-                ui.heading("Vibe");
-                ui.label(message);
-                if primary(ui, "OK").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                    self.error = None
-                }
+                ui.heading("There’s a problem");
+                ui.add(Label::new(&message).selectable(true));
+                ui.horizontal(|ui| {
+                    if primary(ui, "OK").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        self.error = None
+                    }
+                    // With the version and system a bug report asks for.
+                    if ui.ink_button("Copy details").clicked() {
+                        ui.ctx().copy_text(format!(
+                            "Vibe {} on {} {}\n{message}",
+                            env!("CARGO_PKG_VERSION"),
+                            std::env::consts::OS,
+                            std::env::consts::ARCH
+                        ));
+                        self.status = "Details copied".into();
+                    }
+                });
             });
         } else if self.question.is_some() {
             self.ask_question(ctx);
@@ -313,7 +347,8 @@ impl Studio {
                 }
                 if working > 0 {
                     ui.label(format!(
-                        "Closing will stop {working} running Producer request(s)."
+                        "Closing will stop {}.",
+                        units::count(working, "running Producer request")
                     ));
                 }
                 let temporary_here = self.temporary_threads(self.project_index());

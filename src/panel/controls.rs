@@ -177,6 +177,7 @@ pub(super) struct ContextSelection<'s> {
     pub clip: Option<usize>,
     pub note: Option<usize>,
     pub beat: f32,
+    pub screen: &'s str,
     pub capture_skills: bool,
     pub capture_model: bool,
     pub capture_insert: bool,
@@ -197,6 +198,7 @@ impl ContextSelection<'_> {
             clip: self.clip,
             note: self.note,
             beat: self.beat,
+            screen: self.screen.into(),
             label,
         }
     }
@@ -234,7 +236,11 @@ fn foot_row(ui: &mut Ui, a: &Producer, selection: &ContextSelection<'_>) {
                             .map(|&(i, _)| i)
                             .collect::<std::collections::BTreeSet<_>>();
                         if clips.len() > 1 {
-                            ui.label(format!("{} clips · {} tracks", clips.len(), tracks.len()));
+                            ui.label(format!(
+                                "{} · {}",
+                                units::count(clips.len(), "clip"),
+                                units::count(tracks.len(), "track")
+                            ));
                         }
                         for (i, j) in clips {
                             if let Some(track) = selection.project.tracks.get(i)
@@ -244,7 +250,7 @@ fn foot_row(ui: &mut Ui, a: &Producer, selection: &ContextSelection<'_>) {
                                     "{} · {} · {}",
                                     track.name,
                                     c.name,
-                                    meter.position(c.start)
+                                    meter.place(c.start)
                                 ));
                             }
                         }
@@ -1078,6 +1084,7 @@ pub(super) fn composer(
                 note,
                 skills: a.active_skills(),
                 beat: if a.audio { a.audio_beat } else { beat },
+                screen: snap.screen,
                 audio: a.audio,
                 ask: a.mode != Mode::Edit,
                 prompt: a.prompt.clone(),

@@ -63,7 +63,10 @@ impl Snap {
             .clone()
             .find(|g| (f64::from(g.0.0) - beats).abs() < 1e-3);
         found.map_or_else(
-            || format!("{}", (beats * 1000.).round() / 1000.),
+            || {
+                let beats = (beats * 1000.).round() / 1000.;
+                format!("{beats} beat{}", if beats == 1. { "" } else { "s" })
+            },
             |g| g.1.into(),
         )
     }
@@ -173,7 +176,7 @@ mod tests {
         }
         assert_eq!(Snap::length_label(0.5), "1/8");
         assert_eq!(Snap::length_label(1. / 3.), "1/8T");
-        assert_eq!(Snap::length_label(4.), "4");
+        assert_eq!(Snap::length_label(4.), "4 beats");
         assert_eq!(Snap::read_length("long"), None);
     }
     use crate::model::Signature;

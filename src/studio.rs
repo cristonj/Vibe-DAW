@@ -13,6 +13,7 @@ pub(crate) mod floating;
 mod footer;
 pub(crate) mod ghost;
 pub(crate) mod glow;
+pub(crate) mod guide;
 mod history;
 mod import;
 mod inserts;
@@ -34,9 +35,9 @@ mod projects;
 pub(crate) mod prompter;
 mod recent;
 mod recording;
-pub(crate) use recording::{RECORD_SECONDS, dictate, record};
+pub(crate) use recording::{RECORD_SECONDS, Route, dictate, record};
 mod score;
-pub(crate) use score::inspect_score;
+pub(crate) use score::{inspect_score, sheet::Setup as SheetSetup};
 mod selection;
 pub(crate) use selection::EditTarget;
 mod settings;
@@ -60,12 +61,12 @@ pub(crate) mod windows_frame;
 mod workspace;
 
 use crate::skin::*;
-use crate::{audio, files, midi, model::*, panel::Producer};
+use crate::{audio, files, midi, model::*, panel::Producer, units};
 use anyhow::Result;
 pub use app::{Action, Dock, Studio};
 use dialogs::dialog;
-pub(crate) use dialogs::floating_window;
 pub(crate) use dialogs::studio_window;
+pub(crate) use dialogs::{floating_window, notice_window};
 use eframe::egui;
 use eframe::egui::*;
 pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};
@@ -75,6 +76,9 @@ pub(crate) use glow::{Mark, Place as Edited, ghost, light};
 use picker::Dialog;
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
     time::Duration,
 };

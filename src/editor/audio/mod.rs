@@ -5,6 +5,7 @@ use crate::{
 };
 use std::sync::{Arc, OnceLock};
 pub(crate) mod jobs;
+pub(crate) mod trial;
 mod wave;
 pub(crate) mod work;
 use jobs::Tool;
@@ -22,9 +23,6 @@ struct Controls {
     offset: f32,
     bars: u32,
     bpm: Option<f32>,
-    grid: f32,
-    strength: f32,
-    tune: Tuning,
     analysis: Arc<OnceLock<Detection>>,
 }
 impl Controls {
@@ -52,78 +50,43 @@ impl Controls {
             offset: 0.,
             bars: 4,
             bpm: None,
-            grid: 0.25,
-            strength: 1.,
-            tune: Tuning::default(),
             analysis,
         }
     }
 }
-fn tools_menu(ui: &mut Ui, s: &Studio, ids: &[edit::ClipId], v: &mut Controls) {
+fn tools_menu(ui: &mut Ui, s: &mut Studio, ids: &[edit::ClipId]) {
+    // These open a panel to adjust and hear them. The others start at once.
+    let mut set = |ui: &mut Ui, tool: Tool| {
+        if menu::clicked(ui, &format!("{}…", tool.title())) {
+            trial::open(s, ui.ctx(), ids, tool.usual())
+        }
+    };
+    context::submenu(ui, "Repair", |ui| {
+        for tool in [
+            Tool::Noise(0.),
+            Tool::Clicks(0.),
+            Tool::Clip,
+            Tool::Hum(None),
+            Tool::Ess(0.),
+            Tool::Breath(0.),
+        ] {
+            set(ui, tool)
+        }
+    });
+    for tool in [
+        Tool::Tune(Tuning::default()),
+        Tool::Lufs(0.),
+        Tool::Quantize(0., 0.),
+        Tool::Strip(0., 0.),
+    ] {
+        set(ui, tool)
+    }
     let run = |ui: &mut Ui, name: &str, tool| {
         if menu::clicked(ui, name) {
             jobs::run(s, ids.to_vec(), tool)
         }
     };
-    context::submenu(ui, "Repair", |ui| {
-        for (name, tool) in [
-            ("Reduce noise", Tool::Noise),
-            ("Remove clicks", Tool::Clicks),
-            ("Repair clipping", Tool::Clip),
-            ("Remove hum", Tool::Hum),
-            ("De-ess", Tool::Ess),
-            ("Quiet breaths", Tool::Breath),
-        ] {
-            run(ui, name, tool)
-        }
-    });
-    context::submenu(ui, "Tune vocal", |ui| {
-        let t = &mut v.tune;
-        ui.horizontal(|ui| {
-            if ui.ink_small_button("Natural").clicked() {
-                t.strength = 0.68;
-                t.glide_ms = 70.;
-                t.vibrato = 1.;
-            }
-            if ui.ink_small_button("Hard").clicked() {
-                t.strength = 1.;
-                t.glide_ms = 0.;
-                t.vibrato = 0.;
-            }
-        });
-        inspector(ui, "Strength", &mut t.strength, 0.0..=1., 0.01);
-        inspector(ui, "Glide (ms)", &mut t.glide_ms, 0.0..=500., 1.);
-        ui.horizontal(|ui| {
-            if ui.ink_small_button("Chromatic").clicked() {
-                t.classes = [true; 12]
-            }
-            if let Some(scale) = crate::editor::tools::scale(&s.project.key)
-                && ui.ink_small_button(&s.project.key).clicked()
-            {
-                t.classes = scale
-            }
-        });
-        for row in 0..2 {
-            ui.horizontal(|ui| {
-                for i in row * 6..row * 6 + 6 {
-                    if ui
-                        .ink_selectable(
-                            t.classes[i],
-                            [
-                                "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-                            ][i],
-                        )
-                        .clicked()
-                    {
-                        t.classes[i] = !t.classes[i]
-                    }
-                }
-            });
-        }
-        if t.classes.contains(&true) {
-            run(ui, "Tune to selected notes", Tool::Tune(t.clone()))
-        }
-    });
+    ui.separator();
     context::submenu(ui, "Align to recording", |ui| {
         ScrollArea::vertical().max_height(240.).show(ui, |ui| {
             for (i, t) in s.project.tracks.iter().enumerate() {
@@ -140,22 +103,6 @@ fn tools_menu(ui: &mut Ui, s: &Studio, ids: &[edit::ClipId], v: &mut Controls) {
     }
     run(ui, "Split into stems (estimate)", Tool::Stems);
     run(ui, "Detect key and tempo", Tool::Detect);
-    context::submenu(ui, "Normalize", |ui| {
-        run(ui, "Peak · -1 dB", Tool::Peak);
-        run(ui, "Loudness · -14 LUFS", Tool::Lufs);
-    });
-    context::submenu(ui, "Quantize attacks", |ui| {
-        ui.horizontal(|ui| {
-            for (name, value) in [("1/4", 1.), ("1/8", 0.5), ("1/16", 0.25), ("1/32", 0.125)] {
-                if ui.ink_selectable(value == v.grid, name).clicked() {
-                    v.grid = value
-                }
-            }
-        });
-        inspector(ui, "Strength", &mut v.strength, 0.0..=1., 0.01);
-        run(ui, "Quantize", Tool::Quantize(v.grid, v.strength));
-    });
-    run(ui, "Strip silence", Tool::Strip);
 }
 
 impl Studio {
@@ -174,6 +121,15 @@ impl Studio {
             .ctx()
             .data(|d| d.get_temp::<Controls>(key))
             .unwrap_or_else(|| Controls::new(sample.clone(), ui.ctx().clone()));
+        for (name, tool) in [
+            ("reduce-noise", Tool::Noise(0.)),
+            ("normalize", Tool::Lufs(0.)),
+            ("tune-vocal", Tool::Tune(Tuning::default())),
+        ] {
+            if self.capture_target(name) {
+                trial::open(self, ui.ctx(), &ids, tool.usual());
+            }
+        }
         let mut draft = c.clone();
         let old_zoom = v.zoom;
         ui.horizontal_wrapped(|ui| {
@@ -181,7 +137,7 @@ impl Studio {
             zoom::clip_zoom(ui, &mut v.zoom, 1.);
             ui.separator();
             let tools = ui.add(InkButton::new("Audio tools").dropdown());
-            Popup::menu(&tools).show(|ui| tools_menu(ui, self, &ids, &mut v));
+            Popup::menu(&tools).show(|ui| tools_menu(ui, self, &ids));
             let tempo = ui.add(InkButton::new("Match song tempo").dropdown());
             Popup::menu(&tempo).show(|ui| {
                 let bpm = v
@@ -414,13 +370,17 @@ fn number(
     if ui.available_size_before_wrap().x < 145. && ui.available_width() > 155. {
         ui.end_row();
     }
-    let hit = ui.add(stepped_key(
-        DragValue::new(&mut *value)
-            .speed(speed)
-            .range(range.clone())
-            .prefix(name)
-            .suffix(suffix),
-    ));
+    let field = DragValue::new(&mut *value)
+        .speed(speed)
+        .range(range.clone())
+        .prefix(name);
+    let hit = ui.add(stepped_key(if suffix == " s" {
+        field
+            .custom_formatter(|v, _| units::seconds(v))
+            .custom_parser(units::read_seconds)
+    } else {
+        field.suffix(suffix)
+    }));
     if !hit.has_focus() {
         nudge(ui, &hit, value, *range.start(), *range.end(), speed);
     }
