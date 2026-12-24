@@ -70,7 +70,7 @@ const SHAPES: [(&str, &str, &[u8]); 16] = [
     ("Sus4", "sus4", &[0, 5, 7]),
     ("Add 9", "add9", &[0, 4, 7, 14]),
     ("Major 7", "maj7", &[0, 4, 7, 11]),
-    ("7", "7", &[0, 4, 7, 10]),
+    ("Dominant 7", "7", &[0, 4, 7, 10]),
     ("Minor 7", "m7", &[0, 3, 7, 10]),
     ("Half-diminished 7", "m7b5", &[0, 3, 6, 10]),
     // Only the key makes these.
