@@ -497,6 +497,15 @@ impl Menus {
             if clicked(ui, "Move playhead here") {
                 self.edit(move |s| s.seek(at))
             }
+            let whole = (p.loop_start, p.loop_end) == p.whole() && s.selected_range.is_none();
+            if item(
+                ui,
+                "Loop the whole song",
+                "",
+                whole.then_some("The loop is the whole song"),
+            ) {
+                self.edit(Studio::loop_whole_song)
+            }
             if item(
                 ui,
                 "Set loop start here",

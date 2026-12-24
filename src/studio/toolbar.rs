@@ -882,11 +882,16 @@ impl Studio {
         } else {
             STRIP
         };
+        // The footer has the volume in a window with no room for it here.
+        let volume = loudness::WIDTH + 2. * GAP;
+        let left_bank = 152. + history_width;
+        self.volume_above = room >= left_bank + width + 2. * GAP + actions + volume;
+        let actions = actions + if self.volume_above { volume } else { 0. };
         let axis = ui
             .max_rect()
             .center()
             .x
-            .max(outer.left() + 152. + history_width + width / 2.)
+            .max(outer.left() + left_bank + width / 2.)
             .min(outer.right() - actions - 2. * GAP - width / 2.);
         let strip = Rect::from_center_size(pos2(axis, outer.center().y), vec2(width, 42.));
         let left = outer.with_max_x(strip.left() - 2. * GAP);
@@ -933,6 +938,12 @@ impl Studio {
             },
         );
         self.transport(ui, strip);
+        if self.volume_above {
+            let size = vec2(loudness::WIDTH, ACTION_HEIGHT);
+            let after = actions - 2. * GAP - size.x;
+            let place = right.right_center() - vec2(after + 2. * GAP + size.x * 0.5, 0.);
+            self.master_volume(ui, Rect::from_center_size(place, size));
+        }
         ui.scope_builder(
             UiBuilder::new()
                 .max_rect(right)

@@ -364,6 +364,11 @@ impl Project {
         }
         used
     }
+    /// The bars from the start to the end of the last clip.
+    pub(crate) fn whole(&self) -> (f32, f32) {
+        let last = self.meter.bar_before(self.beats());
+        (0., self.meter.bar_end(last))
+    }
     /// Older readers refuse songs exceeding the v5 track, insert, audio length,
     /// or multi-span frozen limits. Raise to reader 6 only when needed.
     pub(crate) fn needs_v6(&self) -> bool {

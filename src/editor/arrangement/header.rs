@@ -37,6 +37,11 @@ impl Studio {
                 }
             });
     }
+    /// Forgets a loop or a selection of bars.
+    pub(crate) fn loop_whole_song(&mut self) {
+        self.selected_range = None;
+        (self.project.loop_start, self.project.loop_end) = self.project.whole();
+    }
     pub(super) fn arrangement_header(
         &mut self,
         ui: &mut Ui,
@@ -78,7 +83,11 @@ impl Studio {
             let show_follow = fits(button_width("Follow") + gap);
             let show_samples = fits(button_width("Browser") + gap);
             let show_heading = fits(text_width("Arrangement", 16.) + gap + 7.);
+            let whole = self.project.whole();
+            let partial = self.selected_range.is_some()
+                || (self.project.loop_start, self.project.loop_end) != whole;
             let show_range = fits(button_width(&bars) + 15. - 30.);
+            let show_whole = partial && fits(button_width("Whole song") + gap);
             let show_add = fits(text_width("Add track", 13.) + 56. - 30.);
             let show_import = fits(text_width("Import", 13.) + 42. - 30.);
             let show_grid = fits(80. + gap);
@@ -206,6 +215,14 @@ impl Studio {
                 } else {
                     tool(ui, Icon::Loop, &format!("{bars} · Loop and swing"))
                 };
+                if show_whole
+                    && ui
+                        .add(InkButton::new("Whole song").frame_when_inactive(true))
+                        .on_hover_text("Set the loop back to the whole song")
+                        .clicked()
+                {
+                    self.loop_whole_song();
+                }
                 Popup::menu(&range).show(|ui| {
                     if let Some((a, b)) = self.selected_range {
                         if menu::clicked(ui, "Loop selected bars") {
@@ -238,11 +255,8 @@ impl Studio {
                             self.project.loop_end = meter.bar_end(last);
                         }
                     });
-                    if ui.ink_button("Fit whole song").clicked() {
-                        self.selected_range = None;
-                        self.project.loop_start = 0.;
-                        self.project.loop_end =
-                            meter.bar_end(meter.bar_before(self.project.beats()));
+                    if ui.ink_button("Loop the whole song").clicked() {
+                        self.loop_whole_song();
                         ui.close()
                     }
                     let mut swing = self.project.swing * 100.;

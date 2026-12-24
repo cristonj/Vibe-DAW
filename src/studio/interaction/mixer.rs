@@ -209,3 +209,53 @@ fn dragging_an_effect_in_the_rack_matches_the_menu_and_undoes_once() {
     h.drag(from, to);
     assert_eq!(names(&h), ["Keys", "Drive", "Echo", "Reverb"]);
 }
+
+#[test]
+fn the_master_volume_is_in_view_at_every_width_and_the_loop_resets_in_one_click() {
+    for width in [800., 1000., 1440., 1900.] {
+        let mut h = Harness::new(width, 1.);
+        h.studio.show_producer = false;
+        for _ in 0..3 {
+            h.tick(vec![]);
+        }
+        let above = h.studio.volume_above;
+        assert_eq!(above, width > 1200., "{width} {:?}", h.ctx.screen_rect());
+        // The slider's place: beside Saved above, beside the level below.
+        let out = h.tick(vec![]);
+        let rail = if above {
+            let next = Harness::ink(&out, "Save").left() - 26.;
+            pos2(next - 60., 24.)
+        } else {
+            let level = Harness::ink(&out, "— dBFS");
+            pos2(level.left() - 80., level.center().y)
+        };
+        let before = h.studio.project.master_db;
+        h.drag(rail, rail - vec2(18., 0.));
+        assert!(h.studio.project.master_db < before - 6., "{width}");
+        for _ in 0..3 {
+            h.tick(vec![]);
+        }
+        h.undo();
+        assert_eq!(h.studio.project.master_db, before);
+    }
+    let mut h = Harness::new(1440., 1.);
+    h.studio.show_producer = false;
+    let whole = h.studio.project.whole();
+    h.studio.loop_whole_song();
+    let shown = |out: &FullOutput| {
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Whole song"))
+    };
+    h.tick(vec![]);
+    assert!(!shown(&h.tick(vec![])), "nothing to reset");
+    h.studio.project.loop_end = 8.;
+    h.studio.selected_range = Some((4., 8.));
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    h.click("Whole song");
+    let p = &h.studio.project;
+    assert_eq!((p.loop_start, p.loop_end), whole);
+    assert!(h.studio.selected_range.is_none() && !shown(&h.tick(vec![])));
+}
