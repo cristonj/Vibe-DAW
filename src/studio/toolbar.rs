@@ -735,6 +735,7 @@ impl Studio {
         };
         for (i, (glyph, hint)) in keys.into_iter().enumerate() {
             if i == 3 {
+                self.recording.place(r);
                 self.record_button(ui, slot(3));
             }
             let key = slot(if i == 3 { 4 } else { i });

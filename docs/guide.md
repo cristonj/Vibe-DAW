@@ -96,11 +96,22 @@ Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up 
 
 ### Record a take
 
-Move the playhead to the punch-in point and click the round **Record** button beside Play. Choose your microphone or interface, or set a usual one under **Settings → Audio & MIDI**, then a mono channel or stereo pair. **Check levels** shows the input meter without saving audio. If your operating system asks, grant microphone access to Vibe.
+Move the playhead to where the take should start and click the round **Record** button beside Play, or press **R**. The first time, Vibe asks what to record. Choose your microphone or interface and an input. After that take, **Record** starts at once with the same choices. Right-click it and choose **Audio options…** to change them. **Settings → Audio & MIDI → Record starts right away** turns this off.
 
-Enable **Play arrangement while recording** to hear the backing track. Choose a one- or two-bar count-in for clicks before capture begins. The song plays through the count-in too, except before bar 1. **Punch** starts at the first bar and stops at the beginning of the end bar. Enable **Loop** for repeated passes. The audio dock lists up to 64 complete passes with the last selected. Play, choose, rate or delete passes there. If you stop during the first pass, Vibe keeps that partial recording. Once a pass completes, the unfinished tail is outside the selected clip.
+Press **Record** while the song plays and the take joins in without stopping it. Press it again to keep the take and play on. **Space** or **Stop & keep** keeps the take and stops. The bar at the bottom shows the time and the recent input level, and leaves the song in view.
 
-Use **Record into** to choose an existing audio track with room for the take. Takes are numbered after the track, such as **Vocals · take 3**. If something is already there, the take goes to a new track and Vibe says which. Lyrics appear above the level meter while recording. Use headphones to keep that playback out of the mic. Click **Record**, then **Stop & keep** or press **Space**. **Keep & retry** keeps the take and returns to setup at the same start. Press Record when ready. Watch the recent input peaks and the pass counter during loop recording. By default Vibe places the 24-bit take on a new audio track. Undo removes the take in one step. If a take extends beyond the loop, Vibe turns repeat off so you can hear the whole performance.
+- **Inputs.** Record one mono channel or a stereo pair. The **+** beside it adds another input, so a guitar and a voice become two takes on their own tracks that start together.
+- **Record into** a track with room for the take, or a new one. If something is already there, the take goes to a new track and Vibe says which. Takes are numbered after the track, such as **Vocals · take 3**.
+- **Count-in** plays one or two bars of clicks first. The song plays through it too, except before bar 1.
+- **Between bars** starts at the first bar and stops at the beginning of the end bar.
+- **Loop** in the top bar repeats the passes. The audio dock lists up to 64 complete passes with the last selected. Play, choose, rate or delete them there. If you stop during the first pass, Vibe keeps that partial recording. Later, an unfinished last pass stays outside the selected clip.
+- **Check levels** shows the input meter without saving audio.
+- **Play the song while recording** gives you the backing track. Use headphones to keep it out of the microphone.
+- **Hear the input** plays your voice or instrument back to you. A smaller **Buffer** in Settings shortens the delay. If your interface can do this itself, use that instead: it has no delay at all.
+
+**Keep & retry** keeps the take and gets ready at the same start. Undo removes a take in one step, with all its inputs. Lyrics appear above the bar while you record. Vibe saves 24-bit audio. If a take runs past the loop, Vibe turns repeat off so you can hear all of it. If your operating system asks, let Vibe use the microphone.
+
+If your takes land early or late against the song, open **Settings → Audio & MIDI → Round-trip delay**, hold the microphone near the speaker or connect an output to an input, and choose **Measure**. Vibe plays a few clicks, finds them in the recording and moves later takes by the difference. The same page sets the sample rate, the buffer and which outputs an interface plays through.
 
 ![Recording setup with channel selection, meter and backing-track switch](../site/recording.webp)
 
@@ -130,7 +141,7 @@ Select notes to adjust the incoming and outgoing bend, pressure, timbre, pan and
 
 ### Record MIDI
 
-Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **Record MIDI**, then play the computer keys from A through P. A starts on middle C. **Z** and **X** move the keys down or up an octave, **C** and **V** play softer or harder. On Linux, if Vibe says that MIDI devices are blocked, run `sudo usermod -aG audio $USER` and restart the computer.
+Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **MIDI options…**, then play the computer keys from A through P. A starts on middle C. **Z** and **X** move the keys down or up an octave, **C** and **V** play softer or harder. On Linux, if Vibe says that MIDI devices are blocked, run `sudo usermod -aG audio $USER` and restart the computer.
 
 Choose a one- or two-bar count-in and optional timing snap to the piano grid. Snap moves where a note starts and keeps the length you played. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
 

@@ -236,8 +236,10 @@ fn playback_survives_a_busy_computer() -> Result<()> {
     let mut last: Option<Instant> = None;
     let gap = Arc::new(AtomicU32::new(0));
     let seen = gap.clone();
+    let mut config = cfg.config();
+    steady(&mut config);
     let stream = device.build_output_stream(
-        &steady(&cfg),
+        &config,
         move |out: &mut [f32], info| {
             let now = Instant::now();
             if let Some(last) = last.replace(now) {

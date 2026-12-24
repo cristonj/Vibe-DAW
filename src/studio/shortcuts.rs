@@ -630,8 +630,7 @@ impl Studio {
             Delete => self.delete_selection(),
             Split => self.split_selection(),
             Find => ctx.data_mut(|d| d.insert_temp(Id::new("find-song"), true)),
-            Record if self.plays_notes() => self.open_midi(),
-            Record => self.open_recording(),
+            Record => self.record_now(),
             LoopToggle => self.project.repeat ^= true,
             Metronome => self.metronome.on ^= true,
             BarBack | BarOn => {

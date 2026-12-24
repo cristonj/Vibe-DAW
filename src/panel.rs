@@ -30,7 +30,7 @@ mod work;
 use conversations::{Conversation, Library, Turn};
 pub(crate) use picker::{PlanLeft, model_name};
 use serde::{Deserialize, Serialize};
-pub(crate) use settings::{Account, Standing, StudioPrefs, WISHES};
+pub(crate) use settings::{Account, Delay, Devices, Standing, StudioPrefs, WISHES};
 use settings::{Preferences, Settings, slot};
 use std::time::Instant;
 pub(crate) use threads::{Archive, Brief, ThreadEdit};

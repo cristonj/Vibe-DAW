@@ -112,6 +112,7 @@ impl Studio {
         let scrolled = !resized && (offset - last.offset).abs() >= 1.;
         let max_offset = (content - room).max(0.);
         let mode = self.follow_mode;
+        let rolling = self.rolling();
         let switched = mode != last.mode;
         let (to, locked, ahead, held) = match mode {
             FollowMode::Center => {
@@ -120,7 +121,7 @@ impl Studio {
                 let crossed = !resized && !switched && ahead != last.ahead;
                 let locked = !last.playing || switched || last.locked && !scrolled || crossed;
                 let to = head
-                    .filter(|_| self.follow && self.playing && locked && content > room)
+                    .filter(|_| self.follow && rolling && locked && content > room)
                     .map(|x| snap((x - middle).clamp(0., max_offset)));
                 let next_ahead = match (head, to) {
                     (Some(x), Some(to)) => x > to + middle,
@@ -131,7 +132,7 @@ impl Studio {
             FollowMode::Page => {
                 let in_view = head.is_none_or(|x| (offset..offset + room).contains(&x));
                 let turn = self.follow
-                    && self.playing
+                    && rolling
                     && !in_view
                     && (!last.playing || switched || (last.held && !scrolled))
                     && content > room;
@@ -148,7 +149,7 @@ impl Studio {
             locked,
             ahead,
             held,
-            playing: self.playing,
+            playing: rolling,
             mode,
             moved: to.is_some(),
         };

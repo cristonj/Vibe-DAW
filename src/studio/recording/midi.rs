@@ -198,6 +198,10 @@ pub(super) struct InputState {
     start: f32,
     recording: bool,
     counting: bool,
+    /// Start at once instead of showing the options.
+    direct: bool,
+    /// The song was already playing and goes on playing.
+    joined: bool,
 }
 impl InputState {
     /// Notes from the letter keys, in the order they were pressed.
@@ -250,6 +254,15 @@ impl InputState {
         });
         out.into_iter().map(|m| (Instant::now(), m)).collect()
     }
+    /// Which letters play what.
+    fn letters(&self, velocity: u8) -> String {
+        let low = (60 + 12 * self.octave).clamp(0, 127) as u8;
+        format!(
+            "A plays {}   ·   Z X change octave   ·   C V velocity {}",
+            crate::model::pitch_name(low),
+            self.velocity.unwrap_or(velocity)
+        )
+    }
     fn release_typed(&mut self, out: &mut Vec<[u8; 3]>) {
         let held = std::mem::take(&mut self.typed);
         out.extend(held.into_iter().map(|p| [128, p, 0]));
@@ -287,10 +300,11 @@ impl Studio {
         audio::instrument(&self.project, self.track).is_some()
     }
     pub(in crate::studio) fn open_midi(&mut self) {
-        if self.file_job.is_some() || self.projects.open || self.pending.is_some() {
-            self.status = "Finish opening or saving your project first.".into();
-            return;
+        if self.can_record() {
+            self.set_up_midi(false, false);
         }
+    }
+    pub(super) fn set_up_midi(&mut self, direct: bool, joined: bool) {
         if !self.plays_notes() {
             let ready = |t: &Track| !t.bus && t.sound != Sound::Audio && t.frozen.is_none();
             match self.project.tracks.iter().position(ready) {
@@ -305,20 +319,24 @@ impl Studio {
             return;
         }
         self.scrubbing = None;
-        self.playing = false;
-        self.play_origin = self.beat;
-        self.sync();
+        if !joined {
+            self.playing = false;
+            self.play_origin = self.beat;
+            self.sync();
+        }
+        let prefs = self.producer.studio_prefs().record;
         self.recording.open = true;
-        let last = &self.recording.midi;
         self.recording.midi = InputState {
             open: true,
             typing: true,
             start: self.beat,
-            count: last.count,
-            replace: last.replace,
-            quantize: last.quantize,
-            octave: last.octave,
-            velocity: last.velocity,
+            count: prefs.count,
+            replace: prefs.replace,
+            quantize: prefs.quantize,
+            octave: prefs.octave,
+            velocity: prefs.velocity,
+            direct,
+            joined,
             ..Default::default()
         };
         if self.capture.is_some() || cfg!(test) {
@@ -326,6 +344,14 @@ impl Studio {
         } else if let Err(e) = self.plugged.ready(&self.project, self.track) {
             self.recording.midi.notice = e.to_string();
         }
+    }
+    fn remember_midi(&mut self, m: &InputState) {
+        let mut prefs = self.producer.studio_prefs();
+        let to = &mut prefs.record;
+        (to.notes, to.keys) = (true, true);
+        (to.count, to.replace, to.quantize) = (m.count, m.replace, m.quantize);
+        (to.octave, to.velocity) = (m.octave, m.velocity);
+        self.producer.set_studio_prefs(prefs);
     }
     pub(super) fn midi_ui(&mut self, ctx: &Context) -> bool {
         if !self.recording.midi.open {
@@ -373,132 +399,76 @@ impl Studio {
         let mut close = false;
         let mut save = false;
         let mut audio = false;
-        let mut begin = false;
-        let idle = !m.running();
-        let modal = Modal::new("midi input".into())
-            .frame(Frame::window(&ctx.style()).fill(PANEL).inner_margin(18.))
-            .show(ctx, |ui| {
-                ui.set_width(412.);
-                ui.spacing_mut().item_spacing = vec2(8., 11.);
-                let position = if m.recording {
-                    self.project.meter.place(self.beat)
-                } else if m.counting {
-                    let unit = self.project.meter.signature_at(m.start).unit();
-                    format!("In {:.0}", ((m.start - beat) / unit).ceil().max(1.))
-                } else {
-                    format!("Start   {}", self.project.meter.place(m.start))
-                };
-                let title = match (m.recording, idle) {
-                    (true, _) => "Recording notes",
-                    (_, true) => "Record notes",
-                    _ => "Count-in",
-                };
-                heading(ui, title, position, m.recording);
-                if idle {
-                    audio = source_switch(ui, true);
-                }
-                self.devices(ui);
-                ui.add_enabled_ui(idle, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label("Record into");
-                        let name = self.project.tracks[self.track].name.clone();
-                        let mut to = None;
-                        ui.ink_menu_button(name, |ui| {
-                            for (i, t) in self.project.tracks.iter().enumerate() {
-                                if audio::instrument(&self.project, i).is_some()
-                                    && ui.ink_button(&t.name).clicked()
-                                {
-                                    to = Some(i);
-                                    ui.close();
-                                }
-                            }
-                        });
-                        if let Some(i) = to {
-                            self.select(i, None);
-                            if let Err(e) = self.plugged.ready(&self.project, i) {
-                                m.notice = e.to_string();
-                            }
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        if crate::audio::muted() {
-                            ui.colored_label(AMBER, "Speakers muted");
-                        }
-                        ui.label("Count-in");
-                        for (n, label) in ["Off", "1 bar", "2 bars"].iter().enumerate() {
-                            if choice_key(ui, label, m.count == n as u32).clicked() {
-                                m.count = n as u32;
-                            }
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Notes already there");
-                        for (replace, label) in [(false, "Keep"), (true, "Replace")] {
-                            if choice_key(ui, label, m.replace == replace).clicked() {
-                                m.replace = replace;
-                            }
-                        }
-                    });
-                    let mut off = false;
-                    let on = self.snap != Snap::OFF;
-                    let quantize = if on { &mut m.quantize } else { &mut off };
-                    let snap = format!("Snap to the grid · {}", self.snap.label());
-                    ui.add_enabled(on, switch(quantize, &snap, MINT))
-                        .on_disabled_hover_text("The editor grid is off");
-                    ui.add(switch(
-                        &mut m.typing,
-                        "Play with the computer keys, A to P",
-                        MINT,
-                    ));
+        let mut begin = std::mem::take(&mut m.direct);
+        // Pressing Record again lets a song that was playing play on.
+        let mut onward = false;
+        let idle = !m.running() && !begin;
+        let (top, popup);
+        if idle {
+            let prefs = self.producer.studio_prefs().record;
+            let first = !prefs.notes && prefs.direct;
+            let place = format!("Start   {}", self.project.meter.place(m.start));
+            let (shown, away) = options(ctx, "Record notes", &place, |ui| {
+                audio = source_switch(ui, true);
+                self.midi_page(ui, &mut m, velocity, first);
+                settle(ui);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let record = InkButton::new(RichText::new("Record").strong().color(BASE));
+                    begin = ui.add(record.branded()).clicked();
+                    close = ui.ink_button("Cancel").clicked();
                 });
-                if m.typing {
-                    label(
-                        ui,
-                        &format!(
-                            "Z X octave {:+}   ·   C V velocity {}",
-                            m.octave,
-                            m.velocity.unwrap_or(velocity)
-                        ),
-                    );
-                }
-                if m.recording {
-                    label(
-                        ui,
-                        &match m.performance.notes.len() {
-                            0 => "Play. Space keeps the take.".into(),
-                            1 => "1 note. Space keeps the take.".into(),
-                            n => format!("{n} notes. Space keeps the take."),
-                        },
-                    );
-                }
+            });
+            close |= away;
+            (top, popup) = (shown.is_top_modal, shown.any_popup_open);
+        } else {
+            let shown = running(ctx, |ui| {
                 if !m.notice.is_empty() {
                     ui.label(RichText::new(&m.notice).size(13.).color(AMBER));
                 }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if m.recording {
-                        save = primary(ui, "Stop & keep").clicked()
-                            || ctx.input(|i| i.key_pressed(Key::Space))
-                            || !self.playing;
-                    } else if idle
-                        && ui
-                            .add(
-                                InkButton::new(RichText::new("Record").strong().color(BASE))
-                                    .branded(),
-                            )
-                            .clicked()
-                    {
-                        begin = true;
+                ui.horizontal(|ui| {
+                    if m.counting {
+                        let unit = self.project.meter.signature_at(m.start).unit();
+                        let left = ((m.start - beat) / unit).ceil().max(1.);
+                        lamp(ui, "Count-in", &format!("{left:.0}"));
+                    } else {
+                        lamp(ui, "Recording notes", &self.project.meter.place(self.beat));
                     }
-                    close = ui
-                        .ink_button(if m.recording { "Discard" } else { "Cancel" })
-                        .clicked();
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if m.recording {
+                            save = primary(ui, "Stop & keep").clicked();
+                        }
+                        let away = if m.recording { "Discard" } else { "Cancel" };
+                        close = ui.ink_button(away).clicked();
+                        let played = match m.performance.notes.len() {
+                            0 => "Play. Space keeps the take.".into(),
+                            n => units::count(n, "note"),
+                        };
+                        label(ui, &played);
+                    });
                 });
+                if m.typing && !self.plugged.any() {
+                    label(ui, &m.letters(velocity));
+                }
             });
-        close |= !m.recording
-            && modal.is_top_modal
-            && !modal.any_popup_open
-            && ctx.input(|i| i.key_pressed(Key::Escape));
-        if begin {
+            (top, popup) = (shown.is_top_modal, shown.any_popup_open);
+            if let Some(again) = self.stop_pressed(ctx) {
+                if m.recording {
+                    (save, onward) = (true, again);
+                } else {
+                    close = true;
+                }
+            }
+            save |= m.recording && !self.playing;
+        }
+        close |= !m.recording && top && !popup && ctx.input(|i| i.key_pressed(Key::Escape));
+        if begin && m.joined && self.playing {
+            self.remember_midi(&m);
+            m.start = self.beat;
+            m.recording = true;
+            self.play_through();
+        } else if begin {
+            self.remember_midi(&m);
+            m.joined = false;
             self.open_player();
             if let Some(player) = &self.player {
                 let mut backing = self.project.clone();
@@ -521,8 +491,7 @@ impl Studio {
             for &pitch in &m.typed {
                 self.plugged.play([128, pitch, 0]);
             }
-            self.playing = false;
-            self.sync();
+            let end = self.beat.max(m.start);
             self.recording.open = false;
             m.open = false;
             (m.counting, m.recording) = (false, false);
@@ -530,13 +499,20 @@ impl Studio {
                 && let Some(j) = std::mem::take(&mut m.performance).commit(
                     &mut self.project.tracks[self.track],
                     m.start,
-                    self.beat.max(m.start),
+                    end,
                     m.replace,
                 )
             {
                 self.select(self.track, Some(j));
                 self.dock = Dock::Editor;
                 self.status = "Recorded the notes".into();
+            }
+            if m.joined {
+                // Without the take, the song plays on.
+                self.part_from_song(onward || !save);
+            } else {
+                self.playing = false;
+                self.sync();
             }
         }
         // The choices stay for the next take.
@@ -546,17 +522,75 @@ impl Studio {
         }
         true
     }
+    /// The options, in the order of the audio page.
+    fn midi_page(&mut self, ui: &mut Ui, m: &mut InputState, velocity: u8, first: bool) {
+        if self.plugged.any() {
+            self.devices(ui);
+        } else {
+            ui.allocate_ui(vec2(WIDTH, 32.), |ui| {
+                ui.set_min_height(32.);
+                self.devices(ui);
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.set_min_height(32.);
+            ui.label("Record into");
+            let name = self.project.tracks[self.track].name.clone();
+            let mut to = None;
+            ui.ink_menu_button(name, |ui| {
+                for (i, t) in self.project.tracks.iter().enumerate() {
+                    if audio::instrument(&self.project, i).is_some()
+                        && ui.ink_button(&t.name).clicked()
+                    {
+                        to = Some(i);
+                        ui.close();
+                    }
+                }
+            });
+            if let Some(i) = to {
+                self.select(i, None);
+                if let Err(e) = self.plugged.ready(&self.project, i) {
+                    m.notice = e.to_string();
+                }
+            }
+        });
+        count_in(ui, &mut m.count);
+        ui.horizontal(|ui| {
+            ui.label("Notes already there");
+            for (replace, label) in [(false, "Keep"), (true, "Replace")] {
+                if choice_key(ui, label, m.replace == replace).clicked() {
+                    m.replace = replace;
+                }
+            }
+        });
+        let mut off = false;
+        let on = self.snap != Snap::OFF;
+        let quantize = if on { &mut m.quantize } else { &mut off };
+        let snap = format!("Snap to the grid · {}", self.snap.label());
+        ui.add_enabled(on, switch(quantize, &snap, MINT))
+            .on_disabled_hover_text("The editor grid is off");
+        ui.add(switch(&mut m.typing, "Play with the computer keys", MINT));
+        if m.typing {
+            label(ui, &m.letters(velocity));
+        }
+        if !m.notice.is_empty() {
+            ui.label(RichText::new(&m.notice).size(13.).color(AMBER));
+        } else if first {
+            label(
+                ui,
+                "Next time Record starts right away. Right-click it for these options.",
+            );
+        }
+    }
     /// What is plugged in, or how to get it here.
     fn devices(&self, ui: &mut Ui) {
         let k = &self.plugged;
         for name in &k.names {
             ui.horizontal(|ui| {
+                ui.set_min_height(32.);
                 let (r, _) = ui.allocate_exact_size(vec2(12., 18.), Sense::hover());
-                let lit = if k.lit() {
-                    MINT
-                } else {
-                    MINT.gamma_multiply(0.55)
-                };
+                // It flashes with every note, as in Settings.
+                let lit = if k.lit() { FG } else { MINT };
                 ui.painter().circle_filled(r.center(), 4., lit);
                 ui.add(egui::Label::new(name).truncate())
                     .on_hover_text(name);

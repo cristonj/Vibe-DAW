@@ -34,7 +34,7 @@ mod projects;
 pub(crate) mod prompter;
 mod recent;
 mod recording;
-pub(crate) use recording::{RECORD_SECONDS, dictate, record};
+pub(crate) use recording::{RECORD_SECONDS, Route, dictate, record};
 mod score;
 pub(crate) use score::inspect_score;
 mod selection;
@@ -75,6 +75,9 @@ pub(crate) use glow::{Mark, Place as Edited, ghost, light};
 use picker::Dialog;
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
     time::Duration,
 };

@@ -35,6 +35,7 @@ mod continuity_tests;
 mod delivery;
 pub mod devices;
 mod drafts;
+mod ears;
 #[cfg(test)]
 mod engine_tests;
 mod feedback;
@@ -66,6 +67,7 @@ pub use offline::{EXPORT_RATE, Stems, preview, preview_seconds, render_range, re
 use std::thread::sleep as audio_wait;
 #[cfg(test)]
 mod stress;
+pub use ears::Ears;
 pub use feedback::Feedback;
 pub use hands::{Hands, Touch, instrument, voice};
 use live::{Control, Mix};
@@ -526,6 +528,8 @@ struct Meter {
     #[cfg(test)]
     played_frames: AtomicU32,
     period: AtomicU32,
+    /// Microseconds between a callback and its sound.
+    lag: AtomicU32,
 }
 impl Default for Meter {
     fn default() -> Self {
@@ -555,6 +559,7 @@ impl Default for Meter {
             #[cfg(test)]
             played_frames: 0.into(),
             period: 0.into(),
+            lag: 0.into(),
         }
     }
 }
@@ -594,9 +599,20 @@ impl Player {
         }
     }
     pub fn open() -> Result<Self> {
-        let device = devices::output()?;
-        let cfg = device.default_output_config()?;
-        let rate = cfg.sample_rate().0;
+        let mut out = devices::output()?;
+        steady(&mut out.config);
+        Self::on(&out).or_else(|e| {
+            // Not every device takes every buffer size.
+            let usual = cpal::BufferSize::Default;
+            if out.config.buffer_size == usual {
+                return Err(e);
+            }
+            out.config.buffer_size = usual;
+            Self::on(&out)
+        })
+    }
+    fn on(out: &devices::Opened) -> Result<Self> {
+        let rate = out.config.sample_rate.0;
         let meter = Arc::new(Meter {
             feedback: feedback::Trigger::new(rate),
             scope: scope::Scope::new(rate),
@@ -604,16 +620,14 @@ impl Player {
         });
         let capacity = queue_capacity(rate);
         let (send, recv) = rtrb::RingBuffer::new(capacity);
-        let format = cfg.sample_format();
-        let cfg = steady(&cfg);
-        let stream = match format {
-            SampleFormat::F32 => stream::<f32>(&device, &cfg, recv, meter.clone()),
-            SampleFormat::I16 => stream::<i16>(&device, &cfg, recv, meter.clone()),
-            SampleFormat::U16 => stream::<u16>(&device, &cfg, recv, meter.clone()),
-            SampleFormat::I32 => stream::<i32>(&device, &cfg, recv, meter.clone()),
-            SampleFormat::I24 => stream::<cpal::I24>(&device, &cfg, recv, meter.clone()),
-            SampleFormat::U32 => stream::<u32>(&device, &cfg, recv, meter.clone()),
-            SampleFormat::F64 => stream::<f64>(&device, &cfg, recv, meter.clone()),
+        let stream = match out.format {
+            SampleFormat::F32 => stream::<f32>(out, recv, meter.clone()),
+            SampleFormat::I16 => stream::<i16>(out, recv, meter.clone()),
+            SampleFormat::U16 => stream::<u16>(out, recv, meter.clone()),
+            SampleFormat::I32 => stream::<i32>(out, recv, meter.clone()),
+            SampleFormat::I24 => stream::<cpal::I24>(out, recv, meter.clone()),
+            SampleFormat::U32 => stream::<u32>(out, recv, meter.clone()),
+            SampleFormat::F64 => stream::<f64>(out, recv, meter.clone()),
             _ => bail!("Unsupported audio device format"),
         }?;
         stream.play()?;
@@ -730,6 +744,10 @@ impl Player {
             })
         })
     }
+    /// Seconds between handing sound to the device and hearing it, by its own count.
+    pub fn lag(&self) -> f64 {
+        f64::from(self.meter.lag.load(Relaxed)) / 1e6
+    }
     pub fn missed_frames(&self) -> u32 {
         self.meter.missing.load(Relaxed)
     }
@@ -750,28 +768,34 @@ impl Player {
 /// Windows wakes the device thread when the system is busy up to 50 ms late,
 /// and its own buffer holds 22 ms. Ask for one that outlasts the delay. Other
 /// systems run the callback with a real-time guarantee.
-fn steady(cfg: &cpal::SupportedStreamConfig) -> cpal::StreamConfig {
-    let mut out = cfg.config();
-    if cfg!(windows) {
-        out.buffer_size = cpal::BufferSize::Fixed(out.sample_rate.0 / 20);
+fn steady(config: &mut cpal::StreamConfig) {
+    // A size the musician chose stays.
+    if cfg!(windows) && config.buffer_size == cpal::BufferSize::Default {
+        config.buffer_size = cpal::BufferSize::Fixed(config.sample_rate.0 / 20);
     }
-    out
 }
 fn stream<T: SizedSample + FromSample<f32> + 'static>(
-    device: &cpal::Device,
-    cfg: &cpal::StreamConfig,
+    out: &devices::Opened,
     rx: rtrb::Consumer<Block>,
     meter: Arc<Meter>,
 ) -> Result<cpal::Stream> {
+    let (cfg, first) = (&out.config, out.pair);
     let channels = cfg.channels as usize;
     let fail = meter.clone();
     let rate = cfg.sample_rate.0;
     let mut mute = Mute::new(rate);
     let mut fill = timed_device_writer(channels, rate, rx, meter);
-    Ok(device.build_output_stream(
+    Ok(out.device.build_output_stream(
         cfg,
         move |buf: &mut [T], info| {
             fill(buf, Some(info));
+            // The mix is written to the first pair. The others are silent.
+            if first > 0 {
+                for frame in buf.chunks_exact_mut(channels) {
+                    frame.swap(0, first);
+                    frame.swap(1, first + 1);
+                }
+            }
             mute.apply(buf, channels, muted());
         },
         move |_| fail.failed.store(true, Relaxed),
@@ -894,6 +918,7 @@ fn timed_device_writer<T: SizedSample + FromSample<f32>>(
         } else {
             latency
         };
+        meter.lag.store(latency.as_micros() as u32, Relaxed);
         let start = meter.clock.elapsed() + latency.min(Duration::from_secs(1));
         #[cfg(test)]
         if playing == Some(generation) {

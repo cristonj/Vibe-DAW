@@ -5,6 +5,11 @@ edition = "2024"
 license = "MIT"
 description = "Vibe, a native music studio with an optional AI producer"
 
+[features]
+# Drivers of professional interfaces on Windows. Needs LLVM and the ASIO SDK,
+# whose license does not match Vibe's, so downloads are built without it.
+asio = ["cpal/asio"]
+
 [dependencies]
 rayon = "1.12"
 anyhow = "1"

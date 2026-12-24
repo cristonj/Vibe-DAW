@@ -454,6 +454,7 @@ impl Studio {
                     s.project.tracks[1].solo = true;
                 }
                 Ok("record") => s.recording.example(),
+                Ok("recording") => s.recording.example_take(),
                 Ok("midi-input") => {
                     s.select(0, Some(0));
                     s.open_midi();

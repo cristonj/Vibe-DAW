@@ -24,6 +24,8 @@ To compare prompt changes, `cargo test --locked live_prompt_eval -- --ignored --
 
 The sample pipeline has two opt-in checks. `cargo test --locked live_sample_retrieval -- --ignored --nocapture` fetches a catalog recording. `cargo test --locked live_sample_production -- --ignored --nocapture` asks your signed-in ChatGPT client for a sampled arrangement, reopens it and exports a WAV. Set `VIBE_SMOKE_OUTPUT` to a fresh directory to keep both files. The default test suite uses the embedded guitar and fixtures. See [sample sources and credits](samples.md).
 
+Audio goes through WASAPI, Core Audio or ALSA. To try an ASIO driver on Windows, install the Steinberg ASIO SDK and LLVM, set `CPAL_ASIO_DIR` to the SDK folder and build with `cargo run --locked --features asio`. The downloads leave it out because the SDK has its own license.
+
 ## Repository map
 
 | Path | Contents |

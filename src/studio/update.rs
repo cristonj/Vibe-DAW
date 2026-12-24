@@ -407,6 +407,7 @@ impl eframe::App for Studio {
         self.palette_window(ctx);
         self.prompter_ui(ctx);
         self.recording_ui(ctx);
+        self.poll_delay(ctx);
         if dock != self.dock || focus.primary.track != self.track || focus.primary.clip != self.clip
         {
             self.history.versions.flush()

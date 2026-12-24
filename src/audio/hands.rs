@@ -46,9 +46,17 @@ pub struct Hands {
 }
 impl Hands {
     pub fn open() -> Result<Self> {
-        let device = devices::output()?;
-        let cfg = device.default_output_config()?;
-        let rate = cfg.sample_rate().0;
+        let mut out = devices::output()?;
+        Self::on(&out).or_else(|e| {
+            if out.config.buffer_size == cpal::BufferSize::Default {
+                return Err(e);
+            }
+            out.config.buffer_size = cpal::BufferSize::Default;
+            Self::on(&out)
+        })
+    }
+    fn on(out: &devices::Opened) -> Result<Self> {
+        let rate = out.config.sample_rate.0;
         let gauge = Arc::new(Gauge::default());
         let (send, recv) = rtrb::RingBuffer::new(rate as usize / 4);
         let (tx, rx) = mpsc::channel();
@@ -60,16 +68,15 @@ impl Hands {
             tx,
             thread: worker.thread().clone(),
         };
-        let config = cfg.config();
         let wake = touch.thread.clone();
-        let stream = match cfg.sample_format() {
-            SampleFormat::F32 => output::<f32>(&device, &config, recv, gauge.clone(), wake),
-            SampleFormat::I16 => output::<i16>(&device, &config, recv, gauge.clone(), wake),
-            SampleFormat::U16 => output::<u16>(&device, &config, recv, gauge.clone(), wake),
-            SampleFormat::I32 => output::<i32>(&device, &config, recv, gauge.clone(), wake),
-            SampleFormat::I24 => output::<cpal::I24>(&device, &config, recv, gauge.clone(), wake),
-            SampleFormat::U32 => output::<u32>(&device, &config, recv, gauge.clone(), wake),
-            SampleFormat::F64 => output::<f64>(&device, &config, recv, gauge.clone(), wake),
+        let stream = match out.format {
+            SampleFormat::F32 => output::<f32>(out, recv, gauge.clone(), wake),
+            SampleFormat::I16 => output::<i16>(out, recv, gauge.clone(), wake),
+            SampleFormat::U16 => output::<u16>(out, recv, gauge.clone(), wake),
+            SampleFormat::I32 => output::<i32>(out, recv, gauge.clone(), wake),
+            SampleFormat::I24 => output::<cpal::I24>(out, recv, gauge.clone(), wake),
+            SampleFormat::U32 => output::<u32>(out, recv, gauge.clone(), wake),
+            SampleFormat::F64 => output::<f64>(out, recv, gauge.clone(), wake),
             _ => bail!("Unsupported audio device format"),
         }?;
         stream.play()?;
@@ -123,30 +130,23 @@ pub fn voice(p: &Project, track: usize) -> Option<Project> {
 }
 
 fn output<T: SizedSample + FromSample<f32> + 'static>(
-    device: &cpal::Device,
-    cfg: &cpal::StreamConfig,
+    out: &devices::Opened,
     mut rx: rtrb::Consumer<Frame>,
     gauge: Arc<Gauge>,
     wake: thread::Thread,
 ) -> Result<cpal::Stream> {
+    let (cfg, first) = (&out.config, out.pair);
     let channels = cfg.channels as usize;
     let fail = gauge.clone();
     let mut mute = Mute::new(cfg.sample_rate.0);
-    Ok(device.build_output_stream(
+    Ok(out.device.build_output_stream(
         cfg,
         move |buf: &mut [T], _| {
             gauge
                 .period
                 .store((buf.len() / channels.max(1)) as u32, Relaxed);
             for out in buf.chunks_mut(channels) {
-                let pair = rx.pop().unwrap_or_default();
-                for (i, s) in out.iter_mut().enumerate() {
-                    *s = T::from_sample(if channels == 1 {
-                        (pair[0] + pair[1]) * 0.5
-                    } else {
-                        pair.get(i).copied().unwrap_or(0.)
-                    });
-                }
+                devices::place(out, rx.pop().unwrap_or_default(), first);
             }
             mute.apply(buf, channels, muted());
             wake.unpark();
