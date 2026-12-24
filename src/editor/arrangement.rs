@@ -2,6 +2,7 @@
 
 pub(super) mod commands;
 mod dragging;
+mod find;
 mod folders;
 mod header;
 mod lanes;

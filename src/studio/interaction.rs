@@ -5,6 +5,7 @@ use eframe::App;
 
 mod clipboard;
 mod editing;
+mod find;
 mod grid;
 mod keys;
 mod tempo;

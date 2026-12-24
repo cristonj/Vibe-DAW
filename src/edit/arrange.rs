@@ -115,38 +115,6 @@ pub fn set_loop(p: &mut Project, a: f32, b: f32, on: bool) -> Result<String> {
     p.repeat = on;
     done(p, "Set loop", a)
 }
-/// Replace literal text throughout the arrangement.
-pub fn replace_text(p: &mut Project, from: &str, to: &str) -> Result<String> {
-    ensure!(!from.is_empty(), "Enter text to find");
-    let replace = |s: &mut String| *s = s.replace(from, to);
-    for t in &mut p.tracks {
-        replace(&mut t.name);
-        for c in &mut t.clips {
-            replace(&mut c.name)
-        }
-    }
-    for c in &mut p.cues {
-        replace(&mut c.text);
-        for w in &mut c.words {
-            replace(&mut w.text)
-        }
-    }
-    done(p, "Replaced text", 0.)
-}
-/// Replace one written MIDI pitch throughout the song.
-pub fn replace_pitch(p: &mut Project, from: u8, to: u8) -> Result<String> {
-    ensure!(from < 128 && to < 128, "Use MIDI pitches 0 to 127");
-    for t in &mut p.tracks {
-        for c in &mut t.clips {
-            for n in &mut c.notes {
-                if n.pitch == from {
-                    n.pitch = to
-                }
-            }
-        }
-    }
-    done(p, "Replaced pitches", 0.)
-}
 pub(super) fn store_frames(p: &mut Project, frames: Vec<[f32; 2]>) -> Result<usize> {
     ensure!(
         !frames.is_empty() && frames.iter().flatten().all(|s| s.is_finite()),

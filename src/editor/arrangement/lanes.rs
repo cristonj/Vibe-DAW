@@ -1,3 +1,4 @@
+use super::find::{Jump, Search};
 use super::*;
 use crate::edit;
 #[derive(Clone, Default)]
@@ -370,13 +371,6 @@ impl Range {
         }
     }
 }
-#[derive(Clone, Default)]
-struct Search {
-    from: String,
-    to: String,
-    pitch: u8,
-    target: u8,
-}
 pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
     let ctx = ui.ctx();
     for (name, title) in [
@@ -407,64 +401,27 @@ pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
         let mut state = s.floating.find;
         let content = |ui: &mut Ui| {
             let mut results = vec![];
-            let key = s.project.key.clone();
             if find {
-                ui.horizontal(|ui| {
-                    label(ui, "Find");
-                    field(ui, &mut v.from, 110., 80);
-                    label(ui, "With");
-                    field(ui, &mut v.to, 125., 80);
+                jump = v.ui(ui, s);
+                return;
+            }
+            let mut seen = std::collections::HashSet::new();
+            for msg in edit::problems(&s.project) {
+                if !seen.insert(msg.clone()) {
+                    continue;
+                }
+                let i = msg.strip_prefix("Track ").and_then(|tail| {
+                    tail.split_whitespace()
+                        .next()?
+                        .parse::<usize>()
+                        .ok()?
+                        .checked_sub(1)
                 });
-                if ui.ink_button("Replace names and lyrics").clicked() {
-                    s.arrange_edit(|p| edit::replace_text(p, &v.from, &v.to));
-                }
-                ui.horizontal(|ui| {
-                    for n in [&mut v.pitch, &mut v.target] {
-                        ui.add(DragValue::new(n).range(0..=127));
-                        label(ui, &pitch_name_in(*n, &key));
-                    }
-                    if ui.ink_button("Replace pitch").clicked() {
-                        s.arrange_edit(|p| edit::replace_pitch(p, v.pitch, v.target));
-                    }
-                });
-                for (i, t) in s.project.tracks.iter().enumerate() {
-                    if !v.from.is_empty() && t.name.contains(&v.from) {
-                        results.push((t.name.clone(), Some(i), 0.))
-                    }
-                    for c in &t.clips {
-                        if if v.from.is_empty() {
-                            c.notes.iter().any(|n| n.pitch == v.pitch)
-                        } else {
-                            c.name.contains(&v.from)
-                        } {
-                            results.push((format!("{} · {}", t.name, c.name), Some(i), c.start))
-                        }
-                    }
-                }
-                for c in &s.project.cues {
-                    if !v.from.is_empty() && c.text.contains(&v.from) {
-                        results.push((c.text.clone(), None, c.start))
-                    }
-                }
-            } else {
-                let mut seen = std::collections::HashSet::new();
-                for msg in edit::problems(&s.project) {
-                    if !seen.insert(msg.clone()) {
-                        continue;
-                    }
-                    let i = msg.strip_prefix("Track ").and_then(|tail| {
-                        tail.split_whitespace()
-                            .next()?
-                            .parse::<usize>()
-                            .ok()?
-                            .checked_sub(1)
-                    });
-                    let b = msg
-                        .rsplit_once("at bar ")
-                        .and_then(|(_, tail)| tail.split_whitespace().next()?.parse().ok())
-                        .map_or(0., |bar| s.project.meter.bar_start(bar));
-                    results.push((msg, i, b))
-                }
+                let b = msg
+                    .rsplit_once("at bar ")
+                    .and_then(|(_, tail)| tail.split_whitespace().next()?.parse().ok())
+                    .map_or(0., |bar| s.project.meter.bar_start(bar));
+                results.push((msg, i, b))
             }
             if results.is_empty() {
                 label(ui, "No results")
@@ -472,7 +429,12 @@ pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
             ScrollArea::vertical().max_height(260.).show(ui, |ui| {
                 for (msg, i, b) in results {
                     if ui.add(InkButton::new(msg).wrap()).clicked() {
-                        jump = Some((i, b))
+                        jump = Some(Jump {
+                            track: i,
+                            clip: None,
+                            beat: b,
+                            stay: false,
+                        })
                     }
                 }
             });
@@ -498,21 +460,27 @@ pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
                 .default_width(360.)
                 .show(ctx, content);
         }
-        if let Some((i, b)) = jump {
-            if let Some(i) = i {
-                let j = s.project.tracks[i]
-                    .clips
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.start >= b)
-                    .min_by(|(_, a), (_, b)| a.start.total_cmp(&b.start))
-                    .map(|(j, _)| j);
-                s.select(i, j)
+        if let Some(Jump {
+            track,
+            clip,
+            beat,
+            stay,
+        }) = jump
+        {
+            if let Some(i) = track {
+                let next = || {
+                    let clips = s.project.tracks[i].clips.iter().enumerate();
+                    clips
+                        .filter(|(_, c)| c.start >= beat)
+                        .min_by(|(_, a), (_, b)| a.start.total_cmp(&b.start))
+                        .map(|(j, _)| j)
+                };
+                s.select(i, clip.or_else(next))
             }
-            s.seek(b);
+            s.seek(beat);
             let (_, ppb, _) = s.arrangement_scale(ui.available_width());
-            s.lane.offset = (b * ppb - 40.).max(0.);
-            if !find || !state.pinned {
+            s.lane.offset = (beat * ppb - 40.).max(0.);
+            if !stay && (!find || !state.pinned) {
                 open = false;
             }
         }

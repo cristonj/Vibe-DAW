@@ -67,6 +67,36 @@ pub fn pitch_name(n: u8) -> String {
 pub fn pitch_name_in(n: u8, key: &str) -> String {
     spell(n, flats(key))
 }
+/// Reads a note such as "F#3", "gb3" or its MIDI number.
+pub fn parse_pitch(text: &str) -> Option<u8> {
+    let text = plain(text);
+    if let Ok(n) = text.parse::<u8>() {
+        return (n < 128).then_some(n);
+    }
+    let at = text.find(|c: char| c == '-' || c.is_ascii_digit())?;
+    let (name, octave) = text.split_at(at);
+    let mut letters = name.chars();
+    let step = match letters.next()? {
+        'c' => 0,
+        'd' => 2,
+        'e' => 4,
+        'f' => 5,
+        'g' => 7,
+        'a' => 9,
+        'b' => 11,
+        _ => return None,
+    };
+    let bend = match letters.as_str() {
+        "" => 0,
+        "#" => 1,
+        "b" => -1,
+        _ => return None,
+    };
+    let octave: i32 = octave.parse().ok()?;
+    u8::try_from((octave.clamp(-9, 99) + 1) * 12 + step + bend)
+        .ok()
+        .filter(|n| *n < 128)
+}
 fn spell(n: u8, flats: bool) -> String {
     format!("{}{}", note_name(n, flats), n as i16 / 12 - 1)
 }
@@ -82,4 +112,23 @@ fn notes_are_spelled_by_their_key() {
     assert_eq!(pitch_name_in(61, "B minor"), "C#4");
     assert_eq!(pitch_name_in(61, "Hijaz"), "C#4");
     assert_eq!(pitch_name(63), "D#4");
+}
+
+#[test]
+fn notes_can_be_typed_by_name_or_number() {
+    for (text, pitch) in [
+        ("F#3", 54),
+        ("gb3", 54),
+        (" 54 ", 54),
+        ("C-1", 0),
+        ("b♭4", 70),
+        ("B4", 71),
+        ("G9", 127),
+    ] {
+        assert_eq!(parse_pitch(text), Some(pitch), "{text}");
+    }
+    for text in ["", "H2", "G#9", "128", "F##3", "C", "-1"] {
+        assert_eq!(parse_pitch(text), None, "{text}");
+    }
+    assert!((0..128).all(|n| parse_pitch(&pitch_name(n)) == Some(n)));
 }

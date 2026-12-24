@@ -1081,7 +1081,7 @@ impl Op {
                 LyricFile::Srt => edit::lyrics::import_srt(p, &text)?,
             },
             Op::ReplaceText { from, to } => {
-                let label = edit::replace_text(p, &from, &to)?;
+                let label = edit::replace_text(p, &from, &to, true)?;
                 format!("{label} · {from} → {to}")
             }
             Op::Restore { version, parts } => {
