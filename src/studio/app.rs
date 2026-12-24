@@ -96,6 +96,8 @@ pub struct Studio {
     pub(crate) metronome: metronome::Metronome,
     pub(super) autoscroll: super::autoscroll::Autoscroll,
     pub lane: crate::automation::LaneEditor,
+    /// The master in the shape of a track while its lane is edited.
+    pub(crate) master_lanes: Track,
     pub(crate) rack: crate::editor::rack::Rack,
     pub(super) recording: recording::Recorder,
     pub(super) plugged: plugged::Plugged,
@@ -211,6 +213,7 @@ impl Studio {
             metronome: Default::default(),
             autoscroll: Default::default(),
             lane: Default::default(),
+            master_lanes: Project::default().master_track(),
             rack: Default::default(),
             recording: Default::default(),
             plugged: Default::default(),
@@ -311,6 +314,10 @@ impl Studio {
                     }
                 }
                 Ok("mix") => s.mix.open = true,
+                Ok("fade") => {
+                    crate::edit::fade_out(&mut s.project, 4).expect("the demo has clips");
+                    s.open_automation(MASTER, AutomationTarget::Volume);
+                }
                 Ok("effects") => {
                     for target in [AutomationTarget::Volume, AutomationTarget::Pan] {
                         let points = vec![AutomationPoint::new(0., 0.)];

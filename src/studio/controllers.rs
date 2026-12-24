@@ -31,6 +31,31 @@ pub(crate) struct Controllers {
     beat: f32,
 }
 
+impl Controllers {
+    /// The pass that writes a control. A new one starts at the value its lane,
+    /// or the resting control, has at `from`.
+    fn pass(
+        &mut self,
+        on: Handle,
+        lane: Option<&AutomationLane>,
+        base: f32,
+        from: f32,
+    ) -> &mut Pass {
+        let known = self.passes.iter().position(|p| p.on == on);
+        let i = known.unwrap_or_else(|| {
+            let lane = lane.filter(|l| !l.bypass);
+            let value = lane.map_or(base, |l| l.at(from));
+            self.passes.push(Pass {
+                on,
+                before: lane.cloned(),
+                points: vec![AutomationPoint::new(from, value)],
+            });
+            self.passes.len() - 1
+        });
+        &mut self.passes[i]
+    }
+}
+
 /// What a mixer control needs to know to draw itself in one frame.
 #[derive(Clone, Default)]
 pub(crate) struct Live {
@@ -75,6 +100,14 @@ impl Live {
 
 fn track(p: &Project, id: u64) -> Option<&Track> {
     p.tracks.iter().find(|t| t.id.0 == id)
+}
+
+/// Where a control's track is now, or `MASTER`.
+fn place(p: &Project, on: Handle) -> Option<usize> {
+    match on.0 {
+        None => Some(MASTER),
+        Some(id) => p.tracks.iter().position(|t| t.id.0 == id),
+    }
 }
 
 /// The part of a lane before a beat, ending with the value it has there.
@@ -208,10 +241,10 @@ impl Pass {
         }
     }
     fn store(&self, p: &mut Project, done: bool) {
-        let Some(t) = p.tracks.iter_mut().find(|t| Some(t.id.0) == self.on.0) else {
+        let Some(lanes) = place(p, self.on).and_then(|i| p.lanes_mut(i)) else {
             return;
         };
-        let lane = t.automation.lane_mut(self.on.1);
+        let lane = lanes.lane_mut(self.on.1);
         lane.points = self.lane(done).into();
         lane.bypass = false;
     }
@@ -249,9 +282,7 @@ impl Studio {
         let on = (id, target);
         match ask {
             Ask::Automation => {
-                if let Some(i) = index {
-                    self.open_automation(i, target);
-                }
+                self.open_automation(index.unwrap_or(MASTER), target);
             }
             Ask::Learn => {
                 if self.plugged.any() {
@@ -367,16 +398,21 @@ impl Studio {
         if turned {
             for pass in &mut self.controls.passes {
                 let value = pass.points.last().map_or(0., |p| p.value);
-                pass.before = pass
-                    .on
-                    .0
-                    .and_then(|id| track(&self.project, id))
-                    .and_then(|t| t.automation.lane(pass.on.1))
+                pass.before = place(&self.project, pass.on)
+                    .and_then(|i| self.project.lanes(i)?.lane(pass.on.1))
                     .cloned();
                 pass.points = vec![AutomationPoint::new(beat, value)];
             }
         }
         if *before != self.project {
+            let from = if turned { beat } else { last };
+            let volume = AutomationTarget::Volume;
+            if before.master_db != self.project.master_db {
+                let lane = before.master_automation.lane(volume);
+                self.controls
+                    .pass((None, volume), lane, before.master_db, from)
+                    .push(beat, self.project.master_db);
+            }
             for t in &self.project.tracks {
                 let Some(old) = track(before, t.id.0) else {
                     continue;
@@ -390,21 +426,9 @@ impl Studio {
                     {
                         continue;
                     }
-                    let passes = &mut self.controls.passes;
-                    let i = passes.iter().position(|p| p.on == on).unwrap_or_else(|| {
-                        let lane = old.automation.lane(target).filter(|l| !l.bypass);
-                        let start = if turned { beat } else { last };
-                        passes.push(Pass {
-                            on,
-                            before: lane.cloned(),
-                            points: vec![AutomationPoint::new(
-                                start,
-                                lane.map_or_else(|| target.base(old), |l| l.at(start)),
-                            )],
-                        });
-                        passes.len() - 1
-                    });
-                    passes[i].push(beat, value);
+                    self.controls
+                        .pass(on, old.automation.lane(target), target.base(old), from)
+                        .push(beat, value);
                 }
             }
         }
@@ -565,5 +589,23 @@ mod tests {
             s.write_tick(&before, true);
             assert!(s.project.tracks[0].automation.lane(Pan).is_none());
         }
+    }
+
+    #[test]
+    fn the_master_fader_writes_its_own_lane() {
+        let mut s = studio();
+        let before = s.project.clone();
+        s.controls.write = true;
+        s.playing = true;
+        (s.beat, s.controls.beat) = (4., 3.9);
+        s.project.master_db = -20.;
+        s.write_tick(&before, false);
+        s.project.validate().unwrap();
+        let lane = s.project.master_automation.lane(Volume).unwrap();
+        assert_eq!((lane.at(0.), lane.at(8.)), (0., -20.));
+        s.asked(None, Volume, Ask::Automation);
+        assert!(s.lane.master && s.dock == Dock::Automation);
+        s.select(0, None);
+        assert!(!s.lane.master);
     }
 }

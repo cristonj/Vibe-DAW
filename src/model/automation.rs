@@ -5,6 +5,8 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_LANE_POINTS: usize = 4096;
+/// Where a track index is expected, this one means the master.
+pub const MASTER: usize = usize::MAX;
 
 /// A mixer control whose range determines the units of its envelope.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

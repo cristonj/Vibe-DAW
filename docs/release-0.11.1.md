@@ -37,7 +37,7 @@ Exercise real input and output hardware, including device changes and monitoring
 
 Compare live playback with offline renders. Reopen saved songs to check automation, routing, plug-in order and instrument settings. Test an older project before changing any file format.
 
-- [ ] [#79](https://github.com/cristonj/Vibe-DAW/issues/79) Automate the master volume, so a song can fade out
+- [x] [#79](https://github.com/cristonj/Vibe-DAW/issues/79) Automate the master volume, so a song can fade out
 - [ ] [#90](https://github.com/cristonj/Vibe-DAW/issues/90) Automation: several lanes at once, bars instead of beats, and freehand drawing
 - [x] [#80](https://github.com/cristonj/Vibe-DAW/issues/80) Mixer meters: stereo bars, peak hold, a clip light that stays on, and gain reduction
 - [x] [#81](https://github.com/cristonj/Vibe-DAW/issues/81) Mixer: keep the master visible, reorder strips and show the dB scale
@@ -57,7 +57,7 @@ Measure the score marker across sparse and dense bars before and after page turn
 - [ ] [#115](https://github.com/cristonj/Vibe-DAW/issues/115) Switching between audio and MIDI recording moves the tabs under the pointer
 - [ ] [#116](https://github.com/cristonj/Vibe-DAW/issues/116) At the smallest window size, session ideas are cut in half and labels lose their meaning
 - [ ] [#117](https://github.com/cristonj/Vibe-DAW/issues/117) Positions, lengths and negative numbers are written differently in each panel
-- [ ] [#118](https://github.com/cristonj/Vibe-DAW/issues/118) Mixer and Effects panel: small visual faults
+- [x] [#118](https://github.com/cristonj/Vibe-DAW/issues/118) Mixer and Effects panel: small visual faults
 - [ ] [#119](https://github.com/cristonj/Vibe-DAW/issues/119) Piano roll, rack and automation: small visual faults
 - [ ] [#120](https://github.com/cristonj/Vibe-DAW/issues/120) Wording and naming cleanup
 - [ ] [#102](https://github.com/cristonj/Vibe-DAW/issues/102) Desktop accessibility: contrast, target size and color-only status

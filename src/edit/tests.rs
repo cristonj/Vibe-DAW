@@ -266,3 +266,38 @@ fn performance_file() -> Result<()> {
     assert!(q.tracks.iter().any(|t| t.clips[0].controls.len() >= 5));
     q.validate()
 }
+#[test]
+fn a_master_fade_follows_the_song_and_leaves_old_files_alone() -> Result<()> {
+    let mut p = song();
+    assert!(!serde_json::to_string(&p)?.contains("master_automation"));
+    p.tracks[0].clips[0].length = 4.;
+    let mut far = Clip::new("End", 28., 4.);
+    far.add(60, 0., 4., 0.8);
+    p.tracks[0].clips.push(far);
+    let volume = AutomationTarget::Volume;
+    assert_eq!(fade_out(&mut p, 4)?, "The master fades out from bar 5 to 8");
+    let beats = |p: &Project| -> Vec<f32> {
+        let lane = p.master_automation.lane(volume).unwrap();
+        lane.points.iter().map(|x| x.beat).collect()
+    };
+    assert_eq!(beats(&p), [16., 32.]);
+    // Asking again replaces the fade.
+    fade_out(&mut p, 2)?;
+    assert_eq!(beats(&p), [16., 24., 32.]);
+    // Two bars go from the middle, and the fade moves with the ending.
+    let all: Vec<_> = (0..p.tracks.len()).collect();
+    delete_section(&mut p, &all, 4., 12., true)?;
+    assert_eq!(beats(&p), [8., 16., 24.]);
+    assert!(
+        write_lane(
+            &mut p,
+            MASTER,
+            AutomationTarget::Pan,
+            &[AutomationPoint::new(0., 0.)]
+        )
+        .is_err()
+    );
+    edit_lane(&mut p, MASTER, volume, None)?;
+    assert!(p.master_automation.is_empty());
+    Ok(())
+}

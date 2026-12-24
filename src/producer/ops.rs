@@ -440,8 +440,8 @@ impl Op {
                 delete,
                 thin,
             } => {
-                let i = ids.track(p, track)?;
-                let target = target.resolve(&p.tracks[i])?;
+                let track = track.map(|t| ids.track(p, t)).transpose()?;
+                let (i, target, name) = target.find(p, track)?;
                 ensure!(
                     delete || bypass.is_some() || thin.is_some(),
                     "Give bypass, delete or thin"
@@ -453,7 +453,7 @@ impl Op {
                 if delete || bypass.is_some() {
                     label = edit::edit_lane(p, i, target, bypass.filter(|_| !delete))?
                 }
-                format!("{} · {} · {label}", p.tracks[i].name, target.label())
+                format!("{name} · {} · {label}", target.label())
             }
             Op::LaneMove {
                 track,
@@ -467,9 +467,13 @@ impl Op {
                 offset,
                 copy,
             } => {
-                let i = ids.track(p, track)?;
-                let dest = to_track.map_or(Ok(i), |t| ids.track(p, t))?;
-                let target = target.resolve(&p.tracks[i])?;
+                let track = track.map(|t| ids.track(p, t)).transpose()?;
+                let (i, target, mut name) = target.find(p, track)?;
+                let mut dest = i;
+                if let Some(t) = to_track {
+                    dest = ids.track(p, t)?;
+                    name = p.tracks[dest].name.clone();
+                }
                 let x = edit::LaneTransform {
                     range: from..to,
                     at,
@@ -479,7 +483,7 @@ impl Op {
                     copy,
                 };
                 let label = edit::transform_lane(p, i, dest, target, x)?;
-                format!("{} · {} · {label}", p.tracks[dest].name, target.label())
+                format!("{name} · {} · {label}", target.label())
             }
             Op::SectionCopy {
                 tracks,

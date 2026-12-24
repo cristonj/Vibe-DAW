@@ -86,8 +86,10 @@ enum Edit {
         clip: usize,
         notes: Vec<Note>,
     },
+    /// Without a track it is the master's volume.
     Automation {
-        track: usize,
+        #[serde(default)]
+        track: Option<usize>,
         target: ops::Lane,
         points: Vec<ops::Knot>,
     },
@@ -286,8 +288,10 @@ impl Proposal {
                 Edit::Sample(sampling::Part { track, .. })
                 | Edit::Clip { track, .. }
                 | Edit::Drums { track, .. }
-                | Edit::Automation { track, .. }
                 | Edit::Mix { track, .. } => *track = ids.track(&p, *track)?,
+                Edit::Automation {
+                    track: Some(track), ..
+                } => *track = ids.track(&p, *track)?,
                 _ => {}
             }
             if let Edit::Patch { track, clip, .. } | Edit::Notes { track, clip, .. } = &edit {
@@ -466,15 +470,27 @@ impl Proposal {
                     target,
                     points,
                 } => {
-                    let t = p.tracks.get(track).context("Missing automation track")?;
+                    let master;
+                    let t = match track {
+                        Some(i) => p.tracks.get(i).context("Missing automation track")?,
+                        None => {
+                            master = p.master_track();
+                            &master
+                        }
+                    };
+                    let (id, name) = (t.id.0, t.name.clone());
                     let target = target.resolve(t)?;
+                    ensure!(
+                        track.is_some() || target == AutomationTarget::Volume,
+                        "Only the master's volume can be automated"
+                    );
                     let points: Vec<AutomationPoint> = points.into_iter().map(Into::into).collect();
                     ensure!(
-                        written_lanes.insert((t.id.0, target)),
+                        written_lanes.insert((id, target)),
                         "Repeated automation rewrite"
                     );
                     ensure!(
-                        !scope.omitted_lanes.contains(&(t.id.0, target)),
+                        !scope.omitted_lanes.contains(&(id, target)),
                         "Read this lane with inspect automation before rewriting it"
                     );
                     ensure!(
@@ -491,25 +507,24 @@ impl Proposal {
                             }),
                         "Invalid automation point order, time or value"
                     );
-                    let t = p
-                        .tracks
-                        .get_mut(track)
-                        .context("Missing automation track")?;
-                    let lane = t.automation.lane_mut(target);
-                    ensure!(
-                        !lane.bypass,
-                        "Enable {} automation before editing it",
-                        target.label()
-                    );
                     let start = points[0].beat;
                     let end = points[points.len() - 1].beat;
                     let label = format!(
                         "{} · {} automation · {} points · {} – {}",
-                        t.name,
+                        name,
                         target.label(),
                         points.len(),
                         p.meter.position(start),
                         p.meter.position(end)
+                    );
+                    let lane = p
+                        .lanes_mut(track.unwrap_or(MASTER))
+                        .context("Missing automation track")?
+                        .lane_mut(target);
+                    ensure!(
+                        !lane.bypass,
+                        "Enable {} automation before editing it",
+                        target.label()
                     );
                     // Restrict replacements to the proposed time span. Other
                     // points, other parameters and the mixer base stay intact.

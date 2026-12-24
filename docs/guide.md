@@ -160,6 +160,8 @@ On an audio strip choose **Slice clip to sampler**, select a recording and choos
 
 Select a track and open **Automation**. Draw a volume swell into the chorus, sweep the low-pass filter or send the last word of a verse into an echo. Use **More** or the current parameter name to search basic controls, sends, channel effects, existing EQ bands and available VST 3 parameters. Enable the corresponding effect or connect a send to hear its lane.
 
+The menu with the track's name picks whose lanes you see. **Master** is at the top of it and has a volume lane. To end a song with a fade, right-click the master strip in the mixer, choose **Fade out the ending** and pick how many bars it takes. This draws an ordinary lane that you can reshape. The fade comes before the master effects.
+
 Turn on **Write** and play the song to record fader, knob and controller moves as automation. To use a hardware knob, right-click a control in Vibe, choose **Learn controller** and move the knob.
 
 Open **Rack** to see every instrument's steps for the same bars together and program them in one place.

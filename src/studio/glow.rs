@@ -175,6 +175,13 @@ impl Glow {
         if old.meter != new.meter {
             marks.push((0., Mark::Meter));
         }
+        let master = u64::MAX;
+        for lane in new.master_automation.lanes() {
+            if old.master_automation.lane(lane.target) != Some(lane) {
+                marks.push((0., Mark::Lane(master, lane.target)));
+                label.get_or_insert_with(|| "Master".into());
+            }
+        }
         if (old.master_db, &old.master_fx) != (new.master_db, &new.master_fx) {
             marks.push((0., Mark::Master));
             mixer.push(None);

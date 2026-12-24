@@ -96,6 +96,9 @@ impl Project {
                 assign(&mut s.id, format!("track/{i}/insert/{j}"))
             }
         }
+        for (j, l) in self.master_automation.0.iter_mut().enumerate() {
+            assign(&mut l.id, format!("master/lane/{j}"))
+        }
         for (i, c) in self.cues.iter_mut().enumerate() {
             assign(&mut c.id, format!("cue/{i}"))
         }

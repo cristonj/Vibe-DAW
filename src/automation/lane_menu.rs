@@ -207,7 +207,7 @@ impl LaneEditor {
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 learn = menu_item(ui, "Learn controller", None);
-                let a = &mut p.tracks[i].automation;
+                let Some(a) = p.lanes_mut(i) else { return };
                 let lane = a.lane(target);
                 if ui
                     .add_enabled(lane.is_some(), InkButton::new("Copy lane"))

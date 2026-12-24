@@ -69,7 +69,8 @@ pub(super) enum Inspect {
         to: Option<usize>,
     },
     Automation {
-        track: usize,
+        #[serde(default)]
+        track: Option<usize>,
         target: ops::Lane,
     },
     Plugins,
@@ -153,10 +154,10 @@ impl Inspect {
                 }
             }
             Self::Automation { track, target } => {
-                if let Some(t) = p.tracks.get(*track)
-                    && let Ok(target) = target.resolve(t)
+                if let Some(i) = *track
+                    && let Ok((_, target, _)) = target.find(p, *track)
                 {
-                    scope.omitted_lanes.remove(&(t.id.0, target));
+                    scope.omitted_lanes.remove(&(p.tracks[i].id.0, target));
                 }
             }
             _ => {}
@@ -301,8 +302,8 @@ impl Inspect {
             } => super::online::search(query, cancel)?,
             Self::Samples { query, .. } => json!(sampling::catalog(query)),
             Self::Automation { track, target } => {
-                let t = p.tracks.get(*track).context("Missing track")?;
-                json!(t.automation.lane(target.resolve(t)?))
+                let (i, target, _) = target.find(p, *track)?;
+                json!(p.lanes(i).and_then(|a| a.lane(target)))
             }
             Self::Plugins => {
                 let mut inserts = vec![];

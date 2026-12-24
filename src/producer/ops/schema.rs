@@ -31,6 +31,19 @@ pub(in crate::producer) enum Lane {
     Param { insert: usize, param: String },
 }
 impl Lane {
+    /// The lane's place in the song and what its track is called. Without a
+    /// track it is the master's volume.
+    pub fn find(
+        &self,
+        p: &Project,
+        track: Option<usize>,
+    ) -> Result<(usize, AutomationTarget, String)> {
+        let Some(i) = track else {
+            return Ok((MASTER, self.resolve(&p.master_track())?, "Master".into()));
+        };
+        let t = p.tracks.get(i).context("Missing track")?;
+        Ok((i, self.resolve(t)?, t.name.clone()))
+    }
     pub fn resolve(&self, t: &Track) -> Result<AutomationTarget> {
         Ok(match self {
             Self::Fixed(target) => *target,
@@ -299,7 +312,7 @@ pub(in crate::producer) enum Op {
         mute_sources: bool,
     },
     LaneSet {
-        track: usize,
+        track: Option<usize>,
         target: Lane,
         bypass: Option<bool>,
         #[serde(default)]
@@ -307,7 +320,7 @@ pub(in crate::producer) enum Op {
         thin: Option<f32>,
     },
     LaneMove {
-        track: usize,
+        track: Option<usize>,
         target: Lane,
         to_track: Option<usize>,
         from: f32,

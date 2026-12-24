@@ -5,6 +5,16 @@ use AutomationPoint as Point;
 use AutomationTarget as Target;
 use eframe::egui::*;
 
+/// The track whose lanes the editor shows. The master takes the shape of one.
+macro_rules! shown {
+    ($s:ident) => {
+        if $s.lane.master {
+            &mut $s.master_lanes
+        } else {
+            &mut $s.project.tracks[$s.track]
+        }
+    };
+}
 mod controls;
 mod lane_menu;
 impl Target {
@@ -45,6 +55,9 @@ impl Target {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct LaneEditor {
     target: Target,
+    /// The lanes are the master's, not the selected track's.
+    #[serde(default)]
+    pub(crate) master: bool,
     #[serde(skip)]
     selection: Option<(u64, Target, Point)>,
     /// Every picked point, or empty when there is just one.
@@ -416,18 +429,49 @@ impl Studio {
     }
 
     pub fn delete_automation_point(&mut self) {
-        if let Some(t) = self.project.tracks.get_mut(self.track) {
+        if self.lane.master {
+            self.master_lanes = self.project.master_track();
+            self.lane.remove(&mut self.master_lanes);
+            self.project.master_automation = self.master_lanes.automation.clone();
+        } else if let Some(t) = self.project.tracks.get_mut(self.track) {
             self.lane.remove(t);
         }
     }
 
+    pub fn select_automation(&mut self) {
+        if self.lane.master {
+            self.lane.select_all(&self.project.master_track());
+        } else if let Some(t) = self.project.tracks.get(self.track) {
+            self.lane.select_all(t);
+        }
+    }
+
+    fn lanes_shown(&self) -> &Track {
+        if self.lane.master {
+            &self.master_lanes
+        } else {
+            &self.project.tracks[self.track]
+        }
+    }
+    /// The color of what the editor shows.
+    fn lane_color(&self) -> Color32 {
+        if self.lane.master {
+            AMBER
+        } else {
+            tint(self.project.tracks[self.track].tint, color(self.track))
+        }
+    }
+
+    /// Show a track's lane, or the master's volume.
     pub fn open_automation(&mut self, index: usize, target: Target) {
-        if self.track != index {
+        let master = index == MASTER;
+        if !master && self.track != index {
             self.select(index, Some(0));
         }
         self.dock = Dock::Automation;
         self.lane = LaneEditor {
             target,
+            master,
             offset: self.lane.offset,
             ..Default::default()
         };
@@ -435,7 +479,7 @@ impl Studio {
 
     fn automation_dial(&mut self, ui: &Ui, r: Rect) {
         let beat = self.cursor_beat().clamp(0., MAX_BEATS);
-        let t = &mut self.project.tracks[self.track];
+        let t = shown!(self);
         let target = self.lane.target;
         let selected = self.lane.selected(t);
         let mut point = selected.map_or_else(
@@ -484,7 +528,7 @@ impl Studio {
         let norm = target.normalize(point.value);
         dial_sound(&hit, previous, norm);
         let p = ui.painter();
-        let accent = tint(self.project.tracks[self.track].tint, color(self.track));
+        let accent = self.lane_color();
         let center = r.center();
         let radius = (r.height() * 0.5 - 23.).clamp(12., 29.);
         rotary(
@@ -516,7 +560,7 @@ impl Studio {
     }
 
     fn edit_envelope(&mut self, ui: &mut Ui, plot: Plot, hit: &Response) {
-        let t = &mut self.project.tracks[self.track];
+        let t = shown!(self);
         let meter = &self.project.meter;
         let snap = self.snap.unless_shift(ui.ctx());
         self.lane.menu(hit, plot, t, snap, meter);
@@ -610,13 +654,16 @@ impl Studio {
     }
 
     pub fn automation_ui(&mut self, ui: &mut Ui) {
-        if self.project.tracks.get(self.track).is_none() {
+        if self.lane.master {
+            // Every other control is a track's own.
+            self.lane.target = Target::Volume;
+        } else if self.project.tracks.get(self.track).is_none() {
             ui.centered_and_justified(|ui| label(ui, "Add a track to draw automation."));
             return;
         }
         self.automation_controls(ui);
         let target = self.lane.target;
-        let accent = tint(self.project.tracks[self.track].tint, color(self.track));
+        let accent = self.lane_color();
         let (row, _) = ui.allocate_exact_size(
             vec2(ui.available_width(), (ui.available_height() - 24.).max(82.)),
             Sense::hover(),
@@ -681,7 +728,7 @@ impl Studio {
                     );
                     self.edit_envelope(ui, plot, &hit);
                     let hover = hit.hover_pos();
-                    let t = &self.project.tracks[self.track];
+                    let t = self.lanes_shown();
                     let selected = self.lane.selected(t);
                     hit.on_hover_cursor(if hover.and_then(|p| plot.nearest(t, p)).is_some() {
                         CursorIcon::Grab
@@ -710,7 +757,7 @@ impl Studio {
             self.lane.offset = scroll.state.offset.x;
         });
         let (footer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 17.), Sense::hover());
-        let t = &self.project.tracks[self.track];
+        let t = self.lanes_shown();
         let point = readout.unwrap_or_else(|| Point {
             beat: self.cursor_beat(),
             value: t
@@ -747,6 +794,12 @@ impl Studio {
             12.,
             DIM,
         );
+        if self.lane.master {
+            let lanes = &self.master_lanes.automation;
+            if self.project.master_automation != *lanes {
+                self.project.master_automation = lanes.clone();
+            }
+        }
     }
 }
 

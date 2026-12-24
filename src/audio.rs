@@ -347,6 +347,8 @@ pub struct Renderer {
     end: u64,
     cycle: Option<(u64, u64)>,
     master: Gain<1>,
+    /// Moves `master` along the master's volume lane.
+    fade: Option<Box<automation::Motion>>,
     /// Frames each track already rendered, and the positions they cover.
     ahead: Vec<Vec<Frame>>,
     ahead_from: u64,

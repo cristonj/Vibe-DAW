@@ -274,6 +274,8 @@ pub(super) struct Edit {
     cycle: Option<(u64, u64)>,
     graph: Option<Vec<(usize, Routing, f32)>>,
     master: f32,
+    /// The master's volume lane, if it, its base level or the tempo changed.
+    fade: Option<Option<Box<automation::Motion>>>,
     changes: Vec<TrackEdit>,
     // New channels go in, retired ones come out via the same allocation. It
     // also has room for every old channel while the tracks are rearranged.
@@ -449,6 +451,11 @@ impl Compiler {
                     .any(|(a, b)| a.routing != b.routing || a.disabled != b.disabled))
             .then(|| graph(after, rate)),
             master: db(after.master_db),
+            fade: (before.master_automation != after.master_automation
+                || before.master_db != after.master_db
+                || before.bpm != after.bpm
+                || before.tempo != after.tempo)
+                .then(|| automation::Motion::master(after, clock.clone())),
             changes,
             channels,
             moves,
@@ -475,7 +482,15 @@ impl Edit {
             std::mem::swap(&mut engine.graph, graph);
         }
         strip::install(&mut engine.strip, &mut self.strip);
-        engine.master.set([self.master], rate);
+        // The old curve goes back with this message to be released.
+        if let Some(fade) = &mut self.fade {
+            std::mem::swap(&mut engine.fade, fade);
+            let level = match &mut engine.fade {
+                Some(fade) => fade.live_master(engine.position, rate),
+                None => [self.master],
+            };
+            engine.master.set(level, rate);
+        }
         // Put channels in their new order first. Changes use the new indices.
         // Both lists already have the capacity, so this only moves memory.
         if let Some(moves) = &self.moves {

@@ -214,7 +214,9 @@ impl Studio {
                             }
                         });
                     }
-                    if let Some(t) = self.project.tracks.get(self.track) {
+                    if self.dock == Dock::Automation {
+                        self.lane_owner(ui);
+                    } else if let Some(t) = self.project.tracks.get(self.track) {
                         let mut title = t.name.chars().take(14).collect::<String>();
                         if t.name.chars().count() > 14 {
                             title.push('…')

@@ -52,11 +52,13 @@ impl Renderer {
             end: frame(p.beats()) + tail,
             cycle: (live && p.repeat).then(|| (frame(p.loop_start), frame(p.loop_end))),
             master: Gain::new([db(p.master_db)]),
+            fade: automation::Motion::master(p, clock.clone()),
             ahead: vec![],
             ahead_from: 0,
             ahead_to: 0,
         };
         engine.include_releases();
+        engine.locate_fade();
         engine
     }
     pub(super) fn include_releases(&mut self) {
@@ -64,6 +66,12 @@ impl Renderer {
             if let Some(e) = ch.events.last() {
                 self.end = self.end.max(e.through)
             }
+        }
+    }
+    /// Take the master's level at the current position at once.
+    fn locate_fade(&mut self) {
+        if let Some(fade) = &mut self.fade {
+            self.master = Gain::new(fade.locate_master(self.position, self.rate as u32));
         }
     }
     pub fn seek(&mut self, beat: f32) {
@@ -75,6 +83,7 @@ impl Renderer {
         for (_, t) in &mut self.tracks {
             t.seek(self.position, true)
         }
+        self.locate_fade();
     }
     #[cfg(test)]
     pub fn refresh(&mut self, before: &Project, after: &Project) {
@@ -217,6 +226,7 @@ impl Renderer {
                 for (_, t) in &mut self.tracks {
                     t.seek(start, false)
                 }
+                self.locate_fade();
             }
         } else if self.position >= self.end {
             return None;
@@ -226,6 +236,11 @@ impl Renderer {
         } else {
             self.mix::<true>()
         };
+        if let Some(fade) = &mut self.fade
+            && self.position >= fade.next
+        {
+            fade.advance_master(self.position, self.rate as u32, &mut self.master);
+        }
         self.position += 1;
         if self.dry {
             return Some(out);

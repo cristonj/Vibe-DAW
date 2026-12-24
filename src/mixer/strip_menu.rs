@@ -135,6 +135,19 @@ impl Studio {
                 if menu_item(ui, "Reset volume to 0 dB", None) {
                     self.project.master_db = 0.;
                 }
+                ui.ink_menu_button("Fade out the ending", |ui| {
+                    let last = self.project.meter.bar_before(self.project.beats());
+                    for bars in [1, 2, 4, 8, 16].into_iter().filter(|&n| n <= last) {
+                        let name = if bars == 1 {
+                            "Last bar".into()
+                        } else {
+                            format!("Last {bars} bars")
+                        };
+                        if menu_item(ui, &name, None) {
+                            self.arrange_edit(|p| crate::edit::fade_out(p, bars));
+                        }
+                    }
+                });
                 return;
             }
             let live = self.live();

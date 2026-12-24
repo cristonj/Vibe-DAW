@@ -1,10 +1,44 @@
 use super::*;
 impl Studio {
+    /// Choose the track whose lanes are shown, or the master.
+    pub(crate) fn lane_owner(&mut self, ui: &mut Ui) {
+        let master = self.lane.master;
+        let name = match self.project.tracks.get(self.track) {
+            _ if master => "Master",
+            Some(t) => &t.name,
+            None => return,
+        };
+        let mut title: String = name.chars().take(14).collect();
+        if name.chars().count() > 14 {
+            title.push('…');
+        }
+        let wide = ui.painter().layout_no_wrap(title.clone(), bold(13.), FG);
+        if wide.size().x + 2. * ui.spacing().button_padding.x > ui.available_width() {
+            title = "Track".into();
+        }
+        let ink = track_ink(self.lane_color());
+        ui.ink_menu_button(RichText::new(title).color(ink), |ui| {
+            ScrollArea::vertical().max_height(300.).show(ui, |ui| {
+                if ui.ink_selectable(master, "Master").clicked() {
+                    self.open_automation(MASTER, Target::Volume);
+                    ui.close();
+                }
+                for i in 0..self.project.tracks.len() {
+                    let on = !master && i == self.track;
+                    let name = format!("{} {}", i + 1, self.project.tracks[i].name);
+                    if ui.ink_selectable(on, name).clicked() {
+                        let target = self.lane.target;
+                        self.lane.master = false;
+                        self.open_automation(i, target);
+                        ui.close();
+                    }
+                }
+            });
+        });
+    }
+
     pub(super) fn automation_controls(&mut self, ui: &mut Ui) {
-        let accent = track_ink(tint(
-            self.project.tracks[self.track].tint,
-            color(self.track),
-        ));
+        let accent = track_ink(self.lane_color());
         let capture_grid = self.capture_target("automation-grid");
         for (mode, key) in [
             ("parameters", "capture parameters"),
@@ -15,6 +49,7 @@ impl Studio {
             }
         }
         let mut learn = false;
+        let index = if self.lane.master { MASTER } else { self.track };
         let glow = |t: &Track, target| self.glow.level(Mark::Lane(t.id.0, target)) > 0.;
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 30.),
@@ -25,8 +60,11 @@ impl Studio {
                 ui.spacing_mut().button_padding.x = 8.;
                 learn = self
                     .lane
-                    .commands(ui, &mut self.project, self.track, &mut self.status);
-                let t = &mut self.project.tracks[self.track];
+                    .commands(ui, &mut self.project, index, &mut self.status);
+                if self.lane.master {
+                    self.master_lanes = self.project.master_track();
+                }
+                let t = shown!(self);
                 if self.lane.selected(t).is_none() {
                     self.lane.selection = None;
                 }
@@ -54,8 +92,17 @@ impl Studio {
                     + 11. * ui.spacing().item_spacing.x;
                 let padding = ((ui.available_width() - reserved - labels) / 12.).floor();
                 let tabs = padding >= 4. && self.lane.target.basic().is_some();
-                self.lane.pick(ui, t, tabs);
-                for target in Target::ALL.into_iter().take(if tabs { 6 } else { 0 }) {
+                let master = self.lane.master;
+                if !master {
+                    self.lane.pick(ui, t, tabs);
+                }
+                let shown = match (master, tabs) {
+                    (true, _) => 1,
+                    (_, true) => 6,
+                    _ => 0,
+                };
+                let padding = if master { 12. } else { padding };
+                for target in Target::ALL.into_iter().take(shown) {
                     let selected = target == self.lane.target;
                     let ink = if selected { FG } else { DIM };
                     let p = ui.painter().clone();
@@ -156,7 +203,11 @@ impl Studio {
             },
         );
         if learn {
-            self.asked(Some(self.track), self.lane.target, Ask::Learn);
+            self.asked(
+                (!self.lane.master).then_some(self.track),
+                self.lane.target,
+                Ask::Learn,
+            );
         }
     }
 }

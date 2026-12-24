@@ -133,7 +133,6 @@ fn fader(
     col: Color32,
     auto: Option<f32>,
     link: Link,
-    master: bool,
 ) -> Option<Ask> {
     let automated = auto.is_some();
     let mut lane = auto.unwrap_or(*base);
@@ -164,15 +163,8 @@ fn fader(
     let pos = |db: f32| r.top() + r.height() * pos(db);
     let y = pos(*db);
     let active = resp.hovered() || resp.dragged();
-    let ask = control_menu(
-        &resp,
-        db,
-        -60.0..=12.,
-        0.,
-        (!master).then_some(automated),
-        link,
-    )
-    .or((automated && resp.clicked()).then_some(Ask::Automation));
+    let ask = control_menu(&resp, db, -60.0..=12., 0., Some(automated), link)
+        .or((automated && resp.clicked()).then_some(Ask::Automation));
     if !automated {
         resp.on_hover_text(format!(
             "{:.1} dB · Shift for precision · double-click for unity",
@@ -611,7 +603,7 @@ impl Studio {
 
         let mark = idx.map_or(Mark::Master, |j| Mark::Mix(self.project.tracks[j].id.0));
         light(ui.painter(), face, 7., self.glow.level(mark));
-        let mut lane = None;
+        let lane;
         let mut handle = (None, Target::Volume);
         let (value, reading) = if master {
             centered_text(
@@ -621,6 +613,8 @@ impl Studio {
                 FontId::proportional(10.),
                 DIM,
             );
+            let lanes = &self.project.master_automation;
+            lane = lanes.read(Target::Volume, live.beat);
             (&mut self.project.master_db, self.meters.master)
         } else {
             let t = &mut self.project.tracks[i];
@@ -662,7 +656,7 @@ impl Studio {
             pos2(r.right(), end),
         );
         let ask = live.run(handle, value, lane, |v, auto, link| {
-            fader(ui, id.with("fader"), at, v, reading, c, auto, link, master)
+            fader(ui, id.with("fader"), at, v, reading, c, auto, link)
         });
         let number = Rect::from_center_size(pos2(center + 20., at.top() - 10.), vec2(31., 13.));
         // Stay above the meter without leaving a narrow strip.

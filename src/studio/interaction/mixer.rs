@@ -89,3 +89,32 @@ fn the_clip_light_stays_on_until_it_is_clicked() {
     h.click_at(number);
     assert!(!h.studio.meters.track(ids[1]).over());
 }
+
+#[test]
+fn the_master_lane_is_drawn_like_any_other() {
+    let mut h = mixer(1440., 3);
+    h.studio.show_producer = false;
+    h.tick(vec![]);
+    let out = h.tick(vec![]);
+    let fader = strip(&out, "Master").center() + vec2(-6., 80.);
+    h.pointer_click(fader, PointerButton::Secondary);
+    h.click("Edit automation");
+    assert!(h.studio.lane.master && h.studio.dock == Dock::Automation);
+    for _ in 0..3 {
+        h.tick(vec![]);
+    }
+    let out = h.tick(vec![]);
+    let place = strip(&out, "-24.0 dB").right_center() + vec2(300., 0.);
+    h.click_at(place);
+    let lane = h.studio.project.master_automation.lanes().next().unwrap();
+    assert_eq!(lane.points.len(), 2, "an anchor and the new point");
+    let tracks = &h.studio.project.tracks;
+    assert!(tracks.iter().all(|t| t.automation.is_empty()));
+    h.studio.delete_automation_point();
+    let left = h.studio.project.master_automation.lanes().next();
+    assert_eq!(left.unwrap().points.len(), 1);
+    // The menu leads back to a track.
+    h.click("Master");
+    h.click("2 Strip 1");
+    assert!(!h.studio.lane.master && h.studio.track == 1);
+}
