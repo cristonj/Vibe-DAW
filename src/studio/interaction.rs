@@ -486,7 +486,9 @@ fn vst3_browser_and_rack_keep_the_title_clear_and_edits_undoable() {
         let title = Harness::ink(&out, "Velvet keys  /  VST 3");
         let scan = Harness::ink(&out, "Scan installed");
         assert!(scan.top() > title.bottom() + 20.);
-        for caption in ["Choose file…", "Choose folder…"] {
+        // Plug-ins are always folders on Linux, so there is no file to choose.
+        let file = (!cfg!(target_os = "linux")).then_some("Choose file…");
+        for caption in file.into_iter().chain(["Choose folder…"]) {
             let adjacent = Harness::ink(&out, caption);
             assert!((adjacent.center().y - scan.center().y).abs() * scale <= 1.5);
         }
