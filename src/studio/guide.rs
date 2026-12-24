@@ -445,13 +445,17 @@ impl Studio {
         // A tour still says where to look when its control hides in a small window.
         if targets.is_empty()
             && self.guide.tour.is_some()
-            && let Some(On::Control(_, _, home)) = &missing
+            && let Some(On::Control(name, _, home)) = &missing
         {
             let home = home.unwrap_or(place);
             // The top bar moves what does not fit into File.
             let file = On::Control("File".into(), None, Some(home));
             let file = (home == Place::TopBar).then_some(file);
-            for on in file.into_iter().chain([On::Place(home)]) {
+            // And the editor's tabs become one menu, named after the open one.
+            let tab = Place::named(name).and_then(views::dock).is_some();
+            let open = place_of(self.dock).title().to_owned();
+            let tabs = tab.then_some(On::Control(open, None, Some(home)));
+            for on in file.into_iter().chain(tabs).chain([On::Place(home)]) {
                 if let Some((id, rect, true)) = self.locate(ctx, &on, place) {
                     targets.push(Target {
                         on,
