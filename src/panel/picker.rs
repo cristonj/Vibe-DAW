@@ -141,7 +141,7 @@ pub(super) fn model_button(
     let d = if open { -2. } else { 2. };
     p.add(Shape::line(
         vec![end + vec2(-4., -d), end + vec2(0., d), end + vec2(4., -d)],
-        Stroke::new(1.4_f32, if hit.hovered() { FG } else { DIM }),
+        Stroke::new(1.9_f32, if hit.hovered() { FG } else { DIM }),
     ));
     if capture {
         Popup::open_id(ui.ctx(), id);

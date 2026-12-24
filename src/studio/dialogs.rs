@@ -50,7 +50,7 @@ pub(crate) fn floating_window(
                     right: 9,
                 })
                 .corner_radius(12.)
-                .fill(Color32::from_rgb(20, 22, 35)),
+                .fill(FLOATING),
         )
         .max_size(limit);
     if let Some(pos) = state.position.map(Pos2::from).filter(|p| p.is_finite()) {
@@ -188,7 +188,7 @@ pub(crate) fn studio_window(
         .open(open)
         .frame(
             Frame::window(&ctx.style())
-                .fill(PANEL)
+                .fill(FLOATING)
                 .shadow(Shadow {
                     offset: [0, 12],
                     blur: 32,

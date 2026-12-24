@@ -349,39 +349,30 @@ pub(super) fn user_message<'a>(
     ui.add_space(6.);
     ui.with_layout(Layout::top_down(Align::Max), |ui| {
         ui.set_max_width(ui.available_width() * 0.9);
-        frame(Color32::from_rgb(65, 54, 96), 12, 8)
-            .corner_radius(12.)
-            .show(ui, |ui| {
-                if !context.is_empty() {
-                    ui.add(
-                        Label::new(
-                            RichText::new(context)
-                                .size(11.5)
-                                .color(Color32::from_rgb(186, 178, 214)),
-                        )
-                        .truncate(),
-                    )
+        frame(RAISED, 12, 8).corner_radius(12.).show(ui, |ui| {
+            if !context.is_empty() {
+                ui.add(Label::new(RichText::new(context).size(11.5).color(DIM)).truncate())
                     .on_hover_text(format!("Selected when sent · {context}"));
+            }
+            for file in files {
+                let chip = InkButton::new(title(file, 12.))
+                    .leading(Icon::Attach, DIM)
+                    .truncate();
+                if ui
+                    .add(chip)
+                    .on_hover_text(format!("{file}\nCopy filename"))
+                    .clicked()
+                {
+                    ui.ctx().copy_text(file.to_owned());
                 }
-                for file in files {
-                    let chip = InkButton::new(title(file, 12.))
-                        .leading(Icon::Attach, DIM)
-                        .truncate();
-                    if ui
-                        .add(chip)
-                        .on_hover_text(format!("{file}\nCopy filename"))
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(file.to_owned());
-                    }
+            }
+            ui.add(message_text(message)).context_menu(|ui| {
+                if ui.ink_button("Copy message").clicked() {
+                    ui.ctx().copy_text(message.to_owned());
+                    ui.close();
                 }
-                ui.add(message_text(message)).context_menu(|ui| {
-                    if ui.ink_button("Copy message").clicked() {
-                        ui.ctx().copy_text(message.to_owned());
-                        ui.close();
-                    }
-                });
             });
+        });
     });
 }
 
@@ -420,7 +411,7 @@ pub(super) fn assistant_message(
     message: &str,
     worked_secs: Option<u64>,
 ) {
-    ui.add_space(8.);
+    ui.add_space(2.);
     let caption = byline(mode, origin);
     if !message.is_empty() {
         let response = chart::reply(ui, message);

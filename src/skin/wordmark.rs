@@ -1,9 +1,15 @@
 //! The original layered mark. The four letter outlines and dot are independent
-//! regions of one texture at the current display scale, so the logo costs one draw call.
+//! regions of one texture, so the logo costs one draw call. That texture is drawn for
+//! the exact pixel height on screen and always keeps the shape of site/wordmark.svg,
+//! which keeps the holes in the letters open at every size.
 use eframe::egui::*;
 
-const SIZE: Vec2 = vec2(68., 27.);
-const LETTERS: [(f32, f32); 4] = [(0., 87.), (87., 114.), (114., 193.), (193., 269.)];
+/// The drawing's own units, 107 high.
+const WIDTH: f32 = 274.4;
+const SIZE: Vec2 = vec2(27. * WIDTH / 107., 27.);
+const LETTERS: [(f32, f32); 4] = [(0., 91.), (91., 119.3), (119.3, 197.9), (197.9, WIDTH)];
+/// The last row of wordmark.png, four times the size above.
+const MASTER: [u32; 2] = [277, 108];
 // Once the face and dot have arrived, sweep the same spring as a real pointer.
 const SWEEP: f32 = 0.64;
 const STAGGER: f32 = 0.105;
@@ -57,9 +63,11 @@ pub(super) fn motion_allowed() -> bool {
 }
 
 pub struct Wordmark {
-    atlas: TextureHandle,
+    /// The largest drawing, with its color already multiplied by its coverage.
+    master: image::Rgba32FImage,
+    /// Copies of it by height in pixels.
+    drawn: Vec<(u32, TextureHandle)>,
     halo: TextureHandle,
-    atlas_size: Vec2,
     motion: bool,
     born: Option<f64>,
     hovered: Option<usize>,
@@ -98,23 +106,31 @@ impl Wordmark {
         let png = image::load_from_memory(include_bytes!("wordmark.png"))
             .expect("embedded wordmark")
             .into_rgba8();
-        // The final atlas row is the 4x raster. Blur its coverage once with
-        // transparent padding, keeping the original sharp letter texture intact.
-        let mut mask = image::GrayImage::new(368, 204);
-        for y in 0..108 {
-            for x in 0..272 {
-                mask.put_pixel(
-                    x + 48,
-                    y + 48,
-                    image::Luma([png.get_pixel(x, png.height() - 108 + y)[3]]),
-                );
-            }
-        }
+        let motion = !capturing && motion_allowed();
+        let [width, height] = MASTER;
+        let master = image::Rgba32FImage::from_fn(width, height, |x, y| {
+            let [r, g, b, a] = png.get_pixel(x, png.height() - height + y).0;
+            // Preserve coverage and the baked bevel. Tint the mask on the GPU.
+            let light = r.max(g).max(b);
+            let rgb = if motion { [light; 3] } else { [r, g, b] };
+            let alpha = a as f32 / 255.;
+            let [r, g, b] = rgb.map(|c| c as f32 / 255. * alpha);
+            image::Rgba([r, g, b, alpha])
+        });
+        // Blur its coverage once with transparent padding for the glow.
+        let mask = image::GrayImage::from_fn(width + 96, height + 96, |x, y| {
+            let inside = (48..width + 48).contains(&x) && (48..height + 48).contains(&y);
+            image::Luma([if inside {
+                (master.get_pixel(x - 48, y - 48)[3] * 255.).round() as u8
+            } else {
+                0
+            }])
+        });
         let blur = image::imageops::fast_blur(&mask, 15.);
         let halo = ctx.load_texture(
             "Vibe halo",
             ColorImage::new(
-                [368, 204],
+                [blur.width() as usize, blur.height() as usize],
                 blur.as_raw()
                     .iter()
                     .map(|&a| Color32::from_white_alpha(a))
@@ -122,27 +138,50 @@ impl Wordmark {
             ),
             TextureOptions::LINEAR,
         );
-        let motion = !capturing && motion_allowed();
-        let mut image = ColorImage::from_rgba_unmultiplied(
-            [png.width() as usize, png.height() as usize],
-            png.as_raw(),
-        );
-        // Preserve coverage and the baked bevel. Tint the mask on the GPU.
-        if motion {
-            for px in &mut image.pixels {
-                let l = px.r().max(px.g()).max(px.b());
-                *px = Color32::from_rgba_premultiplied(l, l, l, px.a());
-            }
-        }
         Self {
             halo,
-            atlas_size: vec2(png.width() as f32, png.height() as f32),
-            atlas: ctx.load_texture("Vibe", image, TextureOptions::LINEAR),
+            master,
+            drawn: Vec::new(),
             motion,
             born: None,
             hovered: None,
             springs: [f64::NEG_INFINITY; 4],
         }
+    }
+    /// The whole word at a height in pixels. Its width always follows from the height.
+    fn at_height(&mut self, ctx: &Context, height: u32) -> (TextureId, Vec2) {
+        let height = height.clamp(8, MASTER[1]);
+        if let Some((_, texture)) = self.drawn.iter().find(|(h, _)| *h == height) {
+            return (texture.id(), texture.size_vec2());
+        }
+        let width = (height as f32 * WIDTH / 107.).round() as u32;
+        let image = image::imageops::resize(
+            &self.master,
+            width,
+            height,
+            image::imageops::FilterType::Lanczos3,
+        );
+        let pixels = image
+            .pixels()
+            .map(|p| {
+                let a = p[3].clamp(0., 1.);
+                let [r, g, b, a] =
+                    [p[0], p[1], p[2], a].map(|c| (c.clamp(0., a) * 255.).round() as u8);
+                Color32::from_rgba_premultiplied(r, g, b, a)
+            })
+            .collect();
+        let texture = ctx.load_texture(
+            format!("Vibe {height}"),
+            ColorImage::new([width as usize, height as usize], pixels),
+            TextureOptions::LINEAR,
+        );
+        // The top bar, the prompter and one display change need no more than this.
+        if self.drawn.len() == 4 {
+            drop(self.drawn.remove(0));
+        }
+        let found = (texture.id(), texture.size_vec2());
+        self.drawn.push((height, texture));
+        found
     }
     /// As tall as a top bar key, so the letters and the keys share both edges.
     pub fn header(&mut self, ui: &mut Ui, music: Option<(f32, f32)>) {
@@ -169,16 +208,13 @@ impl Wordmark {
     fn paint(&mut self, ui: &mut Ui, music: Option<(f32, f32)>, magnification: f32) {
         let (r, hit) = ui.allocate_exact_size(SIZE * magnification, Sense::hover());
         let p = ui.painter();
-        // Each row is rasterized directly from the SVG for one display scale.
         // Snap the resting quad to physical pixels before mapping its letters.
         let density = p.pixels_per_point();
-        let q = (density * magnification * 4.).round().clamp(3., 16.) as u32;
-        let row_height = |q: u32| (27 * q + 2) / 4;
-        let y = (3..q).map(|j| row_height(j) + 2).sum::<u32>() as f32;
-        let size = vec2((17 * q) as f32, row_height(q) as f32);
+        let height = (r.height() * density).round();
+        let (atlas, size) = self.at_height(ui.ctx(), height as u32);
         let top = (r.min.to_vec2() * density).round() / density;
-        let r = Rect::from_min_size(top.to_pos2(), (r.size() * density).round() / density);
-        let uv = |x: f32, y: f32| pos2(x / 269., y / 107.);
+        let r = Rect::from_min_size(top.to_pos2(), size * (height / size.y) / density);
+        let uv = |x: f32, y: f32| pos2(x / WIDTH, y / 107.);
         let drift = if self.motion {
             super::brand_phase(ui.ctx(), Id::new("wordmark"))
         } else {
@@ -189,20 +225,11 @@ impl Wordmark {
             super::brand((t - drift).abs()).gamma_multiply(0.48)
         });
         let paint = |dest: Rect, src: Rect, alpha: f32| {
-            let tex = Rect::from_min_max(
-                ((vec2(0., y) + src.min.to_vec2() * size) / self.atlas_size).to_pos2(),
-                ((vec2(0., y) + src.max.to_vec2() * size) / self.atlas_size).to_pos2(),
-            );
             if !self.motion || src.bottom() <= 28. / 107. {
-                p.image(
-                    self.atlas.id(),
-                    dest,
-                    tex,
-                    Color32::WHITE.gamma_multiply(alpha),
-                );
+                p.image(atlas, dest, src, Color32::WHITE.gamma_multiply(alpha));
                 return;
             }
-            let mut mesh = Mesh::with_texture(self.atlas.id());
+            let mut mesh = Mesh::with_texture(atlas);
             for i in 0..=10 {
                 let t = i as f32 / 10.;
                 let color = super::brand((lerp(src.x_range(), t) - drift).abs())
@@ -211,7 +238,7 @@ impl Wordmark {
                 for v in [0., 1.] {
                     mesh.vertices.push(epaint::Vertex {
                         pos: dest.lerp_inside(vec2(t, v)),
-                        uv: tex.lerp_inside(vec2(t, v)),
+                        uv: src.lerp_inside(vec2(t, v)),
                         color,
                     });
                 }
@@ -231,7 +258,7 @@ impl Wordmark {
         let now = ui.input(|i| i.time);
         let age = (now - *self.born.get_or_insert(now)) as f32;
         let over = hit.hover_pos().and_then(|pt| {
-            let x = (pt.x - r.left()) * 269. / r.width();
+            let x = (pt.x - r.left()) * WIDTH / r.width();
             LETTERS.iter().position(|&(a, b)| x >= a && x < b)
         });
         if over != self.hovered {
@@ -310,6 +337,30 @@ mod tests {
                 assert!((0.0..=1.46).contains(&downbeat(n as f32 * 0.01, 1., i)));
             }
         }
+    }
+
+    /// Its ratio never depends on the display, and the holes of b and e stay open.
+    #[test]
+    fn every_height_keeps_the_shape_and_the_holes() {
+        let ctx = Context::default();
+        let mut mark = Wordmark::new(&ctx, true);
+        for height in 18..=108 {
+            let (_, size) = mark.at_height(&ctx, height);
+            assert!((size.x - size.y * WIDTH / 107.).abs() <= 0.5, "{height}");
+            let small = image::imageops::resize(
+                &mark.master,
+                size.x as u32,
+                height,
+                image::imageops::FilterType::Lanczos3,
+            );
+            // The middle of the b, then the gap above the bar of the e.
+            for at in [vec2(158.9, 68.8), vec2(236.9, 55.)] {
+                let px = at * height as f32 / 107.;
+                let ink = small.get_pixel(px.x as u32, px.y as u32)[3];
+                assert!(ink < 0.35, "{height} px has {ink} at {at:?}");
+            }
+        }
+        assert!(mark.drawn.len() <= 4);
     }
 
     #[test]

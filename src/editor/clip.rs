@@ -54,7 +54,7 @@ pub(super) fn draw_clip(
     let named = height > 0. && header(p, r, height, c, col);
     let side = if height > 0. { 3. } else { 1. };
     let area = Rect::from_min_max(r.min + vec2(side, height + 3.), r.max - vec2(side, 4.));
-    let col = col.lerp_to_gamma(FG, if selected { 0.65 } else { 0.32 });
+    let col = col.lerp_to_gamma(FG, if selected { 0.7 } else { 0.5 });
     if let Some(s) = c.sample.and_then(|i| project.samples.get(i)) {
         let clock = project.clock();
         let data = crate::dsp::stretch::ready(s, c, &clock).unwrap_or_else(|| {
@@ -141,7 +141,7 @@ fn header(p: &Painter, r: Rect, height: f32, c: &Clip, col: Color32) -> bool {
             p.rect_stroke(
                 Rect::from_center_size(title.left_center() + vec2(dx, 0.), vec2(9., 6.)),
                 3.,
-                Stroke::new(1.3_f32, ink),
+                Stroke::new(1.6_f32, ink),
                 StrokeKind::Inside,
             );
         }

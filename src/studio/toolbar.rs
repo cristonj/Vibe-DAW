@@ -80,7 +80,7 @@ fn action_key(
             let at = center + vec2((text_width + 8.) * 0.5, 0.);
             p.add(Shape::line(
                 vec![at - vec2(3.5, 1.5), at + vec2(0., 2.), at + vec2(3.5, -1.5)],
-                Stroke::new(1.5_f32, DIM),
+                Stroke::new(1.8_f32, DIM),
             ));
             -8.
         }

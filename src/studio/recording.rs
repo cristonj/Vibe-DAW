@@ -725,7 +725,7 @@ impl Studio {
         });
         let has_music = !self.project.tracks.is_empty() && r.start < self.project.beats();
         let modal = Modal::new("record-input".into())
-            .frame(Frame::window(&ctx.style()).fill(PANEL).inner_margin(18.))
+            .frame(Frame::window(&ctx.style()).fill(FLOATING).inner_margin(18.))
             .show(ctx, |ui| {
                 r.draw(
                     ui,

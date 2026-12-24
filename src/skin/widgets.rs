@@ -128,21 +128,17 @@ pub fn in_popup(ui: &Ui) -> bool {
 }
 
 pub fn field_fill(ui: &Ui) -> Color32 {
-    if in_popup(ui) {
-        FIELD_FILL
-    } else {
-        Color32::from_rgb(22, 25, 40)
-    }
+    if in_popup(ui) { FIELD_FILL } else { FIELD }
 }
 
-pub const FIELD_FILL: Color32 = Color32::from_rgba_premultiplied(6, 7, 12, 72);
+pub const FIELD_FILL: Color32 = Color32::from_rgba_premultiplied(6, 6, 6, 72);
 
 pub fn field_surface(p: &Painter, r: Rect, hit: &Response) {
     inset(p, r, 7.);
     let edge = if hit.has_focus() {
-        Color32::from_rgb(146, 134, 201)
+        Color32::from_gray(172)
     } else if hit.hovered() {
-        Color32::from_rgb(88, 96, 126)
+        Color32::from_gray(104)
     } else {
         BORDER
     };

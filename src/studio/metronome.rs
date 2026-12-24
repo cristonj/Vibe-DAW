@@ -27,7 +27,7 @@ impl Metronome {
 
 /// A pyramid with its pendulum leaning right.
 fn glyph(p: &Painter, at: Pos2, ink: Color32) {
-    let stroke = Stroke::new(1.6_f32, ink);
+    let stroke = Stroke::new(2_f32, ink);
     let body = [
         at + vec2(-2.6, -7.5),
         at + vec2(2.6, -7.5),

@@ -42,7 +42,7 @@ fn delete_after_a_header_click_removes_the_track_and_undo_restores_it() {
     h.key(Key::Delete);
     assert_eq!(h.studio.project.tracks.len(), before.tracks.len() - 1);
     let kept = Track {
-        tint: Some([13, 235, 165]),
+        tint: Some([0, 240, 156]),
         ..before.tracks[1].clone()
     };
     assert_eq!(track_color(&before.tracks[1], 1), tint(kept.tint, FG));

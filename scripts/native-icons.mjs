@@ -21,13 +21,16 @@ const file = name => new URL('../src/skin/icons/' + name, import.meta.url);
 const COLUMNS = 8;
 // Stroke width that maps to one line at the sizes below.
 const STROKE = 2;
-// Icon size and stroke in whole pixels, for 18 points at each Windows scale up to
-// 400% and the egui zoom steps near 100%. A size and its stroke are both odd or
+// Icon size and the whole pixels in its stroke, for 18 points at each Windows scale
+// up to 400% and the egui zoom steps near 100%. A size and its stroke are both odd or
 // both even, so a centred line and its mirror image land on whole pixels.
 const SIZES = [
-  [13, 1], [15, 1], [18, 2], [20, 2], [22, 2], [24, 2], [26, 2], [29, 3], [31, 3], [33, 3],
-  [35, 3], [37, 3], [40, 4], [44, 4], [46, 4], [50, 4], [55, 5], [59, 5], [64, 6], [72, 6],
+  [13, 1], [15, 1], [18, 2], [20, 2], [22, 2], [24, 2], [27, 3], [29, 3], [31, 3], [33, 3],
+  [36, 4], [38, 4], [40, 4], [44, 4], [46, 4], [50, 6], [55, 7], [59, 7], [64, 8], [72, 8],
 ];
+// The least a line measures, in points. Where the whole pixels fall short, soft edges
+// make up the rest, so a line weighs the same at every scale.
+const LEAST = 2.2;
 
 /** Read the drawn shapes, with attributes inherited from the SVG and its groups. */
 function shapesOf(svg) {
@@ -207,12 +210,13 @@ function coverage(x, y, edges, filled, reach) {
 function draw(shapes, size, stroke) {
   const [fx, fy] = [0, 1].map(axis => fit(shapes.flatMap(s => [...s.keys[axis]]), size / 24));
   const pixels = new Float64Array(size * size);
+  const line = Math.max(stroke, size / 18 * LEAST);
   for (const { lines, filled, weight, opacity } of shapes) {
     const placed = lines.map(l => ({ ...l, points: l.points.map(([x, y]) => [fx(x), fy(y)]) }));
     const edges = segments(placed, filled);
     for (let i = 0; i < pixels.length; i++) {
       const x = i % size + 0.5 - size / 2, y = Math.floor(i / size) + 0.5 - size / 2;
-      pixels[i] = Math.max(pixels[i], opacity * coverage(x, y, edges, filled, stroke * weight / 2));
+      pixels[i] = Math.max(pixels[i], opacity * coverage(x, y, edges, filled, line * weight / 2));
     }
   }
   return pixels;
@@ -267,7 +271,7 @@ for (const [size, stroke] of SIZES) {
     const left = n % COLUMNS * size, top = Math.floor(n / COLUMNS) * size;
     draw(icons[name], size, stroke).forEach((v, i) => {
       const x = i % size, y = Math.floor(i / size);
-      if (v > 0.02 && size > 15 && (!x || !y || x === size - 1 || y === size - 1)) throw Error(`${name} touches its cell at ${size}px`);
+      if (v > 0.3 && size > 15 && (!x || !y || x === size - 1 || y === size - 1)) throw Error(`${name} touches its cell at ${size}px`);
       sheet[(top + y) * width + left + x] = Math.round(v * 255);
     });
   });

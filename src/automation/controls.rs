@@ -62,7 +62,9 @@ impl Studio {
             Layout::left_to_right(Align::Center),
             |ui| {
                 // Keep all six tabs beside the wider grid picker on narrow layouts.
-                ui.spacing_mut().item_spacing.x = if ui.available_width() < 700. { 2. } else { 4. };
+                let narrow = ui.available_width() < 700.;
+                ui.spacing_mut().item_spacing.x = if narrow { 2. } else { 4. };
+                let text = bold(if narrow { 12. } else { 13. });
                 ui.spacing_mut().button_padding.x = 8.;
                 learn = self
                     .lane
@@ -93,7 +95,7 @@ impl Studio {
                     .take(6)
                     .map(|target| {
                         ui.painter()
-                            .layout_no_wrap(target.label().into(), bold(13.), FG)
+                            .layout_no_wrap(target.label().into(), text.clone(), FG)
                             .size()
                             .x
                     })
@@ -109,7 +111,7 @@ impl Studio {
                     + 5.
                     + 11. * ui.spacing().item_spacing.x;
                 let padding = ((ui.available_width() - reserved - labels) / 12.).floor();
-                let tabs = padding >= 4. && self.lane.target.basic().is_some();
+                let tabs = padding >= 3. && self.lane.target.basic().is_some();
                 let master = self.lane.master;
                 if !master {
                     self.lane.pick(ui, t, tabs);
@@ -124,7 +126,7 @@ impl Studio {
                     let selected = target == self.lane.target;
                     let ink = if selected { FG } else { DIM };
                     let p = ui.painter().clone();
-                    let label = p.layout_no_wrap(target.label().into(), bold(13.), ink);
+                    let label = p.layout_no_wrap(target.label().into(), text.clone(), ink);
                     let size = vec2(label.size().x + 2. * padding.min(12.), 28.);
                     let (r, hit) = ui.allocate_exact_size(size, Sense::click());
                     hit.widget_info(|| {

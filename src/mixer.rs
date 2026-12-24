@@ -191,12 +191,8 @@ fn fader(
         }
     }
     let slot = Rect::from_min_max(pos2(x - 3., r.top() - 3.), pos2(x + 3., r.bottom() + 3.));
-    p.rect_filled(
-        slot.translate(vec2(0., 1.)).expand(0.5),
-        1.,
-        Color32::from_rgb(67, 71, 90),
-    );
-    p.rect_filled(slot, 1., Color32::from_rgb(1, 2, 6));
+    p.rect_filled(slot.translate(vec2(0., 1.)).expand(0.5), 1., BORDER);
+    p.rect_filled(slot, 1., Color32::from_gray(1));
     led(
         p,
         Rect::from_min_max(pos2(x - 1., y), pos2(x + 1., r.bottom())),
@@ -297,13 +293,9 @@ impl Studio {
     fn mixer_effects(&mut self, ui: &mut Ui, fx_width: f32, h: f32, live: &Live) -> Option<Asked> {
         let mut edit = None;
         let (fx, _) = ui.allocate_exact_size(vec2(fx_width, h), Sense::hover());
-        let col = track_ink(tint(
-            self.project.tracks[self.track].tint,
-            color(self.track),
-        ));
         let p = ui.painter();
         raised(p, fx, 7.into(), PANEL.lerp_to_gamma(RAISED, 0.45), false);
-        icon(p, fx.min + vec2(20., 17.), Icon::Sliders, col);
+        heading_icon(p, fx.min + vec2(21., 18.), Icon::Sliders, FG);
         let t = &mut self.project.tracks[self.track];
         let key = Rect::from_center_size(fx.right_top() + vec2(-37., 17.), vec2(58., 24.));
         let hit = ui.interact(key, ui.id().with("vst-rack"), Sense::click());
@@ -327,7 +319,7 @@ impl Studio {
         } else {
             FG
         };
-        let shift = if on { 0. } else { 7. };
+        let shift = if on { 0. } else { 9. };
         centered_text(
             p,
             face.center() + vec2(shift, 0.),
@@ -351,9 +343,9 @@ impl Studio {
             (25., t.name.as_str(), FontId::proportional(11.5), DIM),
         ] {
             let mut line = text::LayoutJob::simple_singleline(name.into(), font, ink);
-            line.wrap = text::TextWrapping::truncate_at_width(fx.width() - 108.);
+            line.wrap = text::TextWrapping::truncate_at_width(fx.width() - 110.);
             let g = p.layout_job(line);
-            p.galley(ink_origin(&g, fx.min + vec2(37., y), Align::Min), g, ink);
+            p.galley(ink_origin(&g, fx.min + vec2(39., y), Align::Min), g, ink);
         }
         line(
             p,

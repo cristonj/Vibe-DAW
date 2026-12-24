@@ -244,11 +244,7 @@ impl Studio {
                 // the tracks have scrolled behind the pinned cue and ruler rows.
                 header.rect_filled(r.with_min_y(lane_top), 0., PANEL);
                 p.rect_filled(view.with_min_y(pinned.y).with_max_y(lane_top), 0., PANEL);
-                p.rect_filled(
-                    Rect::from_min_max(pos2(x0, lane_top), r.max),
-                    0.,
-                    Color32::from_rgb(8, 10, 18),
-                );
+                p.rect_filled(Rect::from_min_max(pos2(x0, lane_top), r.max), 0., BASE);
                 if !self.panes.tracks_hidden {
                     text(
                         &header,
@@ -487,12 +483,7 @@ impl Studio {
                             2.,
                             col,
                         );
-                        line(
-                            hp,
-                            head.min,
-                            pos2(r.right(), y),
-                            Color32::from_rgb(39, 44, 63),
-                        );
+                        line(hp, head.min, pos2(r.right(), y), SEAM);
                         let name_rect = Rect::from_min_max(
                             head.min + vec2(if left > 180. { 42. } else { 11. }, 0.),
                             head.max - vec2(59., 0.),
@@ -501,7 +492,8 @@ impl Studio {
                         let t = &self.project.tracks[i];
                         if left > 180. {
                             let pos = head.left_center() + vec2(22., 0.);
-                            icon(hp, pos, Icon::Instrument(t.sound), track_ink(col));
+                            let draw = if row < 32. { icon } else { heading_icon };
+                            draw(hp, pos, Icon::Instrument(t.sound), FG);
                         }
                         // A low row has room for the name only.
                         let low = row < 42.;
@@ -602,12 +594,7 @@ impl Studio {
                             tall = Some(Some(next.clamp(28., 220.)));
                         }
                     } else {
-                        line(
-                            hp,
-                            head.min,
-                            pos2(r.right(), y),
-                            Color32::from_rgb(39, 44, 63),
-                        );
+                        line(hp, head.min, pos2(r.right(), y), SEAM);
                         hp.rect_filled(
                             Rect::from_min_size(head.min + vec2(1., 4.), vec2(3., row - 8.)),
                             1.,

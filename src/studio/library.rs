@@ -1855,7 +1855,7 @@ fn draw_row(
             } else {
                 [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)]
             };
-            p.line(points.map(|v| c + v).to_vec(), Stroke::new(1.5_f32, DIM));
+            p.line(points.map(|v| c + v).to_vec(), Stroke::new(1.8_f32, DIM));
             let count = count.to_string();
             let g = p.layout_no_wrap(count, FontId::proportional(11.5), DIM);
             right -= g.size().x;

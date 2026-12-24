@@ -687,7 +687,7 @@ fn guide_picker(ui: &mut Ui, title: &str, entries: &[Guide], chosen: &mut Option
     let c = r.right_center() - vec2(10., 0.);
     p.add(Shape::line(
         vec![c - vec2(2., 4.), c + vec2(2., 0.), c + vec2(-2., 4.)],
-        Stroke::new(1.4_f32, DIM),
+        Stroke::new(1.9_f32, DIM),
     ));
     hit.widget_info(|| {
         WidgetInfo::labeled(

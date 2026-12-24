@@ -782,7 +782,7 @@ fn phone_seconds_follow_tempo() {
     p.tracks[0].tint = None;
     p.tracks[0].clips[0].tint = Some([0x14, 0xdb, 0x4f]);
     let view = summary(&Value::Null, &p);
-    assert_eq!(view["tracks"][0]["color"], "#a567ff");
+    assert_eq!(view["tracks"][0]["color"], "#a458ff");
     assert_eq!(view["tracks"][0]["clips"][0]["color"], "#14db4f");
 }
 #[test]

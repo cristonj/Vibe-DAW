@@ -1,5 +1,6 @@
 //! Draft locally so dragging through the spectrum produces one undoable edit.
 use super::*;
+use crate::skin::color as track_color_at;
 use eframe::egui::{
     containers::menu::{MenuConfig, SubMenu},
     ecolor::Hsva,
@@ -149,12 +150,12 @@ pub(crate) fn picker(ui: &mut Ui, initial: Color32) -> Option<Option<[u8; 3]>> {
                     &[
                         VIOLET,
                         PINK,
-                        Color32::from_rgb(255, 128, 111),
+                        Color32::from_rgb(255, 94, 58),
                         AMBER,
                         Color32::YELLOW,
-                        Color32::from_rgb(174, 245, 51),
+                        track_color_at(5),
                         MINT,
-                        Color32::from_rgb(96, 184, 243),
+                        track_color_at(3),
                         Color32::WHITE,
                         Color32::BLACK,
                     ],

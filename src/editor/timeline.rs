@@ -43,7 +43,7 @@ pub(crate) fn timeline_grid(p: &Painter, meter: &MeterMap, r: Rect, ppb: f32, la
                     BORDER
                 }
             } else if sig.unit() * ppb >= 4. {
-                Color32::from_rgb(25, 30, 44)
+                BEAT
             } else {
                 break;
             };

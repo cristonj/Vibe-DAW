@@ -18,7 +18,7 @@ fn speaker(p: &Painter, at: Pos2, volume: f32, ink: Color32) {
         (-6., 2.5),
     ];
     let cone = cone.map(|(x, y)| at + vec2(x, y));
-    let stroke = Stroke::new(1.5_f32, ink);
+    let stroke = Stroke::new(2_f32, ink);
     p.add(Shape::closed_line(cone.to_vec(), stroke));
     for (radius, from) in [(4., 0.01), (8., 0.6)] {
         if volume >= from {
