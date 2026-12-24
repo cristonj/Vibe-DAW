@@ -135,7 +135,7 @@ commands! {
     ZoomOut, "Zoom out", "Zoom out", [Ctrl Minus], Studio, "timeline smaller wider";
     ZoomFit, "Zoom to fit", "Zoom to fit", [Ctrl Num0], Studio, "timeline whole song 100%";
     ZoomSelection, "Zoom to selection", "Zoom to selection", [Z], Studio, "timeline clips bars closer";
-    DrawNotes, "Draw by dragging", "Draw notes or automation by dragging", [B], Studio, "pencil pen write piano roll curve";
+    DrawNotes, "Draw by dragging", "Draw by dragging", [B], Studio, "pencil pen write notes automation piano roll curve";
     ShowEditor, "Show notes", "Show piano roll", [Alt Num1], Studio, "editor midi drums audio clip";
     ShowRack, "Show rack", "Show rack", [Alt Num2], Studio, "instruments steps patterns";
     ShowMixer, "Show mixer", "Show mixer", [Alt Num3], Studio, "volume pan levels loudness";
