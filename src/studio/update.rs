@@ -217,6 +217,8 @@ impl eframe::App for Studio {
         if cfg!(target_os = "macos") {
             control_click(&mut self.control_click, raw);
         }
+        #[cfg(target_os = "linux")]
+        caption::let_go(ctx, raw);
         self.autoscroll.input(raw);
         if !raw.hovered_files.is_empty() || !raw.dropped_files.is_empty() {
             // Files on their way in say nothing about where they are.
