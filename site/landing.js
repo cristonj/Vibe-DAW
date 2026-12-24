@@ -210,7 +210,7 @@ const pitchHz = pitch => 440 * 2 ** ((pitch - 69) / 12);
 const swarm = shot => {
   const play = shot.querySelector('.listen');
   const status = shot.querySelector('.merged');
-  const song = shot.querySelector('img:last-of-type');
+  const song = shot.querySelector('picture:last-of-type');
   const bars = part => [...Array(8).keys()].flatMap(bar => part(bar).map(([pitch, start, length]) => [pitch, bar * 16 + start, length]));
   const root = [45, 41, 36, 43, 45, 41, 38, 40];
   const chords = [[57, 60, 64, 67], [57, 60, 64, 65], [55, 60, 64], [55, 59, 62],
@@ -329,14 +329,15 @@ const ease = t => t * t * (3 - 2 * t);
 (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
-  // Pre-warm lazy images ~1200px before they enter view so Safari never pops them in.
+  // Start loading a screen ahead, so Safari never pops pictures in and a quick
+  // look at the top of the page doesn't fetch the whole tour.
   const preload = new IntersectionObserver(entries => {
     for (const {target, isIntersecting} of entries) {
       if (!isIntersecting) continue;
       target.loading = 'eager';
       preload.unobserve(target);
     }
-  }, {rootMargin: '1200px 0px'});
+  }, {rootMargin: '100% 0px'});
   document.querySelectorAll('img[loading="lazy"]').forEach(img => preload.observe(img));
 
   const scrubbers = [];

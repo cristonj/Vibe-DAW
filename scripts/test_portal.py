@@ -7,6 +7,7 @@ from PIL import Image
 
 import brand
 import portal
+import tour
 
 
 class PublicPortal(TestCase):
@@ -109,19 +110,33 @@ class PortalTest(TestCase):
 
     def test_local_files_are_checked_and_images_keep_their_shape(self):
         html = (brand.SITE / "index.html").read_text(encoding="utf-8")
-        local = {url for url in re.findall(r'\s(?:href|src|srcset)="([^"]+)"', html)
-                 if not url.startswith(("https://", "mailto:", "/", "#"))}
+        links = re.findall(r'\s(?:href|src)="([^"]+)"', html)
+        # A list of sizes holds a file and its width for each one.
+        sizes = [part.split() for value in re.findall(r'\ssrcset="([^"]+)"', html) for part in value.split(", ")]
+        local = {url for url in links + [name for name, _ in sizes] if not url.startswith(("https://", "mailto:", "/", "#"))}
         # The social preview is linked by absolute URL in the page metadata.
         self.assertEqual(local, set(portal.PUBLIC) - {"sw.js", "og.png"})
         self.assertIn('content="https://vibedaw.org/og.png"', html)
         with Image.open(brand.SITE / "og.png") as preview:
             self.assertEqual(preview.size, (1200, 630))
-        images = re.findall(r'<(?:img|source)\b[^>]*\ssrc(?:set)?="([^"]+)" width="(\d+)" height="(\d+)"', html)
-        self.assertEqual(len(images), html.count("<img ") + html.count("<source "))
-        for name, width, height in images:
+        for name, width in sizes:
+            with self.subTest(name=name), Image.open(brand.SITE / name) as image:
+                self.assertEqual(width, f"{image.width}w")
+        images = re.findall(r'<(?:img|source)\b[^>]*>', html)
+        for tag in images:
+            name = re.findall(r'[ "]([^ "]+[.]webp)', tag)[-1]
             with self.subTest(name=name), Image.open(brand.SITE / name) as image:
                 self.assertEqual(image.format, "WEBP")
-                self.assertEqual((int(width), int(height)), image.size)
+                self.assertIn(f'width="{image.width}" height="{image.height}"', tag)
+
+    def test_tour_pictures_match_the_part_each_figure_frames(self):
+        css = (brand.SITE / "style.css").read_text(encoding="utf-8")
+        html = (brand.SITE / "index.html").read_text(encoding="utf-8")
+        for name in tour.NAMES:
+            with self.subTest(figure=name):
+                alt = re.search(rf'<img src="tour/{name}-\d+[.]webp"[^>]*alt="([^"]*)"', html)[1]
+                self.assertIn(tour.picture(name, css, alt), html, "Run python scripts/tour.py")
+        self.assertEqual({p.name for p in (brand.SITE / "tour").iterdir()}, set(tour.files(css)))
 
 
 if __name__ == "__main__":

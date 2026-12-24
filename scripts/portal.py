@@ -14,12 +14,8 @@ PACKAGES = ("Vibe-Windows-x64.msi", "Vibe-Windows-x64.exe",
             "Vibe-macOS-universal.dmg", "Vibe-Linux-x64.deb", "Vibe-Linux-arm64.deb",
             "Vibe-Linux-x64.tar.gz", "Vibe-Linux-arm64.tar.gz", "SHA256SUMS.txt")
 CONNECT = ("index.html", "config.json", "connect.js", "connect.css", "terms.html", "privacy.html")
-# Captures of the app that the landing page moves through.
-TOUR = """
-accepted audio automation clip-both clip-first clip-theirs clip-yours compare conflict drums
-effects export history live lyrics merged mixer prompter providers record roll sampler score
-suggest take usage words working
-""".split()
+# The parts of the app the landing page shows. scripts/tour.py names and cuts them.
+TOUR = sorted(set(re.findall(r"tour/([\w-]+)[.]webp", (brand.SITE / "index.html").read_text(encoding="utf-8"))))
 PUBLIC = (*(f"tour/{name}.webp" for name in TOUR),
           "phone-arrange.webp", "phone-prompter.webp", "phone-thread.webp",
           "mark.svg", "icon-192.png", "og.png",

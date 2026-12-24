@@ -578,7 +578,7 @@ Use the same sign-in method and browser profile you used for the web studio. Kee
 
 Older songs open as separate desktop copies and save locally. Choose **Save to cloud** if you want to sync one. The original web project stays intact. Check the instruments, timing and effects. Look in **Notes & lyrics** for missing or unreadable recordings.
 
-For recovery help, account deletion or data requests, [contact support](mailto:jacksoncris44@gmail.com?subject=Vibe%20web%20account). Never email passwords or sign-in codes.
+To delete your account, sign in on that page and choose **Delete account…**. It removes your cloud songs and their audio, and leaves the files on your computers. For recovery help or data requests, [contact support](mailto:jacksoncris44@gmail.com?subject=Vibe%20web%20account). Never email passwords or sign-in codes.
 
 | Web project | In the desktop app |
 | --- | --- |
