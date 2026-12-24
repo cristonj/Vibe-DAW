@@ -26,7 +26,7 @@ Vibe has a new look, a metronome, sound controls for its own instruments and a m
 ### Instruments, plug-ins and browser
 
 - Built-in instruments have starting points plus attack, decay, release, brightness and detune.
-- **Load all** checks each VST 3 bundle in a separate process. One that crashes or hangs is listed, and the rest still load.
+- Vibe checks each VST 3 bundle in a separate process first. One that crashes or hangs there is named, and your song stays open. **Load all** checks every bundle in one go.
 - Set the preview volume in the browser, keep favorites, add tags and name saved effects.
 
 ### Writing and editing
@@ -42,6 +42,11 @@ Vibe has a new look, a metronome, sound controls for its own instruments and a m
 - Export the whole song, the loop or selected bars, with or without the reverb tail.
 - Aim for a loudness target. Vibe stops short of clipping and tells you the result.
 - Add a title, artist and cover. 16-bit files get a little dither to keep quiet fades smooth.
+
+### Mac and Linux
+
+- **Mac:** quitting with **Cmd+Q** saves first, like closing the window. **Control+click** is a right-click. Shortcuts that macOS keeps for itself have new keys: **Option+Space** suggests, **Cmd+Shift+H** opens the history, and **Cmd+Shift+]** and **[** switch projects.
+- **Linux:** the window has a visible edge that no longer gets in the way of its buttons. The DEB package lets `.vibe` files open with a double-click. Updates choose the right package, and more audio interfaces work.
 
 ### iPhone companion · TestFlight 2.0.0
 
