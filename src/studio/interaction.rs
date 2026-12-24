@@ -8,6 +8,7 @@ mod clipboard;
 mod editing;
 mod find;
 mod grid;
+mod guide;
 mod keys;
 mod metronome;
 mod mixer;
@@ -56,6 +57,7 @@ impl Harness {
             events,
             ..Default::default()
         };
+        self.studio.guide.send(&mut raw);
         raw.viewports
             .get_mut(&ViewportId::ROOT)
             .unwrap()

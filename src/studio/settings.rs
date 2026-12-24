@@ -127,7 +127,12 @@ pub(super) fn row(ui: &mut Ui, name: &str, note: &str, control: impl FnOnce(&mut
     let body =
         (!note.is_empty()).then(|| p.layout(note.into(), FontId::proportional(12.), DIM, split));
     let text = head.size().y + body.as_ref().map_or(0., |g| g.size().y + 1.);
-    let (rect, _) = ui.allocate_exact_size(vec2(full, (text + 16.).max(38.)), Sense::hover());
+    let (rect, whole) = ui.allocate_exact_size(vec2(full, (text + 16.).max(38.)), Sense::hover());
+    let whole = whole.grouped(name);
+    if !note.is_empty() {
+        ui.ctx()
+            .accesskit_node_builder(whole.id, |node| node.set_description(note));
+    }
     let mut at = pos2(rect.left(), rect.center().y - text / 2.);
     let next = at.y + head.size().y + 1.;
     p.galley(at, head, FG);
@@ -209,6 +214,7 @@ impl Studio {
         let volumes = self.producer.studio_prefs().volumes;
         self.producer.set_studio_prefs(StudioPrefs {
             volumes,
+            toured: true,
             ..Default::default()
         });
         self.producer.set_devices(Default::default());
@@ -422,6 +428,12 @@ impl Studio {
             },
         );
         let mut prefs = self.producer.studio_prefs();
+        flag(
+            ui,
+            "Reduce motion",
+            "Panels, highlights and the logo change without moving.",
+            &mut prefs.calm,
+        );
         group(ui, "Show in new projects");
         for (on, name) in prefs
             .auto_panels
@@ -497,6 +509,12 @@ impl Studio {
         );
         flag(
             ui,
+            "Show things on screen",
+            "Opens panels and scrolls when that answers you. Off, it asks each time.",
+            &mut prefs.guide,
+        );
+        flag(
+            ui,
             "Expand work logs",
             "Shows each step of a reply as it happens.",
             &mut prefs.expand_work,
@@ -550,6 +568,11 @@ impl Studio {
             self.restart_to_update(&ctx);
         }
         group(ui, "About");
+        row(ui, "Look around", "The tour for new users.", |ui| {
+            if ui.ink_button("Start").clicked() {
+                self.look_around(&ctx);
+            }
+        });
         const RELEASES: &str = "https://github.com/cristonj/Vibe-DAW/releases";
         const ISSUES: &str = "https://github.com/cristonj/Vibe-DAW/issues";
         for (name, note, url) in [

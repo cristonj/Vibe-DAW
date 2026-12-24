@@ -1,4 +1,5 @@
 //! The editor and track headers belong to the window, outside song undo and audio.
+use super::guide::place_of;
 use super::*;
 
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq)]
@@ -54,6 +55,10 @@ impl Studio {
         panel.show_inside(ui, |ui| {
             console_panel(ui, crate::mixer::TRAY, PANEL);
             let rect = ui.max_rect();
+            if !self.panes.collapsed {
+                let whole = rect.expand2(crate::mixer::TRAY);
+                self.guide.area(place_of(self.dock), whole);
+            }
             ui.set_height(rect.height());
             if !self.panes.collapsed && !full {
                 let at = rect.center_top() - vec2(0., 7.);

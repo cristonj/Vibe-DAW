@@ -17,6 +17,7 @@ pub(crate) use workspace::tools;
 pub use workspace::{Answer, Options};
 pub mod actions;
 pub mod board;
+pub mod places;
 use actions::Action;
 pub(crate) mod sample_catalog;
 mod sample_render;
@@ -646,6 +647,9 @@ pub struct MessageFocus {
     pub clip: Option<usize>,
     pub note: Option<usize>,
     pub beat: f32,
+    /// What was on screen, in one line.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub screen: String,
     /// Human-readable summary captured when the message was sent or queued.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub label: String,
@@ -700,6 +704,8 @@ pub struct Request {
     pub note: Option<usize>,
     pub skills: Skills,
     pub beat: f32,
+    /// What was on screen, in one line.
+    pub screen: String,
     pub audio: bool,
     pub ask: bool,
     pub prompt: String,

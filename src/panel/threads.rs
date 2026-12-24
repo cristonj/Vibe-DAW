@@ -38,6 +38,7 @@ pub(super) struct Chain {
     clip: Option<usize>,
     note: Option<usize>,
     beat: f32,
+    screen: String,
     skills: Skills,
 }
 
@@ -344,6 +345,7 @@ impl Producer {
             clip: r.clip,
             note: r.note,
             beat: r.beat,
+            screen: r.screen.clone(),
             skills: r.skills,
         }
     }
@@ -380,6 +382,7 @@ impl Producer {
         scope.clip = selection.clip;
         scope.note = selection.note;
         scope.beat = selection.beat;
+        scope.screen = selection.screen;
         let prompts = std::mem::take(&mut self.followups);
         std::mem::swap(&mut self.prompt, &mut next);
         let track = scope.track.min(project.tracks.len().saturating_sub(1));
@@ -398,6 +401,7 @@ impl Producer {
                 clip,
                 note,
                 beat: scope.beat,
+                screen: scope.screen,
                 skills: scope.skills,
                 audio: false,
                 ask: self.mode != Mode::Edit,

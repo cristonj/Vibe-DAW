@@ -72,7 +72,7 @@ fn turnaround(provider: Provider, audio: bool) {
         attachments: vec![],
         focus: Default::default(),
         project,
-        track: 0, clip: None, note: None, skills: Default::default(), beat: 0., audio,
+        track: 0, clip: None, note: None, skills: Default::default(), beat: 0., screen: String::new(), audio,
         ask: true, history: vec![], conversation: None,
         prompt: "Connection check. State only this project's tempo as digits followed by BPM. Do not edit it.".into(),
     };
@@ -121,7 +121,7 @@ fn edits(provider: Provider) {
         clip: None,
         note: None,
         skills: Default::default(),
-        beat: 0.,
+        beat: 0., screen: String::new(),
         audio,
         ask: false,
         history: vec![],
@@ -220,7 +220,7 @@ fn live_sample_production() -> anyhow::Result<()> {
         attachments: vec![],
         focus: Default::default(),
         project: Project::default(), track:0, clip:None, note:None, skills:Default::default(),
-        beat:0., audio:false, ask:false, history:vec![],conversation:None,
+        beat:0., screen:String::new(), audio:false, ask:false, history:vec![],conversation:None,
         prompt:std::env::var("VIBE_SMOKE_BRIEF").unwrap_or_else(|_|"Make an emo rock beat with a chopped electric guitar sample and half-time drums. Use actual samples, not just MIDI.".to_owned())
     };
     let started = Instant::now();
@@ -317,6 +317,7 @@ fn live_prompt_eval() {
             note: None,
             skills: Default::default(),
             beat: 0.,
+            screen: String::new(),
             audio: false,
             ask: false,
             history: vec![],

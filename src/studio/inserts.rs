@@ -66,6 +66,9 @@ impl Studio {
 }
 
 impl Inserts {
+    pub(super) fn shown(&self) -> bool {
+        self.channel.is_some()
+    }
     pub(crate) fn open(&mut self, t: &Track) {
         self.channel = Some(t.channel_id());
         self.selection = 0;

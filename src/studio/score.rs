@@ -278,6 +278,18 @@ impl Studio {
     fn score_id(&self) -> Id {
         Id::new(("sheet music", self.workspace.id))
     }
+    pub(super) fn score_shown(&self, ctx: &Context) -> bool {
+        ctx.data(|d| d.get_temp::<Score>(self.score_id()))
+            .is_some_and(|opt| opt.open)
+    }
+    pub(super) fn close_score(&self, ctx: &Context) {
+        ctx.data_mut(|d| {
+            if let Some(mut opt) = d.get_temp::<Score>(self.score_id()) {
+                opt.open = false;
+                d.insert_temp(self.score_id(), opt);
+            }
+        });
+    }
     pub(crate) fn open_score(&self, ctx: &Context) {
         let id = self.score_id();
         ctx.data_mut(|d| {

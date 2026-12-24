@@ -41,7 +41,7 @@ const DROP: &[(f32, f32, f32, f32)] = &[
 ];
 
 #[cfg(windows)]
-pub(super) fn motion_allowed() -> bool {
+pub(crate) fn motion_allowed() -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
@@ -58,7 +58,7 @@ pub(super) fn motion_allowed() -> bool {
     }
 }
 #[cfg(not(windows))]
-pub(super) fn motion_allowed() -> bool {
+pub(crate) fn motion_allowed() -> bool {
     true
 }
 

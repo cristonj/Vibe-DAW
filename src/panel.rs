@@ -275,7 +275,7 @@ impl Producer {
         self.started = Instant::now().checked_sub(Duration::from_secs(16));
         self.prompt.clear();
     }
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.job.is_some() || self.sending
     }
     fn pinned(&self) -> bool {
@@ -449,6 +449,15 @@ impl Producer {
     /// What Producer waits to hear.
     fn question(&self) -> Option<crate::producer::board::Question> {
         self.job.as_ref().and_then(|j| j.board().question())
+    }
+    /// The next place a reply wants to show in this song, and when its message
+    /// was sent.
+    pub(crate) fn take_guide(&self) -> Option<(crate::producer::board::Guiding, Option<Instant>)> {
+        let threads = std::iter::once(self).chain(&self.chats);
+        threads
+            .filter_map(|a| Some((a.job.as_ref()?.board().take_guide()?, a.started)))
+            // Takes every one, and only the latest is shown.
+            .fold(None, |_, latest| Some(latest))
     }
     fn answer(&mut self, text: &str) -> bool {
         self.job
@@ -852,7 +861,9 @@ impl Studio {
         let mut toggle_column = false;
         let mut show_history = false;
         let mut new_thread = false;
+        let mut offered = false;
         let plans = self.plans();
+        let screen = self.screen_line();
         let a = &mut self.producer;
 
         let w = ui.available_width();
@@ -1018,6 +1029,12 @@ impl Studio {
                 ui.ctx().request_repaint();
             }
         }
+        if let Some(what) = self.guide.offered() {
+            let what = format!("Show me · {what}");
+            offered = ui
+                .add(InkButton::new(what).leading(Icon::Producer, FG).truncate())
+                .clicked();
+        }
         controls::composer(
             ui,
             a,
@@ -1030,6 +1047,7 @@ impl Studio {
                 clip: self.clip,
                 note: self.note,
                 beat: self.beat,
+                screen: &screen,
                 capture_skills,
                 capture_model,
                 capture_insert,
@@ -1041,6 +1059,10 @@ impl Studio {
         a.remember();
         if std::mem::take(&mut a.plans_wanted) {
             self.ask_plans(ui.ctx());
+        }
+        if offered {
+            let ctx = ui.ctx().clone();
+            self.show_offer(&ctx);
         }
         if browse {
             self.open_threads();
@@ -1092,6 +1114,7 @@ mod tests {
             clip: None,
             note: None,
             beat: 0.,
+            screen: String::new(),
             ask: true,
             audio: false,
             history: vec![],

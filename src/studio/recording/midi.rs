@@ -553,7 +553,9 @@ impl Studio {
                     m.notice = e.to_string();
                 }
             }
-        });
+        })
+        .response
+        .grouped("Record into");
         count_in(ui, &mut m.count);
         ui.horizontal(|ui| {
             ui.label("Notes already there");
@@ -562,7 +564,9 @@ impl Studio {
                     m.replace = replace;
                 }
             }
-        });
+        })
+        .response
+        .grouped("Notes already there");
         let mut off = false;
         let on = self.snap != Snap::OFF;
         let quantize = if on { &mut m.quantize } else { &mut off };

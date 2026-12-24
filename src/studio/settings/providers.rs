@@ -200,10 +200,17 @@ impl Studio {
         if self.capture.is_some() || cfg!(test) {
             return;
         }
+        self.look_for_clients(ctx);
+        self.ask_plans(ctx);
+    }
+    /// Looks for the providers' apps once, so a guide can say what is missing.
+    pub(in crate::studio) fn look_for_clients(&self, ctx: &Context) {
+        if self.capture.is_some() || cfg!(test) {
+            return;
+        }
         if self.updates.client(Provider::OpenAI) == ClientUpdate::Unknown {
             self.updates.read_clients(ctx);
         }
-        self.ask_plans(ctx);
     }
     /// Reads each connected plan, at most every few minutes.
     pub(crate) fn ask_plans(&mut self, ctx: &Context) {

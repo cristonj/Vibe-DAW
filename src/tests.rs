@@ -362,6 +362,7 @@ fn context_excludes_samples_and_local_paths() -> Result<()> {
         note: None,
         skills: Default::default(),
         beat: 0.,
+        screen: String::new(),
         audio: false,
         ask: true,
         prompt: "How is it?".into(),

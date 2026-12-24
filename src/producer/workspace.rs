@@ -576,8 +576,26 @@ impl Workspace<'_> {
             return Ok((result, None));
         }
         let mut queued = vec![];
+        let mut shown = None;
+        let mut go: Option<places::Show> = None;
+        let mut tour = None;
         for a in list {
             let action: Action = serde_json::from_value(a.clone())?;
+            // Moves happen now, not when the reply ends, and together they are one.
+            let action = match action {
+                Action::Show(next) => {
+                    go = Some(match go.take() {
+                        Some(first) => first.then(next),
+                        None => next,
+                    });
+                    continue;
+                }
+                Action::Tour(plan) => {
+                    tour = Some(plan);
+                    continue;
+                }
+                other => other,
+            };
             let allowed = !self.request.ask || action.read_only();
             let name = a["action"].as_str().unwrap_or_default().replace('_', " ");
             let did = if allowed { "Queued" } else { "Skipped" };
@@ -589,7 +607,36 @@ impl Workspace<'_> {
                 self.actions.push(action)
             }
         }
-        Ok((json!({"queued":queued}), None))
+        if go.is_some() || tour.is_some() {
+            shown = Some(self.guide(go, tour)?);
+        }
+        let mut result = json!({"queued":queued});
+        if let Some(shown) = shown {
+            result["shown"] = json!(shown);
+        }
+        Ok((result, None))
+    }
+    /// Takes the musician somewhere, or starts a tour, and says what is on screen.
+    fn guide(&mut self, go: Option<places::Show>, tour: Option<places::Tour>) -> Result<String> {
+        let p = &self.draft.project;
+        let guide = match (tour, go) {
+            (Some(tour), _) => {
+                ensure!(
+                    !self.request.ask || tour.steps.iter().all(|s| s.edits.is_empty()),
+                    "This request is read only, so leave edits out of the tour"
+                );
+                places::Guide::Tour(Box::new(tour.resolve(p)?))
+            }
+            (None, Some(go)) => places::Guide::Show(go.resolve(p)?),
+            (None, None) => bail!("Say what to show"),
+        };
+        let log = self.options.log.clone();
+        let step = log.start(&format!("Showing {}", guide.title()), Value::Null);
+        let cancel = self.sampler.cancel;
+        let shown = self.options.board.guide(guide, &|| cancel());
+        let note = shown.as_ref().map_or_else(|e| e.to_string(), Clone::clone);
+        log.finish(step, json!(note), shown.is_err());
+        shown
     }
     fn ask(&mut self, args: &Value) -> Result<Reading> {
         (self.stage)("Waiting for your answer");

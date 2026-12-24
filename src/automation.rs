@@ -55,7 +55,7 @@ impl Target {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct LaneEditor {
-    target: Target,
+    pub(crate) target: Target,
     /// The lanes are the master's, not the selected track's.
     #[serde(default)]
     pub(crate) master: bool,

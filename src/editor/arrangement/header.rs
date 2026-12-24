@@ -20,7 +20,8 @@ impl Studio {
                     "Vibe doesn't recognize \u{201c}{}\u{201d}, so scale highlighting is off",
                     self.project.key
                 )
-            });
+            })
+            .named(&format!("Song key · {}", self.project.key));
         if ui
             .data_mut(|d| d.remove_temp::<bool>(Id::new("song key")))
             .is_some()
@@ -218,10 +219,11 @@ impl Studio {
                     });
                 }
                 let range = if show_range {
-                    ui.add(InkButton::new(bars).dropdown())
+                    ui.add(InkButton::new(&bars).dropdown())
                 } else {
                     tool(ui, Icon::Loop, &format!("{bars} · Loop and swing"))
-                };
+                }
+                .named(&format!("Loop range · {bars}"));
                 if show_whole
                     && ui
                         .add(InkButton::new("Whole song").frame_when_inactive(true))

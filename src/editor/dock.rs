@@ -150,7 +150,7 @@ impl Studio {
                             {
                                 let mut draft = original.clone();
                                 let c = &mut draft;
-                                field(ui, &mut c.name, 170., 60);
+                                field(ui, &mut c.name, 170., 60).grouped("Clip name");
                                 ui.horizontal(|ui| {
                                     ui.set_width(180.);
                                     label(ui, "Start");
@@ -160,7 +160,7 @@ impl Studio {
                                         let meter = &self.project.meter;
                                         position_field(ui, &mut c.start, range, meter);
                                     });
-                                });
+                                }).response.grouped("Start");
                                 let min =
                                     c.notes.iter().map(|n| n.start + 0.001).fold(0.01, f32::max);
                                 inspector(

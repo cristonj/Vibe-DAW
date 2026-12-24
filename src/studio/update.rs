@@ -1,6 +1,7 @@
 //! Poll background work, draw each frame and schedule viewport captures.
 
 use super::*;
+use crate::producer::places::Place;
 
 const MENU_FRAME: u32 = 2;
 const SCREENSHOT_FRAME: u32 = 8;
@@ -135,7 +136,9 @@ impl Studio {
         self.capture.is_some()
     }
     fn capture(&mut self, ctx: &Context) {
-        let Some(path) = &self.capture else { return };
+        let Some(path) = self.capture.clone() else {
+            return;
+        };
         // Only a live viewport has the native device scale. Keep the OS setting untouched.
         if self.frames == 0
             && let Ok(scale) = std::env::var("VIBE_CAPTURE_SCALE")
@@ -144,8 +147,11 @@ impl Studio {
         {
             ctx.set_pixels_per_point(scale);
         }
-        self.frames += 1;
         ctx.request_repaint();
+        if self.frames + 1 == SCREENSHOT_FRAME && !self.guide_ready(ctx) {
+            return;
+        }
+        self.frames += 1;
         if self.frames == SCREENSHOT_FRAME {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()))
         }
@@ -154,7 +160,7 @@ impl Studio {
                 if let Event::Screenshot { image, .. } = event {
                     let rgba: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
                     image::save_buffer(
-                        path,
+                        &path,
                         &rgba,
                         image.width() as u32,
                         image.height() as u32,
@@ -259,6 +265,7 @@ impl eframe::App for Studio {
             caption::let_go(ctx, raw);
             caption::grab_edges(ctx, raw);
         }
+        self.guide.send(raw);
         self.autoscroll.input(raw);
         if !raw.hovered_files.is_empty() || !raw.dropped_files.is_empty() {
             // Files on their way in say nothing about where they are.
@@ -323,6 +330,16 @@ impl eframe::App for Studio {
         if self.capture.is_none() && ctx.zoom_factor() != prefs.interface {
             ctx.set_zoom_factor(prefs.interface);
         }
+        if self.capture.is_none() {
+            let time = if prefs.calm || !motion_allowed() {
+                0.
+            } else {
+                MOTION
+            };
+            if ctx.style().animation_time != time {
+                ctx.style_mut(|s| s.animation_time = time);
+            }
+        }
         let dock = self.dock;
         let field = typing::field(ctx);
         let before = self.project.clone();
@@ -331,6 +348,7 @@ impl eframe::App for Studio {
         ctx.data_mut(|d| d.insert_temp(Id::new("floating session"), self.workspace.id));
         let thread_stamp = (self.show_producer && ctx.input(|i| !i.events.is_empty()))
             .then(|| self.producer.stamp());
+        self.guide_start(ctx);
         self.controllers_tick(ctx);
         self.ghost_keys(ctx);
         self.shortcuts(ctx);
@@ -343,6 +361,8 @@ impl eframe::App for Studio {
                     ui.max_rect().expand2(vec2(14., 0.)),
                     &[PANEL, PANEL.lerp_to_gamma(BASE, 0.45)],
                 );
+                self.guide
+                    .area(Place::TopBar, ui.max_rect().expand2(vec2(14., 0.)));
                 self.toolbar(ui)
             });
         self.project_strip(ctx);
@@ -361,6 +381,11 @@ impl eframe::App for Studio {
                 panel::Side::Right
             };
             self.thread_sidebar(ctx, side);
+            let place = if self.workspace.browser {
+                Place::Threads
+            } else {
+                Place::Producer
+            };
             SidePanel::new(side, "producer")
                 .default_width(width)
                 .width_range(288.0..=(ctx.screen_rect().width() - 698.).clamp(288., 670.))
@@ -373,6 +398,8 @@ impl eframe::App for Studio {
                     ui.set_width(ui.available_width());
                     let mut content =
                         ui.new_child(UiBuilder::new().id_salt(("session", self.workspace.id)));
+                    let whole = ui.max_rect().expand2(crate::panel::CONSOLE);
+                    self.guide.area(place, whole);
                     self.producer_ui(&mut content);
                 });
         }
@@ -529,11 +556,13 @@ impl eframe::App for Studio {
         self.store_prefs();
         self.dialogs(ctx);
         self.leave_export(ctx);
+        self.guide_finish(ctx);
         self.sync_panel_defaults(auto_panels);
         self.play_control_sound(ctx);
         self.capture(ctx);
         if self.workspace.switched {
             self.workspace.switched = false;
+            self.guide.clear();
             Popup::close_all(ctx);
             ctx.memory_mut(|m| {
                 if let Some(id) = m.focused() {

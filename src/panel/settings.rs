@@ -154,6 +154,17 @@ pub(crate) struct StudioPrefs {
     pub sheet: crate::studio::SheetSetup,
     /// Look for a new Vibe release at launch.
     pub check_updates: bool,
+    /// Producer moves the screen to show something. Off asks every time.
+    pub guide: bool,
+    /// No moving light, glides or bounces.
+    pub calm: bool,
+    /// The first look around was offered. Anyone with older settings knows
+    /// their way already.
+    #[serde(default = "yes")]
+    pub toured: bool,
+}
+fn yes() -> bool {
+    true
 }
 impl Default for StudioPrefs {
     fn default() -> Self {
@@ -185,6 +196,9 @@ impl Default for StudioPrefs {
             record: Default::default(),
             sheet: Default::default(),
             check_updates: true,
+            guide: true,
+            calm: false,
+            toured: false,
         }
     }
 }

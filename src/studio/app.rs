@@ -144,6 +144,7 @@ pub struct Studio {
     pub(crate) meters: crate::mixer::Meters,
     pub(crate) section: Option<super::playback::Section>,
     pub(crate) glow: super::glow::Glow,
+    pub(crate) guide: super::guide::Guide,
     pub roll_focus: bool,
     pub drum_lanes: Vec<(u8, String)>,
     /// The song as it plays, for the spectrum and loudness displays.
@@ -265,6 +266,7 @@ impl Studio {
             section: None,
             trial: None,
             glow: Default::default(),
+            guide: Default::default(),
             roll_focus: true,
             drum_lanes: vec![],
             heard: Default::default(),
@@ -545,6 +547,10 @@ impl Studio {
             }
         }
         s.apply_prefs();
+        if s.producer.studio_prefs().calm {
+            s.wordmark = Wordmark::new(&cc.egui_ctx, true);
+        }
+        s.guide.welcome = s.capture.is_none() && !cfg!(test) && !s.producer.studio_prefs().toured;
         if s.capture.is_none() && !cfg!(test) {
             s.plugged.start(&cc.egui_ctx);
         }

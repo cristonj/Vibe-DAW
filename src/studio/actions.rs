@@ -135,7 +135,10 @@ impl Studio {
         &mut self,
         command: crate::producer::actions::Action,
     ) -> Result<()> {
-        use crate::producer::actions::{Action as A, Export};
+        use crate::producer::{
+            actions::{Action as A, Export},
+            places::Guide,
+        };
         match command {
             A::Play { from, to, tracks } => {
                 if let Some(b) = from {
@@ -230,24 +233,14 @@ impl Studio {
                 self.open_recording()
             }
             A::Select { track, clip } => self.select(track, clip),
-            A::Open { panel, track, clip } => {
-                if let Some(i) = track {
-                    self.select(i, clip)
-                }
-                match panel.as_str() {
-                    "settings" => self.settings_open = true,
-                    "recording" => self.open_recording(),
-                    "lyrics" => self.dock = Dock::Cues,
-                    "piano_roll" => {
-                        self.dock = Dock::Editor;
-                        self.panes.collapsed = false
-                    }
-                    "mixer" => {
-                        self.dock = Dock::Mixer;
-                        self.panes.collapsed = false
-                    }
-                    _ => {}
-                }
+            // A reply without tools asks once it is done.
+            A::Show(show) => {
+                let go = show.resolve(&self.project)?;
+                self.guide.ask(Guide::Show(go));
+            }
+            A::Tour(tour) => {
+                let route = tour.resolve(&self.project)?;
+                self.guide.ask(Guide::Tour(Box::new(route)));
             }
         }
         Ok(())

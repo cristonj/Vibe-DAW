@@ -12,6 +12,7 @@ fn request(text: &str) -> Request {
         clip: Some(1),
         note: None,
         beat: 8.,
+        screen: String::new(),
         skills: Skills::default(),
         audio: false,
         ask: false,

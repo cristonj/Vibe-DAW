@@ -64,7 +64,8 @@ impl Studio {
                         .speed(0.05)
                         .custom_formatter(|v, _| Snap::length_label(v))
                         .custom_parser(Snap::read_length),
-                ));
+                ))
+                .named("Note length");
             }
             label(ui, "Vel");
             self.velocity_field(ui, &mut vel, accent);
@@ -269,6 +270,26 @@ impl Studio {
                 (127 - self.pitch_top) as f32 * row
             });
             self.roll_focus = false;
+        }
+        let seen = vec2(width - key, h - 19.);
+        let content = vec2(w - key, row * rows as f32);
+        let from = vec2(
+            offset,
+            ui.data(|d| d.get_temp::<f32>(zoom_id.with("top")))
+                .unwrap_or((127 - self.pitch_top) as f32 * row),
+        );
+        let lane_of = |pitch: u8| {
+            let i = if drums {
+                lanes.iter().position(|l| l.0 == pitch).unwrap_or(0)
+            } else {
+                usize::from(127 - pitch.min(127))
+            };
+            i as f32 * row
+        };
+        let row_of = |pitch| Rangef::new(lane_of(pitch), lane_of(pitch) + row);
+        if let Some(to) = self.glide_notes(ui.ctx(), from, seen, content, ppb, row_of) {
+            scroll = scroll.scroll_offset(to);
+            self.let_go(ui, follow_id, to.x, width - key, w - key);
         }
         let mut audition = None;
         let mut octave = 0;
@@ -667,6 +688,11 @@ impl Studio {
                     p.rect_stroke(rect, 0., Stroke::new(1.5_f32, ACCENT), StrokeKind::Inside);
                 }
                 light(&p, rect, 0., self.glow.level(Mark::note(c, n)));
+                self.guide.spot(
+                    guide::Spot::Note(c.id.0, n.pitch, n.start.to_bits()),
+                    rect,
+                    p.clip_rect(),
+                );
                 let handles = ids.contains(&i) && ids.len() == 1;
                 if !drums
                     && n.expression.bend_from == 0.

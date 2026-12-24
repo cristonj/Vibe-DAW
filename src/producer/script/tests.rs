@@ -16,6 +16,7 @@ fn script(
         note: None,
         skills: Default::default(),
         beat: 0.,
+        screen: String::new(),
         audio: false,
         ask,
         prompt: "Test".into(),

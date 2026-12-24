@@ -15,6 +15,8 @@ pub const BASE: Color32 = grey(9);
 /// Panel and dialog backgrounds.
 pub const PANEL: Color32 = grey(17);
 /// Menus and floating windows.
+/// How long menus and switches move, in seconds. Zero means nothing moves.
+pub const MOTION: f32 = 0.1;
 pub const FLOATING: Color32 = grey(25);
 /// Text fields and other places to write.
 pub const FIELD: Color32 = grey(27);
@@ -187,7 +189,11 @@ pub(crate) fn theme(ctx: &Context) {
         s.spacing.button_padding = vec2(9., 5.);
         s.spacing.interact_size.y = 27.;
         s.spacing.slider_width = 106.;
-        s.animation_time = if wordmark::motion_allowed() { 0.10 } else { 0. };
+        s.animation_time = if wordmark::motion_allowed() {
+            MOTION
+        } else {
+            0.
+        };
         s.drag_value_text_style = TextStyle::Button;
         s.number_formatter = style::NumberFormatter::new(|value, decimals| {
             crate::units::minus(emath::format_with_decimals_in_range(value, decimals))

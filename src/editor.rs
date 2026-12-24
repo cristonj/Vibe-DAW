@@ -62,5 +62,7 @@ fn inspector(
                 DragValue::new(x).range(range).speed(speed).max_decimals(3)
             });
         });
-    });
+    })
+    .response
+    .grouped(name);
 }

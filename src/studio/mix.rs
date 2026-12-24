@@ -178,7 +178,9 @@ impl Studio {
                             m.mono = mono;
                         }
                     }
-                });
+                })
+                .response
+                .grouped("Channels");
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Sample rate");
                     for &rate in m.format.rates() {
@@ -188,9 +190,12 @@ impl Studio {
                             m.rate = rate;
                         }
                     }
-                });
+                })
+                .response
+                .grouped("Sample rate");
+                let lossy = m.format.lossy();
                 ui.horizontal_wrapped(|ui| {
-                    if m.format.lossy() {
+                    if lossy {
                         ui.label("Bitrate");
                         let max = if m.mono && m.format == Format::Vorbis {
                             192
@@ -221,7 +226,9 @@ impl Studio {
                             }
                         }
                     }
-                });
+                })
+                .response
+                .grouped(if lossy { "Bitrate" } else { "Bit depth" });
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Loudness (LUFS)");
                     for (value, name) in [
@@ -245,7 +252,9 @@ impl Studio {
                                 .range(-70.0..=0.0),
                         ));
                     }
-                });
+                })
+                .response
+                .grouped("Loudness (LUFS)");
                 if m.target.is_some() {
                     ui.label("Peaks stop at −1 dBTP, even if the result is quieter.");
                 }
@@ -268,7 +277,9 @@ impl Studio {
                                     .desired_width(410.),
                                 false,
                             ));
-                        });
+                        })
+                        .response
+                        .grouped(name);
                     }
                     ui.add_enabled_ui(covers, |ui| {
                         ui.horizontal(|ui| {

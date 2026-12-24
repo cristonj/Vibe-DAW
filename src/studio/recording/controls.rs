@@ -104,7 +104,9 @@ pub(super) fn count_in(ui: &mut Ui, count: &mut u32) {
         if audio::muted() {
             ui.colored_label(AMBER, "Speakers muted");
         }
-    });
+    })
+    .response
+    .grouped("Count-in");
 }
 
 /// Sound from a microphone or interface, or notes from a keyboard. True when

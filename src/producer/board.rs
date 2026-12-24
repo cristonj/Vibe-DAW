@@ -1,6 +1,6 @@
 //! What Producer shows while it works: a checklist, and a question that waits for an answer.
 //! Both are ordinary Vibe tools, so every provider's client can use them.
-use super::*;
+use super::{places::Guide, *};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -10,6 +10,10 @@ use std::{
 
 /// Clients give a tool ten minutes. Answer them before they give up.
 const PATIENCE: Duration = Duration::from_secs(9 * 60);
+/// The window looks at every frame. A song that is not in front never answers.
+const NOTICE: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 3000 });
+/// How long someone busy has to choose before Producer explains in words.
+const CHOOSE: Duration = Duration::from_secs(25);
 const MOST_STEPS: usize = 12;
 const MOST_CHOICES: usize = 5;
 
@@ -39,12 +43,16 @@ pub struct Question {
 struct Sheet {
     steps: Vec<Step>,
     asked: Option<(Question, mpsc::Sender<String>)>,
+    guide: Option<Guiding>,
 }
+/// Somewhere to take the musician, waiting for the window. The answer says what
+/// is on screen now, or why nothing moved.
+pub type Guiding = (Guide, mpsc::Sender<std::result::Result<String, String>>);
 /// Shared by the thread that owns the draft and the one that draws.
 #[derive(Clone, Default)]
 pub struct Board(Arc<Mutex<Sheet>>);
 
-fn short(text: &str, most: usize) -> String {
+pub(super) fn short(text: &str, most: usize) -> String {
     text.trim().chars().take(most).collect()
 }
 impl Board {
@@ -61,6 +69,35 @@ impl Board {
     pub fn answer(&self, text: &str) -> bool {
         let asked = self.sheet().asked.take();
         asked.is_some_and(|(_, reply)| reply.send(text.to_owned()).is_ok())
+    }
+    /// The move waiting for this window, once.
+    pub fn take_guide(&self) -> Option<Guiding> {
+        self.sheet().guide.take()
+    }
+    /// Asks the window to move and waits until it has, or has said why not.
+    pub(super) fn guide(&self, guide: Guide, cancel: &dyn Fn() -> bool) -> Result<String> {
+        let (reply, answered) = mpsc::channel();
+        self.sheet().guide = Some((guide, reply));
+        let start = Instant::now();
+        loop {
+            match answered.recv_timeout(Duration::from_millis(30)) {
+                Ok(said) => return said.map_err(|why| anyhow::anyhow!(why)),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    bail!("Something else came up on screen, so nothing moved")
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if cancel() {
+                self.sheet().guide = None;
+                bail!("Cancelled");
+            }
+            if start.elapsed() > NOTICE && self.sheet().guide.take().is_some() {
+                bail!("This song is not in front, so nothing moved. Explain in words");
+            }
+            if start.elapsed() > CHOOSE {
+                return Ok("The musician is busy and has not chosen yet. A Show me button waits for them, so explain in words too".into());
+            }
+        }
     }
     #[cfg(test)]
     pub fn wait_for_test(&self, question: &str, options: &[&str]) -> String {
@@ -138,6 +175,28 @@ mod tests {
         assert!(board.question().is_none());
         assert!(board.ask(&json!({"question":"Again?"}), &|| true).is_err());
         assert!(board.question().is_none());
+    }
+
+    #[test]
+    fn a_move_waits_for_the_window_and_brings_back_what_happened() {
+        let go = || Guide::Show(Default::default());
+        let board = Board::default();
+        let away = board.guide(go(), &|| false).unwrap_err();
+        assert!(away.to_string().contains("not in front"));
+        assert!(board.take_guide().is_none());
+        for answer in [Ok("Showing it"), Err("No room")] {
+            let asking = board.clone();
+            let wait = std::thread::spawn(move || asking.guide(go(), &|| false));
+            let (_, reply) = loop {
+                if let Some(found) = board.take_guide() {
+                    break found;
+                }
+                std::thread::yield_now();
+            };
+            let answer = answer.map(str::to_owned).map_err(str::to_owned);
+            reply.send(answer.clone()).unwrap();
+            assert_eq!(wait.join().unwrap().map_err(|e| e.to_string()), answer);
+        }
     }
 
     #[test]

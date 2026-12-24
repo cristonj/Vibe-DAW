@@ -594,7 +594,9 @@ pub fn latch(ui: &mut Ui, id: Id, r: Rect, key: &str, on: bool, color: Color32) 
         DIM
     };
     centered_text(p, face.center(), key, bold(12.), ink);
-    hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), active, hint));
+    hit.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), active, called(hint))
+    });
     hit.on_hover_text(hint)
 }
 
@@ -920,5 +922,6 @@ pub fn velocity_slider(ui: &mut Ui, value: &mut f32, col: Color32) {
         .on_hover_text(format!(
             "Velocity {} · Shift for fine control",
             crate::units::velocity(*value)
-        ));
+        ))
+        .named("Velocity");
 }

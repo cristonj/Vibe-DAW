@@ -128,13 +128,15 @@ fn tempo(ui: &mut Ui, r: Rect, axis: f32, bpm: &mut f32) -> Response {
     if !editing {
         cell.set_opacity(0.);
     }
-    let hit = cell.add(
-        DragValue::new(bpm)
-            .speed(0.25)
-            .range(30.0..=300.)
-            .max_decimals(2)
-            .update_while_editing(false),
-    );
+    let hit = cell
+        .add(
+            DragValue::new(bpm)
+                .speed(0.25)
+                .range(30.0..=300.)
+                .max_decimals(2)
+                .update_while_editing(false),
+        )
+        .named("Tempo");
     if !editing {
         let p = ui.painter();
         let stacked = r.height() < 25.;
@@ -556,7 +558,7 @@ impl Studio {
             WidgetInfo::labeled(
                 WidgetType::Button,
                 ui.is_enabled(),
-                format!("Time signature {current}"),
+                format!("Time signature · {current}"),
             )
         });
         let hit = hit
@@ -836,7 +838,13 @@ impl Studio {
         let hit = ui
             .interact(clock, ui.id().with("position"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &time));
+        hit.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                ui.is_enabled(),
+                format!("Position · {time}"),
+            )
+        });
         let size = if compact || time.len() > 9 { 14. } else { 17.5 };
         let g = p.layout_no_wrap(time, bold_digits(size), FG);
         let at = pos2(clock.center().x, c.y - line_offset);

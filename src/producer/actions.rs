@@ -1,3 +1,4 @@
+use super::places::{Show, Tour};
 use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -47,11 +48,10 @@ pub enum Action {
     Export {
         kind: Export,
     },
-    Open {
-        panel: String,
-        track: Option<usize>,
-        clip: Option<usize>,
-    },
+    /// Goes somewhere and points at something there.
+    #[serde(alias = "open")]
+    Show(Show),
+    Tour(Tour),
     Record {
         track: Option<usize>,
     },
@@ -75,7 +75,8 @@ impl Action {
             Self::Play { .. }
                 | Self::Stop
                 | Self::Seek { .. }
-                | Self::Open { .. }
+                | Self::Show(_)
+                | Self::Tour(_)
                 | Self::Select { .. }
         )
     }
@@ -102,17 +103,17 @@ mod tests {
     use super::*;
     #[test]
     fn read_only_allows_navigation_but_never_file_actions() {
-        let raw = r#"{"message":"Ready","actions":[{"action":"play"},{"action":"seek","beat":4},{"action":"select","track":0},{"action":"open","panel":"settings"},{"action":"stop"},{"action":"undo"},{"action":"export","kind":"stems"},{"action":"import_audio"},{"action":"record"},{"action":"loop","enabled":false},{"action":"redo"},{"action":"save_version","name":"A"},{"action":"restore_version","title":"B"}]}"#;
+        let raw = r#"{"message":"Ready","actions":[{"action":"play"},{"action":"seek","beat":4},{"action":"select","track":0},{"action":"open","panel":"settings"},{"action":"show","track":0,"highlight":["Pan"]},{"action":"stop"},{"action":"undo"},{"action":"export","kind":"stems"},{"action":"import_audio"},{"action":"record"},{"action":"loop","enabled":false},{"action":"redo"},{"action":"save_version","name":"A"},{"action":"restore_version","title":"B"}]}"#;
         let project = crate::model::Project::demo();
         let p = crate::producer::Proposal::parse(raw, &project, true).unwrap();
-        assert_eq!(p.actions.len(), 5);
+        assert_eq!(p.actions.len(), 6);
         assert!(p.actions.iter().all(Action::read_only));
         assert_eq!(
             crate::producer::Proposal::parse(raw, &project, false)
                 .unwrap()
                 .actions
                 .len(),
-            13
+            14
         );
         assert!(
             serde_json::from_str::<Action>(r#"{"action":"export","kind":"mix","path":"bad"}"#)

@@ -177,6 +177,7 @@ pub(super) struct ContextSelection<'s> {
     pub clip: Option<usize>,
     pub note: Option<usize>,
     pub beat: f32,
+    pub screen: &'s str,
     pub capture_skills: bool,
     pub capture_model: bool,
     pub capture_insert: bool,
@@ -197,6 +198,7 @@ impl ContextSelection<'_> {
             clip: self.clip,
             note: self.note,
             beat: self.beat,
+            screen: self.screen.into(),
             label,
         }
     }
@@ -1082,6 +1084,7 @@ pub(super) fn composer(
                 note,
                 skills: a.active_skills(),
                 beat: if a.audio { a.audio_beat } else { beat },
+                screen: snap.screen,
                 audio: a.audio,
                 ask: a.mode != Mode::Edit,
                 prompt: a.prompt.clone(),

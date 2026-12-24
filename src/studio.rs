@@ -13,6 +13,7 @@ pub(crate) mod floating;
 mod footer;
 pub(crate) mod ghost;
 pub(crate) mod glow;
+pub(crate) mod guide;
 mod history;
 mod import;
 mod inserts;

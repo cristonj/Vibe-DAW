@@ -5,12 +5,16 @@ mod value_menu;
 pub(crate) use value_menu::*;
 mod hardware;
 mod legal;
+mod light;
+mod names;
 mod theme;
 mod widgets;
 pub use action::*;
 use eframe::egui::*;
 pub use hardware::*;
 pub use legal::*;
+pub use light::*;
+pub use names::*;
 pub use theme::*;
 pub use widgets::*;
 
@@ -144,6 +148,7 @@ pub fn title(s: impl Into<String>, size: f32) -> RichText {
 }
 mod wordmark;
 pub use wordmark::Wordmark;
+pub(crate) use wordmark::motion_allowed;
 mod icons;
 pub use icons::{Icon, heading_icon, icon};
 

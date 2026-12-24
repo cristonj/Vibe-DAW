@@ -1,0 +1,487 @@
+top_bar
+	Export
+	File
+	History
+	Master volume
+	Metronome
+	Mute speakers
+	Play or pause
+	Position
+	Record audio
+	Redo
+	Return to the beginning
+	Save
+	Settings
+	Speakers and metering
+	Stop
+	Stop looping
+	Tempo
+	Time signature
+	Toggle Producer
+	Undo
+arrangement
+	Add track
+	Browser
+	Clip
+	Follow playhead
+	Hide track headers
+	Import
+	Mute *
+	Snap
+	Solo *
+	Song key
+	Track *
+	Volume *
+	Zoom
+	Zoom in
+	Zoom out
+piano_roll
+	Automation
+	Clip
+	Collapse editor
+	Draw notes by dragging
+	Duplicate
+	Fit notes
+	Mixer
+	Note length
+	Notes & lyrics
+	Piano roll
+	Rack
+	Show lane
+	Snap
+	Tools
+	Velocity
+	View one octave higher
+	View one octave lower
+	Zoom
+	Zoom in
+	Zoom out
+rack
+	Automation
+	Collapse editor
+	Follow playhead
+	Mixer
+	Mute
+	Next bars
+	Notes & lyrics
+	Piano roll
+	Previous bars
+	Rack
+	Snap
+mixer
+	Automation
+	Channel *
+	Channel effects *
+	Collapse editor
+	Drive *
+	Echo *
+	Highest level
+	Low pass *
+	Mixer
+	Mute *
+	Notes & lyrics
+	Pan *
+	Piano roll
+	Rack
+	Solo *
+	Space *
+	VST 3 plug-ins *
+	Volume *
+	Write
+automation
+	Automation
+	Bypass
+	Clear this lane
+	Collapse editor
+	Draw the curve by dragging
+	Drive
+	Echo
+	Lane tools
+	Low pass
+	Mixer
+	More
+	Notes & lyrics
+	Pan
+	Piano roll
+	Rack
+	Snap
+	Space
+	Volume
+	Write
+	Zoom
+	Zoom in
+	Zoom out
+lyrics
+	Automation
+	Collapse editor
+	Go to
+	Intro
+	Lyric
+	Mixer
+	Note
+	Notes & lyrics
+	Piano roll
+	Prompter
+	Rack
+	Remove
+	Sheet music
+producer
+	Add files, a mention or your voice
+	Hide Producer
+	Model
+	New thread
+	Project history
+	Refresh
+	Rename, pin or manage threads
+	Sign in
+	Threads
+	Toggle thread column
+	Transcribe speech or record audio
+threads
+	All
+	Archived
+	Attention
+	Back to Producer
+	New conversation
+	New project
+	New thread in this project
+	Projects…
+	Working
+browser
+	Close browser
+	Match tempo
+	Preview volume
+file_menu
+	Arrangement
+	Close project
+	Control sounds…
+	Credits
+	Find any action…
+	Fork project
+	Guide
+	History
+	Import audio or MIDI…
+	Keyboard shortcuts…
+	New project
+	Open demo
+	Open…
+	Projects…
+	Save
+	Save as…
+	Settings…
+	Sheet music…
+export_menu
+	All MIDI…
+	Audio mix…
+	DAWproject…
+	Selected MIDI
+	Stems…
+	Vibe project…
+clip_menu
+	Clip name
+	Delete clip
+	Length
+	Listen
+	Loop selection
+	Mute clip
+	Start
+tools_menu
+	Arpeggiate
+	Chop
+	Flip time
+	Ghost notes
+	Glue
+	Groove
+	Humanize
+	Invert pitch
+	Lengths
+	Quantize
+	Snap to project key
+	Strum
+	Tap tempo
+	Transpose
+	Velocity
+speakers
+	Add to favorites
+song_key
+	Blues
+	Detect from notes
+	Dorian
+	Harmonic minor
+	Locrian
+	Lydian
+	Major
+	Major pentatonic
+	Melodic minor
+	Minor
+	Minor pentatonic
+	Mixolydian
+	Phrygian
+effects
+	Close panel
+	Collapse panel
+	Compressor
+	Copy
+	Copy to B
+	Echo
+	Effects *
+	Equalizer
+	Gate
+	High pass
+	Invert L
+	Invert R
+	Limiter
+	Paste
+	Pin in place
+	Presets
+	Reverb
+	Width
+master_effects
+	Close panel
+	Collapse panel
+	Compressor
+	Copy
+	Copy to B
+	Echo
+	Equalizer
+	Gate
+	High pass
+	Invert L
+	Invert R
+	Limiter
+	Master effects
+	Measure loudness
+	Panel options
+	Paste
+	Pin in place
+	Presets
+	Reverb
+	Width
+instrument
+	Add files
+	Close panel
+	Collapse panel
+	Original
+	Pin in place
+	Project samples
+plugins
+	Choose file…
+	Choose folder…
+	Scan installed
+find
+	Close panel
+	Collapse panel
+	Find and replace
+	Match case
+	Next
+	Panel options
+	Pin in place
+	Previous
+	Replace
+history
+	Export
+	History
+	Version
+projects
+	Connect
+	New project
+	Open demo
+	Open file…
+	Projects
+	Recent
+	Recover
+export
+	AAC
+	AIFF
+	Artist
+	Bit depth
+	Channels
+	Choose cover…
+	Choose file…
+	Custom
+	Export audio
+	FLAC
+	Loop
+	Loudness (LUFS)
+	Mono
+	Off
+	Opus
+	Sample rate
+	Selected bars
+	Stereo
+	Title
+	Vorbis
+	WAV
+	Whole song
+sheet_music
+	All
+	As it sounds
+	Bass
+	Concert pitch
+	Current
+	Display
+	Export
+	Fingering
+	Larger
+	Pages
+	Parts
+	Piano
+	Play
+	Scroll
+	Section
+	Selected
+	Sheet music
+	Smaller
+	Title & paper
+teleprompter
+	Back to studio
+	Display settings
+	Loop this line
+	Next line
+	Play
+	Previous line
+	Record audio
+recording
+	Between bars
+	Check levels
+	Count-in
+	Hear the input
+	MIDI keyboard
+	Microphone or instrument
+	New audio track
+	Off
+	Play the song while recording
+	Record
+	Rescan
+record_midi
+	Count-in
+	Keep
+	MIDI keyboard
+	Microphone or instrument
+	Notes already there
+	Off
+	Play with the computer keys
+	Record
+	Record into
+	Replace
+	Snap to the grid
+actions
+	Find any action
+control_sounds
+	Click during playback
+	Click volume
+	Clicks and dial ticks
+	Control sounds
+	Test
+	Velocity
+credits
+	Credits
+settings
+	Audio & MIDI
+	Bars and beats
+	Behavior
+	Center
+	Editing
+	Editor
+	Files & sharing
+	Find
+	Follow playhead
+	Follow style
+	General
+	Interface size
+	Left
+	Lyrics
+	Master effects
+	Minutes
+	Page
+	Panels and sizes
+	Position display
+	Producer
+	Producer side
+	Providers
+	Reduce motion
+	Reset
+	Reset layout
+	Right
+	Settings
+	Shortcuts
+	Timeline zoom
+	Track headers
+	Updates & about
+	Usage
+settings_audio
+	Automatic
+	Buffer
+	Click during playback
+	Click volume
+	Clicks and dial ticks
+	Measure
+	Play
+	Play through
+	Record from
+	Record starts right away
+	Round-trip delay
+	Sample rate
+	Settings
+	System default
+	Test
+	Test the sound
+	Velocity
+settings_editing
+	Arrangement
+	Drums
+	Lyrics
+	New note length
+	New note velocity
+	Notes
+	Settings
+	Snap
+	Suggest what comes next as I edit
+	Velocity
+settings_shortcuts
+	Reset keys
+settings_producer
+	Expand work logs
+	Listen to the song
+	Open
+	Research and samples from the web
+	Settings
+	Show things on screen
+	Skills folder
+settings_providers
+	Refresh
+	Settings
+	Sign in
+	Use Anthropic
+	Use Google
+	Use OpenAI
+settings_usage
+	All time
+	Settings
+settings_files
+	Clear
+	Clear recents
+	GitHub
+	Open
+	Open songs
+	Recent projects
+	Reopen last project at launch
+	Samples from the web
+	Settings
+	Settings folder
+	Threads
+	Version history
+	Vibe Connect
+settings_about
+	All settings
+	Check for Vibe updates at launch
+	Check now
+	Guide
+	Licenses
+	Look around
+	Open
+	Report a problem
+	Restore defaults
+	Settings
+	Start
+	What’s new

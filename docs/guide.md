@@ -49,6 +49,8 @@ Vibe checks GitHub for a new release when it starts. When one is out, an **Updat
 
 ## First session
 
+The first time Vibe opens, it offers a two-minute look around: playing the demo, tracks and clips, the editor and mixer, recording, sounds and signing in to an AI app for Producer. Each step waits for you to do it or press **Next**. **Back** returns to the step before and **Show me** does it for you. **Skip**, **Skip tour** or **Esc** leaves at any point. Take it again from **Settings → Updates & about → Look around**, or type "show me around" in **Find any action**.
+
 1. **Play the demo.** Press **Space** to play or pause Afterglow. **Home** stops and goes back to where playback started. Press it again for bar 1.
 2. **Move around.** Click a ruler to seek immediately. Drag the timeline or piano roll ruler to preview a position while the music keeps playing, then release to jump there. **Metronome** (**K**) clicks on every beat with a higher click on the first beat of the bar, following meter and tempo changes. Right-click it for its volume or to hear it only while recording. It is never part of an export. **Loop** repeats the bar range shown above the timeline. Open that range to change it or adjust swing. **Whole song** beside it appears when the loop is shorter than the song and sets it back. Click the speaker to mute everything you hear, keys and previews included, and again to bring it back. This never changes the song or its exports. The slider beside it is the volume of the whole song, the same as the **Master** fader in the mixer. It is in the top bar, or at the bottom of a narrow window. Double-click it for 0 dB, or hold **Shift** while dragging for small steps. Click the number for an exact volume, presets and your own favorites, which the bookmark adds and removes.
 3. **Start your own.** **File → New project** opens a blank session. Choose **+ Add track**, drag in files or use **Import**. Several files come in together as one undo step. Files dropped on the arrangement land at that bar, and audio joins the audio track under the pointer when it has room. With **Import**, audio starts at the playhead and MIDI becomes editable tracks from beat zero.
@@ -463,6 +465,23 @@ Producer can write tracks, sampled audio clips, MIDI clips, note changes, drum p
 - **Check the mix.** Set the playhead, choose **Paperclip → Attach mix**. Try “In the first four bars, what competes with the bass? Give me one change to audition.”
 
 **Attach mix** is off by default and resets after each send. It sends up to 12 seconds of mono WAV from the position captured when attached, along with its peak and RMS levels. Vibe attaches audio only when the Codex model or Antigravity client advertises audio input. Client versions and model access vary, and a declined attachment stops the request. Producer reviews audio and proposes editable parts. Vibe synthesizes and mixes the sound locally. Treat its mix advice as a starting point and judge the result by ear.
+
+### Let Producer show you
+
+Ask where something is or how to do it, and Producer opens the right place and outlines it. The music, your selection and undo are left alone. Try:
+
+- "Where do I change how loud my export is?"
+- "Show me the notes that clash in the chorus."
+- "How do I make the bass duck under the kick? Walk me through it."
+- "Give me a tour of the mixer using this song."
+
+**Back** in the line at the bottom returns to where you were. Scroll or press a key and the view stops moving. If you are in the middle of something, Vibe asks first with **Show me** and **Not now**. After **Not now** a button stays in the chat.
+
+Longer answers come as a tour, a few steps you do yourself in your own song. **Show me** on a step makes that change for you, and one undo takes it back. **Save tour** on the last step keeps it, and **Find any action** runs it again.
+
+**Settings → Behavior → Show things on screen** sets whether Vibe goes there by itself or always asks. **Settings → General → Reduce motion** turns off the gliding and drawing.
+
+**Find any action** also finds controls. Type what you are looking for, such as "loudness", and choose the **Show** line to be taken to it.
 
 ### Working at the same time
 

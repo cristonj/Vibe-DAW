@@ -91,6 +91,7 @@ fn pan(
     if !automated {
         *value = displayed;
     }
+    let hit = hit.named("Pan");
     let t = (auto.unwrap_or(*value) + 1.) * 0.5;
     let v = if automated {
         t
@@ -171,7 +172,7 @@ fn fader(
         pos2(x - 20., r.top() - 10.),
         pos2(x + 20., r.bottom() + 10.),
     );
-    let resp = mixer_hit(ui, target, id, automated, CursorIcon::ResizeVertical);
+    let resp = mixer_hit(ui, target, id, automated, CursorIcon::ResizeVertical).named("Volume");
     let old = fader_place(*db);
     let t = if automated {
         old
@@ -249,7 +250,7 @@ fn knob(
         *value
     };
     let previous_norm = norm;
-    let mut hit = mixer_hit(ui, r, id, automated, CursorIcon::ResizeVertical);
+    let mut hit = mixer_hit(ui, r, id, automated, CursorIcon::ResizeVertical).named(label);
     if !automated {
         hit = hit.on_hover_text("Drag vertically · Shift for precision · double-click to reset");
     }
@@ -323,6 +324,7 @@ impl Studio {
         raised(p, fx, 7.into(), PANEL.lerp_to_gamma(RAISED, 0.45), false);
         heading_icon(p, fx.min + vec2(21., 18.), Icon::Sliders, FG);
         let t = &mut self.project.tracks[self.track];
+        let _owner = owner(&t.name);
         let key = Rect::from_center_size(fx.right_top() + vec2(-37., 17.), vec2(58., 24.));
         let hit = ui.interact(key, ui.id().with("vst-rack"), Sense::click());
         let failure = t
@@ -356,7 +358,7 @@ impl Studio {
         if !on {
             icon(p, face.center() - vec2(18., 0.), Icon::Plus, ink);
         }
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "VST 3 plug-ins"));
+        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, called("VST 3 plug-ins")));
         if hit
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text("Manage VST 3 instruments and effects")
@@ -445,6 +447,11 @@ impl Studio {
                 .show(ui, |ui| {
                     let size = vec2(width * count as f32, tall);
                     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
+                    let strips = self.project.tracks.iter().map(|t| t.id.0);
+                    if let Some(i) = self.guide.strip_wanted(strips) {
+                        let r = strip_at(area.min + vec2(width * i as f32, 0.));
+                        ui.scroll_to_rect(r, None);
+                    }
                     for i in 0..count {
                         let r = strip_at(area.min + vec2(width * i as f32, 0.));
                         if ui.is_rect_visible(r) {
@@ -582,8 +589,10 @@ impl Studio {
             );
             &caption
         };
+        let _owner = owner(name);
         let hit = ui
             .interact(header, id, Sense::click_and_drag())
+            .named("Channel")
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(name);
         let ink = if hit.hovered() { c } else { FG };
@@ -634,6 +643,10 @@ impl Studio {
 
         let mark = idx.map_or(Mark::Master, |j| Mark::Mix(self.project.tracks[j].id.0));
         light(ui.painter(), face, 7., self.glow.level(mark));
+        if let Mark::Mix(id) = mark {
+            self.guide
+                .spot(guide::Spot::Strip(id), face, ui.clip_rect());
+        }
         let lane;
         let mut handle = (None, Target::Volume);
         let (value, reading) = if master {

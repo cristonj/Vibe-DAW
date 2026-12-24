@@ -403,6 +403,7 @@ impl Request {
             "selection":{"tracks":tracks_selected,"clips":clips_selected.iter().map(|&(track,clip)|json!({"track":track,"clip":clip})).collect::<Vec<_>>(),
                 "notes_in_primary_clip":notes_selected,"range_beats":range,
                 "track":track.map(|_|self.track),"clip":clip.and(self.clip),"note":note,
+                "screen":self.screen,
                 "note_absolute_start":note.and_then(|i|clip.map(|c| c.start+c.notes[i].start)),"playhead":self.beat},
             "excerpt":wav.map(|bytes|meters(bytes,self.beat,p.bpm)).transpose()?,
             "name_thread":self.history.is_empty() && self.conversation.is_none_or(|(_,n)| n==0),
@@ -432,6 +433,7 @@ pub(super) fn reference(topic: &str) -> Result<Value> {
         "script" => include_str!("script.md"),
         "actions" => include_str!("actions.md"),
         "sampling" => include_str!("sampling.md"),
+        "showing" => include_str!("showing.md"),
         "edits" => edits,
         name => {
             ensure!(
@@ -442,7 +444,7 @@ pub(super) fn reference(topic: &str) -> Result<Value> {
             let line = edits
                 .lines()
                 .find(|l| l.contains(&key))
-                .context("Unknown operation. Read edits, script, actions or sampling.")?;
+                .context("Unknown operation. Read edits, script, actions, sampling or showing.")?;
             let common = edits
                 .lines()
                 .find(|l| l.starts_with("EVERYTHING ELSE"))

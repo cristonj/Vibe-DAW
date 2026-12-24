@@ -39,7 +39,8 @@ pub(crate) fn grid_choice(
 ) {
     let button = ui
         .add(InkButton::new(label).min_size(vec2(63., 0.)).dropdown())
-        .on_hover_text(tooltip);
+        .on_hover_text(tooltip)
+        .named(&format!("Snap · {label}"));
     if open {
         Popup::open_id(&button.ctx, Popup::default_response_id(&button));
     }

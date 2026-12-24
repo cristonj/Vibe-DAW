@@ -177,7 +177,13 @@ impl Studio {
             12.,
             ink,
         );
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &now));
+        hit.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                ui.is_enabled(),
+                format!("Speakers and metering · {now}"),
+            )
+        });
         if self.capture_target("volume") {
             Popup::open_id(ui.ctx(), Popup::default_response_id(&hit));
             self.speakers.muted = true;

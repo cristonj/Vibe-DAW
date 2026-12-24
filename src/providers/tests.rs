@@ -431,6 +431,7 @@ fn request(audio: bool) -> Request {
         note: None,
         skills: Default::default(),
         beat: 1.,
+        screen: String::new(),
         audio,
         ask: false,
         prompt: "Listen".into(),

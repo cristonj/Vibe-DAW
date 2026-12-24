@@ -164,7 +164,10 @@ pub(super) fn highest(ui: &mut Ui, id: Id, at: Rect, reading: &Reading, master: 
         // Tracks have room above 0 dB. Only the master can clip.
         (_, _, false) => format!("Over 0 dB. Highest {highest}. Click to reset."),
     };
-    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &about));
+    hit.widget_info(|| {
+        let name = format!("Highest level · {about}");
+        WidgetInfo::labeled(WidgetType::Button, true, called(&name))
+    });
     hit.on_hover_text(about).clicked()
 }
 /// How many decibels an effect takes off, growing from the right.

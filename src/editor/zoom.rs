@@ -157,6 +157,29 @@ impl Studio {
         to
     }
 
+    /// Something else moved this timeline, so it stops following the playhead
+    /// until the two meet again.
+    pub(super) fn let_go(&self, ui: &Ui, id: Id, offset: f32, room: f32, content: f32) {
+        let head = self.cursor_beat();
+        ui.data_mut(|d| {
+            let ppb = content / self.timeline_beats().max(1.);
+            d.insert_temp(
+                id,
+                Page {
+                    offset,
+                    room,
+                    content,
+                    locked: false,
+                    ahead: head * ppb > offset + room * 0.5,
+                    held: false,
+                    playing: self.rolling(),
+                    mode: self.follow_mode,
+                    moved: true,
+                },
+            );
+        });
+    }
+
     /// Records the offset ScrollArea actually settled on after Follow moved it,
     /// so clamping near the end of a song or closing a side panel never looks
     /// like a manual scroll on the next frame.
@@ -268,7 +291,11 @@ fn zoom_controls(ui: &mut Ui, zoom: &mut f32, min: f32, fit: f32) {
     let face = key_face(p, r, &hit, RAISED, false);
     let text = format!("{:.0}%", *zoom * 100.);
     hit.widget_info(|| {
-        WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), format!("Zoom {text}"))
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            format!("Zoom · {text}"),
+        )
     });
     let g = p.layout_no_wrap(text, bold(13.), FG);
     p.galley(ink_origin(&g, face.center(), Align::Center), g, FG);

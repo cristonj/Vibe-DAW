@@ -183,6 +183,7 @@ impl Studio {
                         ..a.active_skills()
                     },
                     beat: 0.,
+                    screen: "Sent from the phone. The computer may be out of sight.".into(),
                     audio: false,
                     ask: false,
                     prompt: text.into(),
