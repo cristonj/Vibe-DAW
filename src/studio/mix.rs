@@ -384,7 +384,9 @@ mod tests {
         let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
         let mut frame = eframe::Frame::_new_kittest();
         s.mix.open = true;
+        // Open already for this song, or it would look for the real FFmpeg.
         s.mix.was_open = true;
+        s.mix.song = Some(s.workspace.id);
         s.mix.ffmpeg = Some(false);
         let mut run = |s: &mut Studio, events: Vec<Event>| {
             ctx.run(
