@@ -1,7 +1,15 @@
 //! The rack: steps for every instrument and drum side by side.
 use super::*;
-use crate::edit::{RackRow, fill_rack_row, rack_rows, rack_step, set_rack_step};
+use crate::{
+    edit::{
+        RackPattern, RackRow, fill_pattern_row, fill_rack_row, rack_rows, rack_step,
+        set_pattern_step, set_rack_step,
+    },
+    model::HexId,
+};
 use std::collections::HashMap;
+
+mod patterns;
 
 const ROW: f32 = 28.;
 const MAX_STEPS: usize = 128;
@@ -22,6 +30,12 @@ pub(crate) struct Rack {
     kept: Vec<(u64, RackRow)>,
     /// Whether the current stroke sets or clears steps.
     stroke: Option<bool>,
+    /// The pattern on screen and the beat where the copy being edited starts.
+    pattern: Option<HexId>,
+    place: f32,
+    /// Where the steps are on screen.
+    #[cfg(test)]
+    grid: Rect,
 }
 impl Default for Rack {
     fn default() -> Self {
@@ -34,10 +48,31 @@ impl Default for Rack {
             pitches: HashMap::new(),
             kept: vec![],
             stroke: None,
+            pattern: None,
+            place: 0.,
+            #[cfg(test)]
+            grid: Rect::NOTHING,
         }
     }
 }
+/// Sets one step of the pattern on screen, or of the song.
+fn put(
+    p: &mut Project,
+    pattern: Option<(HexId, f32)>,
+    row: (usize, u8),
+    beat: f32,
+    step: f32,
+    velocity: Option<f32>,
+) -> anyhow::Result<Option<usize>> {
+    match pattern {
+        Some((id, start)) => set_pattern_step(p, id, start, row, beat - start, step, velocity),
+        None => set_rack_step(p, row, beat, step, velocity),
+    }
+}
 impl Rack {
+    fn target(&self) -> Option<(HexId, f32)> {
+        self.pattern.map(|id| (id, self.place))
+    }
     fn rows(&mut self, p: &Project) -> Vec<RackRow> {
         let mut rows = rack_rows(p, |id| self.pitches.get(&id).copied());
         self.kept
@@ -66,10 +101,37 @@ impl Rack {
 }
 
 impl Studio {
-    fn rack_tools(&mut self, ui: &mut Ui, last: u32) {
+    #[cfg(test)]
+    pub(crate) fn rack_shows(&self) -> Option<HexId> {
+        self.rack.pattern
+    }
+    #[cfg(test)]
+    pub(crate) fn rack_grid(&self) -> Rect {
+        self.rack.grid
+    }
+    fn rack_tools(
+        &mut self,
+        ui: &mut Ui,
+        last: u32,
+        pattern: Option<&RackPattern>,
+        range: std::ops::Range<f32>,
+    ) {
         ui.horizontal(|ui| {
-            let rack = &mut self.rack;
             ui.spacing_mut().item_spacing.x = 4.;
+            let tight = ui.available_width() < patterns::TIGHT;
+            self.rack_bar(ui, pattern, range);
+            ui.add_space(8.);
+            if let Some(r) = pattern {
+                self.rack_places(ui, r);
+                ui.add_space(8.);
+                let label = Snap::from(self.rack.shown).label();
+                let same = Some("Same as editor");
+                menu::grid_choice(ui, &mut self.rack.step, &label, same, "Step length", false);
+                ui.add_space(8.);
+                self.rack_loop(ui, r, tight);
+                return;
+            }
+            let rack = &mut self.rack;
             if ui
                 .add_enabled(rack.first > 1, InkButton::new("‹"))
                 .on_hover_text("Previous bars")
@@ -125,6 +187,7 @@ impl Studio {
             });
             return;
         }
+        let pattern = self.rack_pattern();
         let last = self.project.meter.bar_before(MAX_BEATS);
         let bar = self.project.meter.bar_at(self.cursor_beat());
         if self.rack.first == 0 {
@@ -136,17 +199,22 @@ impl Studio {
         }
         self.rack.first = self.rack.first.clamp(1, last);
         let meter = self.project.meter.clone();
-        let from = meter.bar_start(self.rack.first);
-        let to = meter
-            .bar_end((self.rack.first + self.rack.bars - 1).min(last))
-            .min(MAX_BEATS);
+        let (from, to) = match &pattern {
+            Some(r) => (self.rack.place, self.rack.place + r.length),
+            None => (
+                meter.bar_start(self.rack.first),
+                meter
+                    .bar_end((self.rack.first + self.rack.bars - 1).min(last))
+                    .min(MAX_BEATS),
+            ),
+        };
         // Very short steps over many bars would be too thin to click.
         let mut step = self.rack.step.unwrap_or(self.snap).step().clamp(0.125, 2.);
         while (to - from) / step > MAX_STEPS as f32 {
             step *= 2.;
         }
         self.rack.shown = step;
-        self.rack_tools(ui, last);
+        self.rack_tools(ui, last, pattern.as_ref(), from..to);
         ui.add_space(2.);
         let steps = ((to - from) / step - 1e-3).ceil().max(1.) as usize;
         let names = if ui.available_width() < 620. {
@@ -164,6 +232,10 @@ impl Studio {
                 let grid =
                     Rect::from_min_max(area.min + vec2(names, 0.), area.max - vec2(0., bottom));
                 let cell = grid.width() / steps as f32;
+                #[cfg(test)]
+                {
+                    self.rack.grid = grid;
+                }
                 let first = (viewport.top() / ROW).floor().max(0.) as usize;
                 let until = ((viewport.bottom() / ROW).ceil().max(0.) as usize).min(rows.len());
                 for k in first..until {
@@ -193,7 +265,16 @@ impl Studio {
                         ui.painter().rect_filled(r, 3., fill);
                     }
                 }
-                let cursor = (self.cursor_beat() - from) / (to - from);
+                // Every copy of a pattern plays the same steps.
+                let mut cursor = self.cursor_beat();
+                if let Some(r) = &pattern {
+                    let places = r.places(&self.project);
+                    let heard = |at: &&f32| (**at..**at + r.length).contains(&cursor);
+                    if let Some(at) = places.iter().find(heard) {
+                        cursor += from - at;
+                    }
+                }
+                let cursor = (cursor - from) / (to - from);
                 if (0.0..1.).contains(&cursor) {
                     let x = grid.left() + grid.width() * cursor;
                     ui.painter()
@@ -212,21 +293,43 @@ impl Studio {
                     )
                 };
                 self.rack_velocity(&hit, &rows, step, place);
-                let down = ui.input(|i| i.pointer.primary_down());
-                if !down {
+                let (left, right, by) = ui.input(|i| {
+                    let p = &i.pointer;
+                    (p.primary_down(), p.secondary_down(), p.delta())
+                });
+                // The right button clears once it moves, and opens a menu when
+                // it does not.
+                let wipes = right && hit.dragged_by(PointerButton::Secondary);
+                if !left && !right {
                     self.rack.stroke = None;
-                } else if hit.is_pointer_button_down_on()
+                } else if (left || wipes)
+                    && hit.is_pointer_button_down_on()
                     && let Some(pos) = hit.interact_pointer_pos()
                     && (self.rack.stroke.is_some() || grid.contains(pos))
                 {
-                    let (k, beat) = place(pos);
-                    let row = &rows[k];
-                    let old = rack_step(&self.project.tracks[row.track], row.pitch, beat, step);
-                    let begins = self.rack.stroke.is_none();
-                    let on = *self.rack.stroke.get_or_insert(old.is_none());
-                    if on != old.is_some() {
-                        self.rack_stroke(row, beat, step, on, begins);
+                    if wipes {
+                        self.rack.stroke = Some(false);
                     }
+                    // A quick stroke passes over steps between two frames.
+                    let begun = self.rack.stroke.is_some();
+                    let back = if begun { by } else { Vec2::ZERO };
+                    let jumps = (back.x.abs() / cell).max(back.y.abs() / ROW).ceil() as usize;
+                    for n in (0..=jumps).rev() {
+                        let part = n as f32 / jumps.max(1) as f32;
+                        let (k, beat) = place(pos - back * part);
+                        let row = &rows[k];
+                        let old = rack_step(&self.project.tracks[row.track], row.pitch, beat, step);
+                        let begins = self.rack.stroke.is_none();
+                        let on = *self.rack.stroke.get_or_insert(old.is_none());
+                        if on != old.is_some() {
+                            self.rack_stroke(row, beat, step, on, begins);
+                        }
+                    }
+                }
+                if right && hit.is_pointer_button_down_on() {
+                    // From the press on, so that the stroke is one undo step.
+                    // Picking the clips it changes lets go of the eraser.
+                    self.eraser = Some(draw::Eraser::Armed);
                 }
             });
     }
@@ -234,7 +337,9 @@ impl Studio {
     fn rack_stroke(&mut self, row: &RackRow, beat: f32, step: f32, on: bool, begins: bool) {
         let velocity = on.then_some(self.velocity);
         let mut next = self.project.clone();
-        match set_rack_step(&mut next, (row.track, row.pitch), beat, step, velocity) {
+        let to = self.rack.target();
+        let at = (row.track, row.pitch);
+        match put(&mut next, to, at, beat, step, velocity) {
             Ok(clip) => {
                 self.project = next;
                 if begins {
@@ -244,6 +349,10 @@ impl Studio {
                     if on {
                         self.audition_note(row.pitch, self.velocity);
                     }
+                }
+                if let Some(r) = self.rack_pattern() {
+                    let first = clip.map(|j| (row.track, j));
+                    self.pick_place(&r, self.rack.place, first);
                 }
             }
             Err(e) => self.status = e.to_string(),
@@ -276,15 +385,17 @@ impl Studio {
             if (percent - velocity * 100.).abs() > 0.01 {
                 let v = Some(percent / 100.);
                 let at = (row.track, row.pitch);
+                let to = self.rack.target();
                 self.arrange_edit(|p| {
-                    set_rack_step(p, at, beat, step, v)?;
+                    put(p, to, at, beat, step, v)?;
                     Ok("Changed a step".into())
                 });
             }
             if menu_item(ui, "Clear step", None) {
                 let at = (row.track, row.pitch);
+                let to = self.rack.target();
                 self.arrange_edit(|p| {
-                    set_rack_step(p, at, beat, step, None)?;
+                    put(p, to, at, beat, step, None)?;
                     Ok("Cleared a step".into())
                 });
             }
@@ -349,7 +460,13 @@ impl Studio {
             ] {
                 if menu_item(ui, name, None) {
                     let range = range.clone();
-                    self.arrange_edit(|p| fill_rack_row(p, at, range, step, every, velocity));
+                    let to = self.rack.target();
+                    self.arrange_edit(|p| match to {
+                        Some((id, start)) => {
+                            fill_pattern_row(p, id, start, at, step, every, velocity)
+                        }
+                        None => fill_rack_row(p, at, range, step, every, velocity),
+                    });
                 }
             }
             if !drums {

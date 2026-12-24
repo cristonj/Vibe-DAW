@@ -542,6 +542,19 @@ impl Studio {
                 Ok("words" | "prompter" | "rest") => s.lyric_example(),
                 Ok("cues") => s.dock = Dock::Cues,
                 Ok("rack") => s.dock = Dock::Rack,
+                Ok("pattern" | "rackmenu") => {
+                    s.arrange_edit(|p| {
+                        let id = crate::edit::rack_pattern_from(p, 0., 8.)?;
+                        crate::edit::rename_rack_pattern(p, id, "Verse beat")?;
+                        Ok(String::new())
+                    });
+                    if let Some(r) = crate::edit::rack_patterns(&s.project).first() {
+                        s.open_rack_pattern(r.id);
+                    }
+                    if std::env::var("VIBE_VIEW").as_deref() == Ok("pattern") {
+                        s.library.show_patterns();
+                    }
+                }
                 Ok("lyrics") => {
                     s.dock = Dock::Cues;
                     s.selected_cue = 1;

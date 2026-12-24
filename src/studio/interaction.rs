@@ -11,6 +11,7 @@ mod grid;
 mod keys;
 mod metronome;
 mod mixer;
+mod rack;
 mod song_key;
 mod tempo;
 

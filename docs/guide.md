@@ -190,7 +190,7 @@ The menu with the track's name picks whose lanes you see. **Master** is at the t
 
 Turn on **Write** and play the song to record fader, knob and controller moves as automation. To use a hardware knob, right-click a control in Vibe, choose **Learn controller** and move the knob.
 
-Open **Rack** to see every instrument's steps for the same bars together and program them in one place.
+Open **Rack** to see every instrument's steps for the same bars together and program them in one place. [Patterns](#reuse-patterns) can hold the whole rack.
 
 Click to add a point. Drag it to change the value or timing, holding **Shift** for free timing. Right-click a point to delete it or set the curve to the next point to linear, hold, ease in, ease out or smooth. A dot beside a tab means that lane has points. Press **B** or click the pencil to draw a curve by dragging. A stroke replaces what it passes over and keeps only the points it needs. The track's other lanes show faintly behind the one you edit. Click a name to switch to it. The lane also shows over the clips in the arrangement, so you can line it up with them. **Lane tools** copies or pastes a whole envelope, moves the points between two places in the song, and removes points the curve can do without. Places are written as bar, beat and sixteenth. They start with the bars you selected, then the loop, then the whole song. Pasting into another parameter scales the envelope to its range. Turn the dial to edit the selected point or write at the playhead. The first and last values hold outside the drawn section. **Bypass** lets you compare the curve with the static mix. Clicking an automated mixer control opens its lane.
 
@@ -198,7 +198,15 @@ Click to add a point. Drag it to change the value or timing, holding **Shift** f
 
 ### Reuse patterns
 
-**Browser → Patterns** lists each phrase once, with its track and how often the song uses it. Click one to open it. Drag it onto a track, or use its add button, for a linked copy: an edit to one copy changes them all. Right-click to rename every copy. A linked pattern stays in the list after its last clip is gone, marked **Not in song**, until you delete it there. **New pattern** starts an empty one on the selected track.
+**A pattern for the whole rack.** Open **Rack** and choose **New pattern** from the menu at the left. Draw steps on any instrument or drum. **Add after** plays the pattern once more, and every copy changes when you change one. A track you add later joins every copy. **Loop** repeats only this pattern while you work on it.
+
+- **New variation after it** makes a copy that you can change without touching the original, such as a fill.
+- **Make one from these bars** turns bars that already play into a pattern. The song sounds the same.
+- **1, 2, 4 or 8 bars** sets its length. A longer pattern repeats what it had. A shorter one keeps the beginning.
+- The arrows step between its copies. Drag a copy in the arrangement and all of its tracks move together.
+- Drag across the steps to draw them in one stroke, or with the right button to clear them.
+
+**Browser → Patterns** lists the patterns for the whole rack first, then each phrase on a single track, with how often the song uses it. Click one to open it. Drag it onto a track, or use its add button, for a linked copy: an edit to one copy changes them all. Right-click to rename every copy. A linked pattern stays in the list after its last clip is gone, marked **Not in song**, until you delete it there. **New pattern** starts an empty one on the selected track.
 
 ### Play an instrument or add effects with VST 3
 
