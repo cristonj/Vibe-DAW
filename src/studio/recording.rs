@@ -238,7 +238,7 @@ impl Recorder {
                 let shown =
                     clock.beat(clock.seconds(beat as f64) + opts.lead as f64 / 1000.) as f32;
                 prompter::stage(ui, rect, project, shown, opts);
-                ui.label(project.meter.position(beat.max(0.)));
+                ui.label(project.meter.place(beat.max(0.)));
             } else {
                 ui.add_enabled_ui(!active, |ui| {
                     ui.horizontal(|ui| {
@@ -311,7 +311,7 @@ impl Recorder {
                 DIM,
             );
             let written = self.live.as_ref().map_or(0, Capture::frames);
-            let remaining = timer(limit.saturating_sub(written) as f32 / rate as f32);
+            let remaining = units::minutes(limit.saturating_sub(written) as f64 / rate as f64);
             let used = self.room.used_minutes();
             let cap = files::max_audio_minutes();
             let budget = if used >= 0.05 {
@@ -718,7 +718,7 @@ impl Studio {
             return;
         }
         let r = &mut self.recording;
-        let position = self.project.meter.position(if r.plan.punch {
+        let position = self.project.meter.place(if r.plan.punch {
             self.project.meter.bar_start(r.plan.from.max(1))
         } else {
             r.start

@@ -337,7 +337,7 @@ fn cue_list(
     {
         view.pasting = true;
     }
-    let position = format!("at {}", place(&view.meter, playhead));
+    let position = format!("at {}", view.meter.place(playhead));
     if head.available_width() >= position.len() as f32 * 7. + 8. {
         text(
             ui.painter(),

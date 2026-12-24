@@ -164,6 +164,12 @@ impl Studio {
             self.panes.track_height = Some(next);
             row = next;
         }
+        // The last row in view is a whole one, so the divider never cuts through
+        // a name. Rows give or take a few points to fill the space.
+        let space = room(w > width) - 32. - cue_h;
+        if visible.tracks.len() as f32 * row > space {
+            row = (space / (space / row).round().max(1.)).clamp(28., 220.);
+        }
         let rows = folders::Rows::new(ui.ctx(), visible, row);
         let h = height.max(32. + cue_h + rows.height);
         let previous = std::mem::replace(&mut ui.spacing_mut().scroll, bars);
@@ -271,7 +277,7 @@ impl Studio {
                             &header,
                             mid + vec2(17., 0.),
                             Align::Min,
-                            "Notes & lyrics",
+                            "Markers",
                             FontId::proportional(12.),
                             DIM,
                         );
@@ -1167,5 +1173,5 @@ fn volume(ui: &Ui, id: Id, r: Rect, db: &mut f32, col: Color32) {
     }
     let active = hit.hovered() || hit.dragged();
     slider_thumb(ui.painter(), r, next, col, active, false);
-    hit.on_hover_text(format!("Volume {db:.1} dB · Double-click for 0 dB"));
+    hit.on_hover_text(format!("Volume {} · Double-click for 0 dB", units::db(*db)));
 }

@@ -336,24 +336,20 @@ fn running(ctx: &Context, s: &mut Studio, job: Job) {
     let result = (job.tab == s.tab()).then(|| job.work.poll()).flatten();
     let Some(result) = result else {
         let mut cancel = false;
-        Window::new(&job.work.label)
-            .id(Id::new("audio-work"))
-            .resizable(false)
-            .collapsible(false)
-            .show(ctx, |ui| {
-                let note = progress.note();
-                if !note.is_empty() {
-                    ui.label(note);
-                }
-                ui.horizontal(|ui| {
-                    ui.add(
-                        ProgressBar::new(progress.get())
-                            .desired_width(140.)
-                            .show_percentage(),
-                    );
-                    cancel = ui.ink_button("Cancel").clicked();
-                });
+        notice_window(ctx, Id::new("audio-work"), &job.work.label, |ui| {
+            let note = progress.note();
+            if !note.is_empty() {
+                ui.label(note);
+            }
+            ui.horizontal(|ui| {
+                ui.add(
+                    ProgressBar::new(progress.get())
+                        .desired_width(140.)
+                        .show_percentage(),
+                );
+                cancel = ui.ink_button("Cancel").clicked();
             });
+        });
         ctx.request_repaint_after(std::time::Duration::from_millis(80));
         if cancel {
             progress.cancel();
@@ -385,22 +381,18 @@ fn held(ctx: &Context, s: &mut Studio) {
         return;
     }
     let (mut anyway, mut again, mut discard) = (false, false, false);
-    Window::new(&h.label)
-        .id(Id::new("audio-work-held"))
-        .resizable(false)
-        .collapsible(false)
-        .show(ctx, |ui| {
-            ui.label(if h.clash {
-                "Your edits since it started clash with the result."
-            } else {
-                "What it was made from changed while it ran."
-            });
-            ui.horizontal(|ui| {
-                anyway = !h.clash && ui.ink_button("Use it anyway").clicked();
-                again = h.edit.again.is_some() && ui.ink_button("Run again").clicked();
-                discard = ui.ink_button("Discard").clicked();
-            });
+    notice_window(ctx, Id::new("audio-work-held"), &h.label, |ui| {
+        ui.label(if h.clash {
+            "Your edits since it started clash with the result."
+        } else {
+            "What it was made from changed while it ran."
         });
+        ui.horizontal(|ui| {
+            anyway = !h.clash && ui.ink_button("Use it anyway").clicked();
+            again = h.edit.again.is_some() && ui.ink_button("Run again").clicked();
+            discard = ui.ink_button("Discard").clicked();
+        });
+    });
     if anyway {
         let edit = Edit {
             reads: Reads::Nothing,

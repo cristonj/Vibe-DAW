@@ -151,11 +151,7 @@ impl MeterMap {
             (in_bar % unit * 4.) as u32 + 1,
         )
     }
-    pub fn position(&self, quarter: f32) -> String {
-        let (bar, beat, sub) = self.parts(quarter);
-        format!("{bar:03}.{beat}.{sub}")
-    }
-    /// The same without padding, for text that does not have to hold still.
+    /// How every panel writes a place in the song. Digits of one width hold it still.
     pub fn place(&self, quarter: f32) -> String {
         let (bar, beat, sub) = self.parts(quarter);
         format!("{bar}.{beat}.{sub}")
@@ -297,8 +293,8 @@ mod tests {
         p.set_meter(4, Some(Signature::new(5, 4)))?;
         p.validate()?;
         assert_eq!(p.loop_end, 15.);
-        assert_eq!(p.meter.position(6.25), "002.7.2");
-        assert_eq!(p.meter.position(6.5), "003.1.1");
+        assert_eq!(p.meter.place(6.25), "2.7.2");
+        assert_eq!(p.meter.place(6.5), "3.1.1");
         for (text, beat) in [
             ("1", 0.),
             ("2", 3.),

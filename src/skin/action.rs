@@ -487,7 +487,11 @@ mod tests {
             let _ = ctx.run(RawInput::default(), |_| {});
             let _ = ctx.run(RawInput::default(), |ctx| {
                 let p = ctx.debug_painter();
-                for font in [bold(13.), FontId::proportional(12.), FontId::monospace(12.)] {
+                for font in [
+                    bold(13.),
+                    FontId::proportional(12.),
+                    super::super::digits(12.),
+                ] {
                     let lay = |s: &str| p.layout_no_wrap(s.into(), font.clone(), FG);
                     // The constant agrees with the letter that is drawn.
                     let drawn = lay("H").mesh_bounds.height();

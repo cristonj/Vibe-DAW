@@ -234,7 +234,11 @@ fn foot_row(ui: &mut Ui, a: &Producer, selection: &ContextSelection<'_>) {
                             .map(|&(i, _)| i)
                             .collect::<std::collections::BTreeSet<_>>();
                         if clips.len() > 1 {
-                            ui.label(format!("{} clips · {} tracks", clips.len(), tracks.len()));
+                            ui.label(format!(
+                                "{} · {}",
+                                units::count(clips.len(), "clip"),
+                                units::count(tracks.len(), "track")
+                            ));
                         }
                         for (i, j) in clips {
                             if let Some(track) = selection.project.tracks.get(i)
@@ -244,7 +248,7 @@ fn foot_row(ui: &mut Ui, a: &Producer, selection: &ContextSelection<'_>) {
                                     "{} · {} · {}",
                                     track.name,
                                     c.name,
-                                    meter.position(c.start)
+                                    meter.place(c.start)
                                 ));
                             }
                         }

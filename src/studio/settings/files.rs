@@ -84,10 +84,10 @@ impl Studio {
         );
         self.producer.set_studio_prefs(prefs);
         let count = self.projects.recent.paths().len();
-        let note = format!(
-            "{count} project{}. The files stay on disk.",
-            if count == 1 { "" } else { "s" }
-        );
+        let note = match count {
+            0 => "Songs you open are listed here.".into(),
+            n => format!("{}. The files stay on disk.", units::count(n, "project")),
+        };
         row(ui, "Recent projects", &note, |ui| {
             if ui
                 .add_enabled(count > 0, InkButton::new("Clear recents"))
@@ -141,7 +141,7 @@ impl Studio {
                         && let Some(home) = std::env::home_dir()
                     {
                         let n = clear_samples(&home.join(".vibe/samples"));
-                        self.status = format!("Removed {n} downloaded samples");
+                        self.status = format!("Removed {}", units::count(n, "downloaded sample"));
                         self.book.files.asked = None;
                     }
                 }

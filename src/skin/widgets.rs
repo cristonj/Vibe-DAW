@@ -36,6 +36,24 @@ pub fn choice_key(ui: &mut Ui, name: &str, active: bool) -> Response {
     )
 }
 
+/// Choices that belong to one setting, joined in one well so they read as a group.
+pub fn segments<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, choices: &[(T, &str)]) -> bool {
+    let old = *value;
+    let well = Frame::new()
+        .fill(BASE)
+        .stroke(Stroke::new(1_f32, BORDER))
+        .corner_radius(6.);
+    well.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            for &(choice, name) in choices {
+                ui.ink_selectable_value(value, choice, name);
+            }
+        });
+    });
+    *value != old
+}
+
 pub fn tab(ui: &mut Ui, label: &str, active: bool) -> Response {
     let ink = if active { FG } else { DIM };
     let text = ui.painter().layout_no_wrap(label.into(), bold(13.), ink);

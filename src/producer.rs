@@ -514,8 +514,8 @@ impl Proposal {
                         name,
                         target.label(),
                         points.len(),
-                        p.meter.position(start),
-                        p.meter.position(end)
+                        p.meter.place(start),
+                        p.meter.place(end)
                     );
                     let lane = p
                         .lanes_mut(track.unwrap_or(MASTER))
@@ -583,7 +583,7 @@ impl Proposal {
                     format!("Tempo · {bpm} BPM")
                 }
                 Edit::Cue { start, text, lyric } => {
-                    let label = format!("{} · {text}", p.meter.position(start));
+                    let label = format!("{} · {text}", p.meter.place(start));
                     p.cues.push(Cue::new(start, text, lyric));
                     label
                 }

@@ -166,7 +166,7 @@ fn record_setup_ink_and_gutters_fit_at_desktop_scales() {
                 end = r.right();
             }
         };
-        row(&["Record audio", "Start   001.1.1"]);
+        row(&["Record audio", "Start   1.1.1"]);
         row(&["Studio microphone", "Mono  1"]);
         row(&["Rescan", "Cancel", "Check levels", "Record"]);
         let pos = ink(&out, "Mono  1").center();

@@ -17,14 +17,7 @@ impl Studio {
                     self.updates.app(),
                     AppUpdate::Checking | AppUpdate::Downloading(..)
                 );
-                if ui
-                    .add_enabled(
-                        !busy,
-                        InkButton::new(title("Check now", 12.5).color(DIM))
-                            .frame_when_inactive(false),
-                    )
-                    .clicked()
-                {
+                if ui.add_enabled(!busy, InkButton::new("Check now")).clicked() {
                     self.updates.check(&ctx);
                 }
             });

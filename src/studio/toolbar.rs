@@ -487,14 +487,14 @@ impl Studio {
             .get(self.track)
             .is_some_and(|t| t.sound != Sound::Audio && !t.bus)
         {
-            let hit = self.midi_menu_row(ui, "MIDI selection", true);
+            let hit = self.midi_menu_row(ui, "Selected MIDI", true);
             eframe::egui::containers::menu::SubMenu::new().show(ui, &hit, |ui| {
                 ui.set_width(180.);
-                if action_item(ui, "Selected track", "") {
+                if action_item(ui, "Track…", "") {
                     self.queue(Action::MidiTrack);
                     ui.close();
                 }
-                if self.clip.is_some() && action_item(ui, "Selected clip", "") {
+                if self.clip.is_some() && action_item(ui, "Clip…", "") {
                     self.queue(Action::MidiClip);
                     ui.close();
                 }
@@ -508,11 +508,11 @@ impl Studio {
         Popup::menu(&hit).frame(glass_menu(ui)).gap(6.).show(|ui| {
             ui.set_width(211.);
             ui.spacing_mut().item_spacing.y = 2.;
-            self.stem_menu(ui);
             if action_item(ui, "Audio mix…", &self.key_hint(Hotkey::Export)) {
                 self.queue(Action::Wav);
                 ui.close();
             }
+            self.stem_menu(ui);
             if action_item(ui, "Vibe project…", "") {
                 self.queue(Action::ExportProject);
                 ui.close();
@@ -522,7 +522,7 @@ impl Studio {
                 ui.close();
             }
             self.midi_scope(ui);
-            if action_item(ui, "MIDI · All notes", "") {
+            if action_item(ui, "All MIDI…", "") {
                 self.queue(Action::Midi);
                 ui.close();
             }
@@ -703,7 +703,14 @@ impl Studio {
                 .is_none_or(|range| range == (self.project.loop_start, self.project.loop_end));
         let stop = format!("Stop · {}\nAgain for bar 1", self.key_hint(Hotkey::Stop));
         let play = format!("Play or pause · {}", self.key_hint(Hotkey::Play));
-        let looping = Hotkey::LoopToggle.tip("Loop selected bars", &self.producer);
+        let looping = Hotkey::LoopToggle.tip(
+            match (self.selected_range.is_some(), repeat) {
+                (true, false) => "Loop the selected bars",
+                (_, true) => "Stop looping",
+                (false, false) => "Loop playback",
+            },
+            &self.producer,
+        );
         let keys = [
             (Icon::Start, "Return to the beginning"),
             (Icon::Stop, stop.as_str()),
@@ -816,7 +823,7 @@ impl Studio {
             )
         } else {
             (
-                self.transport_meter().position(beat),
+                self.transport_meter().place(beat),
                 "Bar · beat · sixteenth · Click for minutes and seconds",
             )
         };
@@ -824,16 +831,8 @@ impl Studio {
             .interact(clock, ui.id().with("position"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
         hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &time));
-        // The digits that count stand out. Leading zeros only hold their place.
-        let quiet = time
-            .find(|c: char| matches!(c, '1'..='9'))
-            .unwrap_or(time.len().saturating_sub(1));
-        let font = bold(if compact || time.len() > 9 { 14. } else { 17.5 });
-        let mut job = text::LayoutJob::default();
-        for (part, ink) in [(&time[..quiet], DIM), (&time[quiet..], FG)] {
-            job.append(part, 0., TextFormat::simple(font.clone(), ink));
-        }
-        let g = p.layout_job(job);
+        let size = if compact || time.len() > 9 { 14. } else { 17.5 };
+        let g = p.layout_no_wrap(time, bold_digits(size), FG);
         let at = pos2(clock.center().x, c.y - line_offset);
         p.galley(ink_origin(&g, at, Align::Center), g, FG);
         if hit.on_hover_text(hint).clicked() {

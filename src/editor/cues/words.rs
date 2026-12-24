@@ -114,11 +114,9 @@ impl Studio {
                 }
                 self.begin_taps(c);
             }
-            ui.label("Beats");
+            ui.label("Length");
             ui.add(number_key(
-                DragValue::new(&mut c.length)
-                    .speed(0.05)
-                    .range(0.0..=MAX_BEATS),
+                length_value(&mut c.length).range(0.0..=MAX_BEATS),
             ));
             ui.add(input_box(
                 TextEdit::singleline(&mut c.singer)

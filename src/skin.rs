@@ -32,6 +32,15 @@ pub fn install_fonts(ctx: &Context) {
         "inter-bold",
         FontData::from_static(include_bytes!("skin/inter/Inter-Bold.ttf")),
     );
+    // The same letters with digits of one width, for numbers that keep changing.
+    let digits = faces(
+        "inter-digits",
+        FontData::from_static(include_bytes!("skin/inter/Digits-Medium.ttf")),
+    );
+    let bold_digits = faces(
+        "inter-bold-digits",
+        FontData::from_static(include_bytes!("skin/inter/Digits-Bold.ttf")),
+    );
     let mut fallback = plain;
     // Has the lines and boxes that the others lack.
     fallback.push("Hack".into());
@@ -73,6 +82,14 @@ pub fn install_fonts(ctx: &Context) {
             .chain(fallback.clone())
             .collect::<Vec<_>>()
     };
+    for (name, digits, words) in [
+        ("digits", digits, &medium),
+        ("bold digits", bold_digits, &heavy),
+    ] {
+        let mut list = family(words.clone());
+        list.insert(0, digits);
+        f.families.insert(FontFamily::Name(name.into()), list);
+    }
     f.families.insert(FontFamily::Proportional, family(medium));
     f.families
         .insert(FontFamily::Name("bold".into()), family(heavy));
@@ -97,6 +114,26 @@ fn letters_of_other_languages_and_lines_have_a_shape() {
 }
 pub fn bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("bold".into()))
+}
+/// For a number that changes while you watch it.
+pub fn digits(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("digits".into()))
+}
+pub fn bold_digits(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("bold digits".into()))
+}
+#[test]
+fn counting_digits_share_one_width() {
+    let ctx = Context::default();
+    install_fonts(&ctx);
+    let _ = ctx.run(RawInput::default(), |ctx| {
+        for font in [digits(12.), bold_digits(17.5)] {
+            let width = |c| ctx.fonts(|f| f.glyph_width(&font, c));
+            for c in "0123456789−+".chars() {
+                assert_eq!(width(c), width('0'), "{c}");
+            }
+        }
+    });
 }
 pub fn title(s: impl Into<String>, size: f32) -> RichText {
     RichText::new(s).font(bold(size))

@@ -85,7 +85,7 @@ fn drag_note(start: f32, duration: f32, grip: f32, delta: Vec2) -> Note {
         .iter()
         .find_map(|item| match &item.shape {
             Shape::Rect(shape)
-                if shape.fill == FG
+                if shape.stroke.color == ACCENT
                     && (shape.rect.width() - width).abs() < 0.01
                     && shape.rect.height() >= 13. =>
             {

@@ -189,6 +189,9 @@ pub(crate) fn theme(ctx: &Context) {
         s.spacing.slider_width = 106.;
         s.animation_time = if wordmark::motion_allowed() { 0.10 } else { 0. };
         s.drag_value_text_style = TextStyle::Button;
+        s.number_formatter = style::NumberFormatter::new(|value, decimals| {
+            crate::units::minus(emath::format_with_decimals_in_range(value, decimals))
+        });
         s.text_styles
             .insert(TextStyle::Body, FontId::proportional(14.));
         s.text_styles.insert(TextStyle::Button, bold(13.));

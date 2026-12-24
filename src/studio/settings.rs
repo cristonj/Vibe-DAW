@@ -39,7 +39,7 @@ impl Page {
             Self::Sound => "Audio & MIDI",
             Self::Editing => "Editing",
             Self::Shortcuts => "Shortcuts",
-            Self::Producer => "Producer",
+            Self::Producer => "Behavior",
             Self::Providers => "Providers",
             Self::Usage => "Usage",
             Self::Files => "Files & sharing",
@@ -56,18 +56,40 @@ impl Page {
             .copied()
             .find(|p| format!("{p:?}").eq_ignore_ascii_case(name))
     }
-    fn icon(self) -> Icon {
-        match self {
+    fn paint_icon(self, p: &Painter, at: Pos2, ink: Color32) {
+        let drawn = match self {
             Self::General => Icon::Settings,
-            Self::Sound => Icon::Mic,
+            Self::Sound => Icon::Instrument(Sound::Audio),
             Self::Editing => Icon::Pen,
-            Self::Shortcuts => Icon::Mention,
+            Self::Shortcuts => return keyboard(p, at, ink),
             Self::Producer => Icon::Producer,
             Self::Providers => Icon::Brain,
-            Self::Usage => Icon::Sliders,
+            Self::Usage => return bars(p, at, ink),
             Self::Files => Icon::Folder,
             Self::About => Icon::Update,
+        };
+        icon(p, at, drawn, ink);
+    }
+}
+
+/// A computer keyboard, drawn like the other icons.
+fn keyboard(p: &Painter, at: Pos2, ink: Color32) {
+    let body = Rect::from_center_size(at, vec2(16., 11.));
+    p.rect_stroke(body, 2.5, Stroke::new(1.6_f32, ink), StrokeKind::Inside);
+    for (y, keys) in [(-2., [-4.5, -1.5, 1.5, 4.5].as_slice()), (2., &[-4.5, 4.5])] {
+        for x in keys {
+            p.circle_filled(at + vec2(*x, y), 0.9, ink);
         }
+    }
+    let space = [at + vec2(-2., 2.), at + vec2(2., 2.)];
+    p.line_segment(space, Stroke::new(1.6_f32, ink));
+}
+/// A bar chart.
+fn bars(p: &Painter, at: Pos2, ink: Color32) {
+    for (x, tall) in [(-5., 6.), (0., 12.), (5., 9.)] {
+        let foot = at + vec2(x, 6.);
+        let bar = Rect::from_min_max(foot - vec2(1.25, tall), foot + vec2(1.25, 0.));
+        p.rect_filled(bar, 1., ink);
     }
 }
 
@@ -89,7 +111,7 @@ impl Book {
 }
 
 /// The heading of a group of rows.
-fn group(ui: &mut Ui, name: &str) {
+pub(super) fn group(ui: &mut Ui, name: &str) {
     if ui.cursor().top() > ui.max_rect().top() + 1. {
         ui.add_space(12.);
     }
@@ -97,7 +119,7 @@ fn group(ui: &mut Ui, name: &str) {
     ui.add_space(2.);
 }
 /// One setting: its name with an optional note on the left, its controls on the right.
-fn row(ui: &mut Ui, name: &str, note: &str, control: impl FnOnce(&mut Ui)) {
+pub(super) fn row(ui: &mut Ui, name: &str, note: &str, control: impl FnOnce(&mut Ui)) {
     let full = ui.available_width();
     let split = (full * 0.56).round();
     let p = ui.painter().clone();
@@ -130,7 +152,7 @@ fn row(ui: &mut Ui, name: &str, note: &str, control: impl FnOnce(&mut Ui)) {
     control(&mut side);
 }
 /// A row that is on or off.
-fn flag(ui: &mut Ui, name: &str, note: &str, on: &mut bool) -> bool {
+pub(super) fn flag(ui: &mut Ui, name: &str, note: &str, on: &mut bool) -> bool {
     let mut changed = false;
     row(ui, name, note, |ui| {
         let hit = ui.add(switch(on, "", ACCENT));
@@ -295,10 +317,7 @@ impl Studio {
                                 Page::General => self.general_page(ui),
                                 Page::Sound => self.sound_page(ui),
                                 Page::Editing => self.editing_page(ui),
-                                Page::Shortcuts => {
-                                    group(ui, "Shortcuts");
-                                    self.edit_keys(ui)
-                                }
+                                Page::Shortcuts => self.edit_keys(ui),
                                 Page::Producer => self.producer_page(ui),
                                 Page::Providers => self.providers_page(ui),
                                 Page::Usage => self.usage_page(ui),
@@ -374,8 +393,9 @@ impl Studio {
                 }
             },
         );
-        row(ui, "Zoom", "", |ui| {
-            if ui.ink_button("100%").clicked() {
+        row(ui, "Timeline zoom", "", |ui| {
+            let off = (self.zoom - 1.).abs() > 1e-3;
+            if ui.add_enabled(off, InkButton::new("Reset")).clicked() {
                 self.zoom = 1.;
             }
             ui.label(format!("{:.0}%", self.zoom * 100.));
@@ -402,7 +422,7 @@ impl Studio {
             },
         );
         let mut prefs = self.producer.studio_prefs();
-        group(ui, "New projects open");
+        group(ui, "Show in new projects");
         for (on, name) in prefs
             .auto_panels
             .iter_mut()
@@ -530,19 +550,35 @@ impl Studio {
             self.restart_to_update(&ctx);
         }
         group(ui, "About");
-        row(ui, "Vibe", "Free and open source.", |ui| {
-            const HOME: &str = "https://github.com/cristonj/Vibe-DAW";
-            ui.hyperlink_to("Report a problem", format!("{HOME}/issues"));
-            ui.hyperlink_to("What’s new", format!("{HOME}/releases"));
-            ui.hyperlink_to("Guide", GUIDE);
-        });
-        row(ui, "Licenses", "Everything Vibe is built from.", |ui| {
-            if ui.ink_button("Open").clicked() {
-                open_settings_item(&ctx, Item::Licenses);
-            }
-        });
-        let note = "Your projects, accounts and what you wrote to Producer stay.";
-        row(ui, "Restore defaults", note, |ui| {
+        const RELEASES: &str = "https://github.com/cristonj/Vibe-DAW/releases";
+        const ISSUES: &str = "https://github.com/cristonj/Vibe-DAW/issues";
+        for (name, note, url) in [
+            ("Guide", "How to do everything in Vibe.", GUIDE),
+            ("What’s new", "Every release and what it changed.", RELEASES),
+            (
+                "Report a problem",
+                "Opens the issue list on GitHub.",
+                ISSUES,
+            ),
+        ] {
+            row(ui, name, note, |ui| {
+                if ui.ink_button("Open").on_hover_text(url).clicked() {
+                    ui.ctx().open_url(OpenUrl::new_tab(url));
+                }
+            });
+        }
+        row(
+            ui,
+            "Licenses",
+            "Vibe is free and open source. This is what it is built from.",
+            |ui| {
+                if ui.ink_button("Open").clicked() {
+                    open_settings_item(&ctx, Item::Licenses);
+                }
+            },
+        );
+        let note = "Keeps your projects, accounts and what you told Producer.";
+        row(ui, "All settings", note, |ui| {
             if ui.ink_button("Restore defaults").clicked() {
                 self.keys.reset = Some(super::shortcuts::Reset::Everything);
             }
@@ -563,7 +599,7 @@ fn page_key(ui: &mut Ui, page: Page, on: bool) -> Response {
         quiet_face(p, r, &hit, false)
     };
     let ink = if on || hit.hovered() { FG } else { DIM };
-    icon(p, face.left_center() + vec2(17., 0.), page.icon(), ink);
+    page.paint_icon(p, face.left_center() + vec2(17., 0.), ink);
     let at = face.left_center() + vec2(35., 0.);
     text(p, at, Align2::LEFT_CENTER, page.title(), 13.5, ink);
     hit.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, on, page.title()));

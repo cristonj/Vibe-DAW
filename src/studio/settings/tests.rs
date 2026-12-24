@@ -108,6 +108,22 @@ fn every_page_fits_small_and_large_windows_without_overlaps() {
 }
 
 #[test]
+fn page_buttons_stay_under_the_pointer_and_keys_line_up() {
+    let mut d = Desk::new(vec2(1152., 720.));
+    let mut spots = vec![];
+    for page in Page::all() {
+        let out = d.open(page);
+        let of = |name: &str| texts(&out).into_iter().find(|t| t.0 == name).unwrap().1.min;
+        spots.push([of("Settings"), of("Audio & MIDI"), of("Updates & about")]);
+    }
+    assert!(spots.iter().all(|s| *s == spots[0]), "{spots:?}");
+    let out = d.open(Page::Shortcuts);
+    let right = |name: &str| find(&out, name).unwrap().right();
+    assert!((right("Space") - right("PageDown")).abs() < 1.);
+    assert!(find(&out, "Playback and recording").is_some());
+}
+
+#[test]
 fn providers_show_plans_and_change_from_their_own_cards() {
     let mut d = Desk::new(vec2(1100., 1100.));
     let out = d.open(Page::Providers);

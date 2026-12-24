@@ -413,7 +413,10 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
         run!(ui, "Scale", Length(s.scale, false));
         live!(
             ui,
-            Slider::new(&mut s.fixed, 0.03125..=4.).text("Beats"),
+            Slider::new(&mut s.fixed, 0.03125..=4.)
+                .custom_formatter(|v, _| super::Snap::length_label(v))
+                .custom_parser(super::Snap::read_length)
+                .text("Length"),
             Length(s.fixed, true)
         );
         run!(ui, "Fixed", Length(s.fixed, true));
@@ -493,7 +496,9 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
             ui,
             Slider::new(&mut s.rate, 0.0625..=2.)
                 .step_by(0.0625)
-                .text("Beats per step"),
+                .custom_formatter(|v, _| super::Snap::length_label(v))
+                .custom_parser(super::Snap::read_length)
+                .text("Step"),
             Tool(Edit::Arpeggiate {
                 direction: s.direction,
                 rate: s.rate

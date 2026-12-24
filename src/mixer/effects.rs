@@ -180,7 +180,7 @@ impl Studio {
                             label(ui, "before your last change");
                         } else if let Some(v) = l.lufs {
                             let target = if panel.target { -9. } else { -14. };
-                            ui.label(format!("{:+.1} dB to target", target - v));
+                            ui.label(format!("{} to target", units::signed_db(target - v)));
                         }
                     }
                 });
@@ -210,7 +210,7 @@ impl Studio {
                         ),
                     ] {
                         ui.colored_label(DIM, name).on_hover_text(about);
-                        let text = value.map_or("–".into(), |v| format!("{v:.1}"));
+                        let text = value.map_or("–".into(), units::tenths);
                         let hot = name == "Peak" && value.is_some_and(|v| v > -0.1);
                         let ink = if hot { AMBER } else { MINT };
                         // A steady width keeps the row still while the numbers move.
@@ -300,25 +300,32 @@ impl Studio {
             section(ui, "Echo", &mut fx.echo, Echo::default());
             if let Some(e) = &mut fx.echo {
                 ui.horizontal(|ui| {
-                    chooser(ui, &format!("{:.3} beats", e.beats), 124., |ui| {
-                        for (n, b) in [
-                            ("1/16", 0.25),
-                            ("1/8", 0.5),
-                            ("1/4", 1.),
-                            ("1/2", 2.),
-                            ("1 bar", bar),
-                        ] {
-                            for (suffix, f) in [("", 1.), (" dotted", 1.5), (" triplet", 2. / 3.)] {
-                                if b * f <= 8. {
-                                    ui.selectable_value(
-                                        &mut e.beats,
-                                        b * f,
-                                        format!("{n}{suffix}"),
-                                    );
+                    chooser(
+                        ui,
+                        &crate::editor::Snap::length_label(e.beats.into()),
+                        124.,
+                        |ui| {
+                            for (n, b) in [
+                                ("1/16", 0.25),
+                                ("1/8", 0.5),
+                                ("1/4", 1.),
+                                ("1/2", 2.),
+                                ("1 bar", bar),
+                            ] {
+                                for (suffix, f) in
+                                    [("", 1.), (" dotted", 1.5), (" triplet", 2. / 3.)]
+                                {
+                                    if b * f <= 8. {
+                                        ui.selectable_value(
+                                            &mut e.beats,
+                                            b * f,
+                                            format!("{n}{suffix}"),
+                                        );
+                                    }
                                 }
                             }
-                        }
-                    });
+                        },
+                    );
                     tick(ui, &mut e.ping_pong, "Ping-pong");
                     if let Some((v, _)) = &mut wet {
                         ui.add(Slider::new(*v, 0.0..=1.).text("Wet"));

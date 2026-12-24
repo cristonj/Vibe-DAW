@@ -197,7 +197,7 @@ pub(super) fn eq(ui: &mut Ui, fx: &mut ChannelFx, live: Option<&crate::dsp::live
         let b = &mut fx.eq[i];
         b.q = (b.q * (delta * 0.008).exp()).clamp(0.1, 18.);
         let gain = if b.kind.uses_gain() {
-            format!("    {:+.1} dB", b.gain_db)
+            format!("    {}", units::signed_db(b.gain_db))
         } else {
             String::new()
         };

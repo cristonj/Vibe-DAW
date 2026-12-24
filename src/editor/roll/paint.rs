@@ -67,13 +67,13 @@ impl Studio {
             ui.data_mut(|d| d.insert_temp(id, old));
         }
         if let Some(from) = from {
-            let by = ((*vel - from) * 100.).round();
+            let by = units::signed((*vel - from) * 127., 0);
             Area::new(id)
                 .order(Order::Tooltip)
                 .interactable(false)
                 .fixed_pos(left + vec2(0., 30.))
                 .show(ui.ctx(), |ui| {
-                    Frame::popup(ui.style()).show(ui, |ui| label(ui, &format!("Vel {by:+}")));
+                    Frame::popup(ui.style()).show(ui, |ui| label(ui, &format!("Vel {by}")));
                 });
         }
     }

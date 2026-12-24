@@ -414,13 +414,17 @@ fn number(
     if ui.available_size_before_wrap().x < 145. && ui.available_width() > 155. {
         ui.end_row();
     }
-    let hit = ui.add(stepped_key(
-        DragValue::new(&mut *value)
-            .speed(speed)
-            .range(range.clone())
-            .prefix(name)
-            .suffix(suffix),
-    ));
+    let field = DragValue::new(&mut *value)
+        .speed(speed)
+        .range(range.clone())
+        .prefix(name);
+    let hit = ui.add(stepped_key(if suffix == " s" {
+        field
+            .custom_formatter(|v, _| units::seconds(v))
+            .custom_parser(units::read_seconds)
+    } else {
+        field.suffix(suffix)
+    }));
     if !hit.has_focus() {
         nudge(ui, &hit, value, *range.start(), *range.end(), speed);
     }

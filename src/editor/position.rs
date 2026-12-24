@@ -1,6 +1,14 @@
 //! A place in the song as bar, beat and sixteenth, to drag or type.
 use super::*;
 
+/// A length as a note value where it has one, or as beats, to drag or type.
+pub(crate) fn length_value(beats: &mut f32) -> DragValue<'_> {
+    DragValue::new(beats)
+        .speed(0.05)
+        .custom_formatter(|v, _| Snap::length_label(v))
+        .custom_parser(Snap::read_length)
+}
+
 pub(crate) fn position_field(
     ui: &mut Ui,
     beat: &mut f32,

@@ -60,12 +60,12 @@ pub(crate) mod windows_frame;
 mod workspace;
 
 use crate::skin::*;
-use crate::{audio, files, midi, model::*, panel::Producer};
+use crate::{audio, files, midi, model::*, panel::Producer, units};
 use anyhow::Result;
 pub use app::{Action, Dock, Studio};
 use dialogs::dialog;
-pub(crate) use dialogs::floating_window;
 pub(crate) use dialogs::studio_window;
+pub(crate) use dialogs::{floating_window, notice_window};
 use eframe::egui;
 use eframe::egui::*;
 pub(crate) use feedback::{SoundSettings, dial_sound, press_sound, toggle_sound};

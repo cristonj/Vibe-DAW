@@ -381,12 +381,12 @@ impl Studio {
                 ui.set_width(412.);
                 ui.spacing_mut().item_spacing = vec2(8., 11.);
                 let position = if m.recording {
-                    self.project.meter.position(self.beat)
+                    self.project.meter.place(self.beat)
                 } else if m.counting {
                     let unit = self.project.meter.signature_at(m.start).unit();
                     format!("In {:.0}", ((m.start - beat) / unit).ceil().max(1.))
                 } else {
-                    format!("Start   {}", self.project.meter.position(m.start))
+                    format!("Start   {}", self.project.meter.place(m.start))
                 };
                 let title = match (m.recording, idle) {
                     (true, _) => "Recording notes",

@@ -612,7 +612,7 @@ fn narrow_window_preserves_project_tempo_and_file_commands() {
         let out = h.tick(vec![]);
         let title = Harness::ink(&out, "Afterglow");
         let file = Harness::ink(&out, "File");
-        let clock = Harness::ink(&out, "001.1.1");
+        let clock = Harness::ink(&out, "1.1.1");
         let tempo = Harness::ink(&out, "96.0");
         let unit = Harness::ink(&out, "BPM");
         let meter = Harness::ink(&out, "4/4");
@@ -679,7 +679,7 @@ fn transport_ink_and_popups_fit_at_desktop_scales() {
         let out = h.tick(vec![]);
         let mut end = 0.;
         let compact_save = width == 1000.;
-        for label in ["File", "001.1.1", "96.0", "BPM", "4/4", "Save", "Export"] {
+        for label in ["File", "1.1.1", "96.0", "BPM", "4/4", "Save", "Export"] {
             if label == "Save" && compact_save {
                 continue;
             }
@@ -694,7 +694,7 @@ fn transport_ink_and_popups_fit_at_desktop_scales() {
             );
             end = r.right();
         }
-        for (button, last) in [("File", "Open demo"), ("Export", "MIDI · All notes")] {
+        for (button, last) in [("File", "Open demo"), ("Export", "All MIDI…")] {
             h.click(button);
             let popup = h.tick(vec![]);
             let row = Harness::ink(&popup, last);
@@ -711,29 +711,29 @@ fn clicking_the_transport_counter_switches_between_bars_and_time() {
     // 96 BPM: beat 5 is the second beat of bar 2, 3.125 seconds in.
     h.studio.beat = 5.;
     h.tick(vec![]);
-    h.click("002.2.1");
+    h.click("2.2.1");
     let shown = |out: &FullOutput| {
         let mut texts = out.shapes.iter().filter_map(|s| match &s.shape {
             Shape::Text(t) if t.pos.y < 60. => Some(t.galley.text().to_owned()),
             _ => None,
         });
-        texts.any(|t| t == "00:03.1")
+        texts.any(|t| t == "0:03.1")
     };
     assert!(shown(&h.tick(vec![])));
-    h.click("00:03.1");
+    h.click("0:03.1");
     let out = h.tick(vec![]);
     assert!(!shown(&out));
-    Harness::ink(&out, "002.2.1");
+    Harness::ink(&out, "2.2.1");
 }
 #[test]
 fn status_clock_and_editable_key_share_their_visible_centers_at_each_scale() {
     for scale in [1., 1.25, 1.5, 2.] {
         let mut h = Harness::new(1000., scale);
         let out = h.tick(vec![]);
-        let clock = Harness::ink(&out, "00:00.0");
+        let clock = Harness::ink(&out, "0:00.0");
         let slash = Harness::ink(&out, "/");
-        let total = Harness::ink(&out, "00:20.0");
-        for label in ["00:00.0", "/", "00:20.0", "Unsaved project"] {
+        let total = Harness::ink(&out, "0:20.0");
+        for label in ["0:00.0", "/", "0:20.0", "Unsaved project"] {
             let y = Harness::caps(&out, label);
             assert!(
                 (y - (680. - 15.5)).abs() * scale < 1.1,
@@ -864,7 +864,7 @@ fn meter_popup_targets_the_selected_bar_at_desktop_scales() {
         }
         h.click("7/8");
         h.click("Apply 7/8");
-        assert_eq!(h.studio.project.meter.position(5.), "002.3.1");
+        assert_eq!(h.studio.project.meter.place(5.), "2.3.1");
         assert_eq!(h.studio.project.meter.bar_start(3), 7.5);
         assert_eq!(
             h.studio.project.meter.signature_at(0.),
@@ -1063,7 +1063,7 @@ fn automation_aligns_to_the_arrangement_and_edits_only_its_points() {
             .collect();
         assert_eq!(positions.len(), 2);
         assert!((positions[0] - positions[1]).abs() * scale <= 1.);
-        let pos = pos2(positions[0] - 6., Harness::ink(&out, "-24.0 dB").center().y);
+        let pos = pos2(positions[0] - 6., Harness::ink(&out, "−24.0 dB").center().y);
         let press = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
@@ -1769,14 +1769,14 @@ fn ctrl_and_shift_pick_several_tracks_everywhere() {
         let out = h.tick(vec![]);
         // The dock lies under the arrangement and repeats the names.
         let spot = |n: usize| {
-            let all = Harness::spots(&out, &format!("Pick {n}"));
-            let y = |p: &Pos2| p.y;
-            if dock == Dock::Editor {
-                all.into_iter().min_by(|a, b| y(a).total_cmp(&y(b)))
-            } else {
-                all.into_iter().max_by(|a, b| y(a).total_cmp(&y(b)))
+            let mut all = Harness::spots(&out, &format!("Pick {n}"));
+            all.sort_by(|a, b| a.y.total_cmp(&b.y));
+            match dock {
+                Dock::Editor => all[0],
+                // A kit names every row, and the last may be scrolled away.
+                Dock::Rack => all[1],
+                _ => *all.last().unwrap(),
             }
-            .unwrap()
         };
         h.pick(spot(2), Modifiers::CTRL);
         assert_eq!(h.studio.tracks_with(0), [0, 2]);

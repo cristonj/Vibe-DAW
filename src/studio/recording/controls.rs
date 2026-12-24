@@ -104,7 +104,7 @@ pub(super) fn meter(ui: &mut Ui, peak: f32, clipped: bool, width: f32) {
     } else if db <= -60. {
         "−∞ dB".into()
     } else {
-        format!("{db:.1} dB")
+        units::db(db)
     };
     text(
         p,

@@ -108,7 +108,10 @@ impl Studio {
                 if delete.clicked() {
                     self.delete_selection()
                 }
-            } else if ui.available_size_before_wrap().x > 195. {
+            } else if self.selected().is_some_and(|c| c.notes.is_empty())
+                && ui.available_size_before_wrap().x > 195.
+            {
+                // Once there is a note the space belongs to the controls.
                 label(
                     ui,
                     if drums {
@@ -319,6 +322,7 @@ impl Studio {
                 let beat = origin + viewport.left().max(0.) / ppb;
                 self.project.key_at(beat).to_owned()
             };
+            let mut octaves = vec![];
             for i in 0..rows {
                 let y = r.top() + row * i as f32;
                 if y + row < view.top() || y > ui.clip_rect().bottom() {
@@ -355,8 +359,10 @@ impl Studio {
                 } else {
                     pitch_name_in(n, &shown_key)
                 };
-                // Low rows only have room for the octaves.
-                if row >= 11. || n % 12 == 0 {
+                // Low rows only have room for the octaves, on a plate above the keys.
+                if row < 11. && n % 12 == 0 && !drums {
+                    octaves.push((k.left_center(), name.clone()));
+                } else if row >= 11. || n % 12 == 0 {
                     anchored_text(
                         &keys,
                         k.left_center() + vec2(8., 0.),
@@ -393,6 +399,11 @@ impl Studio {
                         }
                     }
                 }
+            }
+            for (at, name) in octaves {
+                let plate = Rect::from_center_size(at + vec2(16., 0.), vec2(28., 12.));
+                keys.rect_filled(plate, 2., Color32::from_gray(214));
+                centered_text(&keys, plate.center(), &name, bold(9.5), BASE);
             }
             let left = origin + ((p.clip_rect().left() - x0) / ppb).max(0.);
             let right = origin + ((p.clip_rect().right() - x0) / ppb).min(length);
@@ -622,21 +633,15 @@ impl Studio {
                     ids.insert(i);
                     selected.get_or_insert(i);
                 }
-                if ids.contains(&i) {
-                    p.rect_stroke(
-                        rect.expand(1.),
-                        0.,
-                        Stroke::new(1.5_f32, ACCENT),
-                        StrokeKind::Outside,
-                    );
-                }
-                let col = if ids.contains(&i) || hit.hovered() {
-                    FG
+                let picked = ids.contains(&i);
+                let own = note_menu::note_color(n.color, accent);
+                // A picked note keeps its color and its name. The outline marks it.
+                let col = if picked {
+                    own.lerp_to_gamma(FG, 0.45)
+                } else if hit.hovered() {
+                    own.lerp_to_gamma(FG, 0.25)
                 } else {
-                    shade(
-                        note_menu::note_color(n.color, accent),
-                        0.6 + n.velocity * 0.4,
-                    )
+                    shade(own, 0.6 + n.velocity * 0.4)
                 };
                 if drums {
                     surface(
@@ -657,22 +662,35 @@ impl Studio {
                 } else {
                     p.rect_filled(rect, 0., col);
                 }
+                if picked {
+                    // Inside the note, so the ruler never cuts the top row's.
+                    p.rect_stroke(rect, 0., Stroke::new(1.5_f32, ACCENT), StrokeKind::Inside);
+                }
                 light(&p, rect, 0., self.glow.level(Mark::note(c, n)));
                 let handles = ids.contains(&i) && ids.len() == 1;
                 if !drums
                     && n.expression.bend_from == 0.
                     && n.expression.bend_to == 0.
                     && n.expression.articulation != Articulation::Slide
-                    && rect.width() > (if handles { 50. } else { 28. })
+                    && rect.width() > 28.
                     && row > 10.
                 {
                     text(
                         &p,
-                        rect.left_center() + vec2(if handles { 16. } else { 4. }, 0.),
-                        Align2::LEFT_CENTER,
+                        if handles {
+                            // Between the two grips.
+                            rect.center()
+                        } else {
+                            rect.left_center() + vec2(4., 0.)
+                        },
+                        if handles {
+                            Align2::CENTER_CENTER
+                        } else {
+                            Align2::LEFT_CENTER
+                        },
                         pitch_name_in(n.pitch, self.project.key_at(origin + n.start)),
                         10.,
-                        BASE,
+                        readable_on(col),
                     )
                 }
                 if !drums

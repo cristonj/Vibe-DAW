@@ -1054,7 +1054,7 @@ impl Op {
                 if let Some(words) = words {
                     c.words = words.into()
                 }
-                let label = format!("{} · {}", p.meter.position(c.start), c.text);
+                let label = format!("{} · {}", p.meter.place(c.start), c.text);
                 edit::edit_cue(p, Some(i), Some(c))?;
                 label
             }

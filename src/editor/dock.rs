@@ -135,8 +135,8 @@ impl Studio {
                             Icon::Copy,
                             if compact { "" } else { "Duplicate" },
                             &Command::Duplicate.tip("Duplicate clip", &self.producer),
-                            Color32::TRANSPARENT,
-                            DIM,
+                            RAISED,
+                            FG,
                         )
                         .clicked()
                         {
@@ -165,7 +165,7 @@ impl Studio {
                                     c.notes.iter().map(|n| n.start + 0.001).fold(0.01, f32::max);
                                 inspector(
                                     ui,
-                                    "Length in beats",
+                                    "Length",
                                     &mut c.length,
                                     min..=MAX_BEATS - c.start,
                                     0.05,

@@ -16,7 +16,7 @@ fn the_metronome_key_fits_and_toggles_at_every_width() {
         h.key(Key::K);
         assert!(h.studio.metronome.on, "{width}");
         let out = h.tick(vec![]);
-        let clock = Harness::ink(&out, "001.1.1");
+        let clock = Harness::ink(&out, "1.1.1");
         let file = Harness::ink(&out, "File");
         let tempo = Harness::ink(&out, "96.0");
         assert!(file.right() < clock.left(), "{width}");

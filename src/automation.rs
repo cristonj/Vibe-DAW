@@ -1,6 +1,6 @@
 //! A track-level envelope editor. Horizontal positions and snapping share the
 //! arrangement's quarter-note clock, including through changes of meter.
-use crate::{editor::Snap, model::*, skin::*, studio::*};
+use crate::{editor::Snap, model::*, skin::*, studio::*, units};
 use AutomationPoint as Point;
 use AutomationTarget as Target;
 use eframe::egui::*;
@@ -22,18 +22,18 @@ impl Target {
     fn format(self, value: f32) -> String {
         match self {
             Self::Volume if value <= -60. => "Off".into(),
-            Self::Volume => format!("{value:.1} dB"),
+            Self::Volume => units::db(value),
             Self::Pan if value.abs() < 0.005 => "Center".into(),
             Self::Pan => format!(
                 "{} {:.0}",
                 if value < 0. { "L" } else { "R" },
                 value.abs() * 100.
             ),
-            Self::CompThreshold | Self::EqGain(_) => format!("{value:.1} dB"),
+            Self::CompThreshold | Self::EqGain(_) => units::db(value),
             Self::ReverbDecay => format!("{value:.2} s"),
             Self::HighPass | Self::Cutoff if value >= 1000. => format!("{:.1} kHz", value / 1000.),
             Self::HighPass | Self::Cutoff => format!("{value:.0} Hz"),
-            _ => format!("{:.0}%", value * 100.),
+            _ => units::percent(value),
         }
     }
 
@@ -758,7 +758,7 @@ impl Studio {
         let target = self.lane.target;
         let accent = self.lane_color();
         let (row, _) = ui.allocate_exact_size(
-            vec2(ui.available_width(), (ui.available_height() - 24.).max(82.)),
+            vec2(ui.available_width(), ui.available_height().max(82.)),
             Sense::hover(),
         );
         // The dock and arrangement have 12pt and 10pt inner margins. Inset
@@ -850,7 +850,8 @@ impl Studio {
                     );
                     readout = selected
                         .map(|i| t.automation.lane(target).unwrap().points[i])
-                        .or_else(|| hover.map(|p| plot.point(p, self.snap, &self.project.meter)));
+                        .or_else(|| hover.map(|p| plot.point(p, self.snap, &self.project.meter)))
+                        .map(|point| (point, plot.pos(point)));
                 });
             self.lane.offset = scroll.state.offset.x;
         });
@@ -858,50 +859,46 @@ impl Studio {
             self.lane.target = target;
             self.lane.selection = None;
         }
-        let (footer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 17.), Sense::hover());
         let t = self.lanes_shown();
-        let point = readout.unwrap_or_else(|| Point {
-            beat: self.cursor_beat(),
-            value: t
-                .automation
-                .read(target, self.cursor_beat())
-                .unwrap_or_else(|| target.base(t)),
-            ..Default::default()
-        });
-        let info = format!(
-            "{}     {}",
-            self.transport_meter().position(point.beat),
-            target.format(point.value)
-        );
-        anchored_text(
-            ui.painter(),
-            footer.right_center() - vec2(7., 0.),
-            Align::Max,
-            &info,
-            bold(12.),
-            accent,
-        );
-        let hint = if footer.width() < 580. {
-            if self.lane.pencil {
-                "Drag to draw    Right-click for options"
+        let p = ui.painter();
+        // The dial reads the cursor. A tag beside the point reads that point.
+        if let Some((point, at)) = readout {
+            let info = format!(
+                "{}     {}",
+                self.transport_meter().place(point.beat),
+                target.format(point.value)
+            );
+            let g = p.layout_no_wrap(info, digits(12.), FG);
+            let size = g.size() + vec2(14., 6.);
+            let above = at.y - size.y - 12.;
+            let top = if above > chart.top() + 26. {
+                above
             } else {
-                "Drag to move    Right-click for options"
-            }
-        } else if t.automation.lane(target).is_some_and(|l| l.bypass) {
-            "Bypassed   ·   The mixer controls this parameter"
+                at.y + 14.
+            };
+            let left = (at.x - size.x / 2.).clamp(chart.left(), chart.right() - size.x - 8.);
+            let tag = Rect::from_min_size(pos2(left, top), size);
+            p.rect(
+                tag,
+                4.,
+                PANEL,
+                Stroke::new(1_f32, BORDER),
+                StrokeKind::Inside,
+            );
+            p.galley(tag.min + vec2(7., 3.), g, FG);
+        }
+        let lane = t.automation.lane(target);
+        let hint = if lane.is_some_and(|l| l.bypass) {
+            "Bypassed · The mixer controls this parameter"
+        } else if lane.is_some_and(|l| !l.points.is_empty()) {
+            ""
         } else if self.lane.pencil {
-            "Drag to draw   ·   Click to add a point   ·   Right-click for options"
+            "Drag to draw · Click to add a point · Right-click for options"
         } else {
-            "Click to add   ·   Drag to move   ·   Shift for free timing   ·   Right-click for options"
+            "Click to add a point · Right-click for options"
         };
-        text(
-            ui.painter(),
-            footer.left_center() + vec2(5., 0.),
-            Align2::LEFT_CENTER,
-            hint,
-            12.,
-            DIM,
-        );
+        let bottom = chart.center_bottom() - vec2(0., 26.);
+        centered_text(p, bottom, hint, FontId::proportional(12.5), DIM);
         if self.lane.master {
             let lanes = &self.master_lanes.automation;
             if self.project.master_automation != *lanes {

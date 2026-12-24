@@ -60,7 +60,7 @@ impl Studio {
             let stop = progress.part(0., 0.9).frames(total);
             let frames = audio::render_range(&p, 0., p.beats(), None, true, &stop)?;
             let l = analysis::levels(&frames, audio::EXPORT_RATE);
-            let fmt = |v: Option<f32>| v.map_or_else(|| "silent".into(), |v| format!("{v:.1}"));
+            let fmt = |v: Option<f32>| v.map_or_else(|| "silent".into(), units::tenths);
             Ok(Loudness {
                 text: format!("{} LUFS    {} dBTP", fmt(l.lufs), fmt(l.true_peak_dbfs)),
                 lufs: l.lufs,

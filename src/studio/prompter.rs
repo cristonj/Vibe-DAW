@@ -219,7 +219,7 @@ impl Studio {
                 ui.set_width(410.);
                 ui.horizontal(|ui| {
                     ui.heading("Tap along");
-                    ui.label(self.project.meter.position(self.beat));
+                    ui.label(self.project.meter.place(self.beat));
                 });
                 if let Some(&(i, j)) = t.queue.get(t.at) {
                     self.selected_cue = i;
@@ -300,7 +300,7 @@ impl Studio {
                             ui.add_space(9.);
                             for (label, font, ink) in [
                                 ("Teleprompter".to_owned(), bold(16.), FG),
-                                (p.meter.position(self.beat), FontId::monospace(13.), DIM),
+                                (p.meter.place(self.beat), digits(13.), DIM),
                             ] {
                                 let g = ui.painter().layout_no_wrap(label, font, ink);
                                 let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());

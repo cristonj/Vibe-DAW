@@ -174,6 +174,26 @@ pub(crate) fn floating_window(
     }
 }
 
+/// Work that goes on while you keep editing. It sits above the footer, clear of
+/// the song, and has no close button because its own buttons end it.
+pub(crate) fn notice_window(ctx: &Context, id: Id, name: &str, content: impl FnOnce(&mut Ui)) {
+    Window::new(name)
+        .id(id)
+        .title_bar(false)
+        .resizable(false)
+        .collapsible(false)
+        .anchor(Align2::CENTER_BOTTOM, vec2(0., -40.))
+        .frame(
+            Frame::window(&ctx.style())
+                .fill(FLOATING)
+                .inner_margin(Margin::symmetric(14, 11)),
+        )
+        .show(ctx, |ui| {
+            ui.label(title(name, 14.));
+            content(ui);
+        });
+}
+
 /// Fixed studio dialogs use a real title row. The visible type and close glyph
 /// share one midline, independent of the font's leading or the body layout.
 pub(crate) fn studio_window(
@@ -274,11 +294,23 @@ impl Studio {
         if let Some(message) = self.error.clone() {
             Modal::new("notice".into()).show(ctx, |ui| {
                 ui.set_width(380.);
-                ui.heading("Vibe");
-                ui.label(message);
-                if primary(ui, "OK").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                    self.error = None
-                }
+                ui.heading("There’s a problem");
+                ui.add(Label::new(&message).selectable(true));
+                ui.horizontal(|ui| {
+                    if primary(ui, "OK").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        self.error = None
+                    }
+                    // With the version and system a bug report asks for.
+                    if ui.ink_button("Copy details").clicked() {
+                        ui.ctx().copy_text(format!(
+                            "Vibe {} on {} {}\n{message}",
+                            env!("CARGO_PKG_VERSION"),
+                            std::env::consts::OS,
+                            std::env::consts::ARCH
+                        ));
+                        self.status = "Details copied".into();
+                    }
+                });
             });
         } else if self.question.is_some() {
             self.ask_question(ctx);
@@ -313,7 +345,8 @@ impl Studio {
                 }
                 if working > 0 {
                     ui.label(format!(
-                        "Closing will stop {working} running Producer request(s)."
+                        "Closing will stop {}.",
+                        units::count(working, "running Producer request")
                     ));
                 }
                 let temporary_here = self.temporary_threads(self.project_index());

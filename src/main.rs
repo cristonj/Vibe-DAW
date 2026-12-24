@@ -38,6 +38,7 @@ mod studio;
 pub mod suggest;
 #[cfg(test)]
 mod tests;
+mod units;
 mod updates;
 mod versions;
 mod work;
