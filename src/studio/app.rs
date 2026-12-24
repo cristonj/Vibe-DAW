@@ -63,6 +63,8 @@ pub struct Studio {
     pub(super) picker: super::picker::Picker,
     /// Files dropped on the window, waiting for the end of the frame.
     pub(crate) drops: Vec<PathBuf>,
+    /// Files opened from outside Vibe, which wait until it can open them.
+    pub(super) arriving: Vec<PathBuf>,
     pub(super) drop_time: f64,
     /// Where files over the arrangement would land.
     pub(crate) drop_place: Option<super::library::Place>,
@@ -190,6 +192,7 @@ impl Studio {
             error: None,
             picker: Default::default(),
             drops: vec![],
+            arriving: vec![],
             drop_time: 0.,
             drop_place: None,
             question: None,
@@ -560,15 +563,23 @@ impl Studio {
         if s.capture.is_none() && !cfg!(test) {
             s.apply_devices();
         }
+        #[cfg(target_os = "macos")]
+        if s.capture.is_none() && !cfg!(test) {
+            mac_app::attach(&cc.egui_ctx);
+            s.arriving = mac_app::files();
+        }
         let reopen = (s.capture.is_none() && s.producer.studio_prefs().reopen_last)
             .then(|| s.projects.recent.paths().first().cloned())
             .flatten()
             .filter(|p| p.is_file());
+        // A double-click in Finder comes this way instead of as an argument.
+        let first = (!s.arriving.is_empty()).then(|| s.arriving.remove(0));
         s.start_workspace(
             std::env::args_os()
                 .nth(1)
                 .map(PathBuf::from)
                 .filter(|p| p.is_file())
+                .or(first)
                 .or(reopen),
         );
         // Tall enough to show the whole suggested phrase.

@@ -118,6 +118,8 @@ fn main() -> eframe::Result {
     if scratch.is_some() {
         options.viewport = capture_window(options.viewport);
     }
+    #[cfg(target_os = "macos")]
+    studio::mac_app::install();
     let result = eframe::run_native(
         "Vibe",
         options,

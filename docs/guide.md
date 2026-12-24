@@ -33,7 +33,9 @@ To pin Vibe, choose **File → Pin to taskbar…** and confirm with Windows. The
 
 Open the DEB with your software installer. For a portable copy, extract the archive and run `./Vibe/vibe` from the directory where you extracted it. Linux requires glibc 2.35 or newer, ALSA, OpenGL, an X11 or Wayland desktop and a desktop portal for file pickers.
 
-On Mac use **Command** in place of **Ctrl** for the shortcuts below, with a few exceptions that macOS keeps for itself. **Option+Space** suggests what comes next, **Command+Shift+H** opens the history, and **Command+Shift+]** and **Command+Shift+[** switch projects. **Command+Shift+Z** redoes an edit. **Control+click** is a right-click.
+On Mac use **Command** in place of **Ctrl** and **Option** in place of **Alt** for the shortcuts below, with a few exceptions that macOS keeps for itself. **Option+Space** suggests what comes next, **Command+Shift+H** opens the history, and **Command+Shift+]** and **Command+Shift+[** switch projects. **Command+Shift+Z** redoes an edit. **Control+click** is a right-click.
+
+On Mac, double-click a `.vibe` file in Finder or drop it on Vibe in the Dock to open it in its own tab. When you log out or restart with Vibe open, macOS may say that Vibe interrupted it. Vibe saves and closes first. Then log out again.
 
 ### Uninstall and local data
 

@@ -65,7 +65,8 @@ fn plain_letters_type_and_file_commands_still_work_in_a_lyric() {
     assert!(h.studio.project == before);
     assert!(!h.studio.recording.open && !h.studio.prompt.open);
     let sidebar = h.studio.workspace.browser;
-    h.press(Key::H, Modifiers::COMMAND);
+    let (key, held) = Command::History.default_keys();
+    h.press(key, held);
     assert!(h.studio.history.versions.open);
     assert_eq!(h.studio.workspace.browser, sidebar);
 }

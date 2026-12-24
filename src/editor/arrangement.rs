@@ -582,9 +582,11 @@ impl Studio {
                                 Sense::click_and_drag(),
                             )
                             .on_hover_cursor(CursorIcon::ResizeVertical)
-                            .on_hover_text(
-                                "Drag to resize the tracks · Alt+wheel · Double-click to reset",
-                            );
+                            .on_hover_text(if cfg!(target_os = "macos") {
+                                "Drag to resize the tracks · Option+wheel · Double-click to reset"
+                            } else {
+                                "Drag to resize the tracks · Alt+wheel · Double-click to reset"
+                            });
                         if edge.double_clicked() {
                             tall = Some(None);
                         } else if edge.dragged_by(PointerButton::Primary) {

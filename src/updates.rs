@@ -571,12 +571,16 @@ Start-Process -FilePath $Vibe
             .nth(3)
             .filter(|p| p.extension().is_some_and(|e| e == "app"))
             .context("Vibe is not running from an app bundle")?;
+        // From the disk image or Downloads macOS runs a copy that cannot change.
+        let folder = bundle.parent().context("Vibe has no folder")?;
+        tempfile::tempfile_in(folder).context(
+            "Vibe cannot update itself here. Move it to Applications and open it there, or download the update from vibedaw.org",
+        )?;
         let mut c = Command::new("/bin/sh");
         c.arg("-c")
             .arg(
                 r#"while kill -0 "$1" 2>/dev/null; do sleep 0.2; done
-mount=$(mktemp -d) || exit 1
-hdiutil attach -nobrowse -readonly -quiet -mountpoint "$mount" "$2" || exit 1
+mount=$(mktemp -d) && hdiutil attach -nobrowse -readonly -quiet -mountpoint "$mount" "$2" || { open "$3"; exit 1; }
 app=$(find "$mount" -maxdepth 1 -name '*.app' | head -n 1)
 staged="$3.new"
 old="$3.old"

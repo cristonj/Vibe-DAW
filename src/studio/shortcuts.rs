@@ -215,6 +215,19 @@ impl Command {
     pub(super) fn words(self) -> &'static str {
         self.row().words
     }
+    /// What to press in a test, which is not the same on every system.
+    #[cfg(test)]
+    pub(super) fn default_keys(self) -> (Key, Modifiers) {
+        let keys = self.row().preset();
+        let held = Modifiers {
+            alt: keys.alt,
+            shift: keys.shift,
+            command: keys.command,
+            ctrl: keys.command && !cfg!(target_os = "macos"),
+            mac_cmd: keys.command && cfg!(target_os = "macos"),
+        };
+        (keys.key, held)
+    }
     fn custom(self, producer: &crate::panel::Producer) -> Option<Chord> {
         let keys = self.row().preset();
         let set = producer.key_binding(self.row().id, keys);
@@ -272,6 +285,33 @@ impl Studio {
     }
     fn binding(&self, chord: Chord) -> Option<Command> {
         Command::all().find(|c| c.keys(&self.producer) == Some(chord))
+    }
+    /// Option with a key also types a character on a Mac, which would put a
+    /// suggestion away. Shortcuts drop it, and typing keeps it.
+    pub(super) fn option_text(&self, ctx: &Context, raw: &mut RawInput) {
+        use Command::{IdeaBack, IdeaListen, IdeaOn, Suggest};
+        let typing = typing::field(ctx).is_some();
+        let lyrics = song_text(ctx);
+        let idea = self.ghost.active();
+        let mut shortcut = false;
+        raw.events.retain(|e| match e {
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                shortcut = modifiers.alt
+                    && match self.binding(Chord::of(*key, *modifiers)) {
+                        Some(IdeaListen | IdeaBack | IdeaOn) => idea || !typing,
+                        Some(Suggest) => lyrics || !typing,
+                        command => command.is_some() && !typing,
+                    };
+                true
+            }
+            Event::Text(_) => !std::mem::take(&mut shortcut),
+            _ => true,
+        });
     }
     /// Takes the keys of one command from this frame's input, if pressed.
     pub(super) fn pressed(&self, ctx: &Context, command: Command) -> bool {
@@ -372,8 +412,7 @@ impl Studio {
         label(ui, "Always the same");
         for (name, keys) in FIXED {
             let keys = if cfg!(target_os = "macos") {
-                keys.replace("Ctrl+Right", "Control+Right")
-                    .replace("Ctrl+", "Cmd+")
+                keys.replace("Ctrl+", "Cmd+")
             } else {
                 (*keys).into()
             };
@@ -481,18 +520,17 @@ impl Studio {
             return;
         }
         let focused = ctx.wants_keyboard_input();
-        let song_text = ctx
-            .data(|d| d.get_temp::<Id>(Id::new("song text focus")))
-            .is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+        let song_text = song_text(ctx);
         if let Some(cmd) = command {
             use Command::*;
             let chord = key.unwrap();
             let global = cmd.row().scope == Scope::Global;
             // A focused button or slider keeps only its own keys.
             let typing = typing::field(ctx).is_some();
-            let own = matches!(chord.key, Key::Space | Key::Tab) && !chord.command;
+            let held = chord.command || cmd == Suggest && chord.alt;
+            let own = matches!(chord.key, Key::Space | Key::Tab) && !held;
             if (typing || focused && own)
-                && !(chord.command
+                && !(held
                     && (global || song_text && matches!(cmd, Undo | Redo | AltRedo | Suggest)))
             {
                 return;
@@ -627,6 +665,12 @@ impl Studio {
     }
 }
 
+/// Whether lyrics or notes of the song are being typed.
+fn song_text(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<Id>(Id::new("song text focus")))
+        .is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
+}
+
 #[test]
 fn every_command_has_its_own_name_and_keys() {
     for (i, a) in ALL.iter().enumerate() {
@@ -664,6 +708,38 @@ fn every_command_has_its_own_name_and_keys() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_keys_type_nothing_unless_someone_is_typing() {
+        let ctx = Context::default();
+        let s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let kept = |key, modifiers| {
+            let mut raw = RawInput {
+                events: vec![
+                    Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    },
+                    Event::Text("π".into()),
+                ],
+                ..Default::default()
+            };
+            s.option_text(&ctx, &mut raw);
+            raw.events.len() == 2
+        };
+        assert!(!kept(Key::P, Modifiers::ALT));
+        assert!(kept(Key::G, Modifiers::ALT) && kept(Key::M, Modifiers::NONE));
+        // The field someone types in keeps every letter.
+        let _ = ctx.run(Default::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                ui.text_edit_singleline(&mut String::new()).request_focus();
+            });
+        });
+        assert!(typing::field(&ctx).is_some() && kept(Key::P, Modifiers::ALT));
+    }
 
     const GUIDE: &str = include_str!("../../docs/guide.md");
 
