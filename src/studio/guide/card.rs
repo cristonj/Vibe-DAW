@@ -233,15 +233,8 @@ impl Studio {
             let done = bar.with_max_x(bar.left() + bar.width() * part);
             brand_face(p, Id::new("tour progress"), done, 1.5, true, 0.1);
             ui.horizontal(|ui| {
-                if !last {
-                    // Plain words line up with the text above them.
-                    let skip = ui.scope(|ui| {
-                        ui.spacing_mut().button_padding.x = 0.;
-                        quiet(ui, "Skip tour").clicked()
-                    });
-                    if skip.inner {
-                        press = Some(Press::Skip);
-                    }
+                if !last && leading(ui, |ui| quiet(ui, "Skip tour")).clicked() {
+                    press = Some(Press::Skip);
                 }
                 if last && !intro {
                     let name = if saved { "Saved" } else { "Save tour" };

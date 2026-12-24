@@ -543,3 +543,32 @@ fn with_less_motion_everything_is_simply_there() {
     assert!(answer.try_recv().unwrap().is_ok());
     assert!(!h.studio.guide_lit().is_empty() && !h.studio.guide_glides());
 }
+#[test]
+fn skip_lines_up_with_the_words_and_has_room_in_its_hover_face() {
+    let mut h = Harness::new(1200., 1.);
+    let ctx = h.ctx.clone();
+    h.studio.look_around(&ctx);
+    for _ in 0..90 {
+        h.tick(vec![]);
+    }
+    let out = h.tick(vec![]);
+    let skip = Harness::ink(&out, "Skip tour");
+    let bar = h.studio.guide_card().left() + 14.;
+    assert!((skip.left() - bar).abs() < 2., "{skip:?} {bar}");
+    for _ in 0..3 {
+        h.tick(vec![Event::PointerMoved(skip.center())]);
+    }
+    let out = h.tick(vec![]);
+    let skip = Harness::ink(&out, "Skip tour");
+    let face = out.shapes.iter().filter_map(|s| match &s.shape {
+        Shape::Rect(r) if r.rect.contains_rect(skip) && r.rect.height() < 40. => Some(r.rect),
+        _ => None,
+    });
+    let widths: Vec<_> = face.collect();
+    let face = widths.first().expect("a face under the pointer");
+    let (left, right) = (skip.left() - face.left(), face.right() - skip.right());
+    assert!(
+        left > 7. && right > 7. && (left - right).abs() < 2.,
+        "{left} {right}"
+    );
+}

@@ -513,6 +513,20 @@ fn beyond<R>(ui: &mut Ui, by: f32, layout: Layout, add: impl FnOnce(&mut Ui) -> 
     out
 }
 
+/// A quiet button at the left end of a row. Its words start where the text above
+/// it does, and its hover face reaches into the margin.
+pub fn leading<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut room = ui.available_rect_before_wrap();
+    let edge = room.left();
+    room.min.x -= ui.spacing().button_padding.x;
+    let row = Layout::left_to_right(Align::Center);
+    let mut inner = ui.new_child(UiBuilder::new().max_rect(room).layout(row));
+    let out = add(&mut inner);
+    let used = inner.min_rect();
+    ui.advance_cursor_after_rect(used.with_min_x(used.left().max(edge)));
+    out
+}
+
 /// What a thread is up to. The first one is the most pressing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
