@@ -81,7 +81,7 @@ Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up 
 
 - **General** has the panels, Producer side, interface size, position display and what new projects open.
 - **Audio & MIDI** picks the device Vibe plays through and records from, tests the sound, lists connected keyboards and sets the control sounds.
-- **Editing** has the grid, new-note defaults and Tab suggestions. **Shortcuts** changes any key, and tooltips and menus show the keys you chose.
+- **Editing** has the grid, new-note defaults and Tab suggestions. **Shortcuts** lists every key. You can change all but the standard ones, such as copy, paste, arrows and Esc. Tooltips and menus show the keys you chose.
 - **Producer** sets what it may hear and look up, and **How you like to work** is sent with every message, such as your genre or how much to explain.
 - **Providers** and **Usage** show your plans. See [Plans, limits and usage](#plans-limits-and-usage).
 - **Files & sharing** shows what Vibe keeps on this computer and clears it.

@@ -70,9 +70,7 @@ impl KeyMode {
             MajorPentatonic => &[0, 2, 4, 7, 9],
             MinorPentatonic => &[0, 3, 5, 7, 10],
             Blues => &[0, 3, 5, 6, 7, 10],
-            _ => match &SEVEN[self.parent()] {
-                (_, steps, _) => steps,
-            },
+            _ => &SEVEN[self.parent()].1,
         }
     }
     fn parent(self) -> usize {

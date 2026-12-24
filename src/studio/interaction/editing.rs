@@ -164,10 +164,12 @@ fn a_folder_name_applies_when_its_field_goes_away() {
 #[test]
 fn tracks_keep_their_colors_when_the_list_changes() {
     let mut h = Harness::new(1440., 1.);
-    let mut song = Project::default();
-    song.tracks = (0..8)
-        .map(|i| Track::new(&format!("T{i}"), Sound::Keys))
-        .collect();
+    let song = Project {
+        tracks: (0..8)
+            .map(|i| Track::new(&format!("T{i}"), Sound::Keys))
+            .collect(),
+        ..Project::default()
+    };
     let shown = |p: &Project| -> std::collections::HashMap<u64, Color32> {
         let rows = p.tracks.iter().enumerate();
         rows.map(|(i, t)| (t.id.0, track_color(t, i))).collect()

@@ -1,4 +1,5 @@
 ﻿import type { Line } from "../state";
+const GAP = 0.04;
 export type Word = Line["words"][number];
 export function groups(words: Word[]) {
   const out: Word[][] = [];
@@ -82,30 +83,93 @@ export function split(w: Word, n: number): Word[] {
     { text: letters.slice(n).join(""), joined: true, start: mid, end: w.end },
   ];
 }
+/** Seconds in "mm:ss.xx" or "h:mm:ss,xx", or nothing for other tags. */
+function seconds(tag: string) {
+  const fields = tag.trim().replace(",", ".").split(":");
+  const valid = fields.every((f) => /^\d+(\.\d+)?$/.test(f));
+  if (!valid || fields.length < 2 || fields.length > 3) return;
+  return fields.reduce((sum, f) => sum * 60 + Number(f), 0);
+}
+/** Pasted lines, or timed lyrics with line and word times. The desktop reads
+ * them in `src/edit/lyrics.rs`, and `tests/lrc.json` checks both. */
 export function parse(text: string, start: number, length: number) {
-  const lines: Line[] = [];
-  for (const row of text.split(/\r?\n/)) {
-    const tags = [...row.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
-    const body = row.replace(/\[\d+:\d+(?:\.\d+)?\]/g, "").trim();
-    if (!body || /^\[.*\]$/.test(body)) continue;
-    for (const tag of tags.length ? tags : [null]) {
-      const at = tag ? Number(tag[1]) * 60 + Number(tag[2]) : start;
-      lines.push({ start: at, end: at + length, text: body, words: [] });
+  const lines: (Line & { timed: boolean })[] = [];
+  const rows = text.replace(/^\ufeff/, "").split(/\r?\n/);
+  const lrc = rows.some((r) => seconds(/^\s*\[([^\]]*)\]/.exec(r)?.[1] ?? ""));
+  for (const row of rows) {
+    let rest = row.trim();
+    const starts: number[] = [];
+    for (let tag; (tag = /^\[([^\]]*)\]\s*/.exec(rest)); ) {
+      const at = seconds(tag[1]);
+      if (at !== undefined) starts.push(at);
+      rest = rest.slice(tag[0].length);
+    }
+    if (!rest || (lrc && !starts.length)) continue;
+    const from = starts[0] ?? start;
+    // Word times belong to the first line time. Repeats move them along.
+    const words: { text: string; joined?: boolean; start: number; end?: number }[] = [];
+    let plain = "";
+    let last: number | undefined;
+    let space = true;
+    rest.split("<").forEach((part, i) => {
+      let at: number | undefined = i ? undefined : from;
+      if (i) {
+        const close = part.indexOf(">");
+        at = close < 0 ? undefined : seconds(part.slice(0, close));
+        part = part.slice(close + 1);
+        if (at !== undefined) {
+          at = last = Math.max(at, from);
+          const before = words[words.length - 1];
+          if (before && before.end === undefined) before.end = at;
+        }
+      }
+      plain += part;
+      const text = part.trim();
+      if (text)
+        words.push({
+          text,
+          start: at ?? words[words.length - 1]?.start ?? from,
+          ...(!space && !/^\s/.test(part) ? { joined: true } : {}),
+        });
+      if (part) space = /\s$/.test(part);
+    });
+    if (!words.length) continue;
+    for (const at of starts.length ? starts : [start]) {
+      const by = at - from;
+      const timed = last !== undefined;
+      const end = timed ? Math.max(last! + by, words.at(-1)!.start + by) : at;
+      const open = words.at(-1)!.end === undefined;
+      lines.push({
+        start: at,
+        end: timed && !open ? end : Math.max(at + length, end + GAP),
+        text: timed
+          ? words.map((w, i) => (i && !w.joined ? " " : "") + w.text).join("")
+          : plain.trim(),
+        words: timed
+          ? words.map((w) => ({
+              ...w,
+              start: w.start + by,
+              end: w.end === undefined ? NaN : w.end + by,
+            }))
+          : [],
+        timed,
+      });
       start = at + length;
     }
   }
   lines.sort((a, b) => a.start - b.start);
-  return lines.map((l, i) =>
-    spread({
+  return lines.map(({ timed, ...l }, i) => {
+    const next = lines[i + 1]?.start;
+    const sung = timed ? l.words.at(-1)!.start + GAP : l.start;
+    const end = next > sung ? Math.min(l.end, next) : l.end;
+    if (!timed) return spread({ ...l, end });
+    return {
       ...l,
-      end:
-        lines[i + 1]?.start > l.start
-          ? Math.min(l.end, lines[i + 1].start)
-          : l.end,
-    }),
-  );
+      end,
+      words: l.words.map((w) => (Number.isNaN(w.end) ? { ...w, end } : w)),
+    };
+  });
 }
-const GAP = 0.04;
 /** The word was held from `start` to `end`. Words after it move out of the way. */
 export function holdWord(line: Line, i: number, start: number, end: number) {
   end = Math.max(start + GAP, end);
