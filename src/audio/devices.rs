@@ -29,11 +29,26 @@ pub fn play_through(choice: Choice) {
     *OUTPUT.lock().unwrap_or_else(PoisonError::into_inner) = choice;
 }
 
+/// The system's own way to reach sound devices.
+pub(super) fn system() -> cpal::Host {
+    // cpal shares one COM object between threads. Windows can free it when the
+    // thread that asked first ends, so keep COM running as long as Vibe does.
+    #[cfg(windows)]
+    {
+        static KEEP: std::sync::Once = std::sync::Once::new();
+        KEEP.call_once(|| {
+            let mut cookie = std::ptr::null_mut();
+            // SAFETY: Windows writes one cookie, which is never given back.
+            unsafe { windows_sys::Win32::System::Com::CoIncrementMTAUsage(&mut cookie) };
+        });
+    }
+    cpal::default_host()
+}
 /// Every way this build reaches sound devices, and what to put before the names
 /// of its devices. The system's own comes first.
 fn hosts() -> Vec<(&'static str, cpal::Host)> {
     #[allow(unused_mut)]
-    let mut hosts = vec![("", cpal::default_host())];
+    let mut hosts = vec![("", system())];
     #[cfg(all(windows, feature = "asio"))]
     if let Ok(host) = cpal::host_from_id(cpal::HostId::Asio) {
         hosts.push(("ASIO · ", host));
@@ -58,7 +73,7 @@ fn devices(input: bool) -> Vec<(String, cpal::Device)> {
 }
 /// Microphones and interfaces by name, the system's own choice first.
 pub fn inputs() -> Vec<(String, cpal::Device)> {
-    let first = cpal::default_host().default_input_device();
+    let first = system().default_input_device();
     let first = first.and_then(|d| d.name().ok());
     let mut list = devices(true);
     list.sort_by_key(|(name, _)| Some(name) != first.as_ref());
@@ -82,7 +97,7 @@ pub(super) fn output() -> Result<Opened> {
         list.find(|(n, _)| n == name).map(|(_, d)| d)
     });
     let device = named
-        .or_else(|| cpal::default_host().default_output_device())
+        .or_else(|| system().default_output_device())
         .context("No audio output found")?;
     let usual = device.default_output_config()?;
     let rate = choice.rate.filter(|r| rates(&device).contains(r));
@@ -166,7 +181,7 @@ pub fn ports() -> Ports {
         channels: config.channels(),
         rates,
     };
-    let first = cpal::default_host().default_output_device();
+    let first = system().default_output_device();
     let first = first.and_then(|d| d.name().ok());
     let mut outputs: Vec<_> = devices(false)
         .into_iter()
