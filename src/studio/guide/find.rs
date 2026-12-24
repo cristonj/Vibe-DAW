@@ -4,7 +4,8 @@ use super::*;
 /// What someone would point at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Is {
-    /// Words, which can be selected but do nothing.
+    /// Words, which can be selected but do nothing, and whole windows, whose
+    /// titles read like buttons.
     Text,
     /// A line of Settings, with a control at its end.
     Row,
@@ -13,7 +14,7 @@ pub(crate) enum Is {
 impl Is {
     pub(crate) fn of(role: egui::accesskit::Role) -> Self {
         match role {
-            egui::accesskit::Role::Label => Self::Text,
+            egui::accesskit::Role::Label | egui::accesskit::Role::Window => Self::Text,
             egui::accesskit::Role::Group => Self::Row,
             _ => Self::Control,
         }
@@ -76,6 +77,18 @@ pub(super) fn best(
         })
         .max_by_key(|(score, _)| *score)
         .map(|(_, r)| r)
+}
+/// Everything small on screen that a label could hide: words and controls.
+pub(super) fn around(ctx: &Context) -> Vec<Rect> {
+    let ids: Vec<Id> = ctx.viewport(|v| {
+        let state = v.this_pass.accesskit_state.as_ref();
+        state.map_or(vec![], |s| s.nodes.keys().copied().collect())
+    });
+    let seen = |id| {
+        let r = ctx.read_response(id)?.interact_rect;
+        (r.is_positive() && r.height() < 60.).then_some(r)
+    };
+    ids.into_iter().filter_map(seen).collect()
 }
 /// Enough of it shows to point at.
 pub(super) fn in_view(r: &Response) -> bool {

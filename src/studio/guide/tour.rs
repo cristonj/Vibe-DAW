@@ -363,13 +363,24 @@ impl Studio {
     }
 
     /// For pictures, `VIBE_TOUR` is a step of the first look around, or 0 for
-    /// the welcome. True once it has settled on screen.
+    /// the welcome, or something to show as Producer writes it. True once it has
+    /// settled on screen.
     pub(in crate::studio) fn guide_ready(&mut self, ctx: &Context) -> bool {
         let Ok(step) = std::env::var("VIBE_TOUR") else {
             return true;
         };
-        let step = step.parse::<usize>().unwrap_or(0);
         let now = self.guide.now;
+        if let Ok(show) = serde_json::from_str::<crate::producer::places::Show>(&step) {
+            if self.guide.pictured.is_none()
+                && let Ok(go) = show.resolve(&self.project)
+            {
+                self.guide.pictured = Some(now);
+                self.start_move(ctx, go, None);
+            }
+            let lit = self.guide.lit.as_ref();
+            return lit.is_some_and(|l| now - l.since > 2.4);
+        }
+        let step = step.parse::<usize>().unwrap_or(0);
         if step == 0 {
             self.guide.welcome = true;
             return *self.guide.pictured.get_or_insert(now) + 0.6 < now;

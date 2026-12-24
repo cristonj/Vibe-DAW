@@ -364,6 +364,87 @@ fn someone_who_is_working_is_asked_first() {
     assert!(answer.try_recv().unwrap().is_ok() && h.studio.dock == Dock::Mixer);
 }
 #[test]
+fn whoever_asks_to_be_shown_is_shown_at_once() {
+    let mut h = long(1200., 760., 1.);
+    let show = json!({"place":"mixer","asked":true});
+    let show: places::Show = serde_json::from_value(show).unwrap();
+    let go = show.resolve(&h.studio.project).unwrap();
+    let ask = |h: &mut Harness| {
+        let (reply, answer) = std::sync::mpsc::channel();
+        h.studio.guide_ask(places::Guide::Show(go.clone()), reply);
+        answer
+    };
+    // Moving about while Producer writes is not a reason to ask again.
+    h.studio.dock = Dock::Editor;
+    h.key(Key::ArrowRight);
+    let answer = ask(&mut h);
+    for _ in 0..30 {
+        h.tick(vec![]);
+        assert!(!h.studio.guide_asks());
+    }
+    assert!(answer.try_recv().unwrap().is_ok() && h.studio.dock == Dock::Mixer);
+
+    // A drag is finished first.
+    h.studio.dock = Dock::Editor;
+    let at = pos2(700., 250.);
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.tick(vec![Event::PointerMoved(at), button(true)]);
+    let answer = ask(&mut h);
+    for _ in 0..10 {
+        h.tick(vec![]);
+    }
+    assert!(answer.try_recv().is_err() && h.studio.dock == Dock::Editor);
+    h.tick(vec![button(false)]);
+    for _ in 0..30 {
+        h.tick(vec![]);
+    }
+    assert!(answer.try_recv().unwrap().is_ok() && h.studio.dock == Dock::Mixer);
+}
+#[test]
+fn everything_the_instructions_highlight_is_there_to_point_at() {
+    let mut h = long(1440., 900., 1.);
+    h.studio.project = Project::demo();
+    let text = include_str!("../../producer/showing.md");
+    let mut found = 0;
+    for line in text.lines().filter(|l| l.starts_with("{\"action\":\"show")) {
+        let mut show: Value = serde_json::from_str(line).unwrap();
+        show.as_object_mut().unwrap().remove("action");
+        let lights = show["highlight"].as_array().map_or(0, Vec::len);
+        let said = h.go(show).unwrap();
+        assert!(!said.contains("could not"), "{line}: {said}");
+        assert!(h.studio.guide_lit().len() >= lights, "{line}");
+        found += lights;
+        h.studio.guide_close(&h.ctx.clone());
+        h.tick(vec![]);
+    }
+    assert!(found > 4);
+}
+#[test]
+fn an_unanswered_question_soon_lets_producer_go_on_in_words() {
+    let mut h = long(1200., 760., 1.);
+    let show: places::Show = serde_json::from_value(json!({"place":"mixer"})).unwrap();
+    let go = show.resolve(&h.studio.project).unwrap();
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.key(Key::ArrowRight);
+    let time = |h: &Harness| h.ctx.input(|i| i.time);
+    let from = time(&h);
+    h.studio.guide_ask(places::Guide::Show(go), reply);
+    let said = loop {
+        h.tick(vec![]);
+        if let Ok(said) = answer.try_recv() {
+            break said.unwrap();
+        }
+        assert!(time(&h) - from < 10.);
+    };
+    assert!(said.contains("did not answer") && !said.contains("Not now"));
+    assert_eq!(h.studio.guide.offered(), Some("the mixer"));
+}
+#[test]
 fn a_tour_moves_on_when_someone_does_what_it_says() {
     let mut h = long(1440., 900., 1.);
     let plan = tour(json!([

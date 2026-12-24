@@ -13,7 +13,7 @@ const PATIENCE: Duration = Duration::from_secs(9 * 60);
 /// The window looks at every frame. A song that is not in front never answers.
 const NOTICE: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 3000 });
 /// How long someone busy has to choose before Producer explains in words.
-const CHOOSE: Duration = Duration::from_secs(25);
+const CHOOSE: Duration = Duration::from_secs(10);
 const MOST_STEPS: usize = 12;
 const MOST_CHOICES: usize = 5;
 

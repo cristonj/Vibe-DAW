@@ -224,7 +224,6 @@ effects
 	Copy
 	Copy to B
 	Echo
-	Effects *
 	Equalizer
 	Gate
 	High pass
@@ -249,7 +248,6 @@ master_effects
 	Invert L
 	Invert R
 	Limiter
-	Master effects
 	Measure loudness
 	Panel options
 	Paste
@@ -271,7 +269,6 @@ plugins
 find
 	Close panel
 	Collapse panel
-	Find and replace
 	Match case
 	Next
 	Panel options
@@ -280,14 +277,12 @@ find
 	Replace
 history
 	Export
-	History
 	Version
 projects
 	Connect
 	New project
 	Open demo
 	Open file…
-	Projects
 	Recent
 	Recover
 export
@@ -299,7 +294,6 @@ export
 	Choose cover…
 	Choose file…
 	Custom
-	Export audio
 	FLAC
 	Loop
 	Loudness (LUFS)
@@ -330,7 +324,6 @@ sheet_music
 	Scroll
 	Section
 	Selected
-	Sheet music
 	Smaller
 	Title & paper
 teleprompter
@@ -365,17 +358,12 @@ record_midi
 	Record into
 	Replace
 	Snap to the grid
-actions
-	Find any action
 control_sounds
 	Click during playback
 	Click volume
 	Clicks and dial ticks
-	Control sounds
 	Test
 	Velocity
-credits
-	Credits
 settings
 	Audio & MIDI
 	Bars and beats
@@ -403,7 +391,6 @@ settings
 	Reset
 	Reset layout
 	Right
-	Settings
 	Shortcuts
 	Timeline zoom
 	Track headers
@@ -422,7 +409,6 @@ settings_audio
 	Record starts right away
 	Round-trip delay
 	Sample rate
-	Settings
 	System default
 	Test
 	Test the sound
@@ -434,7 +420,6 @@ settings_editing
 	New note length
 	New note velocity
 	Notes
-	Settings
 	Snap
 	Suggest what comes next as I edit
 	Velocity
@@ -445,19 +430,16 @@ settings_producer
 	Listen to the song
 	Open
 	Research and samples from the web
-	Settings
 	Show things on screen
 	Skills folder
 settings_providers
 	Refresh
-	Settings
 	Sign in
 	Use Anthropic
 	Use Google
 	Use OpenAI
 settings_usage
 	All time
-	Settings
 settings_files
 	Clear
 	Clear recents
@@ -467,7 +449,6 @@ settings_files
 	Recent projects
 	Reopen last project at launch
 	Samples from the web
-	Settings
 	Settings folder
 	Threads
 	Version history
@@ -482,6 +463,5 @@ settings_about
 	Open
 	Report a problem
 	Restore defaults
-	Settings
 	Start
 	What’s new

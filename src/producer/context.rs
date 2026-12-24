@@ -16,6 +16,7 @@ pub static INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
             .unwrap(),
         &skills::library(),
         include_str!("reference.md"),
+        &places::showing(),
     ]
     .join("\n")
 });
@@ -433,7 +434,7 @@ pub(super) fn reference(topic: &str) -> Result<Value> {
         "script" => include_str!("script.md"),
         "actions" => include_str!("actions.md"),
         "sampling" => include_str!("sampling.md"),
-        "showing" => include_str!("showing.md"),
+        "showing" => return Ok(json!(places::showing())),
         "edits" => edits,
         name => {
             ensure!(

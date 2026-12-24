@@ -26,6 +26,8 @@ const PATIENCE: f64 = 1.6;
 /// How long a highlight without a tour stays.
 const STAY: f64 = 20.;
 const NOTE: f64 = 7.;
+/// How long someone busy has to choose, in seconds. A little less than Producer waits.
+const CHOOSE: f64 = 8.;
 
 /// Parts of the song on screen, by identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,6 +37,8 @@ pub(crate) enum Spot {
     Clip(u64),
     Note(u64, u8, u32),
 }
+/// What to show, who waits for it and when its message was sent.
+type Call = ((Request, Reply), Option<Instant>);
 type Reply = mpsc::Sender<std::result::Result<String, String>>;
 
 /// A move on its way.
@@ -54,6 +58,8 @@ struct Target {
     id: Option<Id>,
     rect: Option<Rect>,
     was: Option<String>,
+    /// The side its label is on, chosen once so that it stays put.
+    side: Option<usize>,
 }
 /// Lights on their targets.
 struct Lit {
@@ -105,8 +111,10 @@ pub(crate) struct Guide {
     ticks: Vec<(Pos2, f32, f64)>,
     requests: Vec<(Id, accesskit::Action)>,
     queued: Option<Request>,
+    /// Asked for while the pointer was down. It goes when the pointer lets go.
+    held: Option<Call>,
     #[cfg(test)]
-    tested: Option<(Request, Reply)>,
+    tested: Option<Call>,
     saved: Option<Vec<Tour>>,
     card_mid: Option<Pos2>,
     /// The song after a step that Show me did, for the next frame.
@@ -268,8 +276,9 @@ impl Studio {
         }
     }
 
-    /// Someone in the middle of something, who should be asked first.
-    fn occupied(&self, ctx: &Context, asked: Option<Instant>) -> bool {
+    /// Someone in the middle of something, who should be asked first. Whoever
+    /// asked to be shown is waiting for it, wherever the pointer went since.
+    fn occupied(&self, ctx: &Context, asked: Option<Instant>, wanted: bool) -> bool {
         let recent = self.guide.touched.is_some_and(|at| {
             at.elapsed().as_secs_f32() < BUSY
                 && asked.is_none_or(|sent| at > sent + Duration::from_millis(400))
@@ -280,32 +289,48 @@ impl Studio {
             let field = ctx.read_response(id);
             !field.is_some_and(|f| panel.is_some_and(|p| p.contains(f.rect.center())))
         });
+        if wanted {
+            return typing || self.waiting();
+        }
         recent || typing || ctx.input(|i| i.pointer.any_down()) || self.stuck(ctx)
     }
     /// Something is open that a move must not take away.
     fn stuck(&self, ctx: &Context) -> bool {
+        self.waiting() || Popup::is_any_open(ctx)
+    }
+    /// A recording, or something that needs an answer first.
+    fn waiting(&self) -> bool {
         self.recording.open
             || self.error.is_some()
             || self.question.is_some()
             || self.pending.is_some()
             || self.file_job.is_some()
-            || Popup::is_any_open(ctx)
     }
     fn take_requests(&mut self, ctx: &Context) {
-        let (what, reply, asked) = match (self.producer.take_guide(), self.guide.queued.take()) {
-            (Some(((what, reply), asked)), _) => (what, Some(reply), asked),
-            (None, Some(what)) => (what, None, None),
-            #[cfg(test)]
-            (None, None) if self.guide.tested.is_some() => {
-                let (what, reply) = self.guide.tested.take().unwrap();
-                (what, Some(reply), None)
+        let call = self.producer.take_guide();
+        #[cfg(test)]
+        let call = call.or_else(|| self.guide.tested.take());
+        if call.is_some() {
+            self.guide.held = call;
+        }
+        let queued = self.guide.queued.take();
+        let (what, reply, asked) = match (self.guide.held.take(), queued) {
+            (Some(((what, reply), asked)), _) => {
+                // Nothing jumps away from under a drag.
+                if what.asked() && ctx.input(|i| i.pointer.any_down()) {
+                    self.guide.held = Some(((what, reply), asked));
+                    ctx.request_repaint();
+                    return;
+                }
+                (what, Some(reply), asked)
             }
+            (None, Some(what)) => (what, None, None),
             (None, None) => return,
         };
         self.guide.offer = None;
         let always = !self.producer.studio_prefs().guide;
         // Someone on a tour is already following along.
-        if always || self.occupied(ctx, asked) {
+        if always || self.occupied(ctx, asked, what.asked()) {
             // One prompt, for the latest place.
             self.guide.asking = Some(Asking {
                 what,
@@ -319,12 +344,17 @@ impl Studio {
         ctx.request_repaint();
     }
     fn not_now(&mut self) {
+        self.explain("The musician chose Not now, so nothing moved.");
+    }
+    /// Lets Producer go on in words. The chat keeps a button for the rest.
+    fn explain(&mut self, why: &str) {
         let Some(asking) = self.guide.asking.take() else {
             return;
         };
         if let Some(reply) = asking.reply {
-            let said = "The musician chose Not now, so nothing moved. Explain in words instead. A Show me button stays in the chat.";
-            let _ = reply.send(Ok(said.into()));
+            let said =
+                format!("{why} Explain in words instead. A Show me button stays in the chat.");
+            let _ = reply.send(Ok(said));
         }
         self.guide.offer = Some(asking.what);
     }
@@ -415,6 +445,7 @@ impl Studio {
                     id,
                     rect: Some(rect),
                     was: id.and_then(|id| find::value(ctx, id)),
+                    side: None,
                 }),
                 // It is there, but scrolled away.
                 Some((Some(id), _, false)) if going.wait == 0 => {
@@ -465,6 +496,7 @@ impl Studio {
                         id,
                         rect: Some(rect),
                         was: None,
+                        side: None,
                     });
                     break;
                 }
@@ -671,7 +703,7 @@ impl Studio {
                 g.leaving = None;
             }
         }
-        if let Some(lit) = &g.lit {
+        if let Some(lit) = &mut g.lit {
             let age = (now - lit.since) as f32;
             let rects: Vec<_> = lit.targets.iter().filter_map(|t| t.rect).collect();
             let travel = if motion { TRAVEL } else { 0. };
@@ -703,14 +735,15 @@ impl Studio {
                 comet(&p, lit.from, first.center(), age / travel);
             }
             let mut taken: Vec<Rect> = rects.clone();
-            for t in lit.targets.iter().filter(|t| !t.label.is_empty()) {
+            let labels = lit.targets.iter_mut().filter(|t| !t.label.is_empty());
+            for t in labels {
                 if let Some(r) = t.rect {
                     let alpha = if motion {
                         glide((age - travel) / 0.2)
                     } else {
                         1.
                     };
-                    let at = tag(&p, screen, r, &t.label, &taken, alpha);
+                    let at = tag(&p, screen, (r, &t.label), &mut t.side, &taken, alpha);
                     taken.push(at);
                 }
             }
@@ -728,8 +761,16 @@ impl Studio {
     }
 }
 
-/// A short label beside a highlight, inside the window and off the others.
-fn tag(p: &Painter, screen: Rect, r: Rect, label: &str, taken: &[Rect], alpha: f32) -> Rect {
+/// A short label beside a highlight, inside the window, off the others and over
+/// as little of what is around it as it can.
+fn tag(
+    p: &Painter,
+    screen: Rect,
+    (r, label): (Rect, &str),
+    side: &mut Option<usize>,
+    taken: &[Rect],
+    alpha: f32,
+) -> Rect {
     let mut job = text::LayoutJob::simple(label.into(), FontId::proportional(13.), FG, 220.);
     job.wrap.max_rows = 3;
     let g = p.layout_job(job);
@@ -750,7 +791,16 @@ fn tag(p: &Painter, screen: Rect, r: Rect, label: &str, taken: &[Rect], alpha: f
     };
     let free = |b: &Rect| !taken.iter().any(|t| t.expand(4.).intersects(*b));
     let boxed = beside.map(place);
-    let at = *boxed.iter().find(|b| free(b)).unwrap_or(&boxed[0]);
+    let side = *side.get_or_insert_with(|| {
+        let around = find::around(p.ctx());
+        let hidden = |b: &Rect| -> f32 {
+            let over = around.iter().map(|w| w.intersect(*b));
+            over.filter(Rect::is_positive).map(|w| w.area()).sum()
+        };
+        let order = |i: &usize| (!free(&boxed[*i]), hidden(&boxed[*i]) as u32);
+        (0..boxed.len()).min_by_key(order).unwrap_or_default()
+    });
+    let at = boxed[side];
     p.rect(
         at,
         7.,
@@ -785,7 +835,7 @@ impl Studio {
     }
     pub(super) fn guide_ask(&mut self, what: Request, reply: Reply) {
         self.guide.asking = None;
-        self.guide.tested = Some((what, reply));
+        self.guide.tested = Some(((what, reply), None));
     }
     /// Where the lights are, once their targets are in view.
     pub(super) fn guide_lit(&self) -> Vec<Rect> {

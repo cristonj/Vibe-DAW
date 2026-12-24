@@ -14,7 +14,7 @@ Vibe now shows new users around and helps them connect an AI app. Producer can p
 
 - Ask "where do I change this?" and Producer opens the right place and outlines the control, clip, bars or notes. Your song and undo are left alone, and **Back** returns to where you were.
 - For something with several steps, Producer runs a short tour in your own song. **Show me** does a step for you, and one undo takes it back.
-- If you are in the middle of something, Vibe asks before it moves the screen.
+- When you ask to be shown something, it goes straight there. When showing it was Producer's idea and you are busy, Vibe asks first.
 - **Find any action** (**Ctrl+Shift+P**) also finds buttons and settings, and takes you to them.
 
 ### Recording

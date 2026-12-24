@@ -357,9 +357,9 @@ impl Studio {
         let Some(asking) = &self.guide.asking else {
             return;
         };
-        // Producer has gone on in words by now. The chat keeps the button.
-        if self.guide.now - asking.since > 24. {
-            self.not_now();
+        // Producer waits for this, so it goes on in words before long.
+        if self.guide.now - asking.since > CHOOSE {
+            self.explain("The musician is in the middle of something and did not answer.");
             return;
         }
         let verb = match asking.what {

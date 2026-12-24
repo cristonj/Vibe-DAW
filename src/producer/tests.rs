@@ -518,7 +518,8 @@ fn inspect_recording_score_and_reference_without_edits() -> Result<()> {
     assert!(rows[2].as_str().unwrap().contains("project-2"));
     assert_eq!(draft.finish("Checked")?.project, req.project);
     assert!(!INSTRUCTIONS.contains("guitar-g4"));
-    assert!(INSTRUCTIONS.len() < 26000);
+    // The list of controls is a third of it. It spares four lookups before a show.
+    assert!(INSTRUCTIONS.len() < 37000);
     println!("Base instruction bytes {}", INSTRUCTIONS.len());
     Ok(())
 }

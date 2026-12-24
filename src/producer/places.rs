@@ -136,30 +136,52 @@ pub fn write(all: &[Control]) -> String {
     text
 }
 
-/// How many words of a search a control answers, and how closely.
-fn score(c: &Control, query: &str) -> Option<usize> {
+/// How to show things and everything there is to show. Producer always has it,
+/// since looking controls up one by one keeps people waiting.
+pub fn showing() -> String {
+    let mut text = include_str!("showing.md").trim_end().to_owned();
+    text.push_str("\nCONTROLS by place:");
+    for place in Place::ALL {
+        let here = CONTROLS.iter().filter(|c| c.place == *place);
+        let names: Vec<_> = here
+            .map(|c| format!("{}{}", c.name, if c.each { "*" } else { "" }))
+            .collect();
+        text.push_str(&format!("\n{}: {}", place.name(), names.join(" | ")));
+    }
+    text.push('\n');
+    text
+}
+
+/// How many words of a search a control misses, then how closely the rest fit.
+fn score(c: &Control, query: &str) -> Option<(usize, usize)> {
     let name = c.name.to_lowercase();
     let home = format!("{} {}", c.place.title(), c.place.words()).to_lowercase();
-    let mut total = 0;
-    let mut named = false;
+    let (mut total, mut missed) = (0, 0);
+    let (mut named, mut placed) = (false, false);
     for word in query.split_whitespace() {
-        total += if name
+        // "a" and "to" are inside many names and mean none of them.
+        let part = word.chars().count() > 2;
+        if name
             .split(|c: char| !c.is_alphanumeric())
             .any(|w| w == word)
         {
             named = true;
-            0
-        } else if name.contains(word) {
+        } else if part && name.contains(word) {
             named = true;
-            1
-        } else if home.contains(word) {
-            3
+            total += 1;
+        } else if part && home.contains(word) {
+            placed = true;
+            total += 3;
         } else {
-            return None;
-        };
+            missed += 1;
+        }
+    }
+    if !named && !placed && missed > 0 {
+        return None;
     }
     // Without a word of the name, only the place matched.
-    Some(total + if named { 0 } else { 10 } + usize::from(name != query))
+    let place = if named { 0 } else { 10 };
+    Some((missed, total + place + usize::from(name != query)))
 }
 /// The controls and places that answer a search, best first.
 pub fn search(query: &str) -> Value {
@@ -168,6 +190,9 @@ pub fn search(query: &str) -> Value {
         .iter()
         .filter_map(|c| Some((score(c, &query)?, c)))
         .collect();
+    // Extra words are fine, but only the closest answers are worth reading.
+    let least = found.iter().map(|((missed, _), _)| *missed).min();
+    found.retain(|((missed, _), _)| Some(*missed) == least);
     found.sort_by_key(|(score, _)| *score);
     let controls: Vec<_> = found
         .iter()
@@ -251,6 +276,9 @@ pub enum LightForm {
 pub struct Show {
     #[serde(alias = "panel", skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+    /// The musician's message asked for it, as Producer understood it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub track: Option<Which>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -301,6 +329,8 @@ pub struct Stop {
 #[serde(default, deny_unknown_fields)]
 pub struct Tour {
     pub name: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
     pub steps: Vec<Stop>,
 }
 
@@ -329,6 +359,8 @@ pub struct Move {
     /// Only point at the track and clip. What someone has selected stays.
     pub look: bool,
     pub zoom: bool,
+    /// Someone is waiting to see it, so nothing asks them again.
+    pub asked: bool,
     /// The lane, and whether it is the master's.
     pub lane: Option<(AutomationTarget, bool)>,
     pub lights: Vec<(On, String)>,
@@ -345,6 +377,7 @@ pub struct Step {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Route {
     pub name: String,
+    pub asked: bool,
     pub steps: Vec<Step>,
     /// The tracks its edits were written for.
     pub tracks: Vec<u64>,
@@ -362,6 +395,13 @@ impl Guide {
         match self {
             Self::Show(go) => &go.title,
             Self::Tour(route) => &route.name,
+        }
+    }
+    /// The musician asked for this and is waiting to see it.
+    pub fn asked(&self) -> bool {
+        match self {
+            Self::Show(go) => go.asked,
+            Self::Tour(route) => route.asked,
         }
     }
 }
@@ -402,8 +442,13 @@ fn control(name: &str, place: Option<Place>) -> Result<(&'static Control, Option
         Some((name, owner)) => (name.trim(), Some(owner.trim())),
         None => (name.trim(), None),
     };
+    // The list marks what every track has with a star, and menus end in dots.
+    let bare = |name: &str| {
+        let name = name.trim_end_matches(['*', '.', '…', ' ']);
+        name.to_lowercase()
+    };
     let named = || {
-        let same = |c: &&Control| c.name.eq_ignore_ascii_case(short);
+        let same = |c: &&Control| bare(&c.name) == bare(short);
         CONTROLS.iter().filter(same)
     };
     let found = named().find(|c| Some(c.place) == place).or(named().next());
@@ -442,6 +487,7 @@ impl Show {
         let mut go = Move {
             zoom: self.zoom,
             select: self.select,
+            asked: self.asked,
             ..Default::default()
         };
         go.place = self.place.as_deref().map(place).transpose()?;
@@ -601,6 +647,7 @@ impl Show {
         self.place = next.place.or(self.place);
         self.clip = next.clip.or(self.clip);
         self.bars = next.bars.or(self.bars);
+        self.asked |= next.asked;
         self.zoom |= next.zoom;
         self.select |= next.select;
         if !next.notes.is_empty() {
@@ -629,6 +676,7 @@ impl Tour {
             .collect::<Result<_>>()?;
         Ok(Route {
             name: if name.is_empty() { "Tour".into() } else { name },
+            asked: self.asked,
             steps,
             tracks: p.tracks.iter().map(|t| t.id.0).collect(),
             plan: self.kept(p),
@@ -645,6 +693,7 @@ impl Tour {
             }
         };
         let mut tour = self.clone();
+        tour.asked = false;
         for s in &mut tour.steps {
             s.edits.clear();
             named(&mut s.show.track);
@@ -785,6 +834,46 @@ mod tests {
         assert!(show(json!({})).is_err());
     }
     #[test]
+    fn producer_knows_every_control_before_it_is_asked() {
+        let all = showing();
+        assert!(INSTRUCTIONS.contains(&all));
+        let mut listed = 0;
+        for line in all.split("CONTROLS by place:\n").nth(1).unwrap().lines() {
+            let (place, names) = line.split_once(": ").unwrap();
+            let place = Place::named(place).unwrap();
+            // Every name works as it is written there.
+            for name in names.split(" | ").filter(|n| !n.is_empty()) {
+                let (c, _) = control(name, Some(place)).unwrap();
+                assert_eq!((c.place, c.each), (place, name.ends_with('*')), "{name}");
+                listed += 1;
+            }
+        }
+        assert_eq!(listed, CONTROLS.len());
+        assert!(control("Audio mix", None).is_ok());
+        let found = search("export as a wav please");
+        assert_eq!(found["controls"][0]["place"], "export");
+    }
+    #[test]
+    fn producer_says_when_the_musician_asked_to_be_shown() {
+        let p = Project::demo();
+        let guide = |v: Value| {
+            Guide::Show(
+                serde_json::from_value::<Show>(v)
+                    .unwrap()
+                    .resolve(&p)
+                    .unwrap(),
+            )
+        };
+        assert!(guide(json!({"place":"mixer","asked":true})).asked());
+        assert!(!guide(json!({"place":"mixer"})).asked());
+        let plan = json!({"asked":true,"steps":[{"text":"Look","show":{"place":"mixer"}}]});
+        let tour: Tour = serde_json::from_value(plan).unwrap();
+        let route = tour.resolve(&p).unwrap();
+        // It was about that message, not about running the tour again.
+        assert!(!route.plan.asked);
+        assert!(Guide::Tour(Box::new(route)).asked());
+    }
+    #[test]
     fn several_moves_become_one() {
         let one = |v| serde_json::from_value::<Show>(v).unwrap();
         let all = one(json!({"place":"mixer","track":0,"highlight":["Pan"]}))
@@ -837,7 +926,7 @@ mod tests {
             }
             shown += 1;
         }
-        assert_eq!(shown, 6);
+        assert_eq!(shown, 7);
         assert!(text.contains(&format!("at most {MOST_STEPS}")));
     }
 }
