@@ -1,7 +1,7 @@
 // Adapted from T3 Code mobile: generated-uniwind-themes.css (dark theme),
 // lib/typography.ts, lib/designTokens.ts and global.css. See THIRD_PARTY.md.
 import { Platform, type TextStyle } from "react-native";
-// Mirrors src/skin/theme.rs and the desktop Producer composer.
+// Mirrors src/skin/theme.rs and the desktop Cue composer.
 export const c = {
   screen: "#0b0b0b",
   sheet: "#141414",

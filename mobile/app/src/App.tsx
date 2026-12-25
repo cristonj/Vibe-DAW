@@ -257,7 +257,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                     {
                       id: "usage",
                       title: "Settings",
-                      detail: "Producer usage",
+                      detail: "Cue usage",
                       icon: icons.Settings,
                       on: () => openSettings(true),
                     },

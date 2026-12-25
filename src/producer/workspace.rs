@@ -171,7 +171,7 @@ pub(crate) fn tools() -> Value {
         ),
         tool(
             "skill",
-            "Producer skills",
+            "Cue skills",
             "List or read musical procedures. Save a new skill at revision 0, update or undo with the current revision. Built-ins are read-only.",
             json!({"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["list","read","save","undo"]},"name":{"type":"string"},"revision":{"type":"integer"},"description":{"type":"string"},"procedure":{"type":"string"}}})
         ),
@@ -239,9 +239,9 @@ impl Workspace<'_> {
                 let log = &self.options.log;
                 let step = log.start(
                     if write {
-                        "Updating Producer skills"
+                        "Updating Cue skills"
                     } else {
-                        "Checking Producer skills"
+                        "Checking Cue skills"
                     },
                     json!({"action":args["action"],"name":args["name"]}),
                 );
@@ -802,11 +802,11 @@ impl Workspace<'_> {
             .map(str::trim)
             .filter(|s| s.starts_with('{'))
             .unwrap_or(raw);
-        ensure!(!text.is_empty(), "Producer returned an empty reply");
+        ensure!(!text.is_empty(), "Cue returned an empty reply");
         let mut message = text.to_string();
         if text.starts_with('{') {
             let v: Value = serde_json::from_str(text)
-                .context("Producer returned an invalid proposal. No edits applied")?;
+                .context("Cue returned an invalid proposal. No edits applied")?;
             let edits = items(&v, "edits").unwrap_or_default();
             if !edits.is_empty() {
                 self.edit(&edits)?;

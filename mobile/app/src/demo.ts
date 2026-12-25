@@ -160,7 +160,7 @@ function begin(t: Thread, question: string) {
     question,
     answer: "",
     workedSecs: 0,
-    origin: "Demo Producer",
+    origin: "Demo Cue",
     steps: [],
     checks: [],
   };
@@ -285,7 +285,7 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
               },
             ],
             workedSecs: 12,
-            origin: "Demo Producer",
+            origin: "Demo Cue",
             steps: ["Inspected 4 tracks", "Measured vocal levels"],
             checks: ["No clipping"],
           },
@@ -622,11 +622,11 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
         provider: "Demo",
         model: "demo",
         effort: null,
-        models: [{ id: "demo", name: "Demo Producer", efforts: null }],
+        models: [{ id: "demo", name: "Demo Cue", efforts: null }],
         providers: [
           {
             provider: "Demo",
-            models: [{ id: "demo", name: "Demo Producer", efforts: null }],
+            models: [{ id: "demo", name: "Demo Cue", efforts: null }],
             sharing: null,
           },
         ],
@@ -682,7 +682,7 @@ export async function demoCall<T>(r: RequestData): Promise<T> {
       break;
     case "producer.queue":
       if (JSON.stringify(t.queue) !== JSON.stringify(r.was))
-        throw Error("Producer already started one of these.");
+        throw Error("Cue already started one of these.");
       t.queue = r.now!.map((q) => q.text);
       break;
     case "producer.stop":

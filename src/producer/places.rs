@@ -29,7 +29,7 @@ places! {
     Mixer "mixer" "Mixer" "the mixer" "volume pan faders levels sends routing";
     Automation "automation" "Automation" "automation" "envelope curve lane";
     Lyrics "lyrics" "Notes & lyrics" "the lyrics" "words markers cues";
-    Producer "producer" "Producer" "Producer" "chat ai assistant message";
+    Producer "producer" "Cue" "Cue" "chat ai assistant message producer";
     Threads "threads" "Threads" "the threads" "conversations chats";
     Browser "browser" "Browser" "the browser" "sounds samples loops presets library files";
     FileMenu "file_menu" "File menu" "the File menu" "open save import";

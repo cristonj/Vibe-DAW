@@ -22,7 +22,7 @@ Normal tests use scripted provider subprocesses. Seven ignored diagnostics in `s
 
 To check a real edit, `cargo test --locked live_chatgpt_edit -- --ignored --nocapture` requests two playable parts on the built-in demo. Set `VIBE_SMOKE_AUDIO=1` to include an excerpt. The test prints stage changes, elapsed time and counts. Its five-minute diagnostic limit applies only to the test.
 
-To compare prompt changes, `cargo test --locked live_prompt_eval -- --ignored --nocapture` sends three open-ended briefs and prints Producer's message plus simple signals per track (distinct clips, velocity variety, off-grid notes, samples used). Set `VIBE_EVAL_ONLY=0`, `1` or `2` to run one brief. Run it on both versions of the prompts and compare.
+To compare prompt changes, `cargo test --locked live_prompt_eval -- --ignored --nocapture` sends three open-ended briefs and prints Cue's message plus simple signals per track (distinct clips, velocity variety, off-grid notes, samples used). Set `VIBE_EVAL_ONLY=0`, `1` or `2` to run one brief. Run it on both versions of the prompts and compare.
 
 The sample pipeline has two opt-in checks. `cargo test --locked live_sample_retrieval -- --ignored --nocapture` fetches a catalog recording. `cargo test --locked live_sample_production -- --ignored --nocapture` asks your signed-in ChatGPT client for a sampled arrangement, reopens it and exports a WAV. Set `VIBE_SMOKE_OUTPUT` to a fresh directory to keep both files. The default test suite uses the embedded guitar and fixtures. See [sample sources and credits](samples.md).
 
@@ -37,7 +37,7 @@ Audio goes through WASAPI, Core Audio or ALSA. To try an ASIO driver on Windows,
 | `src/mixer.rs`, `src/skin.rs`, `src/skin/` | Mixer, shared controls and the animated logo |
 | `src/audio.rs`, `src/audio/` | Renderer, live playback and stress tests |
 | `src/model.rs`, `src/files.rs`, `src/midi.rs` | Project model, `.vibe` files, audio import, WAV export and MIDI |
-| `src/panel.rs`, `src/panel/`, `src/producer.rs`, `src/producer/` | Producer panel, live edits, instructions and skills |
+| `src/panel.rs`, `src/panel/`, `src/producer.rs`, `src/producer/` | Cue panel, live edits, instructions and skills |
 | `src/providers.rs`, `src/providers/` | Codex App Server, Antigravity ACP and Claude Code clients, plan limits and the usage ledger |
 | `src/studio/settings.rs`, `src/studio/settings/` | Settings window, one file per larger page |
 | `site/` | Portal source. Netlify publishes only the allowlisted files in `dist-portal/` |
@@ -46,9 +46,9 @@ Audio goes through WASAPI, Core Audio or ALSA. To try an ASIO driver on Windows,
 
 CPAL handles audio output, Symphonia decodes imports, hound writes WAV and midly reads and writes MIDI. Playback, offline export and mix excerpts share one renderer.
 
-## Project tabs and Producer threads
+## Project tabs and Cue threads
 
-The foreground session supplies the editor and the only output device. Switching tabs moves project state, history, selection, local or cloud destination and the Producer into place. `src/studio/thread_browser/sidebar.rs` draws the one thread list that the panel and the column share. `src/studio/closed_threads.rs` summarizes the archives of recent projects that are not open. Every connected provider is available to every thread: accounts are checked once per window in `src/panel/settings.rs` and handed to each thread. Inactive projects keep their request channels and undo stacks. They skip editor layout and audio rendering.
+The foreground session supplies the editor and the only output device. Switching tabs moves project state, history, selection, local or cloud destination and the Cue panel into place. `src/studio/thread_browser/sidebar.rs` draws the one thread list that the panel and the column share. `src/studio/closed_threads.rs` summarizes the archives of recent projects that are not open. Every connected provider is available to every thread: accounts are checked once per window in `src/panel/settings.rs` and handed to each thread. Inactive projects keep their request channels and undo stacks. They skip editor layout and audio rendering.
 
 Each thread owns its request and draft queues. The provider worker publishes its draft after each batch of edits, and the UI thread lands at most one batch per song per update. `src/panel/threads.rs` lands a batch as its difference from the thread’s previous draft. When the musician or another thread changed the song in between, a three-way merge combines both. All batches of one turn share an undo step and a checkpoint. `src/studio/glow.rs` lights what changed. A queued follow-up reads the updated song and checks its sharing scope again. Closing the app never authorizes a future send.
 
@@ -194,7 +194,7 @@ Frame times include CPU layout and tessellation. Device latency, GPU presentatio
 
 ### Optional stem model
 
-Before public hosting, place `vibe-stems-1.gguf.zst` in `~/.vibe/stems/`. Split into stems verifies the compressed archive against the pinned size and SHA-256, installs the model and downloads the platform engine once. Producer requires the installed model for every clip length. Both the GPU and CPU use BS-RoFormer.
+Before public hosting, place `vibe-stems-1.gguf.zst` in `~/.vibe/stems/`. Split into stems verifies the compressed archive against the pinned size and SHA-256, installs the model and downloads the platform engine once. Cue requires the installed model for every clip length. Both the GPU and CPU use BS-RoFormer.
 
 Keep `VIBE_HOSTED_STEMS` unset until redistribution has been cleared and the release asset in `src/stems.rs` has been published and verified. Set it to `1` at build time to enable first-use downloads. For a smoke test, build Vibe, set `VIBE_TEST_STEMS` to a folder of aligned drums.wav, bass.wav, vocals.wav and other.wav, then run `cargo test --locked a_real_mix_comes_apart -- --ignored --nocapture`. Use `VIBE_TEST_BACKEND=missing,cpu` to exercise fallback.
 

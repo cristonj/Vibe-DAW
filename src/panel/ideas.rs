@@ -164,7 +164,7 @@ impl Ideas {
                 row(
                     VIOLET,
                     "Make a whole song with me",
-                    "You choose the mood, Producer does the rest",
+                    "You choose the mood, Cue does the rest",
                     "Make a complete song with me. Ask me about the mood and what it is for, then build it section by section.",
                 ),
                 row(

@@ -594,8 +594,8 @@ pub(super) fn show(
         let key = InkButton::new("Send ratings").leading(Icon::Send, FG);
         if ui
             .add_enabled(room.can_send, key)
-            .on_hover_text("Tells Producer what you chose, as a message in this thread.")
-            .on_disabled_hover_text("Sign in, and wait until Producer is done.")
+            .on_hover_text("Tells Cue what you chose, as a message in this thread.")
+            .on_disabled_hover_text("Sign in, and wait until Cue is done.")
             .clicked()
         {
             desk.ratings = feedback(cards, room.meter).map(|text| (turn, text));

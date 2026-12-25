@@ -1,11 +1,11 @@
 # Listening cards
 
-A listening card is a short passage in a Producer reply that the musician can hear
+A listening card is a short passage in a Cue reply that the musician can hear
 before and after the change, then rate. It never edits the song.
 
 ## Using a card
 
-Producer adds up to four cards when a change is worth judging by ear. You can also ask:
+Cue adds up to four cards when a change is worth judging by ear. You can also ask:
 "let me compare the chorus before and after".
 
 - **Play** loops the passage. The first press renders both versions, shown as a
@@ -25,8 +25,8 @@ card plays. It keeps playing its two saved versions.
 ## What a card compares
 
 By default a card compares the song before the reply with the song after it. That includes
-any edits you made yourself while Producer was working. For an alternative, it compares
-the alternative with the song it grew from. Producer can also name two versions.
+any edits you made yourself while Cue was working. For an alternative, it compares
+the alternative with the song it grew from. Cue can also name two versions.
 
 A card points to two checkpoints in the song's [history](versions.md) and holds no audio.
 Names become checkpoint hashes as soon as history has them, so later work on a version does
@@ -41,7 +41,7 @@ show them yet.
 
 ## The action
 
-Producer calls `act` after its edits:
+Cue calls `act` after its edits:
 
 ```json
 {"action":"listen","spots":[

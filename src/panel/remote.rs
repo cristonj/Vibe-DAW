@@ -137,7 +137,7 @@ impl Studio {
             };
             ensure!(
                 !starts || a.all().filter(|t| t.busy()).count() < PHONE_JOBS,
-                "Producer is already working on {PHONE_JOBS} threads. Wait for one to finish."
+                "Cue is already working on {PHONE_JOBS} threads. Wait for one to finish."
             );
             if cmd["thread"].is_null() {
                 ensure!(a.connection.is_some(), "Reconnect before sending.");
@@ -209,10 +209,10 @@ impl Studio {
                     !text.is_empty() && text.chars().count() <= MAX_PROMPT_CHARS,
                     "Enter a shorter, non-empty message."
                 );
-                ensure!(a.answer_thread(id, text), "Producer already went on.");
+                ensure!(a.answer_thread(id, text), "Cue already went on.");
             }
             "producer.queue" => a.phone_queue(cmd)?,
-            "producer.decide" => bail!("Producer's edits are already in the song."),
+            "producer.decide" => bail!("Cue's edits are already in the song."),
             _ => bail!("Unsupported Connect operation"),
         }
         Ok(json!({"type":"result"}))
@@ -238,7 +238,7 @@ impl Producer {
         let now: Vec<Item> = serde_json::from_value(cmd["now"].clone())?;
         ensure!(
             a.followups.iter().map(|(s, _)| s).chain(&a.queue).eq(&was),
-            "Producer already started one of these. Look at the queue again."
+            "Cue already started one of these. Look at the queue again."
         );
         let mut seen = std::collections::BTreeSet::new();
         for item in &now {

@@ -95,7 +95,7 @@ export function ProducerTools({
       <View style={[s.row, { marginBottom: 4, gap: 12, paddingHorizontal: 5 }]}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Choose Producer model"
+          accessibilityLabel="Choose Cue model"
           style={{ flex: 1, minHeight: 44, justifyContent: "center" }}
           disabled={!providers.some((p) => p.models.length) || busy}
           onPress={() => open("Model")}

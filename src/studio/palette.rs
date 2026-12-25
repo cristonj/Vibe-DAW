@@ -203,7 +203,7 @@ impl Studio {
                         ui.add_space(6.);
                         label(
                             ui,
-                            "Nothing by that name. Ask Producer instead: describe what you want.",
+                            "Nothing by that name. Ask Cue instead: describe what you want.",
                         );
                     }
                     for (i, e) in found.iter().enumerate() {

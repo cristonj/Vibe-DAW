@@ -254,7 +254,7 @@ fn foot_row(ui: &mut Ui, a: &Producer, selection: &ContextSelection<'_>) {
                                 ));
                             }
                         }
-                        ui.weak("Selection gives Producer context. It does not lock edits.");
+                        ui.weak("Selection gives Cue context. It does not lock edits.");
                     });
             });
         }
@@ -398,7 +398,7 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool, selection: &Cont
             let hint = if a.provider == Provider::Google {
                 "Enter · Interrupts Gemini and continues on the same draft. This uses another prompt."
             } else {
-                "Enter · Producer reads this while it works and adjusts the same reply."
+                "Enter · Cue reads this while it works and adjusts the same reply."
             };
             let hit = ui
                 .add(InkButton::new(title("Tell it now", 12.).color(MINT)))
@@ -1006,13 +1006,13 @@ pub(super) fn composer(
                     let hint = if a.question().is_some() {
                         "Type your answer…"
                     } else if a.can_steer() {
-                        "Tell Producer something while it works…"
+                        "Tell Cue something while it works…"
                     } else if a.sending {
                         "Add what should happen next…"
                     } else if a.history.is_empty() {
-                        "Describe the music you want, or ask anything"
+                        "Ask Cue about your song or describe a change"
                     } else {
-                        "Ask for a change · @ for a track, / for commands"
+                        "Ask Cue for a change · @ for a track, / for commands"
                     };
                     let input = ui.add(
                         TextEdit::multiline(&mut a.prompt)

@@ -83,7 +83,7 @@ export default function Composer({
   draft: string;
   change: (text: string) => void;
   busy: boolean;
-  /** Producer waits for an answer. */
+  /** Cue waits for an answer. */
   asked?: boolean;
   mic?: React.ReactNode;
   attached?: boolean;
@@ -133,7 +133,7 @@ export default function Composer({
         }}
       >
         <TextInput
-          accessibilityLabel="Message Producer"
+          accessibilityLabel="Ask Cue"
           multiline
           {...(Platform.OS === "web" && {
             rows: expanded ? Math.min(lines, 5) : 1,
@@ -146,7 +146,7 @@ export default function Composer({
               ? "Type another answer"
               : busy
                 ? "Queue a follow-up"
-                : "Message Producer"
+                : "Ask Cue"
           }
           placeholderTextColor={c.muted}
           selectionColor={c.foreground}
@@ -181,7 +181,7 @@ export default function Composer({
             <Action
               danger
               icon={IconStop}
-              label="Stop Producer"
+              label="Stop Cue"
               disabled={sending}
               on={stop}
             />

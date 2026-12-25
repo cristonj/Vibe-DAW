@@ -17,7 +17,7 @@ top_bar
 	Stop looping
 	Tempo
 	Time signature
-	Toggle Producer
+	Toggle Cue
 	Undo
 arrangement
 	Add track
@@ -133,7 +133,7 @@ lyrics
 	Sheet music
 producer
 	Add files, a mention or your voice
-	Hide Producer
+	Hide Cue
 	Model
 	New thread
 	Project history
@@ -147,7 +147,7 @@ threads
 	All
 	Archived
 	Attention
-	Back to Producer
+	Back to Cue
 	New conversation
 	New project
 	New thread in this project
@@ -390,8 +390,8 @@ settings
 	Page
 	Panels and sizes
 	Position display
-	Producer
-	Producer side
+	Cue
+	Cue side
 	Providers
 	Reduce motion
 	Reset

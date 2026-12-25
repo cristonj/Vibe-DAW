@@ -368,8 +368,8 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           {!thread && (
             <View style={{ flex: 1, justifyContent: "center" }}>
               <EmptyState
-                title="What should Producer work on?"
-                detail="Ask about the mix or describe a change. Edits land in the song as Producer works."
+                title="What should Cue work on?"
+                detail="Ask about the mix or describe a change. Edits land in the song as Cue works."
               >
                 <Consent />
               </EmptyState>

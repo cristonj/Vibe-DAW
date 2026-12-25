@@ -1,4 +1,4 @@
-/** Unsent Producer messages, kept by song and thread. */
+/** Unsent Cue messages, kept by song and thread. */
 export type Drafts = Record<string, string>;
 const LIMIT = 40;
 export const draftKey = (song: string, thread: string | null) =>

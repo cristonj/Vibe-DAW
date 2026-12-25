@@ -3,7 +3,7 @@ Vibe 2.0 is a new app. The web studio it used to open has retired, and the full 
 - Play mixes rendered by your computer.
 - Edit MIDI clips, adjust the mixer and read sheet music.
 - Write lyrics, rehearse with the teleprompter and record vocal takes on your phone.
-- Chat with Producer and watch its edits land in the song.
+- Chat with Cue and watch its edits land in the song.
 - Pair with a QR code. No account needed.
 
 Have songs from the web studio? Open Vibe on your computer and go to Projects to find cloud songs. Songs saved only in a browser must be recovered from that browser. The migration guide is at vibedaw.org/#moving-from-web.

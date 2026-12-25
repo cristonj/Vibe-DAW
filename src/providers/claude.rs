@@ -271,7 +271,7 @@ pub(super) fn turn(s: &mut Session, r: Request, mut options: Options) -> Result<
                     if let Some(result)=event["result"].as_str().filter(|s|!s.is_empty()){
                         rpc.answer=result.to_owned();
                     }
-                    ensure!(rpc.answer.len()<=524288,"Producer response exceeded 512 KiB");
+                    ensure!(rpc.answer.len()<=524288,"Cue response exceeded 512 KiB");
                     return Ok(());
                 }
                 _=>{}

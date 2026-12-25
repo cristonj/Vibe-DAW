@@ -329,7 +329,7 @@ pub(super) fn waiting(ui: &mut Ui, a: &mut Producer, selection: &controls::Conte
                 if tool(ui, Icon::Pen, "Edit").clicked() {
                     take = Some(i);
                 }
-                if running && a.can_steer() && tool(ui, Icon::Send, "Tell Producer now").clicked() {
+                if running && a.can_steer() && tool(ui, Icon::Send, "Tell Cue now").clicked() {
                     now = Some(i);
                 }
                 let words = text.split_whitespace().collect::<Vec<_>>().join(" ");

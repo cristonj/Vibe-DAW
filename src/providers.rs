@@ -660,7 +660,7 @@ impl Rpc {
             }
             ensure!(
                 self.answer.len() <= 524288,
-                "Producer response exceeded 512 KiB"
+                "Cue response exceeded 512 KiB"
             );
             self.shared.log.event(method, params);
             let event = self.stream.update(method, params);

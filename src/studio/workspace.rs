@@ -571,13 +571,13 @@ impl Studio {
             self.projects.edited();
             self.dirty = self.baseline.as_ref() != Some(&self.project);
             self.refocus(place);
-            self.status = self.undo_note("Producer edited the song");
+            self.status = self.undo_note("Cue edited the song");
             if let Some(old) = self.producer.take_replaced() {
                 self.glow.follow(&old, &self.project);
             }
             self.refresh_playback();
         }
-        let edited = self.undo_note("Producer edited the song");
+        let edited = self.undo_note("Cue edited the song");
         let w = &mut self.workspace;
         let mut failure = w.store.error();
         if let Err(e) = w.memory.tick(&w.store, &mut self.producer, ctx) {
@@ -614,7 +614,7 @@ impl Studio {
             }
         }
         if let Some(msg) = failure {
-            self.error = Some(format!("Local Producer history · {msg}"));
+            self.error = Some(format!("Local Cue history · {msg}"));
         }
         self.settle_wanted_thread();
         let mut called = self.producer.take_call();

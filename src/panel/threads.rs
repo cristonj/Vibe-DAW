@@ -829,7 +829,7 @@ impl Producer {
     pub(crate) fn load_threads(&mut self, data: Archive) -> anyhow::Result<()> {
         anyhow::ensure!(
             data.version == 1 && !data.threads.is_empty(),
-            "Unknown Producer history version"
+            "Unknown Cue history version"
         );
         let mut loaded = Vec::with_capacity(data.threads.len());
         for record in data.threads {
@@ -851,7 +851,7 @@ impl Producer {
             let mut a = self.fresh();
             anyhow::ensure!(
                 record.producer_notes.len() <= 2048,
-                "Invalid Producer notes"
+                "Invalid Cue notes"
             );
             a.producer_notes = record.producer_notes;
             a.switch_route(record.provider);

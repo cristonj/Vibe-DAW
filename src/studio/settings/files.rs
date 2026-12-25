@@ -19,7 +19,7 @@ const KEPT: [(&str, &str, &str); 4] = [
         "Open songs",
         "Unsaved work, so nothing is lost if the power goes out.",
     ),
-    ("threads", "Threads", "Your conversations with Producer."),
+    ("threads", "Threads", "Your conversations with Cue."),
 ];
 #[derive(Default)]
 pub(super) struct Sizes {

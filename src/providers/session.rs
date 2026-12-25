@@ -324,7 +324,7 @@ impl Session {
             sent?;
             done.ok()
                 .flatten()
-                .context("Producer's draft was interrupted")?
+                .context("Cue's draft was interrupted")?
         })?;
         self.rpc.check()?;
         Ok(Output::Reply(proposal))

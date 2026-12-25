@@ -30,7 +30,7 @@ export function Usage({ close }: { close: () => void }) {
     <Sheet open close={close}>
       <ScrollView contentContainerStyle={{ gap: 15 }}>
         <Txt role="title" weight="bold">
-          Settings · Producer usage
+          Settings · Cue usage
         </Txt>
         <Txt color={c.muted} role="footnote">
           Counted by Vibe on your computer, across all projects.

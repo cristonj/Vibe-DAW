@@ -1,4 +1,4 @@
-// What a Producer script sees. script.md describes it to the model; script.rs
+// What a Cue script sees. script.md describes it to the model; script.rs
 // provides `__host`. Everything here is synchronous.
 "use strict";
 (() => {

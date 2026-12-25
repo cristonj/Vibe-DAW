@@ -145,7 +145,7 @@ impl Studio {
                 if book.ledger.since().is_some() {
                     "Nothing in this time. Look further back above."
                 } else {
-                    "Nothing yet. Counting starts with your next message to Producer."
+                    "Nothing yet. Counting starts with your next message to Cue."
                 },
             );
         } else {

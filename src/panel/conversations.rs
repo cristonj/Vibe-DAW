@@ -249,7 +249,7 @@ impl Library {
         let (tx, rx) = mpsc::sync_channel(1);
         self.transfer = Some(rx);
         let dialog = if save.is_some() {
-            Dialog::save("Producer.vibechat")
+            Dialog::save("Cue.vibechat")
         } else {
             Dialog::file()
         };

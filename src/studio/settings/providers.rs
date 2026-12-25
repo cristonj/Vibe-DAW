@@ -533,7 +533,7 @@ impl Studio {
         }
     }
 }
-const BUSY: &str = "Producer is working. Try again when it finishes.";
+const BUSY: &str = "Cue is working. Try again when it finishes.";
 
 #[test]
 fn numbers_stay_short() {

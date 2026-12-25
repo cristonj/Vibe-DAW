@@ -737,7 +737,7 @@ impl Op {
                 let s = p.samples[c.sample.context("Choose recorded audio")?].clone();
                 ensure!(
                     crate::stems::ready(),
-                    "BS-RoFormer is not ready. Set up the model in Audio tools > Split into stems before asking Producer to split audio."
+                    "BS-RoFormer is not ready. Set up the model in Audio tools > Split into stems before asking Cue to split audio."
                 );
                 let stems = crate::stems::split(&s.frames, s.rate, cancel, &|_| {})?;
                 let plain_clip = c.offset == 0.

@@ -735,12 +735,12 @@ fn skills_menu(ui: &mut Ui, a: &mut Producer, clip: Option<&str>, locked: bool, 
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(19., 19.), Sense::hover());
         icon(ui.painter(), r.center(), Icon::Brain, ACCENT);
-        ui.label(title("Producer skills", 16.));
+        ui.label(title("Cue skills", 16.));
     });
     ui.set_width(254.);
     label(
         ui,
-        "Producer picks the skills each request needs. Pin a focus or style to always include it.",
+        "Cue picks the skills each request needs. Pin a focus or style to always include it.",
     );
     ui.separator();
     guide_picker(ui, "Focus", TASKS, &mut a.skills.focus);
@@ -876,9 +876,9 @@ impl Studio {
 
         let w = ui.available_width();
         ui.horizontal(|ui| {
-            ui.label(title("Producer", 16.));
+            ui.label(title("Cue", 16.));
             trailing(ui, |ui| {
-                if tool(ui, Icon::Close, "Hide Producer").clicked() {
+                if tool(ui, Icon::Close, "Hide Cue").clicked() {
                     self.show_producer = false;
                 }
                 new_thread =

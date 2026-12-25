@@ -145,7 +145,7 @@ fn entry(e: &crate::versions::Entry) -> Value {
     let c = &e.checkpoint;
     let by = match &c.author {
         Author::Musician => "musician".to_string(),
-        Author::Producer { title, .. } => format!("Producer · {title}"),
+        Author::Producer { title, .. } => format!("Cue · {title}"),
     };
     json!({"id":e.hash.get(..12),"title":c.summary,"by":by,"time":c.time,"parents":c.parents,"merge":c.parents.len() > 1})
 }

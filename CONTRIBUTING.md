@@ -29,17 +29,17 @@ The tests in `src/provider_smoke.rs` are ignored by default because they use a r
 
 ## Design principles
 
-- **The musician decides.** Producer edits the open song while they watch. Every reply is one undo step, and History keeps the song as it was.
-- **Local first.** Everything except Producer requests and opt-in sync works offline.
+- **The musician decides.** Cue edits the open song while they watch. Every reply is one undo step, and History keeps the song as it was.
+- **Local first.** Everything except Cue requests and opt-in sync works offline.
 - **Never block the audio thread or the UI.** Disk, network and providers run on background threads.
-- **The provider's client stays in charge.** Producer uses the official, unmodified Codex, Antigravity and Claude Code clients on the user's own plan. Send one prompt per user action and give the agent tools through MCP. Never read tokens, call a provider's private endpoints, run your own loop around raw model output, rotate accounts, retry past a limit or start requests in the background.
+- **The provider's client stays in charge.** Cue uses the official, unmodified Codex, Antigravity and Claude Code clients on the user's own plan. Send one prompt per user action and give the agent tools through MCP. Never read tokens, call a provider's private endpoints, run your own loop around raw model output, rotate accounts, retry past a limit or start requests in the background.
 - **Credit what ships.** After changing a dependency run `python scripts/notices.py`. Write “VST 3”, keep Steinberg's notice and logo with it, and never imply that a provider endorses Vibe.
 - **Files stay readable.** Add new project fields with `#[serde(default)]` so older files keep loading.
 - **Color belongs to the music.** The interface accent is neutral; tracks, meters and states carry color.
 
-## Producer prompts and skills
+## Cue prompts and skills
 
-Producer's instructions live in `src/producer/*.md` and its skill library in `src/producer/skills.rs`. Skills describe when they help, and Producer chooses which to use, so write each one as advice a good producer would give, not a recipe. Append new skills and styles to the end of their lists: saved preferences refer to them by position. Use `live_prompt_eval` to compare behaviour before and after a change.
+Cue's instructions live in `src/producer/*.md` and its skill library in `src/producer/skills.rs`. Skills describe when they help, and Cue chooses which to use, so write each one as advice a good producer would give, not a recipe. Append new skills and styles to the end of their lists: saved preferences refer to them by position. Use `live_prompt_eval` to compare behaviour before and after a change.
 
 ## License
 

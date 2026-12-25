@@ -46,9 +46,9 @@ Uploading does not request App Review or release the app. In App Store Connect:
 
 ## App Review
 
-Reviewers do not have a hosting computer. They can tap **Try the demo** on the pairing screen to use sample songs and a scripted Producer on the phone. No account is needed. Paste `mobile/store/en-US/review_notes.txt` into the review notes and check that every step works in the submitted build.
+Reviewers do not have a hosting computer. They can tap **Try the demo** on the pairing screen to use sample songs and a scripted Cue on the phone. No account is needed. Paste `mobile/store/en-US/review_notes.txt` into the review notes and check that every step works in the submitted build.
 
-Producer on a real host sends prompts and song details to the AI provider connected on that computer. Apple's guideline 5.1.2(i) requires apps to disclose sharing personal data with third-party AI and get permission first. Before submitting, confirm the app does this.
+Cue on a real host sends prompts and song details to the AI provider connected on that computer. Apple's guideline 5.1.2(i) requires apps to disclose sharing personal data with third-party AI and get permission first. Before submitting, confirm the app does this.
 
 ## App Privacy
 
@@ -58,7 +58,7 @@ Proposed answer: **Data Not Collected**. The owner must confirm it against the s
 - Songs, mixes and messages travel encrypted between the phone and the paired computer.
 - The camera scans a pairing QR code. The microphone records vocal takes on request. Takes stay on the phone until the musician sends them to the song, shares them or deletes them. Local network access is used to reach the computer.
 - iroh's discovery and relay services can see IP addresses and device IDs, but not the content. Apple counts data kept by third-party partners as collected, so check iroh's retention policy.
-- Producer runs on the host. The [AI provider's terms](guide.md#privacy-and-provider-terms) apply to what the host sends.
+- Cue runs on the host. The [AI provider's terms](guide.md#privacy-and-provider-terms) apply to what the host sends.
 
 ## Export compliance
 

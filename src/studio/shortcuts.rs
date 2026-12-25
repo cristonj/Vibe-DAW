@@ -152,7 +152,7 @@ commands! {
     ShowCues, "Show lyrics", "Show lyrics and notes", [Alt Num5], Studio, "words text sections cues";
     Teleprompter, "Teleprompter", "Teleprompter", [L], Studio, "lyrics words sing stage";
     Rename, "Rename project", "Rename project", [F2], Studio, "title name song";
-    Producer, "Focus Producer", "Focus Producer", [Ctrl K], Global, "ai chat ask prompt agent";
+    Producer, "Focus Producer", "Focus Cue", [Ctrl K], Global, "ai chat ask prompt agent producer";
     Threads, "Find threads", "Find threads", [Ctrl P], Global, "chats conversations";
     NewThread, "New thread", "New thread", [Ctrl T], Global, "chat conversation ask";
     Sidebar, "Toggle sidebar", "Toggle sidebar", [Ctrl B], Global, "thread list column";
@@ -204,7 +204,7 @@ const FIXED: &[(&str, &str)] = &[
     ("Go to the next note, clip or point", "Alt+Arrows"),
     ("Accept a suggestion", "Tab"),
     ("Accept part of a suggestion", "Ctrl+Right"),
-    ("Send to Producer", "Enter"),
+    ("Send to Cue", "Enter"),
 ];
 
 /// The groups in Settings, in order.
@@ -213,7 +213,7 @@ const PARTS: [&str; 6] = [
     "Editing",
     "Suggestions",
     "View",
-    "Producer",
+    "Cue",
     "Projects and files",
 ];
 impl Command {

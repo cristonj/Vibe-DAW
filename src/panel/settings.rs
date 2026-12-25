@@ -590,7 +590,7 @@ impl Producer {
         if let Some(store) = &mut self.settings {
             store.update(&self.prefs);
             if store.failed.try_recv().is_ok() {
-                self.error = Some("Could not save Producer preferences on this computer.".into());
+                self.error = Some("Could not save Cue preferences on this computer.".into());
             }
         }
     }
