@@ -218,7 +218,9 @@ fn reduce_echo(x: &mut [f32]) {
         let mut votes = vec![0.; RATE as usize * 3 / 4];
         let mut active = 0;
         for window in x
-            .chunks_exact(WINDOW)
+            .as_chunks::<WINDOW>()
+            .0
+            .iter()
             .step_by((x.len() / WINDOW / 32).max(1))
         {
             buf.fill(Complex32::default());
