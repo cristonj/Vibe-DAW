@@ -499,9 +499,6 @@ pub fn resize_rack_pattern(p: &mut Project, id: HexId, length: f32) -> Result<()
     };
     let ids: Vec<_> = r.clips(p).map(|(id, _)| id).collect();
     for &(i, j) in &ids {
-        change(&mut p.tracks[i].clips[j]);
-    }
-    for &(i, j) in &ids {
         let (t, c) = (&p.tracks[i], &p.tracks[i].clips[j]);
         ensure!(t.frozen.is_none(), "Unfreeze {} first", t.name);
         ensure!(
@@ -510,6 +507,9 @@ pub fn resize_rack_pattern(p: &mut Project, id: HexId, length: f32) -> Result<()
             t.name,
             p.meter.bar_at(c.start)
         );
+    }
+    for &(i, j) in &ids {
+        change(&mut p.tracks[i].clips[j]);
     }
     let ours = |c: &Clip| c.link.is_some_and(|l| r.parts.iter().any(|x| x.link == l));
     for c in p.patterns.iter_mut().filter(|c| ours(c)) {
@@ -772,6 +772,8 @@ mod tests {
         let error = place_rack_pattern(&mut p, id, 4.).unwrap_err();
         assert!(error.to_string().contains("Unfreeze Bass"), "{error}");
         assert!(resize_rack_pattern(&mut p, id, 8.).is_err());
+        assert_eq!(hits(&p, 0), [(0., 1)]);
+        assert_eq!(hits(&p, 1), [(0., 1)]);
         assert!(set_pattern_step(&mut p, id, 0., (1, 40), 1., 0.25, Some(0.9)).is_err());
         assert_eq!(hits(&p, 1), [(0., 1)]);
         Ok(())
