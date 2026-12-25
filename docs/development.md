@@ -6,6 +6,8 @@ Vibe is one Rust crate built with eframe/egui. The [user guide](guide.md) covers
 
 For local UI work, run `cargo run --locked`. When checking optimized audio or a large song during development, use `cargo run --locked --profile quick`. This profile uses incremental compilation and skips link-time optimization. Reuse the same profile across edits to keep its build cache warm. The first dev build optimizes dependencies, so allow extra time after a clean checkout. Use the release profile for distribution. It keeps ThinLTO and splits compilation across 16 codegen units.
 
+Run `cargo test --locked --profile quick` when a test processes a lot of audio. It shares its optimized dependencies with quick runs of the app. `.cargo/config.toml` links with the bundled `rust-lld` on Windows. Linux x64 uses it by default and macOS keeps Apple's linker. Changing a profile, the linker or `RUSTFLAGS` can rebuild every dependency, so leave them alone between edits.
+
 Use stable Rust. Windows needs MSVC build tools. macOS needs the Xcode command line tools. Linux needs a C toolchain, pkg-config and ALSA development headers. The desktop workflow lists the packages for the Ubuntu runners. Windows packaging uses Python 3.11 or newer.
 
 ```powershell
@@ -198,7 +200,7 @@ Keep `VIBE_HOSTED_STEMS` unset until redistribution has been cleared and the rel
 
 ## Release
 
-The [desktop workflow](../.github/workflows/desktop.yml) builds with the locked Rust dependencies on Windows x64, Apple silicon, Intel Mac, Ubuntu x64 and Ubuntu ARM64. Each runner runs the ordinary tests and exercises the live audio path. Linux and Mac runners launch the demo and capture the interface. The Windows packaging tool extracts the installer payload with WiX and verifies its executable against the portable copy. The Mac packaging job combines both slices with lipo, ad hoc signs the app, verifies the signature and launches the app from the mounted disk image. This build has no Apple notarization. The Linux job builds a DEB and portable archive, compares their executables and launches the extracted package under Xvfb.
+The [desktop workflow](../.github/workflows/desktop.yml) builds with the locked Rust dependencies on Windows x64, Apple silicon, Intel Mac, Ubuntu x64 and Ubuntu ARM64. Apple silicon tests and the Mac packaging job run on macOS 26, and the Intel slice is built and tested on an Intel Mac with macOS 15. Each runner runs the ordinary tests and exercises the live audio path. Linux and Mac runners launch the demo and capture the interface. The Windows packaging tool extracts the installer payload with WiX and verifies its executable against the portable copy. The Mac packaging job combines both slices with lipo, ad hoc signs the app, verifies the signature and launches the app from the mounted disk image. This build has no Apple notarization. The Linux job builds a DEB and portable archive, compares their executables and launches the extracted package under Xvfb.
 
 Run `python3 scripts/desktop.py linux` after a release build on Linux. For macOS, set `MACOSX_DEPLOYMENT_TARGET=12.0` before compiling each slice. Run `python3 scripts/desktop.py test-mac` on each Mac and `python3 scripts/desktop.py macos --arm <arm64-binary> --intel <x86_64-binary>` on the packaging Mac. Output packages go in `target/dist`.
 
