@@ -21,6 +21,11 @@ on:
       - 'scripts/test_package.py'
       - 'LICENSE'
   workflow_dispatch:
+    inputs:
+      mac_run:
+        description: Rebuild only the universal DMG from this desktop run ID (leave blank for a full build)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -32,7 +37,7 @@ env:
 jobs:
   windows:
     # Release commits are pushed atomically with their tag. Build only the tag.
-    if: github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'Release v')
+    if: inputs.mac_run == '' && (github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'Release v'))
     name: Build and verify the Windows installer
     runs-on: windows-2025
     timeout-minutes: 40
@@ -79,7 +84,7 @@ jobs:
 
   native:
     # Release commits are pushed atomically with their tag. Build only the tag.
-    if: github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'Release v')
+    if: inputs.mac_run == '' && (github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'Release v'))
     strategy:
       fail-fast: false
       matrix:
@@ -154,14 +159,33 @@ jobs:
   macos:
     name: Bundle and launch universal Mac disk image
     needs: native
-    runs-on: macos-26
+    if: ${{ !cancelled() && (needs.native.result == 'success' || (inputs.mac_run != '' && needs.native.result == 'skipped')) }}
+    runs-on: macos-15-intel
+    permissions:
+      contents: read
+      actions: read
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.mac_run && '0' || '1' }}
+      - name: Check source of previously built slices
+        if: inputs.mac_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.mac_run }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          jq -e '.path == ".github/workflows/desktop.yml" and .event == "push" and .head_repository.id == .repository.id' <<< "$run"
+          sha=$(jq -r .head_sha <<< "$run")
+          git merge-base --is-ancestor "$sha" HEAD
+          git diff --exit-code "$sha" HEAD -- . ':(exclude).github/workflows/desktop.yml'
       - uses: actions/download-artifact@v7
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.mac_run || github.run_id }}
           pattern: mac-*
           merge-multiple: true
           path: target/inputs
