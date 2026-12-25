@@ -192,11 +192,11 @@ Two people writing down the same singers agree with each other at an F of 0.70, 
 
 Frame times include CPU layout and tessellation. Device latency, GPU presentation and OS scheduling require hardware testing. Each Mac runner must pass three consecutive live-edit runs. The two live tests fail if the application runs short of audio after playback starts. They cannot detect downstream driver faults or evaluate sound quality.
 
-### Optional stem model
+### Stem model
 
-Before public hosting, place `vibe-stems-1.gguf.zst` in `~/.vibe/stems/`. Split into stems verifies the compressed archive against the pinned size and SHA-256, installs the model and downloads the platform engine once. Cue requires the installed model for every clip length. Both the GPU and CPU use BS-RoFormer.
+The BS-RoFormer archive is on the [`stems-1` release](https://github.com/cristonj/VibeDAW/releases/tag/stems-1), pinned by size and SHA-256 in `src/stems.rs`. Vibe downloads it and the platform engine to `~/.vibe/stems/` in the background after it opens, about 175 MB once. A split that starts sooner takes over the same download and shows its progress. An archive already in that folder is used instead. Keep `stems-1` a prerelease so that the updater never treats it as the latest Vibe. Give a new model a new tag, and never replace this asset, because installed copies check its digest.
 
-Keep `VIBE_HOSTED_STEMS` unset until redistribution has been cleared and the release asset in `src/stems.rs` has been published and verified. Set it to `1` at build time to enable first-use downloads. For a smoke test, build Vibe, set `VIBE_TEST_STEMS` to a folder of aligned drums.wav, bass.wav, vocals.wav and other.wav, then run `cargo test --locked a_real_mix_comes_apart -- --ignored --nocapture`. Use `VIBE_TEST_BACKEND=missing,cpu` to exercise fallback.
+Run `cargo test --locked hosted_model_installs -- --ignored` to check the published files. For a smoke test, build Vibe, set `VIBE_TEST_STEMS` to a folder of aligned drums.wav, bass.wav, vocals.wav and other.wav, then run `cargo test --locked a_real_mix_comes_apart -- --ignored --nocapture`. Use `VIBE_TEST_BACKEND=missing,cpu` to exercise fallback.
 
 ## Release
 

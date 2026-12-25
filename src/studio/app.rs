@@ -634,6 +634,7 @@ impl Studio {
         }
         if s.capture.is_none() && !cfg!(test) {
             crate::updates::clean_up();
+            crate::stems::fetch_ahead();
             if s.producer.studio_prefs().check_updates {
                 s.updates.check(&cc.egui_ctx);
             }
