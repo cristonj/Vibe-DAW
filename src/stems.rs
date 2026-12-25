@@ -1,5 +1,6 @@
 //! Drums, bass, vocals and the rest of a mix, on this computer. A BS-RoFormer
-//! model by ZFTurbo runs in the audio.cpp engine. Both are downloaded once,
+//! model by ZFTurbo runs in the audio.cpp engine. Both are downloaded once in
+//! the background after Vibe opens, or on first use if that comes sooner,
 //! checked against the digests below and kept in the Vibe folder. The engine
 //! runs in a process of its own, so nothing it does can take the studio down.
 use crate::{
@@ -17,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering::Relaxed},
         mpsc::{Receiver, RecvTimeoutError, channel},
     },
     time::Duration,
@@ -86,18 +87,12 @@ const ENGINE: Option<Asset> = if cfg!(all(windows, target_arch = "x86_64")) {
 } else {
     None
 };
-// Enable only after the release asset is published and verified.
-fn hosted() -> bool {
-    option_env!("VIBE_HOSTED_STEMS") == Some("1")
-}
 fn archive_file(home: &Path) -> PathBuf {
     home.join("vibe-stems-1.gguf.zst")
 }
-fn available_in(home: &Path) -> bool {
-    ENGINE.is_some() && (hosted() || model_file(home).is_file() || archive_file(home).is_file())
-}
+/// Vibe has an engine for this processor.
 pub fn available() -> bool {
-    home().is_ok_and(|h| available_in(&h))
+    ENGINE.is_some()
 }
 /// The graphics card is several times faster. The processor always works.
 const BACKENDS: &[&str] = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -153,20 +148,69 @@ fn unzip(packed: &Path, folder: &Path) -> Result<()> {
     }
     Ok(())
 }
-/// Fetches whatever is missing. Two requests at once share one download.
+/// Splits waiting for the model. The background download gives way to them.
+static WANTED: AtomicUsize = AtomicUsize::new(0);
+
+/// Holds the download for one caller, even with two copies of Vibe open.
+/// Closing the file lets go of it.
+fn turn(home: &Path) -> Result<Option<fs::File>> {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(home.join("download.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+/// Fetches the model and engine quietly, so the first split starts at once.
+/// An interrupted download continues the next time Vibe opens.
+pub fn fetch_ahead() {
+    if !available() || ready() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let fetch = || -> Result<()> {
+            let home = home()?;
+            fs::create_dir_all(&home)?;
+            let Some(_turn) = turn(&home)? else {
+                return Ok(());
+            };
+            install(&home, &|| WANTED.load(Relaxed) > 0, &|_| {})
+        };
+        if let Err(e) = fetch() {
+            eprintln!("The stem model will download later. {e:#}");
+        }
+    });
+}
+/// Fetches whatever is missing, after any download already under way.
 fn prepare(home: &Path, cancel: &dyn Fn() -> bool, tell: &dyn Fn(Stage)) -> Result<()> {
-    static TURN: Mutex<()> = Mutex::new(());
-    let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+    struct Want;
+    impl Drop for Want {
+        fn drop(&mut self) {
+            WANTED.fetch_sub(1, Relaxed);
+        }
+    }
+    WANTED.fetch_add(1, Relaxed);
+    let _want = Want;
+    fs::create_dir_all(home)?;
+    let _turn = loop {
+        ensure!(!cancel(), "Cancelled");
+        if let Some(turn) = turn(home)? {
+            break turn;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    install(home, cancel, tell)
+}
+fn install(home: &Path, cancel: &dyn Fn() -> bool, tell: &dyn Fn(Stage)) -> Result<()> {
     let (engine, model) = (engine_folder(home), model_file(home));
     let Some(archive) = ENGINE else {
         bail!("Stem separation is not available for this processor yet.");
     };
-    ensure!(
-        available_in(home),
-        "BS-RoFormer is not installed. Install the stem model before splitting."
-    );
     ensure!(!cancel(), "Cancelled");
-    fs::create_dir_all(home)?;
     let local = archive_file(home);
     let fetch_model = !model.is_file() && !local.is_file();
     let engine_bytes = if engine.join(library()).is_file() {
@@ -201,7 +245,6 @@ fn prepare(home: &Path, cancel: &dyn Fn() -> bool, tell: &dyn Fn(Stage)) -> Resu
     if !model.is_file() {
         let packed = home.join("model.zst");
         let source = if fetch_model {
-            ensure!(hosted(), "Install the stem model first.");
             download(&MODEL, &packed, cancel, &|n| {
                 tell(Stage::Downloading((engine_bytes + n) as f32 / total));
             })?;
@@ -669,12 +712,36 @@ mod tests {
         let h = folder.path();
         fs::create_dir(engine_folder(h))?;
         fs::write(engine_folder(h).join(library()), [])?;
-        assert_eq!(available_in(h), hosted());
         fs::write(archive_file(h), b"broken")?;
-        assert!(available_in(h));
         assert!(prepare(h, &|| false, &|_| {}).is_err());
         assert!(!model_file(h).exists());
         assert!(archive_file(h).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn one_download_at_a_time() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let h = folder.path();
+        let first = turn(h)?;
+        assert!(first.is_some());
+        assert!(turn(h)?.is_none());
+        // A split waiting its turn can still be stopped.
+        assert!(prepare(h, &|| WANTED.load(Relaxed) > 0, &|_| {}).is_err());
+        drop(first);
+        assert!(turn(h)?.is_some());
+        Ok(())
+    }
+
+    /// Downloads about 175 MB from the published release.
+    #[test]
+    #[ignore = "downloads the separation model"]
+    fn hosted_model_installs() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let h = folder.path();
+        prepare(h, &|| false, &|_| {})?;
+        assert!(model_file(h).is_file());
+        assert!(engine_folder(h).join(library()).is_file());
         Ok(())
     }
 

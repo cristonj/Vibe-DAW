@@ -105,7 +105,7 @@ fn tools_menu(ui: &mut Ui, s: &mut Studio, ids: &[edit::ClipId]) {
         run(ui, "Split into stems", Tool::Stems);
     } else {
         ui.add_enabled(false, InkButton::new("Split into stems"))
-            .on_disabled_hover_text("Requires the BS-RoFormer model and a supported processor.");
+            .on_disabled_hover_text("Not available for this processor yet.");
     }
     run(ui, "Detect key and tempo", Tool::Detect);
 }
