@@ -43,7 +43,7 @@ On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS m
 
 ### Updates
 
-**Upgrading to 0.12.0?** Save your work, quit Vibe and install the [download for your platform](https://github.com/cristonj/VibeDAW/releases/tag/v0.12.0). Older builds may reject the new download address after the repository rename. If you see **Unexpected download location**, use the same manual steps.
+**Upgrading from an earlier version?** Save your work, quit Vibe and install the [download for your platform](https://github.com/cristonj/VibeDAW/releases/tag/v0.12.0). Older builds may reject the new download address after the repository rename. If you see **Unexpected download location**, use the same manual steps.
 
 Vibe checks GitHub for a new release when it starts. When one is out, an **Update to** button with its number appears in the footer. Click it to download the update, then **Restart to update**. Vibe checks the download against the release's published SHA-256 checksums, saves your work, installs the new version and reopens. A Debian package install copies the package to your Downloads folder and opens it in your software installer instead. Restart Vibe when it has finished.
 
