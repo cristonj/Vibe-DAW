@@ -11,6 +11,9 @@ pub(super) fn content(dst: &mut Clip, src: &Clip) {
     *dst = x;
 }
 /// Propagate changed content by stable identity, preserving instance properties.
+/// Linked clips are always equally long. A clip that no longer can be keeps what
+/// it plays and stands on its own: a part of a rack pattern that was resized by
+/// itself, or a copy without room for the new length.
 pub fn sync_links(before: &Project, after: &mut Project) {
     let old: std::collections::HashMap<_, _> = before
         .tracks
@@ -19,25 +22,42 @@ pub fn sync_links(before: &Project, after: &mut Project) {
         .map(|c| (c.id.0, c))
         .collect();
     let mut changed = std::collections::HashMap::new();
-    for c in after.tracks.iter().flat_map(|t| t.clips.iter()) {
-        if let Some(g) = c.link
-            && let Some(&prev) = old.get(&c.id.0)
-        {
-            let mut test = c.clone();
-            content(&mut test, prev);
-            if test != *c {
-                changed.entry(g).or_insert_with(|| c.clone());
+    let mut lengths = None;
+    let mut apart = vec![];
+    for (i, t) in after.tracks.iter().enumerate() {
+        for (j, c) in t.clips.iter().enumerate() {
+            let Some(g) = c.link else { continue };
+            let prev = old.get(&c.id.0).copied();
+            if prev.is_none_or(|prev| prev.length != c.length) {
+                let lengths = lengths.get_or_insert_with(|| racks::rack_lengths(after));
+                if (lengths.get(&g)).is_some_and(|l| (l - c.length).abs() >= racks::NEAR) {
+                    apart.push((i, j));
+                    continue;
+                }
+            }
+            if let Some(prev) = prev {
+                let mut test = c.clone();
+                content(&mut test, prev);
+                if test != *c {
+                    changed.entry(g).or_insert_with(|| c.clone());
+                }
             }
         }
+    }
+    for (i, j) in apart {
+        after.tracks[i].clips[j].link = None;
     }
     for t in &mut after.tracks {
         for j in 0..t.clips.len() {
             let c = &t.clips[j];
             if let Some(src) = c.link.and_then(|g| changed.get(&g))
                 && c.sample.is_some() == src.sample.is_some()
-                && t.fits(c.start, src.length, Some(j))
             {
-                content(&mut t.clips[j], src)
+                if c.length == src.length || t.fits(c.start, src.length, Some(j)) {
+                    content(&mut t.clips[j], src)
+                } else {
+                    t.clips[j].link = None;
+                }
             }
         }
     }

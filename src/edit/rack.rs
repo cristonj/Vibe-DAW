@@ -54,7 +54,7 @@ pub fn rack_rows(p: &Project, chosen: impl Fn(u64) -> Option<u8>) -> Vec<RackRow
 }
 
 /// The clip that holds a step, and where the step starts inside it.
-fn holder(t: &Track, beat: f32) -> Option<(usize, f32)> {
+pub(super) fn holder(t: &Track, beat: f32) -> Option<(usize, f32)> {
     let i = t
         .clips
         .iter()

@@ -3,11 +3,14 @@
 //! places in the song are ordinary clips, so every other tool works on them.
 //! Only the list of parts is kept apart, among the song's extensions.
 use super::{links::content, *};
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 const KEY: &str = "org.vibedaw.rack-patterns";
 pub const MAX_RACKS: usize = 256;
-const NEAR: f32 = 1e-3;
+pub(super) const NEAR: f32 = 1e-3;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Part {
@@ -77,6 +80,14 @@ pub(super) fn rack_links(p: &Project) -> HashSet<HexId> {
     let all = rack_patterns(p);
     all.iter().flat_map(|r| &r.parts).map(|x| x.link).collect()
 }
+/// How long each of those phrases has to be.
+pub(super) fn rack_lengths(p: &Project) -> HashMap<HexId, f32> {
+    let mut all = HashMap::new();
+    for r in rack_patterns(p) {
+        all.extend(r.parts.iter().map(|x| (x.link, r.length)));
+    }
+    all
+}
 fn keep(p: &mut Project, all: &[RackPattern]) -> Result<()> {
     ensure!(
         all.len() <= MAX_RACKS,
@@ -123,6 +134,28 @@ fn tie(p: &mut Project, r: &RackPattern, start: f32) {
         p.tracks[i].clips[j].group = Some(group);
     }
 }
+/// The clip that the copy at `start` has on a track. Fails when the track has
+/// any other clip there, so that an edit of the pattern never reaches it.
+fn part_at(p: &Project, r: &RackPattern, start: f32, i: usize) -> Result<Option<usize>> {
+    let t = track(p, i)?;
+    ensure!(t.frozen.is_none(), "Unfreeze {} first", t.name);
+    let mut found = None;
+    for (j, c) in t.clips.iter().enumerate() {
+        if c.start >= start + r.length - NEAR || c.end() <= start + NEAR {
+            continue;
+        }
+        let ours =
+            r.owns(t, c) && (c.start - start).abs() < NEAR && (c.length - r.length).abs() < NEAR;
+        ensure!(
+            ours && found.is_none(),
+            "{} has a clip here that is not part of {}. Move it, or edit it in Bars of the song",
+            t.name,
+            r.name
+        );
+        found = Some(j);
+    }
+    Ok(found)
+}
 /// Gives every copy of a clip what it now plays.
 fn share(p: &mut Project, (i, j): ClipId) {
     let src = p.tracks[i].clips[j].clone();
@@ -131,7 +164,10 @@ fn share(p: &mut Project, (i, j): ClipId) {
     }
     for (n, t) in p.tracks.iter_mut().enumerate() {
         for k in 0..t.clips.len() {
-            if (n, k) != (i, j) && t.clips[k].link == src.link {
+            let c = &t.clips[k];
+            // `sync_links` settles a copy of another length.
+            let alike = c.link == src.link && (c.length - src.length).abs() < NEAR;
+            if (n, k) != (i, j) && alike {
                 content(&mut t.clips[k], &src);
             }
         }
@@ -178,6 +214,7 @@ pub fn new_rack_pattern(p: &mut Project, beat: f32, bars: u32) -> Result<(HexId,
 
 /// Set or clear one step of a pattern, at a beat counted from its start. Every
 /// copy changes. A track without a part gets one wherever the pattern plays.
+/// A clip that is not part of the pattern is never changed.
 pub fn set_pattern_step(
     p: &mut Project,
     id: HexId,
@@ -190,16 +227,23 @@ pub fn set_pattern_step(
     let beat = start + at;
     let mut all = rack_patterns(p);
     let r = find(&all, id)?;
-    let t = track(p, i)?;
-    let there =
-        |t: &Track| (t.clips.iter()).any(|c| c.start < beat + 1e-4 && c.end() > beat + 1e-4);
-    if velocity.is_some() && !there(t) {
+    ensure!(
+        (-NEAR..all[r].length).contains(&at),
+        "Choose a step inside the pattern"
+    );
+    let ours = part_at(p, &all[r], start, i)?;
+    let t = &p.tracks[i];
+    if ours.is_none() {
+        if velocity.is_none() {
+            return Ok(None);
+        }
         ensure!(plays(t), "Steps need an instrument or drum track");
         let r = &mut all[r];
         ensure!(
             t.fits(start, r.length, None),
-            "{} already has a clip in part of these bars",
-            t.name
+            "{} has no room for {} here",
+            t.name,
+            r.name
         );
         let mut places = vec![start];
         let mut c = match r.link(t) {
@@ -232,6 +276,12 @@ pub fn set_pattern_step(
         p.patterns.retain(|x| x.link != c.link);
         keep(p, &all)?;
     }
+    let ours = part_at(p, &all[r], start, i)?;
+    ensure!(
+        ours.is_some() && rack::holder(&p.tracks[i], beat).map(|x| x.0) == ours,
+        "{} has another clip in the way",
+        p.tracks[i].name
+    );
     let done = set_rack_step(p, (i, pitch), beat, step, velocity)?;
     if let Some(j) = done {
         share(p, (i, j));
@@ -316,7 +366,8 @@ pub fn vary_rack_pattern(p: &mut Project, id: HexId, start: f32) -> Result<HexId
 }
 
 /// Makes a pattern of what already plays between two beats. Clips that reach
-/// past them are split there.
+/// past them are split there. A part is one clip, muted or not, so a track with
+/// both kinds of clips is refused instead of losing the muted ones.
 pub fn rack_pattern_from(p: &mut Project, from: f32, to: f32) -> Result<HexId> {
     let mut all = rack_patterns(p);
     let length = to - from;
@@ -356,8 +407,14 @@ pub fn rack_pattern_from(p: &mut Project, from: f32, to: f32) -> Result<HexId> {
         let mut inside: Vec<Clip> = t.clips.iter().filter(|c| over(c)).cloned().collect();
         inside.sort_by(|a, b| a.start.total_cmp(&b.start));
         let mut c = Clip::new(&name, from, length);
-        c.muted = inside.iter().all(|c| c.muted);
-        for old in inside.iter().filter(|x| c.muted || !x.muted) {
+        let full = |c: &&Clip| !c.notes.is_empty() || !c.controls.is_empty();
+        c.muted = inside.iter().filter(full).all(|c| c.muted);
+        ensure!(
+            c.muted || !inside.iter().filter(full).any(|c| c.muted),
+            "{} has muted clips next to others in these bars. Unmute or delete them first",
+            t.name
+        );
+        for old in &inside {
             let by = old.start - from;
             for n in &old.notes {
                 let mut n = *n;
@@ -374,7 +431,7 @@ pub fn rack_pattern_from(p: &mut Project, from: f32, to: f32) -> Result<HexId> {
         }
         if c.notes.is_empty() {
             // An empty clip would be in the way of a part drawn here later.
-            if (inside.iter()).all(|x| x.notes.is_empty() && x.controls.is_empty()) {
+            if !inside.iter().any(|x| full(&x)) {
                 t.clips.retain(|c| !over(c));
             }
             continue;
@@ -486,17 +543,16 @@ pub fn fill_pattern_row(
     every: usize,
     velocity: f32,
 ) -> Result<String> {
+    // Gives the track a part if it has none, and stops at any other clip.
+    let first = (every > 0).then_some(velocity);
+    set_pattern_step(p, id, start, row, 0., step, first)?;
     let all = rack_patterns(p);
-    let length = all[find(&all, id)?].length;
-    if every > 0 {
-        // Gives the track a part if it has none.
-        set_pattern_step(p, id, start, row, 0., step, Some(velocity))?;
-    }
-    let label = fill_rack_row(p, row, start..start + length, step, every, velocity)?;
-    let clips = &p.tracks[row.0].clips;
-    if let Some(j) = clips.iter().position(|c| (c.start - start).abs() < NEAR) {
-        share(p, (row.0, j));
-    }
+    let r = &all[find(&all, id)?];
+    let Some(j) = part_at(p, r, start, row.0)? else {
+        return Ok("Cleared the row".into());
+    };
+    let label = fill_rack_row(p, row, start..start + r.length, step, every, velocity)?;
+    share(p, (row.0, j));
     Ok(label)
 }
 /// Forgets the pattern and removes its copies from the song.
@@ -716,6 +772,131 @@ mod tests {
         let error = place_rack_pattern(&mut p, id, 4.).unwrap_err();
         assert!(error.to_string().contains("Unfreeze Bass"), "{error}");
         assert!(resize_rack_pattern(&mut p, id, 8.).is_err());
+        assert!(set_pattern_step(&mut p, id, 0., (1, 40), 1., 0.25, Some(0.9)).is_err());
+        assert_eq!(hits(&p, 1), [(0., 1)]);
+        Ok(())
+    }
+
+    #[test]
+    fn muted_clips_are_never_dropped_when_bars_become_a_pattern() -> Result<()> {
+        let mut p = song();
+        for (start, muted) in [(0., true), (2., false)] {
+            let mut c = Clip::new("Take", start, 2.);
+            c.add(36, 0., 1., 0.8);
+            c.muted = muted;
+            p.tracks[0].clips.push(c);
+        }
+        let mut q = p.clone();
+        let error = rack_pattern_from(&mut q, 0., 4.).unwrap_err().to_string();
+        assert!(error.contains("Kit has muted clips"), "{error}");
+        // A muted clip that only bends or moves a control counts as well.
+        let mut q = p.clone();
+        let c = &mut q.tracks[0].clips[0];
+        c.notes.clear();
+        c.controls.push(ControlPoint {
+            beat: 0.,
+            control: Control::Cc(1),
+            value: 0.5,
+            glide: false,
+        });
+        assert!(rack_pattern_from(&mut q, 0., 4.).is_err());
+        // An empty one has nothing to lose.
+        let mut q = p.clone();
+        q.tracks[0].clips[0].notes.clear();
+        rack_pattern_from(&mut q, 0., 4.)?;
+        assert_eq!(hits(&q, 0), [(0., 1)]);
+        assert!(!q.tracks[0].clips[0].muted);
+        // The part is muted when the only clip with notes is.
+        let mut q = p.clone();
+        q.tracks[0].clips[1].notes.clear();
+        rack_pattern_from(&mut q, 0., 4.)?;
+        assert_eq!(hits(&q, 0), [(0., 1)]);
+        assert!(q.tracks[0].clips[0].muted);
+        // All muted stays muted, with every note.
+        p.tracks[0].clips[1].muted = true;
+        rack_pattern_from(&mut p, 0., 4.)?;
+        assert_eq!(hits(&p, 0), [(0., 2)]);
+        assert!(p.tracks[0].clips[0].muted);
+        p.validate()
+    }
+
+    #[test]
+    fn a_clip_of_its_own_under_a_copy_is_never_edited() -> Result<()> {
+        let mut p = song();
+        let (id, _) = new_rack_pattern(&mut p, 0., 1)?;
+        set_pattern_step(&mut p, id, 0., (0, 36), 0., 0.25, Some(0.9))?;
+        for (start, length) in [(0., 4.), (10., 1.)] {
+            let mut c = Clip::new("Line", start, length);
+            c.add(40, 0., 1., 0.8);
+            p.tracks[1].clips.push(c);
+        }
+        place_rack_pattern(&mut p, id, 8.)?;
+        for (start, at) in [(0., 0.), (0., 2.), (8., 0.), (8., 2.)] {
+            for velocity in [Some(0.5), None] {
+                let mut q = p.clone();
+                let done = set_pattern_step(&mut q, id, start, (1, 40), at, 0.25, velocity);
+                let error = done.unwrap_err().to_string();
+                assert!(error.contains("not part of Pattern 1"), "{error}");
+                assert_eq!(q, p);
+            }
+            for every in [0, 1] {
+                let mut q = p.clone();
+                assert!(fill_pattern_row(&mut q, id, start, (1, 40), 0.25, every, 0.5).is_err());
+                assert_eq!(q, p);
+            }
+        }
+        // A step past the end would land in the next clip.
+        assert!(set_pattern_step(&mut p, id, 0., (0, 36), 4., 0.25, Some(1.)).is_err());
+        // The pattern's own rows still work, and clearing a free track is fine.
+        fill_pattern_row(&mut p, id, 8., (0, 42), 0.5, 2, 0.5)?;
+        assert_eq!(hits(&p, 0), [(0., 5), (8., 5)]);
+        p.tracks[1].clips.clear();
+        fill_pattern_row(&mut p, id, 0., (1, 40), 0.5, 0, 0.5)?;
+        assert!(p.tracks[1].clips.is_empty());
+        fill_pattern_row(&mut p, id, 0., (1, 40), 0.5, 2, 0.5)?;
+        assert_eq!(hits(&p, 1), [(0., 4), (8., 4)]);
+        p.validate()
+    }
+
+    #[test]
+    fn a_part_resized_by_hand_leaves_the_pattern_as_it_was() -> Result<()> {
+        let mut p = song();
+        let (id, _) = new_rack_pattern(&mut p, 0., 1)?;
+        for row in [(0, 36), (1, 40)] {
+            set_pattern_step(&mut p, id, 0., row, 3., 0.25, Some(0.9))?;
+        }
+        place_rack_pattern(&mut p, id, 8.)?;
+        let made = p.clone();
+        for length in [2., 6.] {
+            let mut p = made.clone();
+            let c = &mut p.tracks[0].clips[0];
+            c.length = length;
+            c.notes.retain(|n| n.start < length);
+            let own = c.notes.len();
+            sync_links(&made, &mut p);
+            let clips = &p.tracks[0].clips;
+            assert_eq!((clips[0].link, clips[0].length), (None, length));
+            assert_eq!(clips[0].notes.len(), own);
+            assert_eq!(clips[1], made.tracks[0].clips[1]);
+            assert_eq!(p.tracks[1], made.tracks[1]);
+            // It is a clip of its own now, so the pattern leaves it alone.
+            assert!(set_pattern_step(&mut p, id, 0., (0, 36), 0., 0.25, Some(1.)).is_err());
+            set_pattern_step(&mut p, id, 8., (0, 36), 0., 0.25, Some(1.))?;
+            assert_eq!(hits(&p, 0), [(0., own), (8., 2)]);
+            p.validate()?;
+        }
+        // The edges in the arrangement do the same.
+        let mut p = made.clone();
+        resize_clips(&mut p, &[(0, 0)], false, false, 2.)?;
+        sync_links(&made, &mut p);
+        assert_eq!(p.tracks[0].clips[0].link, None);
+        assert_eq!(p.tracks[0].clips[1], made.tracks[0].clips[1]);
+        // The pattern's own length reaches every copy.
+        let mut p = made.clone();
+        resize_rack_pattern(&mut p, id, 8.)?;
+        let resized = p.clone();
+        sync_links(&made, &mut p);
+        assert_eq!(p, resized);
         Ok(())
     }
 }

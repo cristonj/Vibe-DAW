@@ -220,11 +220,13 @@ impl Project {
             "Invalid controller link"
         );
         ensure!(
-            self.patterns.len() <= crate::edit::MAX_PATTERNS
-                && self
-                    .patterns
-                    .iter()
-                    .all(|c| c.sample.is_none() && c.takes.is_empty() && c.link.is_some()),
+            self.patterns.len() <= crate::edit::MAX_PATTERNS,
+            "Too many patterns are out of the song. Delete one you don't need first"
+        );
+        ensure!(
+            self.patterns
+                .iter()
+                .all(|c| c.sample.is_none() && c.takes.is_empty() && c.link.is_some()),
             "Invalid pattern"
         );
         let mut notes = 0;

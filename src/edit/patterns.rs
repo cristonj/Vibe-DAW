@@ -216,7 +216,10 @@ pub fn forget_pattern(p: &mut Project, key: PatternKey) {
         .retain(|c| c.link.is_none_or(|l| key != PatternKey::Link(l)));
 }
 
-/// Puts aside linked phrases whose last copy an edit removed.
+/// Puts aside linked phrases whose last copy an edit removed. Beyond the limit
+/// the oldest one goes, but never one that a rack pattern still plays. When only
+/// those are left the song is over the limit, and `Project::validate` refuses
+/// the edit.
 pub(super) fn keep(before: &Project, after: &mut Project) {
     let clips = |p: &Project| {
         p.tracks
@@ -258,17 +261,25 @@ pub(super) fn keep(before: &Project, after: &mut Project) {
             lost.push(c.clone());
         }
     }
+    if lost.is_empty() {
+        return;
+    }
     for mut c in lost {
         let known = after.patterns.iter().any(|x| x.link == c.link);
         if known || c.link.is_some_and(|l| alive.contains(&l)) {
             continue;
         }
-        if after.patterns.len() >= MAX_PATTERNS {
-            after.patterns.remove(0);
-        }
         c.start = 0.;
         c.group = None;
         after.patterns.push(c);
+    }
+    let (_, needed) = racks.unwrap_or_default();
+    while after.patterns.len() > MAX_PATTERNS {
+        let spare = |c: &Clip| c.link.is_none_or(|l| !needed.contains(&l));
+        let Some(i) = after.patterns.iter().position(spare) else {
+            break;
+        };
+        after.patterns.remove(i);
     }
 }
 
@@ -340,5 +351,106 @@ mod tests {
         }
         sync_links(&before, &mut p);
         assert!(p.patterns.is_empty());
+    }
+
+    /// A kit with a rack pattern whose only copy is in the song, and as many
+    /// phrases put aside as fit.
+    fn full() -> (Project, HexId) {
+        let mut p = Project::default();
+        p.tracks.push(Track::new("Kit", Sound::Drums));
+        let (id, _) = new_rack_pattern(&mut p, 0., 1).unwrap();
+        set_pattern_step(&mut p, id, 0., (0, 36), 0., 0.25, Some(0.9)).unwrap();
+        for n in 0..MAX_PATTERNS {
+            let mut c = Clip::new(&format!("Old {n}"), 0., 4.);
+            c.link = Some(HexId::new());
+            p.patterns.push(c);
+        }
+        p.validate().unwrap();
+        (p, id)
+    }
+
+    #[test]
+    fn the_limit_never_drops_what_a_rack_pattern_plays() {
+        let (mut p, id) = full();
+        // The rack's phrase becomes the oldest one put aside.
+        p.patterns.pop();
+        let before = p.clone();
+        p.tracks[0].clips.clear();
+        sync_links(&before, &mut p);
+        assert_eq!(p.patterns.len(), MAX_PATTERNS);
+        let kept = p.patterns.pop().unwrap();
+        p.patterns.insert(0, kept);
+        // More phrases leave the song. The oldest ordinary one goes instead.
+        let mut c = Clip::new("Late", 0., 4.);
+        c.link = Some(HexId::new());
+        p.tracks[0].clips.push(c);
+        let before = p.clone();
+        p.tracks[0].clips.clear();
+        sync_links(&before, &mut p);
+        assert_eq!(p.patterns.len(), MAX_PATTERNS);
+        assert_eq!(p.patterns[1].name, "Old 1");
+        assert_eq!(p.patterns.last().unwrap().name, "Late");
+        p.validate().unwrap();
+        place_rack_pattern(&mut p, id, 0.).unwrap();
+        assert_eq!(p.tracks[0].clips[0].notes.len(), 1);
+    }
+
+    #[test]
+    fn an_edit_is_refused_when_every_phrase_put_aside_is_needed() {
+        let (mut p, id) = full();
+        // One more rack pattern plays all of the others.
+        let mut all = serde_json::to_value(rack_patterns(&p)).unwrap();
+        let mut other = all[0].clone();
+        let part = all[0]["parts"][0].clone();
+        other["id"] = serde_json::to_value(HexId::new()).unwrap();
+        other["parts"] = (p.patterns.iter())
+            .map(|c| {
+                let mut part = part.clone();
+                part["link"] = serde_json::to_value(c.link).unwrap();
+                part
+            })
+            .collect();
+        all.as_array_mut().unwrap().push(other);
+        let map = std::sync::Arc::make_mut(p.extensions.as_mut().unwrap());
+        *map.values_mut().next().unwrap() = all;
+        assert_eq!(rack_patterns(&p).len(), 2);
+        let before = p.clone();
+        p.tracks[0].clips.clear();
+        sync_links(&before, &mut p);
+        let error = p.validate().unwrap_err().to_string();
+        assert!(error.contains("Too many patterns"), "{error}");
+        // Nothing was dropped to get there.
+        assert!(place_rack_pattern(&mut p, id, 0.).is_ok());
+        // An ordinary phrase gives way instead.
+        let mut p = before;
+        let mut c = Clip::new("Late", 8., 4.);
+        c.link = Some(HexId::new());
+        p.tracks[0].clips.push(c);
+        let before = p.clone();
+        p.tracks[0].clips.pop();
+        sync_links(&before, &mut p);
+        assert_eq!(p.patterns, before.patterns);
+        p.validate().unwrap();
+    }
+
+    #[test]
+    fn a_copy_without_room_for_a_new_length_stands_on_its_own() {
+        let mut p = song();
+        link(&mut p, &[(0, 0), (0, 2)]).unwrap();
+        let mut c = p.tracks[0].clips[0].clone();
+        (c.id, c.start) = (ObjectId::new(), 20.);
+        p.tracks[0].clips.push(c);
+        p.tracks[0].clips.swap_remove(1);
+        // Copies at 0, 8 and 20, and something else right after the second.
+        p.tracks[0].clips.push(Clip::new("Next", 12., 4.));
+        let before = p.clone();
+        let first = p.tracks[0].clips.iter().position(|c| c.start == 0.);
+        p.tracks[0].clips[first.unwrap()].length = 8.;
+        sync_links(&before, &mut p);
+        let at = |start: f32| p.tracks[0].clips.iter().find(|c| c.start == start).unwrap();
+        assert_eq!((at(0.).length, at(20.).length), (8., 8.));
+        assert_eq!(at(0.).link, at(20.).link);
+        assert_eq!((at(8.).length, at(8.).link), (4., None));
+        assert_eq!(at(8.).notes.len(), 1);
     }
 }
