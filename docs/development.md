@@ -160,7 +160,13 @@ cargo test --release --locked hears_every_instrument -- --ignored --nocapture
 
 `src/dsp/transcribe.bin` holds the listener's 191,747 weights as little-endian 16-bit floats. `src/dsp/transcribe/ear.rs` measures the sound in four spectra at thirds of a semitone and `src/dsp/transcribe/net.rs` runs the network. Any change to what `ear.rs` measures needs a new training run. It learned only from rendered audio whose notes are known exactly: single notes from [NSynth](https://magenta.tensorflow.org/datasets/nsynth) (CC BY 4.0) arranged into lines and chords, plus drawn sung and bowed lines, played through random rooms, amplifiers and effects. Recordings labelled by people are used only for testing. `BAR` sets how sure Vibe must be to write a note and favors leaving one out over inventing one.
 
-These results count a note as right when its pitch is exact and its start is within 50 ms:
+Guitar parts use a second set of 191,747 weights in `src/dsp/guitar.bin`. It starts from the general listener and adds repeated strums, bends, clean EGFxSet electric guitar recordings and Groove drum backing. Guitar uses an onset threshold of 2.0. The score cache distinguishes guitar, other pitched parts and drums.
+
+Use `scripts/export_listener.py CHECKPOINT OUTPUT` to export a new file. Exporting the original c-40k checkpoint must reproduce transcribe.bin byte for byte. For the research check, run `python scripts/real_notes.py score ROOT WORKSPACE c-40k.pt a-partial.pt --every=7 --held-out` with the local listening workspace and preprocessed GuitarSet and Vocadito recordings. The Python scorer checks pitch and onset within 50 ms. It does not measure note lengths, fingerings or page layout.
+
+On 308 held-out GuitarSet takes (53,303 notes), the general checkpoint at 1.5 missed 13,494 notes and added 3,577. The guitar checkpoint at 2.0 missed 12,086 and added 2,937. Most of the gain came from accompaniment. Solo misses rose from 1,790 to 2,006. Keep the general listener for voice and bass.
+
+The original general listener results count a note as right when its pitch is exact and its start is within 50 ms:
 
 | Test, none of it used in training | Notes found | Written notes that are right |
 | --- | --- | --- |
@@ -172,6 +178,12 @@ These results count a note as right when its pitch is exact and its start is wit
 Two people writing down the same singers agree with each other at an F of 0.70, so part of the singing gap is in the labels.
 
 Frame times include CPU layout and tessellation. Device latency, GPU presentation and OS scheduling require hardware testing. Each Mac runner must pass three consecutive live-edit runs. The two live tests fail if the application runs short of audio after playback starts. They cannot detect downstream driver faults or evaluate sound quality.
+
+### Optional stem model
+
+Before public hosting, place `vibe-stems-1.gguf.zst` in `~/.vibe/stems/`. Split into stems verifies the compressed archive against the pinned size and SHA-256, installs the model and downloads the platform engine once. Without the model, the standard build offers the built-in estimate. Producer uses the model only after installation and when the estimated time fits its deadline.
+
+Keep `VIBE_HOSTED_STEMS` unset until redistribution has been cleared and the release asset in `src/stems.rs` has been published and verified. Set it to `1` at build time to enable first-use downloads. For a smoke test, build Vibe, set `VIBE_TEST_STEMS` to a folder of aligned drums.wav, bass.wav, vocals.wav and other.wav, then run `cargo test --locked a_real_mix_comes_apart -- --ignored --nocapture`. Use `VIBE_TEST_BACKEND=missing,cpu` to exercise fallback.
 
 ## Release
 

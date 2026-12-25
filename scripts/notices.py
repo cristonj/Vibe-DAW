@@ -28,6 +28,7 @@ VST is a registered trademark of Steinberg Media Technologies GmbH.
 
 Vibe writes down recordings with numbers fitted to these collections, all under CC BY 4.0,
 https://creativecommons.org/licenses/by/4.0/. No recording is included.
+EGFxSet (clean electric guitar tones) by Hegel Pedroza, Gerardo Meza and Iran R. Roman, https://zenodo.org/records/7044411
 NSynth by Engel, Resnick, Roberts, Dieleman, Eck, Simonyan and Norouzi, https://magenta.tensorflow.org/datasets/nsynth
 Expanded Groove MIDI Dataset by Callender, Hawthorne and Engel, https://magenta.tensorflow.org/datasets/e-gmd
 Groove MIDI Dataset by Gillick, Roberts, Engel, Eck and Bamman, https://magenta.tensorflow.org/datasets/groove
