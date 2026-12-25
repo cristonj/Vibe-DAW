@@ -375,6 +375,8 @@ settings
 	Bars and beats
 	Behavior
 	Center
+	Cue
+	Cue side
 	Editing
 	Editor
 	Files & sharing
@@ -390,8 +392,6 @@ settings
 	Page
 	Panels and sizes
 	Position display
-	Cue
-	Cue side
 	Providers
 	Reduce motion
 	Reset

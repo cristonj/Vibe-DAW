@@ -402,6 +402,8 @@ A MusicXML file has the chosen parts and bars with the displayed rhythm grid, ke
 
 ## Cue setup
 
+Cue is the new name for Producer. Your existing conversations and keyboard shortcuts still work.
+
 Open the model menu at the bottom of the prompt. It lists the models of every provider you are signed in to. Choose **Sign in** next to a provider to add it. All of them work at the same time: give one thread Codex, another Gemini and a third Claude, in the same song or in different ones. Open **Settings → Providers** to manage them.
 
 | Provider | Install | Sign in | Plan details |
