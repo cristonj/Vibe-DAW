@@ -2,16 +2,18 @@
 //! transcribe.cpp engine. Both are downloaded once, checked against the digests
 //! below and kept in the Vibe folder. The engine runs in a process of its own,
 //! so nothing it does can take the studio down.
-use crate::dsp::signal::resample;
+use crate::{
+    dsp::signal::resample,
+    fetch::{Asset, download, unpack},
+};
 use anyhow::{Context, Result, bail, ensure};
-use sha2::{Digest, Sha256};
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     fs,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{LazyLock, Mutex, PoisonError},
+    sync::{Mutex, PoisonError},
     time::Duration,
 };
 
@@ -20,11 +22,6 @@ const RATE: u32 = 16_000;
 /// Megabytes of the first download, for people to know beforehand.
 pub const DOWNLOAD: &str = "750 MB";
 
-struct Asset {
-    url: &'static str,
-    sha256: &'static str,
-    size: u64,
-}
 const MODEL: Asset = Asset {
     url: "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/843b1b175ace04f5a89d379c79e2518c0d065b25/parakeet-unified-en-0.6b-Q8_0.gguf",
     sha256: "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795",
@@ -78,17 +75,6 @@ const ENGINE: Option<Asset> = if cfg!(all(windows, target_arch = "x86_64")) {
     None
 };
 
-static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-    ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(5)
-        .timeout_connect(Some(Duration::from_secs(8)))
-        .timeout_recv_response(Some(Duration::from_secs(20)))
-        .user_agent(concat!("Vibe/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
-});
-
 /// A word as it was sung or said, in seconds from the start.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Spoken {
@@ -126,128 +112,6 @@ fn library() -> &'static str {
 /// The model and engine are on this computer.
 pub fn ready() -> bool {
     home().is_ok_and(|h| engine_folder(&h).join(library()).is_file() && model_file(&h).is_file())
-}
-
-fn hex(hash: Sha256) -> String {
-    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
-/// Downloads to a neighbouring file, continuing where an earlier try stopped,
-/// and moves it into place only once its digest matches.
-fn download(
-    asset: &Asset,
-    to: &Path,
-    cancel: &dyn Fn() -> bool,
-    progress: &dyn Fn(u64),
-) -> Result<()> {
-    let mut part = to.as_os_str().to_owned();
-    part.push(".part");
-    let part = PathBuf::from(part);
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&part)?;
-    let mut have = file.metadata()?.len();
-    if have > asset.size {
-        file.set_len(0)?;
-        have = 0;
-    }
-    if have < asset.size {
-        let mut request = CLIENT.get(asset.url);
-        if have > 0 {
-            request = request.header("Range", format!("bytes={have}-"));
-        }
-        let mut reply = request
-            .call()
-            .context("Could not download the speech model. Check your connection.")?;
-        // A server that ignores the range starts from the beginning.
-        if reply.status().as_u16() != 206 {
-            file.set_len(0)?;
-            have = 0;
-        }
-        file.seek(SeekFrom::Start(have))?;
-        let mut body = reply
-            .body_mut()
-            .with_config()
-            .limit(asset.size - have + 1)
-            .reader();
-        let mut buffer = vec![0; 256 * 1024];
-        loop {
-            ensure!(!cancel(), "Cancelled");
-            let n = body
-                .read(&mut buffer)
-                .context("The download stopped. Try again to continue it.")?;
-            if n == 0 {
-                break;
-            }
-            file.write_all(&buffer[..n])?;
-            have += n as u64;
-            progress(have);
-        }
-    }
-    ensure!(
-        have == asset.size,
-        "The download stopped early. Try again to continue it."
-    );
-    file.seek(SeekFrom::Start(0))?;
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0; 1024 * 1024];
-    loop {
-        ensure!(!cancel(), "Cancelled");
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-    }
-    file.sync_all()?;
-    drop(file);
-    if hex(hash) != asset.sha256 {
-        fs::remove_file(&part)?;
-        bail!("The download was damaged. Try again.");
-    }
-    fs::rename(&part, to)?;
-    Ok(())
-}
-
-/// The regular files of a tar archive, each under one flat, plain name.
-fn unpack(mut tar: impl Read, folder: &Path) -> Result<()> {
-    let mut header = [0; 512];
-    loop {
-        if tar.read_exact(&mut header).is_err() || header.iter().all(|b| *b == 0) {
-            return Ok(());
-        }
-        let text = |r: std::ops::Range<usize>| {
-            let bytes = &header[r];
-            let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-            String::from_utf8_lossy(&bytes[..end]).trim().to_owned()
-        };
-        let size = u64::from_str_radix(&text(124..136), 8).context("Damaged engine archive")?;
-        ensure!(size < 1 << 30, "Damaged engine archive");
-        let path = format!("{}/{}", text(345..500), text(0..100));
-        // The first folder names the archive. Licenses keep theirs in the name.
-        let name: Vec<_> = path
-            .split('/')
-            .filter(|s| !matches!(*s, "" | "." | ".."))
-            .skip(1)
-            .collect();
-        let name = name.join("-").replace(['\\', ':'], "-");
-        let mut body = (&mut tar).take(size);
-        if matches!(header[156], b'0' | 0) && !name.is_empty() {
-            let mut file = fs::File::create(folder.join(name))?;
-            ensure!(
-                std::io::copy(&mut body, &mut file)? == size,
-                "Damaged engine archive"
-            );
-        } else {
-            std::io::copy(&mut body, &mut std::io::sink())?;
-        }
-        std::io::copy(
-            &mut (&mut tar).take(size.next_multiple_of(512) - size),
-            &mut std::io::sink(),
-        )?;
-    }
 }
 
 /// Fetches whatever is missing. Two requests at once share one download.
@@ -455,7 +319,7 @@ impl Drop for Listeners {
     }
 }
 
-fn program() -> Result<PathBuf> {
+pub(crate) fn program() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     // Tests are a program of their own, beside the studio's folder.
     if cfg!(test) {
@@ -515,7 +379,7 @@ fn sized(size: u64, want: usize) -> Result<()> {
     ensure!(size == want as u64, "The speech engine has changed.");
     Ok(())
 }
-fn plain(path: &std::ffi::OsStr) -> Result<CString> {
+pub(crate) fn plain(path: &std::ffi::OsStr) -> Result<CString> {
     let path = path
         .to_str()
         .context("The Vibe folder has an unusual name")?;
@@ -680,33 +544,5 @@ mod tests {
             "{parts:?}"
         );
         assert!(phrases(&vec![0.; rate * 5]).is_empty());
-    }
-
-    #[test]
-    fn archives_unpack_flat_and_stay_in_their_folder() -> Result<()> {
-        let mut tar = vec![];
-        for (name, body) in [
-            ("engine/libtranscribe.so", &b"code"[..]),
-            ("engine/licenses/ggml/LICENSE", b"MIT"),
-            ("../../outside", b"no"),
-        ] {
-            let mut head = [0_u8; 512];
-            head[..name.len()].copy_from_slice(name.as_bytes());
-            head[124..135].copy_from_slice(format!("{:011o}", body.len()).as_bytes());
-            head[156] = b'0';
-            tar.extend(head);
-            tar.extend(body);
-            tar.resize(tar.len().next_multiple_of(512), 0);
-        }
-        tar.resize(tar.len() + 1024, 0);
-        let folder = tempfile::tempdir()?;
-        let inside = folder.path().join("in");
-        fs::create_dir(&inside)?;
-        unpack(&tar[..], &inside)?;
-        assert_eq!(fs::read(inside.join("libtranscribe.so"))?, b"code");
-        assert_eq!(fs::read(inside.join("licenses-ggml-LICENSE"))?, b"MIT");
-        assert_eq!(fs::read_dir(folder.path())?.count(), 1);
-        assert_eq!(fs::read_dir(&inside)?.count(), 2);
-        Ok(())
     }
 }

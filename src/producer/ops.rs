@@ -735,7 +735,13 @@ impl Op {
                 let (i, j) = ids.clip(p, (track, clip))?;
                 let c = p.tracks[i].clips[j].clone();
                 let s = p.samples[c.sample.context("Choose recorded audio")?].clone();
-                let stems = separate::stems(&s.frames, s.rate, cancel).context("Cancelled")?;
+                // Producer never starts a download, and cannot wait for long.
+                let modelled = !cfg!(test) && crate::stems::soon(s.seconds());
+                let stems = if modelled {
+                    crate::stems::split(&s.frames, s.rate, cancel, &|_| {})?
+                } else {
+                    separate::stems(&s.frames, s.rate, cancel).context("Cancelled")?
+                };
                 let plain_clip = c.offset == 0.
                     && !c.reverse
                     && !c.repeat
@@ -778,7 +784,14 @@ impl Op {
                     p.tracks.push(t);
                 }
                 p.tracks[i].clips[j].muted = true;
-                format!("{} · Split into four stems", c.name)
+                if modelled || !crate::stems::AVAILABLE {
+                    format!("{} · Split into four stems", c.name)
+                } else {
+                    format!(
+                        "{} · Split into four stems by a quick estimate. Audio tools > Split into stems sounds much cleaner but takes longer",
+                        c.name
+                    )
+                }
             }
             Op::Place {
                 source,

@@ -267,7 +267,26 @@ pub(super) fn process(
                 continue;
             }
             Stems => {
-                let parts = separate::stems(f, r, cancel).context("Separation stopped")?;
+                let parts = if crate::stems::AVAILABLE {
+                    crate::stems::split(f, r, cancel, &|stage| {
+                        use crate::stems::Stage::*;
+                        match stage {
+                            Downloading(x) => {
+                                progress.stage(&format!(
+                                    "Downloading the stem separator · {}, once",
+                                    crate::stems::DOWNLOAD
+                                ));
+                                progress.set(x.into());
+                            }
+                            Splitting(x) => {
+                                progress.stage("");
+                                part.set(f64::from(x) * 0.9);
+                            }
+                        }
+                    })?
+                } else {
+                    separate::stems(f, r, cancel).context("Separation stopped")?
+                };
                 let plain_clip = c.offset == 0.
                     && !c.reverse
                     && !c.repeat

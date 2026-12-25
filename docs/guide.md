@@ -320,7 +320,9 @@ Select an audio clip and open **Audio**. Use the magnifiers or drag the percenta
 
 **Match song tempo** lets you correct detected BPM, halve or double it, follow tempo changes, or fit a bar count. Stretch preserves pitch. Varispeed changes pitch and speed together. Enable **Keep voice character** to adjust formants independently. While processing, the raw waveform remains visible.
 
-**Audio tools** includes repair, tuning, alignment, estimated stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal.
+**Audio tools** includes repair, tuning, alignment, stem separation, key and tempo detection, peak or loudness normalization, attack quantization and silence removal.
+
+**Split into stems** puts drums, bass, vocals and everything else on tracks of their own and mutes the original. Together they add up to it exactly. It works on your computer with the BS-RoFormer model by ZFTurbo, which Vibe downloads once, about 175 MB. A three-minute song takes a few minutes on a graphics card, and 20 minutes or more without one. You can keep working meanwhile. Some bleed remains, mostly between instruments that share a range.
 
 Repair, tuning, normalizing, quantizing and silence removal open a small panel first. Set the strength with a slider or type it. The loop button plays the clip on its own while you switch between **Before** and **After**, and the song changes only when you press **Apply**. For noise, clicks, hum, sibilance and breaths, **Removed** plays just what the tool takes out, so you can hear whether it takes too much. **Normalize** has targets for streaming, podcasts and broadcast, or type your own. The panel starts with the settings you applied last.
 

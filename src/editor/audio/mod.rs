@@ -101,7 +101,12 @@ fn tools_menu(ui: &mut Ui, s: &mut Studio, ids: &[edit::ClipId]) {
     if menu::clicked(ui, "Write lyrics from vocal") {
         jobs::lyrics(s, ids.to_vec());
     }
-    run(ui, "Split into stems (estimate)", Tool::Stems);
+    let split = if crate::stems::AVAILABLE {
+        "Split into stems"
+    } else {
+        "Split into stems (estimate)"
+    };
+    run(ui, split, Tool::Stems);
     run(ui, "Detect key and tempo", Tool::Detect);
 }
 

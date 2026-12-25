@@ -19,6 +19,7 @@ mod clock;
 mod dsp;
 mod edit;
 mod editor;
+mod fetch;
 mod files;
 mod midi;
 mod mixer;
@@ -34,6 +35,7 @@ mod provider_smoke;
 mod providers;
 mod skin;
 mod speech;
+mod stems;
 mod studio;
 pub mod suggest;
 #[cfg(test)]
@@ -66,6 +68,10 @@ fn main() -> eframe::Result {
     }
     if std::env::args().nth(1).as_deref() == Some(speech::FLAG) {
         speech::listen();
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some(stems::FLAG) {
+        stems::work();
         return Ok(());
     }
     // One plug-in, loaded here so that a crash cannot reach the open song.
