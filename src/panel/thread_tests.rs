@@ -743,7 +743,7 @@ fn queued_messages_keep_display_and_persist_their_own_selection_context() {
 }
 
 #[test]
-fn listening_cards_keep_their_checkpoints_and_send_ratings() {
+fn listening_cards_keep_their_checkpoints() {
     let mut s = Song::new("Compare");
     let tx = s.start("Faster");
     let json = r#"{"message":"Faster","edits":[{"op":"tempo","bpm":128}],"actions":[{"action":"listen","spots":[{"name":"Groove","from":0,"to":4}]}]}"#;
@@ -761,44 +761,170 @@ fn listening_cards_keep_their_checkpoints_and_send_ratings() {
     let card = &work.listen[0];
     let refs = (card.before_ref.clone(), card.after_ref.clone());
     assert_eq!(refs, (Some(pair.0), Some(pair.1)));
+}
 
-    // Rating marks the thread for saving, and the message leaves the draft alone.
-    let (requests, sent) = std::sync::mpsc::channel();
-    let a = &mut s.producer;
-    a.history[0].work.listen[0].verdict = Some(listen::Verdict::After);
-    a.prompt = "half a thought".into();
-    let request = Request {
-        attachments: vec![],
-        focus: Default::default(),
-        project: s.project.clone(),
-        track: 0,
-        clip: None,
-        note: None,
-        beat: 0.,
-        screen: String::new(),
-        skills: Skills::default(),
-        ask: false,
-        audio: false,
-        prompt: "Bar 1, Groove: I prefer After.".into(),
-        history: vec![],
-        conversation: None,
-    };
-    a.connection = None;
-    a.send_ratings(0, request.clone());
-    assert!(!a.history[0].work.listen[0].sent, "nobody to send it to");
-    a.connection = Some(Connected::default());
-    a.fixture = Some(requests);
-    let stamp = a.stamp();
-    a.send_ratings(0, request);
-    let (request, _reply) = sent.try_recv().unwrap();
-    assert_eq!(request.prompt, "Bar 1, Groove: I prefer After.");
-    assert_eq!(a.prompt, "half a thought");
-    assert!(a.history[0].work.listen[0].sent && a.stamp() != stamp);
+impl Song {
+    /// Something the musician does, with its own undo step and checkpoint.
+    fn edit(&mut self, edit: impl FnOnce(&mut Project)) {
+        let old = self.project.clone();
+        edit(&mut self.project);
+        self.undo.versions.edit(&old, &self.project, None);
+        self.undo.record(old, Selection::default(), false);
+        self.producer.invalidate();
+        versions(self);
+    }
+    /// A finished reply that set 128 BPM and offers a passage to compare.
+    fn faster(name: &str) -> Self {
+        let mut s = Self::new(name);
+        s.project.tracks.push(Track::new("Keys", Sound::Keys));
+        let tx = s.start("Faster");
+        let json = r#"{"message":"Faster","edits":[{"op":"tempo","bpm":128}],"actions":[{"action":"listen","spots":[{"name":"Groove","from":0,"to":4}]}]}"#;
+        let p = Proposal::parse(json, &s.project, false).unwrap();
+        assert!(tx.send(Ok(Output::Reply(p))).is_ok());
+        assert!(s.tick(true, true));
+        versions(&mut s);
+        s.tick(true, true);
+        s
+    }
+    /// Presses Keep or Discard. Returns why nothing happened, if so.
+    fn decide(&mut self, keep: bool) -> Option<String> {
+        let turn = self.producer.history[0].work.checkpoint.unwrap();
+        self.undo.versions.settle(turn, keep, &self.project);
+        self.answer()
+    }
+    /// What the studio does once the answer is checked.
+    fn answer(&mut self) -> Option<String> {
+        crate::versions::drain();
+        let ctx = Context::default();
+        if let Some(song) = self.undo.versions.poll(&ctx, true).unwrap() {
+            let turn = self.undo.versions.discarded.take().unwrap();
+            self.undo.versions.applied.take().unwrap();
+            let old = std::mem::replace(&mut self.project, song);
+            self.undo.record(old, Selection::default(), false);
+            self.undo.mark_discard(turn);
+            self.producer.invalidate();
+        }
+        let trouble = self.undo.versions.settled[0].trouble.clone();
+        self.tick(true, true);
+        versions(self);
+        trouble
+    }
+    fn decision(&self) -> Option<listen::Decision> {
+        self.producer.history[0].work.decision
+    }
+    fn step(&mut self, redo: bool) {
+        let step = self
+            .undo
+            .step(&mut self.project, Selection::default(), redo);
+        assert!(step.is_some());
+        self.tick(true, true);
+    }
+}
 
-    let saved = serde_json::to_vec(&a.archive().unwrap()).unwrap();
+#[test]
+fn discard_takes_back_one_turn_and_leaves_later_edits_alone() {
+    use listen::Decision::Discarded;
+    let mut s = Song::faster("Discard");
+    let slow = Project::default().bpm;
+    s.edit(|p| p.tracks[0].volume_db = -9.);
+    let kept = s.project.clone();
+    assert_eq!(s.decide(false), None);
+    assert_eq!((s.project.bpm, s.project.tracks[0].volume_db), (slow, -9.));
+    assert_eq!(s.decision(), Some(Discarded));
+
+    // One undo returns all of it, and the card can be answered again.
+    s.step(false);
+    assert!(s.project == kept && s.decision().is_none());
+    s.step(true);
+    assert_eq!((s.project.bpm, s.decision()), (slow, Some(Discarded)));
+    s.step(false);
+    s.step(false);
+    assert_eq!((s.project.bpm, s.decision()), (128., None));
+    s.step(false);
+    assert_eq!((s.project.bpm, s.decision()), (slow, Some(Discarded)));
+
+    let saved = serde_json::to_vec(&s.producer.archive().unwrap()).unwrap();
     let mut restored = Producer::default();
     restored
         .load_threads(serde_json::from_slice(&saved).unwrap())
         .unwrap();
-    assert_eq!(restored.history[0].work.listen, a.history[0].work.listen);
+    let (old, new) = (&s.producer.history[0].work, &restored.history[0].work);
+    assert_eq!(new.decision, Some(Discarded));
+    assert_eq!(new.listen, old.listen);
+}
+
+#[test]
+fn keep_changes_nothing_but_needs_the_edit_in_the_song() {
+    let mut s = Song::faster("Keep");
+    let slow = Project::default().bpm;
+    let before = s.project.clone();
+    assert_eq!(s.decide(true), None);
+    assert_eq!(s.decision(), Some(listen::Decision::Kept));
+    assert!(s.project == before);
+
+    let mut s = Song::faster("Keep while editing");
+    let turn = s.producer.history[0].work.checkpoint.unwrap();
+    s.undo.versions.settle(turn, true, &s.project);
+    let old = s.project.clone();
+    s.project.bpm = slow;
+    s.undo.versions.edit(&old, &s.project, None);
+    assert!(s.answer().unwrap().contains("Try again"));
+    assert_eq!(s.decision(), None);
+
+    let mut s = Song::faster("Keep too late");
+    s.edit(|p| p.bpm = slow);
+    let why = s.decide(true).unwrap();
+    assert!(why.contains("no longer in the song"), "{why}");
+    assert_eq!(s.decision(), None);
+}
+
+#[test]
+fn discard_refuses_to_overwrite_a_later_change() {
+    let mut s = Song::faster("Overlap");
+    s.edit(|p| p.bpm = 140.);
+    let why = s.decide(false).unwrap();
+    assert!(why.contains("nothing was discarded"), "{why}");
+    assert_eq!((s.project.bpm, s.decision()), (140., None));
+    // The edit is still in there somewhere, so keeping it is fine.
+    assert_eq!(s.decide(true), None);
+
+    // The song moved on while the answer was being worked out.
+    let mut s = Song::faster("Race");
+    let turn = s.producer.history[0].work.checkpoint.unwrap();
+    s.undo.versions.settle(turn, false, &s.project);
+    let old = s.project.clone();
+    s.project.swing = 0.4;
+    s.undo.versions.edit(&old, &s.project, None);
+    assert!(s.answer().unwrap().contains("Try again"));
+    assert_eq!((s.project.bpm, s.project.swing), (128., 0.4));
+}
+
+#[test]
+fn discard_spares_what_the_musician_did_during_the_turn() {
+    for meter in [false, true] {
+        let mut s = Song::new("Split");
+        s.project.tracks.push(Track::new("Keys", Sound::Keys));
+        let before = s.project.clone();
+        let tx = s.start("Work on the groove");
+        s.draft(|p| p.bpm = 128.);
+        assert!(s.tick(true, true));
+        s.edit(|p| p.tracks[0].volume_db = -9.);
+        let last = s.draft(|p| {
+            p.swing = 0.4;
+            if meter {
+                let waltz = crate::model::Signature::new(3, 4);
+                p.set_meter(1, Some(waltz)).unwrap();
+            }
+        });
+        assert!(s.tick(true, true));
+        s.finish(&tx, "Swung", before.clone(), last);
+        s.tick(true, true);
+        versions(&mut s);
+        s.producer.history[0].work.listen = vec![listen::ListenCard::default()];
+        assert_eq!(s.decide(false), None);
+        let mut expected = before;
+        expected.tracks[0].volume_db = -9.;
+        assert!(s.project == expected);
+        assert_eq!(s.decision(), Some(listen::Decision::Discarded));
+    }
 }

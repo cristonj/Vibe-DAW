@@ -102,6 +102,9 @@ impl Studio {
             self.compare_by_ear(Wish::Play(card, rendered));
         }
     }
+    pub(crate) fn can_prepare_comparison(&self) -> bool {
+        !self.playing && !self.recording.open
+    }
     /// The comparison that plays, and its beat.
     pub(crate) fn compared_card(&self) -> Option<(CardKey, f32)> {
         let card = self.section.as_ref()?.card?;

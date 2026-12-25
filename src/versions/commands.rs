@@ -106,6 +106,26 @@ impl Timeline {
             Ok(Event::Applied(Box::new(song), revision, old, next, message))
         })
     }
+    /// Accepts a Cue turn, or takes it back while everything done since stays.
+    /// The answer arrives in `settled`, and a changed song from `poll`.
+    pub fn settle(&mut self, turn: u64, keep: bool, current: &Project) {
+        if self.settling.is_some() {
+            return;
+        }
+        let parts: Vec<_> = self
+            .turn_parts(turn)
+            .into_iter()
+            .map(String::from)
+            .collect();
+        self.flush();
+        self.start();
+        self.settling = Some(turn);
+        let (p, revision) = (current.clone(), self.revision);
+        self.run(move |s| {
+            let result = s.settle(&parts, keep, &p);
+            Ok(Event::Settled(turn, keep, revision, result))
+        })
+    }
     pub fn move_head(&mut self, name: String) {
         self.flush();
         self.status.current = name.clone();

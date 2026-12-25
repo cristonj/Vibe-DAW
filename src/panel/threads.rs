@@ -633,6 +633,7 @@ impl Producer {
         for a in &mut self.chats {
             updated |= a.pin_cards(&history.versions);
         }
+        updated |= self.settle_cards(history);
         if let Some(id) = author {
             if self.chat_id != id {
                 self.expire();
@@ -769,7 +770,6 @@ impl Producer {
             self.provider,
             self.skills.focus,
             self.skills.style,
-            self.listening.edits,
         )
             .hash(&mut h);
         (
@@ -849,10 +849,7 @@ impl Producer {
                 "Invalid saved draft"
             );
             let mut a = self.fresh();
-            anyhow::ensure!(
-                record.producer_notes.len() <= 2048,
-                "Invalid Cue notes"
-            );
+            anyhow::ensure!(record.producer_notes.len() <= 2048, "Invalid Cue notes");
             a.producer_notes = record.producer_notes;
             a.switch_route(record.provider);
             a.history_thread = record.history_thread;

@@ -50,7 +50,17 @@ const DEFAULT_BUDGET_BYTES: usize = 512 * 1024 * 1024;
 const HOT_UNDO_STEPS: usize = 4;
 const HOT_REDO_STEPS: usize = 2;
 
+/// What a step belongs to, so a listening card knows when undo changes its answer.
+#[derive(Clone, Copy, PartialEq)]
+enum Mark {
+    /// Edits of this Cue turn.
+    Turn(u64),
+    /// This Cue turn taken back from its listening card.
+    Discard(u64),
+}
+
 struct Step {
+    mark: Option<Mark>,
     project: Project,
     selection: EditorSelection,
     /// `(sample_index_in_project, vault_id)` for dehydrated undo-only samples.
@@ -83,6 +93,8 @@ pub struct History {
     grouping: bool,
     /// The Producer turn that owns the newest undo point.
     turn: Option<u64>,
+    /// Cue turns that undo or redo just put back into the song (true) or took out.
+    pub moved: Vec<(u64, bool)>,
     pub versions: crate::versions::Timeline,
     budget: usize,
     next_vault_id: u64,
@@ -99,6 +111,7 @@ impl Default for History {
             after: Vec::new(),
             grouping: false,
             turn: None,
+            moved: Vec::new(),
             versions: crate::versions::Timeline::default(),
             budget: DEFAULT_BUDGET_BYTES,
             next_vault_id: 1,
@@ -133,6 +146,7 @@ impl History {
                 self.before.remove(0);
             }
             self.before.push(Step {
+                mark: None,
                 project: old,
                 selection: selection.into(),
                 archived: Vec::new(),
@@ -149,11 +163,23 @@ impl History {
     pub fn record_turn(&mut self, old: Project, selection: impl Into<EditorSelection>, turn: u64) {
         if self.turn != Some(turn) {
             self.record(old, selection, false);
+            self.mark(Mark::Turn(turn));
         }
         self.turn = Some(turn);
         self.grouping = false;
         self.after.clear();
         self.gc_vault();
+    }
+
+    fn mark(&mut self, mark: Mark) {
+        if let Some(step) = self.before.last_mut() {
+            step.mark = Some(mark);
+        }
+    }
+
+    /// The newest undo point is this turn being discarded.
+    pub fn mark_discard(&mut self, turn: u64) {
+        self.mark(Mark::Discard(turn));
     }
 
     /// Drops the turn's undo point when it left the song as it was.
@@ -513,7 +539,18 @@ impl History {
             selection.version = Some(self.versions.status.current.clone());
             self.versions.move_head(name.clone());
         }
+        match popped.mark {
+            // Edits the musician made meanwhile split a turn into several steps.
+            // It is out of the song once none of them is left.
+            Some(Mark::Turn(t)) => {
+                let partly = self.before.iter().any(|s| s.mark == popped.mark);
+                self.moved.push((t, redo || partly));
+            }
+            Some(Mark::Discard(t)) => self.moved.push((t, !redo)),
+            None => {}
+        }
         let outgoing = Step {
+            mark: popped.mark,
             project: std::mem::replace(project, popped.project),
             selection,
             archived: Vec::new(),
@@ -533,6 +570,7 @@ impl History {
         };
         if let Some(next_step) = next_archived {
             let preview = Step {
+                mark: None,
                 project: Project::default(),
                 selection: EditorSelection::default(),
                 archived: next_step.archived.clone(),

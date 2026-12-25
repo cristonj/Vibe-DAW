@@ -872,7 +872,9 @@ impl Studio {
         let plans = self.plans();
         let screen = self.screen_line();
         let heard = self.compared_card();
+        let quiet = self.can_prepare_comparison();
         let a = &mut self.producer;
+        a.listening.quiet = quiet;
 
         let w = ui.available_width();
         ui.horizontal(|ui| {
@@ -1064,30 +1066,9 @@ impl Studio {
             &mut self.focus_prompt,
             &mut new_thread,
         );
-        if let Some((turn, prompt)) = a.listening.ratings.take() {
-            let skills = a.active_skills();
-            a.send_ratings(
-                turn,
-                Request {
-                    attachments: vec![],
-                    focus: Default::default(),
-                    project: self.project.clone(),
-                    track: self.track,
-                    clip: self.clip,
-                    note: None,
-                    beat: self.beat,
-                    screen,
-                    skills,
-                    audio: false,
-                    ask: a.mode != Mode::Edit,
-                    prompt,
-                    history: vec![],
-                    conversation: None,
-                },
-            );
-        }
         a.remember();
         let wishes = std::mem::take(&mut a.listening.wishes);
+        let decision = a.listening.decision.take();
         if std::mem::take(&mut a.plans_wanted) {
             self.ask_plans(ui.ctx());
         }
@@ -1113,6 +1094,13 @@ impl Studio {
         }
         for wish in wishes {
             self.compare_by_ear(wish);
+        }
+        if let Some((turn, keep)) = decision {
+            if !keep {
+                self.compare_by_ear(Wish::Stop);
+            }
+            let versions = &mut self.history.versions;
+            versions.settle(turn, keep, &self.project);
         }
     }
 }

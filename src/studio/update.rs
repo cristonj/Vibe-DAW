@@ -62,6 +62,8 @@ impl Studio {
                 }
                 self.history.versions.compare = None;
                 self.history.versions.listening = false;
+                let discarded = self.history.versions.discarded.take();
+                let place = self.focused();
                 let mut focus = self.editor_selection();
                 if let Some((old, _)) = &applied
                     && old != &self.history.versions.status.current
@@ -70,7 +72,12 @@ impl Studio {
                 }
                 self.history
                     .record(std::mem::replace(&mut self.project, p), focus, false);
-                self.select(0, None);
+                if let Some(turn) = discarded {
+                    self.history.mark_discard(turn);
+                    self.refocus(place);
+                } else {
+                    self.select(0, None);
+                }
                 self.changed();
                 self.status = applied
                     .map(|(_, msg)| msg)

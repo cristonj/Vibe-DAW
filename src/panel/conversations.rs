@@ -25,9 +25,12 @@ pub(super) struct Work {
     pub checks: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<crate::producer::board::Step>,
-    /// Passages to compare by ear, and what the musician said about them.
+    /// Passages to compare by ear.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub listen: Vec<listen::ListenCard>,
+    /// What was decided on those cards about everything the reply changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<listen::Decision>,
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regions: Vec<remote::Region>,
@@ -545,11 +548,12 @@ impl Producer {
         let mut action = None;
         let blocked = self.pinned();
         let turns = self.history.len();
+        let landing = self.pending.is_some();
         let room = listen::Room {
             meter: &project.meter,
             repo: self.repo.as_ref(),
+            versions: &history.versions,
             heard,
-            can_send: self.connection.is_some() && !blocked,
         };
         let first = self.history.len().saturating_sub(8 + self.library.older);
         if first > 0
@@ -564,7 +568,7 @@ impl Producer {
         {
             self.library.older += 8;
         }
-        for (i, t) in self.history.iter_mut().enumerate().skip(first) {
+        for (i, t) in self.history.iter().enumerate().skip(first) {
             let mut from = 0;
             for (part_i, end) in t
                 .work
@@ -611,8 +615,10 @@ impl Producer {
                 cards::changes(ui, project, &t.work, newest, commands, revert, history);
             });
             ui.push_id(("listen", self.chat_id, i), |ui| {
-                let cards = &mut t.work.listen;
-                listen::show(ui, (self.chat_id, i), cards, &mut self.listening, &room);
+                let newest = i + 1 == turns;
+                let state = (newest, newest && landing);
+                let key = (self.chat_id, i);
+                listen::show(ui, key, &t.work, &mut self.listening, &room, state);
             });
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;

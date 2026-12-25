@@ -1,7 +1,7 @@
-//! Passages to compare by ear in a Producer reply. A card names two checkpoints and
-//! the beats to hear, never audio. Playing one renders both in the background, loops
-//! them at the same place and lets the musician say which is better. Nothing here
-//! changes the song. See docs/listening-cards.md.
+//! Passages to compare by ear in a Cue reply. Each names two checkpoints and the
+//! beats to hear, never audio. Both are rendered in the background and loop at the
+//! same place. One answer, Keep or Discard, covers everything the reply changed.
+//! See docs/listening-cards.md.
 use super::*;
 use crate::{
     audio::EXPORT_RATE,
@@ -9,11 +9,14 @@ use crate::{
     files::Sample,
     model::{Clip, MAX_BEATS, MeterMap, Sound, Track},
     producer::actions::{Action, ListenSpot, MAX_LISTEN_SPOTS},
-    versions::{Repo, Timeline},
+    versions::{Repo, Settled, Timeline},
     work::{Part, Progress, Work},
 };
 use anyhow::{Context as _, Result, ensure};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// Rendered comparisons to keep. Each holds up to a minute of stereo sound.
 const KEPT: usize = 4;
@@ -26,6 +29,15 @@ const MAX_SECONDS: f64 = 90.;
 const MAX_MATCH_DB: f32 = 18.;
 const MAX_WHY: usize = 300;
 
+/// What the musician decided about everything a reply changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Decision {
+    Kept,
+    Discarded,
+}
+
+/// The rating of an older card. See [`ListenCard::verdict`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Verdict {
@@ -64,10 +76,13 @@ pub(crate) struct ListenCard {
     pub before_label: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub after_label: String,
+    /// Cards were rated before they had Keep and Discard. A rating is not a decision
+    /// about the song, so these only stay in the saved thread.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<Verdict>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub why: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sent: bool,
 }
 
@@ -191,30 +206,6 @@ fn bars(meter: &MeterMap, from: f32, to: f32) -> String {
     }
 }
 
-/// The ratings that were not sent yet as one message, a line for each.
-fn feedback(cards: &[ListenCard], meter: &MeterMap) -> Option<String> {
-    let mut lines = vec![];
-    for c in cards.iter().filter(|c| !c.sent) {
-        let choice = match c.verdict {
-            None => continue,
-            Some(Verdict::Before) => format!("I prefer {}", c.side_name(Side::Before)),
-            Some(Verdict::After) => format!("I prefer {}", c.side_name(Side::After)),
-            Some(Verdict::Same) => "I hear no difference".into(),
-        };
-        let mut line = format!("{}, {}: {choice}.", bars(meter, c.from, c.to), c.name);
-        let why = c.why.trim();
-        if !why.is_empty() {
-            line.push(' ');
-            line.push_str(why);
-            if !why.ends_with(['.', '!', '?']) {
-                line.push('.');
-            }
-        }
-        lines.push(line);
-    }
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
 /// One version of a passage.
 struct Heard {
     sample: Arc<Sample>,
@@ -233,12 +224,12 @@ pub(crate) struct Rendered {
     note: Option<String>,
 }
 impl Rendered {
-    fn song(&self, side: Side, matched: bool) -> Project {
+    fn song(&self, side: Side) -> Project {
         let h = &self.heard[side as usize];
         let mut song = self.song.clone();
         song.bpm = h.bpm;
         song.samples = vec![h.sample.clone()];
-        song.tracks[0].volume_db = if matched { h.gain_db } else { 0. };
+        song.tracks[0].volume_db = h.gain_db;
         song
     }
 }
@@ -338,7 +329,7 @@ fn peaks(frames: &[[f32; 2]]) -> Vec<f32> {
         .collect()
 }
 
-/// What a card plays, apart from its words and rating.
+/// What a card plays, apart from its words.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Excerpt {
     before: String,
@@ -362,6 +353,8 @@ struct Render {
     card: CardKey,
     excerpt: Excerpt,
     work: Work<Rendered>,
+    /// Plays as soon as it is ready.
+    wanted: bool,
 }
 impl Drop for Render {
     fn drop(&mut self) {
@@ -372,7 +365,7 @@ impl Drop for Render {
 /// What a card asks the studio for.
 pub(crate) enum Wish {
     Play(CardKey, Arc<Rendered>),
-    /// The card that plays has another side or level now.
+    /// The card that plays has another side now.
     Switch,
     Stop,
     GoTo(f32, f32),
@@ -384,19 +377,23 @@ pub(crate) struct Listening {
     kept: Vec<(Excerpt, Arc<Rendered>)>,
     troubles: HashMap<Excerpt, String>,
     render: Option<Render>,
+    /// Passages rendered once before anyone asked, so their waveforms show.
+    prepared: HashSet<Excerpt>,
+    /// Nothing plays or records, so there is time to prepare.
+    pub(super) quiet: bool,
     sides: HashMap<CardKey, Side>,
     playing: Option<(CardKey, Arc<Rendered>)>,
-    /// Play each version as loud as it is in the song.
-    unmatched: bool,
-    /// Grows with each rating, so that the thread is saved.
-    pub(super) edits: u64,
     pub(super) wishes: Vec<Wish>,
-    /// A turn's ratings on their way to Producer.
-    pub(super) ratings: Option<(usize, String)>,
+    /// A turn to keep (true) or discard.
+    pub(super) decision: Option<(u64, bool)>,
+    /// Why the last answer for a turn did nothing.
+    refusals: HashMap<u64, String>,
 }
 impl Listening {
     pub(super) fn cancel(&mut self) {
-        self.render = None;
+        if let Some(render) = self.render.take() {
+            self.prepared.remove(&render.excerpt);
+        }
     }
     fn side(&self, card: CardKey) -> Side {
         self.sides.get(&card).copied().unwrap_or_default()
@@ -405,7 +402,9 @@ impl Listening {
         let mut kept = self.kept.iter();
         kept.find(|(e, _)| e == excerpt).map(|(_, r)| r.clone())
     }
-    fn start(&mut self, card: CardKey, excerpt: Excerpt, repo: Repo) {
+    fn start(&mut self, card: CardKey, excerpt: Excerpt, repo: Repo, wanted: bool) {
+        self.cancel();
+        self.prepared.insert(excerpt.clone());
         self.troubles.remove(&excerpt);
         let e = excerpt.clone();
         let work = Work::spawn("Comparison", move |progress| {
@@ -424,17 +423,19 @@ impl Listening {
             card,
             excerpt,
             work,
+            wanted,
         });
     }
-    /// A card whose sound just became ready.
+    /// A card that waited to be heard and just became ready.
     pub(crate) fn poll(&mut self, ctx: &Context) -> Option<(CardKey, Arc<Rendered>)> {
         let render = self.render.as_ref()?;
         let Some(result) = render.work.poll() else {
             ctx.request_repaint_after(Duration::from_millis(60));
             return None;
         };
-        let (card, excerpt) = (render.card, render.excerpt.clone());
+        let (card, excerpt, wanted) = (render.card, render.excerpt.clone(), render.wanted);
         self.render = None;
+        ctx.request_repaint();
         match result {
             Ok(rendered) => {
                 let rendered = Arc::new(rendered);
@@ -442,7 +443,7 @@ impl Listening {
                     self.kept.remove(0);
                 }
                 self.kept.push((excerpt, rendered.clone()));
-                Some((card, rendered))
+                wanted.then_some((card, rendered))
             }
             Err(e) => {
                 self.troubles.insert(excerpt, format!("{e:#}"));
@@ -456,7 +457,7 @@ impl Listening {
     /// The chosen card and side as a song that loops over the passage.
     pub(crate) fn song(&self) -> Option<(CardKey, Project)> {
         let (card, rendered) = self.playing.as_ref()?;
-        Some((*card, rendered.song(self.side(*card), !self.unmatched)))
+        Some((*card, rendered.song(self.side(*card))))
     }
 }
 
@@ -488,64 +489,125 @@ impl Producer {
         }
         changed
     }
-    /// Sends ratings as a message and leaves the draft in the composer alone.
-    pub(super) fn send_ratings(&mut self, turn: usize, request: Request) {
-        if self.pinned() || self.connection.is_none() {
-            return;
+    /// Brings the cards up to date with answers that were checked against the song's
+    /// history, and with undo and redo. True if a thread needs saving.
+    pub(super) fn settle_cards(&mut self, history: &mut crate::model::History) -> bool {
+        let answers = std::mem::take(&mut history.versions.settled);
+        let moved = std::mem::take(&mut history.moved);
+        if answers.is_empty() && moved.is_empty() {
+            return false;
         }
-        let draft = std::mem::replace(&mut self.prompt, request.prompt.clone());
-        let audio = self.audio;
-        self.request(request);
-        self.prompt = draft;
-        self.audio = audio;
-        if !self.sending {
-            return;
+        // A branched thread shows the same turn, so every thread hears of it.
+        let mut changed = self.settle_own(&answers, &moved);
+        for a in &mut self.chats {
+            changed |= a.settle_own(&answers, &moved);
         }
-        if let Some(turn) = self.history.get_mut(turn) {
-            let cards = turn.work.listen.iter_mut();
-            for card in cards.filter(|c| c.verdict.is_some()) {
-                card.sent = true;
-            }
-        }
-        self.listening.edits += 1;
+        changed
     }
+    fn settle_own(&mut self, answers: &[Settled], moved: &[(u64, bool)]) -> bool {
+        let mut changed = false;
+        for work in self.history.iter_mut().map(|t| &mut t.work) {
+            let Some(id) = work.checkpoint.filter(|_| !work.listen.is_empty()) else {
+                continue;
+            };
+            let old = work.decision;
+            for answer in answers.iter().filter(|a| a.turn == id) {
+                if let Some(why) = &answer.trouble {
+                    self.listening.refusals.insert(id, why.clone());
+                } else {
+                    self.listening.refusals.remove(&id);
+                    work.decision = Some(if answer.keep {
+                        Decision::Kept
+                    } else {
+                        Decision::Discarded
+                    });
+                }
+            }
+            for (_, present) in moved.iter().filter(|(turn, _)| *turn == id) {
+                self.listening.refusals.remove(&id);
+                work.decision = (!present).then_some(Decision::Discarded);
+            }
+            changed |= old != work.decision;
+        }
+        changed
+    }
+}
+
+/// Whether Keep and Discard mean anything for a reply's cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    /// The edit is in this song's history.
+    Open,
+    /// Its checkpoint is still being written.
+    Waiting,
+    /// Its checkpoint is not in this song's history.
+    Missing,
+    /// The cards compare other versions than the edit, or there was none.
+    Comparison,
+}
+fn standing(work: &conversations::Work, versions: &Timeline, landing: bool) -> Standing {
+    let Some(turn) = work.checkpoint else {
+        return if landing {
+            Standing::Waiting
+        } else {
+            Standing::Comparison
+        };
+    };
+    let parts = versions.turn_parts(turn);
+    let after = |c: &ListenCard| c.after_ref.clone().filter(|r| is_hash(r));
+    if parts.is_empty() {
+        return if work.listen.iter().all(|c| after(c).is_some()) {
+            Standing::Missing
+        } else {
+            Standing::Waiting
+        };
+    }
+    let own = |c: &ListenCard| match after(c) {
+        Some(hash) => parts.contains(&hash.as_str()),
+        None => c.after_ref.is_none(),
+    };
+    if work.listen.iter().any(own) {
+        Standing::Open
+    } else {
+        Standing::Comparison
+    }
+}
+/// Keep and Discard under the cards replace the reply's other ways back.
+pub(super) fn decides(work: &conversations::Work, versions: &Timeline) -> bool {
+    !work.listen.is_empty()
+        && (work.decision.is_some() || standing(work, versions, false) == Standing::Open)
 }
 
 /// What the cards of a reply need to know about the studio.
 pub(super) struct Room<'a> {
     pub meter: &'a MeterMap,
     pub repo: Option<&'a Repo>,
+    pub versions: &'a Timeline,
     /// The card that plays and the beat it is at.
     pub heard: Option<(CardKey, f32)>,
-    pub can_send: bool,
 }
 
-fn short(name: &str) -> String {
-    const MOST: usize = 20;
-    if name.chars().count() <= MOST {
-        return name.into();
-    }
-    let mut cut: String = name.chars().take(MOST - 1).collect();
-    cut.truncate(cut.trim_end().len());
-    cut + "…"
-}
+const ROW: f32 = 42.;
+/// Room for the key and the name before a waveform starts.
+const NAME: f32 = 92.;
 
-/// One side of a card: its name over its waveform. Choosing it plays it.
-fn tile(
+/// One version of a passage. All of it is the key that plays, switches and stops.
+fn row(
     ui: &mut Ui,
     name: &str,
-    width: f32,
     on: bool,
     playhead: Option<f32>,
+    caption: Option<&str>,
     level: impl Fn(usize) -> f32,
 ) -> Response {
-    let (r, hit) = ui.allocate_exact_size(vec2(width, 48.), Sense::click());
+    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+    let verb = if on { "Stop" } else { "Listen to" };
     hit.widget_info(|| {
-        let what = format!("Listen to {name}");
+        let what = format!("{verb} {name}");
         WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), on, what)
     });
     let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-    let lit = on || hit.hovered();
+    let lit = on || hit.hovered() || hit.has_focus();
     p.rect_filled(r, 6., if lit { RAISED } else { BASE });
     let edge = if on || hit.has_focus() {
         ACCENT
@@ -553,63 +615,109 @@ fn tile(
         BORDER
     };
     p.rect_stroke(r, 6., Stroke::new(1_f32, edge), StrokeKind::Inside);
-    let ink = if on { FG } else { DIM };
-    let at = r.left_top() + vec2(8., 11.);
-    text(&p, at, Align2::LEFT_CENTER, short(name), 12., ink);
-    let wave = Rect::from_min_max(r.min + vec2(8., 21.), r.max - vec2(8., 5.));
-    let step = wave.width() / COLUMNS as f32;
-    let ink = if on { MINT } else { DIM.gamma_multiply(0.6) };
-    for i in 0..COLUMNS {
-        let x = wave.left() + (i as f32 + 0.5) * step;
-        let tall = (level(i).clamp(0., 1.) * wave.height() * 0.5).max(0.5);
-        let y = wave.center().y;
-        p.vline(x, y - tall..=y + tall, Stroke::new(1_f32, ink));
+    let glyph = if on { Icon::Stop } else { Icon::Play };
+    let ink = if lit { FG } else { DIM };
+    icon(&p, r.left_center() + vec2(15., 0.), glyph, ink);
+    let mut job = text::LayoutJob::simple_singleline(name.into(), bold(12.), ink);
+    job.wrap = text::TextWrapping::truncate_at_width(NAME - 36.);
+    let g = p.layout_job(job);
+    p.galley(
+        ink_origin(&g, r.left_center() + vec2(28., 0.), Align::Min),
+        g,
+        ink,
+    );
+    let wave = Rect::from_min_max(r.min + vec2(NAME, 6.), r.max - vec2(9., 6.));
+    if let Some(caption) = caption {
+        text(
+            &p,
+            wave.left_center(),
+            Align2::LEFT_CENTER,
+            caption,
+            12.,
+            DIM,
+        );
+    } else {
+        let step = wave.width() / COLUMNS as f32;
+        let ink = if on { MINT } else { DIM.gamma_multiply(0.7) };
+        let stroke = Stroke::new((step * 0.6).max(1.), ink);
+        for i in 0..COLUMNS {
+            let x = wave.left() + (i as f32 + 0.5) * step;
+            let tall = (level(i).clamp(0., 1.) * wave.height() * 0.5).max(0.5);
+            let y = wave.center().y;
+            p.vline(x, y - tall..=y + tall, stroke);
+        }
     }
     if let Some(at) = playhead.filter(|_| on) {
         let x = wave.left() + wave.width() * at;
         p.vline(x, wave.y_range(), Stroke::new(1.5_f32, PLAYHEAD));
     }
     hit.on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(name)
+        .on_hover_text(format!("{verb} {name}"))
 }
 
-/// Draws the passages a reply offers for comparison.
+fn small(ui: &mut Ui, words: &str, ink: Color32) -> Response {
+    ui.add(Label::new(RichText::new(words).size(12.).color(ink)).wrap())
+}
+
+/// Draws the passages of a reply as one card, with one answer for all of them.
 pub(super) fn show(
     ui: &mut Ui,
     (chat, turn): (u64, usize),
-    cards: &mut [ListenCard],
+    work: &conversations::Work,
+    desk: &mut Listening,
+    room: &Room,
+    (newest, landing): (bool, bool),
+) {
+    if work.listen.is_empty() {
+        return;
+    }
+    if newest && work.decision.is_none() {
+        prepare(ui, (chat, turn), &work.listen, desk, room);
+    }
+    ui.add_space(4.);
+    frame(Color32::from_white_alpha(8), 11, 10)
+        .corner_radius(9.)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(6., 6.);
+            for (i, card) in work.listen.iter().enumerate() {
+                if i > 0 {
+                    ui.add_space(6.);
+                }
+                ui.push_id(i, |ui| one(ui, (chat, turn, i), card, desk, room));
+            }
+            ui.add_space(2.);
+            answer(ui, work, desk, room, landing);
+        });
+}
+
+/// Renders the newest cards while it is quiet, so that their waveforms show.
+fn prepare(
+    ui: &Ui,
+    (chat, turn): (u64, usize),
+    cards: &[ListenCard],
     desk: &mut Listening,
     room: &Room,
 ) {
-    for (i, card) in cards.iter_mut().enumerate() {
-        ui.add_space(4.);
-        ui.push_id(i, |ui| {
-            frame(Color32::from_white_alpha(8), 11, 10)
-                .corner_radius(9.)
-                .show(ui, |ui| one(ui, (chat, turn, i), card, desk, room));
-        });
-    }
-    if cards.iter().any(|c| c.verdict.is_some() && !c.sent) {
-        ui.add_space(4.);
-        let key = InkButton::new("Send ratings").leading(Icon::Send, FG);
-        if ui
-            .add_enabled(room.can_send, key)
-            .on_hover_text("Tells Cue what you chose, as a message in this thread.")
-            .on_disabled_hover_text("Sign in, and wait until Cue is done.")
-            .clicked()
-        {
-            desk.ratings = feedback(cards, room.meter).map(|text| (turn, text));
-        }
+    let (Some(repo), true, None) = (room.repo, desk.quiet, &desk.render) else {
+        return;
+    };
+    let next = cards.iter().enumerate().find_map(|(i, card)| {
+        let excerpt = Excerpt::of(card)?;
+        (!desk.prepared.contains(&excerpt)).then_some((i, excerpt))
+    });
+    if let Some((i, excerpt)) = next {
+        desk.start((chat, turn, i), excerpt, repo.clone(), false);
+        ui.ctx().request_repaint();
     }
 }
 
-fn one(ui: &mut Ui, key: CardKey, card: &mut ListenCard, desk: &mut Listening, room: &Room) {
-    ui.set_width(ui.available_width());
-    ui.spacing_mut().item_spacing = vec2(6., 6.);
+fn one(ui: &mut Ui, key: CardKey, card: &ListenCard, desk: &mut Listening, room: &Room) {
     let excerpt = Excerpt::of(card);
     let rendered = excerpt.as_ref().and_then(|e| desk.find(e));
     let render = desk.render.as_ref().filter(|r| r.card == key);
     let percent = render.map(|r| r.work.progress.percent());
+    let waiting = render.is_some_and(|r| r.wanted);
     let length = (card.to - card.from).max(0.01);
     let playhead = room
         .heard
@@ -617,145 +725,143 @@ fn one(ui: &mut Ui, key: CardKey, card: &mut ListenCard, desk: &mut Listening, r
         .map(|(_, beat)| ((beat - card.from) / length).clamp(0., 1.));
     let playing = playhead.is_some();
 
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui
-                .ink_small_button("Go there")
-                .on_hover_text("Selects this passage in the arrangement.")
-                .clicked()
-            {
-                desk.wishes.push(Wish::GoTo(card.from, card.to));
-            }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let place = bars(room.meter, card.from, card.to);
-                let head = format!("{place}  ·  {}", card.name);
-                ui.add(Label::new(title(&head, 13.)).truncate())
-                    .on_hover_text(head);
-            });
-        });
-    });
-    let small = |words: &str, ink| Label::new(RichText::new(words).size(12.).color(ink)).wrap();
+    let head = format!("{}  ·  {}", bars(room.meter, card.from, card.to), card.name);
+    let place = Label::new(title(&head, 13.))
+        .truncate()
+        .sense(Sense::click());
+    if ui
+        .add(place)
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(format!("{head}\nShow in the arrangement"))
+        .clicked()
+    {
+        desk.wishes.push(Wish::GoTo(card.from, card.to));
+    }
     if !card.note.is_empty() {
-        ui.add(small(&card.note, DIM));
+        small(ui, &card.note, DIM);
     }
 
-    let mut start = false;
+    let trouble = excerpt.as_ref().and_then(|e| desk.troubles.get(e)).cloned();
+    let caption = match (&rendered, percent) {
+        (Some(_), _) => None,
+        (None, Some(percent)) => Some(format!("Preparing {percent}%")),
+        (None, None) if excerpt.is_none() => Some("Not ready".into()),
+        (None, None) if trouble.is_some() => Some("Click to try again".into()),
+        (None, None) => Some("Click to listen".into()),
+    };
+    // Both waveforms share a scale, at the matched levels they play at.
+    let gain = |h: &Heard| crate::audio::db(h.gain_db);
+    let top = rendered.as_ref().map_or(1., |r| {
+        let tops = r.heard.iter().map(|h| {
+            let top = h.peaks.iter().copied().fold(0_f32, f32::max);
+            top * gain(h)
+        });
+        tops.fold(1e-4_f32, f32::max)
+    });
+    let mut chosen = None;
+    let side = desk.side(key);
     ui.add_enabled_ui(excerpt.is_some(), |ui| {
-        let width = ((ui.available_width() - 6.) * 0.5).max(60.);
-        let side = desk.side(key);
-        // Both waveforms share a scale, at the levels they play at.
-        let gain = |h: &Heard| {
-            let db = if desk.unmatched { 0. } else { h.gain_db };
-            crate::audio::db(db)
-        };
-        let top = rendered.as_ref().map_or(1., |r| {
-            let tops = r.heard.iter().map(|h| {
-                let top = h.peaks.iter().copied().fold(0_f32, f32::max);
-                top * gain(h)
-            });
-            tops.fold(1e-4_f32, f32::max)
-        });
-        let mut chosen = None;
-        ui.horizontal(|ui| {
-            for choice in [Side::Before, Side::After] {
-                let heard = rendered.as_ref().map(|r| &r.heard[choice as usize]);
-                let level = |i: usize| heard.map_or(0., |h| h.peaks[i] * gain(h) / top);
-                let name = card.side_name(choice);
-                if tile(ui, name, width, side == choice, playhead, level).clicked() {
-                    chosen = Some(choice);
-                }
-            }
-        });
-        if let Some(choice) = chosen {
-            desk.sides.insert(key, choice);
-            if playing {
-                desk.wishes.push(Wish::Switch);
-            } else {
-                start = true;
+        ui.spacing_mut().item_spacing.y = 4.;
+        for choice in [Side::Before, Side::After] {
+            let heard = rendered.as_ref().map(|r| &r.heard[choice as usize]);
+            let level = |i: usize| heard.map_or(0., |h| h.peaks[i] * gain(h) / top);
+            let on = (playing || waiting) && side == choice;
+            let name = card.side_name(choice);
+            if row(ui, name, on, playhead, caption.as_deref(), level).clicked() {
+                chosen = Some((choice, on));
             }
         }
-        ui.horizontal(|ui| {
-            if let Some(percent) = percent {
-                ui.add(Spinner::new().size(14.));
-                label(ui, &format!("{percent}%"));
-            } else {
-                let (glyph, name, ink) = if playing {
-                    (Icon::Stop, "Stop", FG)
-                } else {
-                    (Icon::Play, "Play", MINT)
-                };
-                let hint = "Loops this passage. Switch sides while it plays.";
-                if control(ui, glyph, name, hint, RAISED, ink).clicked() {
-                    if playing {
-                        desk.wishes.push(Wish::Stop);
-                    } else {
-                        start = true;
-                    }
-                }
-            }
-            if ui
-                .ink_selectable(!desk.unmatched, "Match volume")
-                .on_hover_text("Plays both equally loud, so the louder one does not win by that.")
-                .clicked()
-            {
-                desk.unmatched = !desk.unmatched;
-                desk.wishes.push(Wish::Switch);
-            }
-        });
     });
     if let Some(note) = rendered.as_ref().and_then(|r| r.note.as_deref()) {
-        ui.add(small(note, DIM));
+        small(ui, note, DIM);
     }
-    match &excerpt {
-        None => {
-            let words = "Plays once both versions are in this song's history.";
-            ui.add(small(words, DIM));
-        }
-        Some(excerpt) => {
-            if let Some(trouble) = desk.troubles.get(excerpt) {
-                ui.add(small(trouble, AMBER));
-            }
-        }
-    }
-    // A press while the sound is still being made only changes the side.
-    if start && percent.is_none() {
-        if let Some(rendered) = rendered {
-            desk.wishes.push(Wish::Play(key, rendered));
-        } else if let (Some(excerpt), Some(repo)) = (excerpt, room.repo) {
-            desk.start(key, excerpt, repo.clone());
-            ui.ctx().request_repaint();
-        }
+    if let Some(trouble) = trouble {
+        small(ui, &trouble, AMBER);
     }
 
-    ui.horizontal_wrapped(|ui| {
-        label(ui, "Better");
-        let names = [
-            (Verdict::Before, short(card.side_name(Side::Before))),
-            (Verdict::After, short(card.side_name(Side::After))),
-            (Verdict::Same, "No difference".into()),
-        ];
-        for (verdict, name) in names {
-            let on = card.verdict == Some(verdict);
-            if ui.ink_selectable(on, name).clicked() {
-                card.verdict = (!on).then_some(verdict);
-                card.sent = false;
-                desk.edits += 1;
+    let Some((choice, on)) = chosen else { return };
+    desk.sides.insert(key, choice);
+    if playing {
+        desk.wishes.push(if on { Wish::Stop } else { Wish::Switch });
+    } else if let Some(render) = desk.render.as_mut().filter(|r| r.card == key) {
+        // A second press on the version that is about to play calls it off.
+        render.wanted = !on;
+    } else if let Some(rendered) = rendered {
+        desk.wishes.push(Wish::Play(key, rendered));
+    } else if let (Some(excerpt), Some(repo)) = (excerpt, room.repo) {
+        desk.start(key, excerpt, repo.clone(), true);
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Keep and Discard for the whole edit, what was decided, or why there is no choice.
+fn answer(
+    ui: &mut Ui,
+    work: &conversations::Work,
+    desk: &mut Listening,
+    room: &Room,
+    landing: bool,
+) {
+    if let Some(decision) = work.decision {
+        let (glyph, word, hint) = match decision {
+            Decision::Kept => (Icon::Check, "Kept", "This edit stays in the song."),
+            Decision::Discarded => (
+                Icon::Undo,
+                "Discarded",
+                "This edit was taken back. Undo or History returns it.",
+            ),
+        };
+        let shown = ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(16., 20.), Sense::hover());
+            icon(ui.painter(), r.center(), glyph, DIM);
+            label(ui, word);
+        });
+        shown.response.on_hover_text(hint);
+        return;
+    }
+    let why = match standing(work, room.versions, landing) {
+        Standing::Open => None,
+        Standing::Waiting => Some("Keep and Discard appear once this edit is saved in History."),
+        Standing::Missing => {
+            Some("This edit is not in this song’s history, so it cannot be discarded here.")
+        }
+        Standing::Comparison => {
+            Some("Only a comparison of versions. Switch between them in History.")
+        }
+    };
+    let turn = match (why, work.checkpoint) {
+        (None, Some(turn)) => turn,
+        (why, _) => {
+            small(ui, why.unwrap_or_default(), DIM);
+            return;
+        }
+    };
+    if work.listen.len() > 1 {
+        let n = work.listen.len();
+        small(ui, &format!("One edit, {n} passages"), DIM);
+    }
+    ui.add_enabled_ui(room.versions.settling.is_none(), |ui| {
+        ui.horizontal(|ui| {
+            let size = vec2(((ui.available_width() - 6.) * 0.5).max(60.), 32.);
+            let key = |name: &str, glyph, ink| {
+                InkButton::new(name.to_owned())
+                    .leading(glyph, ink)
+                    .min_size(size)
+            };
+            let keep = ui
+                .add(key("Keep", Icon::Check, MINT))
+                .on_hover_text("Leaves everything this reply changed in the song.");
+            let discard = ui
+                .add(key("Discard", Icon::Close, FG))
+                .on_hover_text("Takes back everything this reply changed. Your later edits stay.");
+            if keep.clicked() || discard.clicked() {
+                desk.refusals.remove(&turn);
+                desk.decision = Some((turn, keep.clicked()));
             }
-        }
-        if card.sent {
-            label(ui, "Sent");
-        }
+        });
     });
-    if card.verdict.is_some() {
-        let why = TextEdit::singleline(&mut card.why)
-            .id_salt("why")
-            .hint_text("Why? (optional)")
-            .desired_width(f32::INFINITY)
-            .char_limit(MAX_WHY);
-        if ui.add(input_box(why, false)).changed() {
-            card.sent = false;
-            desk.edits += 1;
-        }
+    if let Some(why) = desk.refusals.get(&turn) {
+        small(ui, why, AMBER);
     }
 }
 
@@ -853,38 +959,18 @@ mod tests {
     }
 
     #[test]
-    fn only_new_ratings_are_sent_and_cards_survive_saving() -> Result<()> {
-        let rated = |name: &str, from, verdict, why: &str| ListenCard {
-            name: name.into(),
-            from,
-            to: from + 8.,
-            verdict,
-            why: why.into(),
-            ..Default::default()
-        };
-        let mut cards = [
-            rated("Riff", 0., Some(Verdict::After), "Bass is fuller"),
-            rated("Breath", 8., Some(Verdict::Before), "Pad is too loud!"),
-            rated("Fill", 16., Some(Verdict::Same), ""),
-            rated("Outro", 24., None, ""),
-        ];
-        cards[1].before_label = "Main".into();
-        let meter = MeterMap::default();
-        assert_eq!(
-            feedback(&cards, &meter).unwrap(),
-            "Bars 1–2, Riff: I prefer After. Bass is fuller.\n\
-             Bars 3–4, Breath: I prefer Main. Pad is too loud!\n\
-             Bars 5–6, Fill: I hear no difference."
-        );
-        for c in &mut cards[1..] {
-            c.sent = true;
-        }
-        assert_eq!(feedback(&cards, &meter).unwrap().lines().count(), 1);
-        cards[0].sent = true;
-        assert!(feedback(&cards, &meter).is_none());
-        let back: Vec<ListenCard> = serde_json::from_str(&serde_json::to_string(&cards)?)?;
-        assert_eq!(back, cards);
-        back.iter().try_for_each(ListenCard::validate)?;
+    fn cards_and_ratings_from_older_chats_survive_saving() -> Result<()> {
+        let old = r#"{"rows":[],"steps":[],"summary":null,"checkpoint":7,"listen":[
+            {"name":"Riff","from":0.0,"to":8.0,"verdict":"after","why":"Fuller","sent":false},
+            {"name":"Fill","from":8.0,"to":16.0,"verdict":"same","sent":true}]}"#;
+        let mut work: conversations::Work = serde_json::from_str(old)?;
+        assert_eq!(work.decision, None, "a rating is no decision");
+        assert_eq!(work.listen[0].verdict, Some(Verdict::After));
+        work.decision = Some(Decision::Kept);
+        let back: conversations::Work = serde_json::from_str(&serde_json::to_string(&work)?)?;
+        assert_eq!(back.listen, work.listen);
+        assert_eq!(back.decision, Some(Decision::Kept));
+        back.listen.iter().try_for_each(ListenCard::validate)?;
         for (from, to) in [(4., 4.), (-1., 4.), (f32::NAN, 4.), (0., 9999.)] {
             let bad = ListenCard {
                 from,
@@ -897,6 +983,35 @@ mod tests {
     }
 
     #[test]
+    fn only_an_edit_in_this_history_can_be_kept_or_discarded() {
+        let card = |after: Option<char>| ListenCard {
+            after_ref: after.map(hash),
+            ..ListenCard::new(spot(None, None), &[])
+        };
+        let work = |checkpoint, after: &[Option<char>]| conversations::Work {
+            checkpoint,
+            listen: after.iter().map(|a| card(*a)).collect(),
+            ..Default::default()
+        };
+        let v = versions(&[('b', Some(7)), ('a', None)]);
+        let check = |w: &conversations::Work, landing| standing(w, &v, landing);
+        assert_eq!(check(&work(Some(7), &[Some('b')]), false), Standing::Open);
+        assert_eq!(check(&work(Some(7), &[None]), false), Standing::Open);
+        // One card about the edit is enough. The rest may show other versions.
+        let mixed = work(Some(7), &[Some('a'), Some('b')]);
+        assert_eq!(check(&mixed, false), Standing::Open);
+        let other = work(Some(7), &[Some('a')]);
+        assert_eq!(check(&other, false), Standing::Comparison);
+        assert_eq!(
+            check(&work(Some(9), &[Some('b')]), false),
+            Standing::Missing
+        );
+        assert_eq!(check(&work(Some(9), &[None]), false), Standing::Waiting);
+        assert_eq!(check(&work(None, &[None]), true), Standing::Waiting);
+        assert_eq!(check(&work(None, &[None]), false), Standing::Comparison);
+    }
+
+    #[test]
     fn both_sides_loop_over_the_same_beats_at_one_loudness() -> Result<()> {
         let after = Project::demo();
         let mut before = after.clone();
@@ -906,7 +1021,7 @@ mod tests {
         assert_eq!(r.heard[0].gain_db, 0.);
         assert!(r.heard[1].gain_db < -5.);
         assert!(r.note.is_some());
-        let [a, b] = [Side::Before, Side::After].map(|side| r.song(side, true));
+        let [a, b] = [Side::Before, Side::After].map(|side| r.song(side));
         assert!((a.bpm - before.bpm).abs() < 0.1 && (b.bpm - after.bpm).abs() < 0.1);
         assert_eq!(a.tracks[0].id.0, b.tracks[0].id.0);
         for song in [&a, &b] {
@@ -920,7 +1035,8 @@ mod tests {
             assert!(sound.frames.iter().flatten().any(|v| v.abs() > 0.001));
             assert_eq!(sound.frames[0], [0.; 2]);
         }
-        assert_eq!(r.song(Side::After, false).tracks[0].volume_db, 0.);
+        // Matching is always on.
+        assert_eq!(b.tracks[0].volume_db, r.heard[1].gain_db);
         Ok(())
     }
 
@@ -949,7 +1065,7 @@ mod tests {
             }
             panic!("the comparison never ended");
         };
-        desk.start((1, 0, 0), excerpt.clone(), repo.clone());
+        desk.start((1, 0, 0), excerpt.clone(), repo.clone(), true);
         let (key, rendered) = wait(&mut desk).expect("a finished comparison");
         assert_eq!(key, (1, 0, 0));
         assert!(rendered.heard[0].gain_db < -3. && rendered.heard[1].gain_db == 0.);
@@ -957,11 +1073,16 @@ mod tests {
         // A checkpoint that history let go of says so and does not play.
         let gone = Excerpt {
             before: hash('0'),
-            ..excerpt
+            ..excerpt.clone()
         };
-        desk.start((1, 0, 0), gone.clone(), repo);
+        desk.start((1, 0, 0), gone.clone(), repo.clone(), true);
         assert!(wait(&mut desk).is_none());
         assert!(desk.troubles[&gone].contains("no longer in the song's history"));
+        // Preparing a waveform makes no sound.
+        desk.kept.clear();
+        desk.start((1, 0, 0), excerpt.clone(), repo, false);
+        assert!(wait(&mut desk).is_none());
+        assert!(desk.find(&excerpt).is_some() && !desk.troubles.contains_key(&excerpt));
         Ok(())
     }
 
@@ -976,8 +1097,10 @@ mod tests {
     /// Draws the cards of one turn and presses the middle of a caption, if any.
     fn draw(
         ctx: &Context,
-        cards: &mut [ListenCard],
+        work: &conversations::Work,
         desk: &mut Listening,
+        versions: &Timeline,
+        heard: Option<(CardKey, f32)>,
         press: Option<&str>,
     ) -> Vec<String> {
         let meter = MeterMap::default();
@@ -992,10 +1115,10 @@ mod tests {
                     let room = Room {
                         meter: &meter,
                         repo: None,
-                        heard: None,
-                        can_send: true,
+                        versions,
+                        heard,
                     };
-                    show(ui, (1, 0), cards, desk, &room);
+                    show(ui, (1, 0), work, desk, &room, (true, false));
                 });
             })
         };
@@ -1012,8 +1135,7 @@ mod tests {
         run(vec![]);
         let mut out = words(&run(vec![]));
         if let Some(caption) = press {
-            // The rating keys come after the tiles with the same names.
-            let hit = out.iter().rfind(|(s, _)| s == caption);
+            let hit = out.iter().find(|(s, _)| s == caption);
             let pos = hit.unwrap_or_else(|| panic!("no {caption}")).1.center();
             for pressed in [true, false] {
                 run(vec![
@@ -1026,6 +1148,8 @@ mod tests {
                     },
                 ]);
             }
+            // Away again, so that no tooltip is among the words.
+            run(vec![Event::PointerGone]);
             out = words(&run(vec![]));
         }
         for (s, r) in &out {
@@ -1033,58 +1157,100 @@ mod tests {
         }
         out.into_iter().map(|(s, _)| s).collect()
     }
+    /// An applied edit with this many passages, and the history it is in.
+    fn edit(passages: usize) -> (conversations::Work, Timeline) {
+        let mut card = ListenCard::new(spot(None, None), &[]);
+        card.before_ref = Some(hash('a'));
+        card.after_ref = Some(hash('b'));
+        let work = conversations::Work {
+            checkpoint: Some(7),
+            listen: vec![card; passages],
+            ..Default::default()
+        };
+        (work, versions(&[('b', Some(7)), ('a', None)]))
+    }
+    fn count(shown: &[String], what: &str) -> usize {
+        shown.iter().filter(|s| *s == what).count()
+    }
 
     #[test]
-    fn a_card_is_rated_in_a_narrow_panel() {
+    fn all_passages_of_an_edit_share_one_answer() {
         let ctx = Context::default();
         crate::skin::theme(&ctx);
         let mut desk = Listening::default();
-        let mut cards = [ListenCard {
-            after_label: "A long name for a sparse verse".into(),
-            ..ListenCard::new(spot(None, None), &[])
-        }];
-        let shown = draw(&ctx, &mut cards, &mut desk, None);
-        assert!(shown.iter().any(|s| s.starts_with("Plays once both")));
-        assert!(!shown.iter().any(|s| s == "Send ratings"));
-        // Without its checkpoints a card cannot play, but it can be rated.
-        draw(&ctx, &mut cards, &mut desk, Some("Play"));
-        assert!(desk.wishes.is_empty() && desk.render.is_none());
-        draw(&ctx, &mut cards, &mut desk, Some("Before"));
-        assert_eq!(cards[0].verdict, Some(Verdict::Before));
-        assert_eq!(desk.edits, 1);
-        draw(&ctx, &mut cards, &mut desk, Some("Send ratings"));
-        let (turn, text) = desk.ratings.take().unwrap();
-        assert_eq!(turn, 0);
-        assert_eq!(text, "Bar 1, Chorus lift: I prefer Before.");
-        assert!(!cards[0].sent, "only once the message is on its way");
-        draw(&ctx, &mut cards, &mut desk, Some("Before"));
-        assert!(cards[0].verdict.is_none());
-        draw(&ctx, &mut cards, &mut desk, Some("Go there"));
+        let (mut work, versions) = edit(3);
+        work.listen[0].after_label = "A long name for a sparse verse".into();
+        let shown = draw(&ctx, &work, &mut desk, &versions, None, None);
+        assert_eq!((count(&shown, "Keep"), count(&shown, "Discard")), (1, 1));
+        assert_eq!(count(&shown, "Before"), 3);
+        for gone in ["Play", "Match volume", "Go there", "Better", "Send ratings"] {
+            assert_eq!(count(&shown, gone), 0, "{gone}");
+        }
+        for (caption, keep) in [("Keep", true), ("Discard", false)] {
+            desk.refusals.insert(7, "Try again.".into());
+            draw(&ctx, &work, &mut desk, &versions, None, Some(caption));
+            assert_eq!(desk.decision.take(), Some((7, keep)));
+            assert!(desk.refusals.is_empty());
+        }
+        for (decision, word) in [(Decision::Kept, "Kept"), (Decision::Discarded, "Discarded")] {
+            work.decision = Some(decision);
+            let shown = draw(&ctx, &work, &mut desk, &versions, None, None);
+            assert_eq!(count(&shown, word), 1);
+            assert_eq!(count(&shown, "Keep") + count(&shown, "Discard"), 0);
+        }
+        draw(
+            &ctx,
+            &work,
+            &mut desk,
+            &versions,
+            None,
+            Some("Bar 1  ·  Chorus lift"),
+        );
         assert!(matches!(desk.wishes[..], [Wish::GoTo(0., 4.)]));
     }
 
     #[test]
-    fn a_ready_card_plays_and_switches_sides() {
+    fn a_card_without_an_edit_says_so_and_offers_no_answer() {
         let ctx = Context::default();
         crate::skin::theme(&ctx);
         let mut desk = Listening::default();
-        let mut card = ListenCard::new(spot(None, None), &[]);
-        card.before_ref = Some(hash('a'));
-        card.after_ref = Some(hash('b'));
+        let (mut work, _) = edit(1);
+        let elsewhere = Timeline::default();
+        let shown = draw(&ctx, &work, &mut desk, &elsewhere, None, None);
+        assert!(shown.iter().any(|s| s.starts_with("This edit is not in")));
+        assert_eq!(count(&shown, "Keep") + count(&shown, "Discard"), 0);
+        work.checkpoint = None;
+        work.listen[0].after_ref = None;
+        let shown = draw(&ctx, &work, &mut desk, &elsewhere, None, Some("Before"));
+        assert!(shown.iter().any(|s| s.starts_with("Only a comparison")));
+        assert_eq!(count(&shown, "Keep") + count(&shown, "Discard"), 0);
+        assert!(desk.wishes.is_empty() && desk.render.is_none());
+    }
+
+    #[test]
+    fn a_waveform_plays_switches_and_stops() {
+        let ctx = Context::default();
+        crate::skin::theme(&ctx);
+        let mut desk = Listening::default();
+        let (work, versions) = edit(1);
         let song = Project::demo();
         let rendered = render_pair(&song, &song, 0., 4., &Progress::default()).unwrap();
-        let excerpt = Excerpt::of(&card).unwrap();
+        let excerpt = Excerpt::of(&work.listen[0]).unwrap();
         desk.kept.push((excerpt, Arc::new(rendered)));
-        let mut cards = [card];
-        draw(&ctx, &mut cards, &mut desk, Some("Play"));
+        draw(&ctx, &work, &mut desk, &versions, None, Some("After"));
         let Some(Wish::Play(key, rendered)) = desk.wishes.pop() else {
             panic!("nothing to play");
         };
-        assert_eq!(key, (1, 0, 0));
+        assert_eq!((key, desk.side(key)), ((1, 0, 0), Side::After));
         desk.play(key, rendered);
-        let before = desk.song().unwrap().1.samples[0].clone();
-        desk.sides.insert(key, Side::After);
         let after = desk.song().unwrap().1.samples[0].clone();
+        let heard = Some((key, 1.));
+        draw(&ctx, &work, &mut desk, &versions, heard, Some("Before"));
+        assert!(matches!(desk.wishes[..], [Wish::Switch]));
+        let before = desk.song().unwrap().1.samples[0].clone();
         assert!(!Arc::ptr_eq(&before, &after));
+        desk.wishes.clear();
+        draw(&ctx, &work, &mut desk, &versions, heard, Some("Before"));
+        assert!(matches!(desk.wishes[..], [Wish::Stop]));
     }
 }

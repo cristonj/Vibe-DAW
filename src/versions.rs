@@ -68,6 +68,15 @@ enum Event {
     Applied(Box<Project>, u64, String, String, String),
     Added(Row),
     Restored(Box<Project>, u64),
+    /// A turn, whether to keep it, the revision it was checked at, and the song without it.
+    Settled(u64, bool, u64, Result<Option<(Box<Project>, String)>>),
+}
+/// The answer to Keep or Discard for a Cue turn.
+pub(crate) struct Settled {
+    pub turn: u64,
+    pub keep: bool,
+    /// Why nothing was done.
+    pub trouble: Option<String>,
 }
 struct Burst {
     before: Project,
@@ -84,6 +93,11 @@ pub struct Timeline {
     pub checked: std::collections::BTreeSet<String>,
     pub prompt: Option<(String, String, String)>,
     pub applied: Option<(String, String)>,
+    /// The Cue turn that Keep or Discard is being checked for.
+    pub settling: Option<u64>,
+    pub(crate) settled: Vec<Settled>,
+    /// The turn missing from the song that `poll` just returned.
+    pub discarded: Option<u64>,
     pub uuid: String,
     pub rows: Vec<Row>,
     pub open: bool,
@@ -122,6 +136,9 @@ impl Default for Timeline {
             checked: Default::default(),
             prompt: None,
             applied: None,
+            settling: None,
+            settled: vec![],
+            discarded: None,
             uuid: format!("{:032x}", u128::from_be_bytes(id)),
             rows: vec![],
             open: false,
@@ -362,7 +379,11 @@ impl Timeline {
         if reason.is_some() || self.proposal.is_some() {
             self.flush()
         }
-        if let Some(reason) = reason {
+        // A Cue turn saved the song before its first edit. A second copy here would
+        // make edits the musician made meanwhile look like part of the turn.
+        if let Some(reason) = reason
+            && self.proposal.is_none()
+        {
             self.write(before.clone(), Author::Musician, format!("Before {reason}"));
         } else if self.revision == 1 {
             self.start_point(before);
@@ -439,6 +460,18 @@ impl Timeline {
         let (_, first) = own.next_back().unwrap_or(newest);
         Some((first.parents.first()?.clone(), newest.0.clone()))
     }
+    /// The checkpoints a finished Cue turn wrote, newest first. Edits the musician
+    /// made in between are not among them.
+    pub fn turn_parts(&self, id: u64) -> Vec<&str> {
+        let key = format!("{id:016x}");
+        let own =
+            |cp: &Checkpoint| matches!(&cp.author, Author::Producer { turn, .. } if *turn == key);
+        let mut rows = self.rows.iter().filter(|(_, cp)| own(cp)).peekable();
+        if rows.peek().is_some_and(|(_, cp)| cp.summary == LANDING) {
+            return vec![];
+        }
+        rows.map(|(h, _)| h.as_str()).collect()
+    }
     pub fn poll(&mut self, ctx: &Context, can_restore: bool) -> Result<Option<Project>> {
         if let Some(b) = &self.pending {
             let remaining = EDIT_IDLE.saturating_sub(b.at.elapsed());
@@ -482,6 +515,31 @@ impl Timeline {
                     self.revision += 1;
                     self.applied = Some((old, msg));
                     return Ok(Some(*song));
+                }
+                Event::Settled(turn, keep, revision, result) => {
+                    self.settling = None;
+                    ctx.request_repaint();
+                    let fresh = revision == self.revision && (keep || can_restore);
+                    let (song, trouble) = match result {
+                        Err(e) => (None, Some(format!("{e:#}"))),
+                        Ok(_) if !fresh => {
+                            let why = "The song changed or was busy. Try again.";
+                            (None, Some(why.into()))
+                        }
+                        Ok(song) => (song, None),
+                    };
+                    self.settled.push(Settled {
+                        turn,
+                        keep,
+                        trouble,
+                    });
+                    if let Some((song, msg)) = song {
+                        self.revision += 1;
+                        self.write((*song).clone(), Author::Musician, msg.clone());
+                        self.applied = Some((self.status.current.clone(), msg));
+                        self.discarded = Some(turn);
+                        return Ok(Some(*song));
+                    }
                 }
                 Event::Added(row) => {
                     self.status
