@@ -268,7 +268,12 @@ fn transcribe(
         }
     };
     ensure!(!cancel(), "Cancelled");
-    let words = speech::words(&frames, rate, cancel, tell)
+    let recognize = if source.is_some() {
+        speech::sung_words
+    } else {
+        speech::words
+    };
+    let words = recognize(&frames, rate, cancel, tell)
         .context("Could not transcribe. Check the speech model on your computer and try again.")?;
     ensure!(!words.is_empty(), "No clear words detected.");
     ensure!(words.len() <= 10_000, "Too many words in this take.");

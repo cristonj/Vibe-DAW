@@ -219,7 +219,7 @@ Choose **+ Note** or **+ Lyric** to add a cue at the playhead. Click the time be
 
 Open **…** beside **+ Lyric** to paste several lines at the playhead. Each line gets two bars by default. A heading such as **[Chorus]** adds a section note without using a bar. The same window imports timestamped LRC files and exports LRC or plain text.
 
-To start from a recording, right-click a vocal clip and choose **Write lyrics from vocal**. Parakeet listens on your computer and adds a timed line for each phrase, in English. Lines you already wrote stay as they are. Check the words afterwards: a solo vocal reads best, and a full mix or heavy effects cause mistakes.
+To start from a recording, right-click a vocal clip and choose **Write lyrics from vocal**. Parakeet listens on your computer and adds a timed line for each phrase, in English. Lines you already wrote stay as they are. Vibe checks the vocal a second time with some bass and treble removed. It marks runs of three or more disputed words as *indistinct*. Both passes can agree on a mistake. Check the words afterwards: a solo vocal reads best, and a full mix or heavy effects cause mistakes.
 
 Choose **Time words** to spread a line to the next lyric. Drag blocks or their edges to adjust timing. Hold **Alt** for free movement. Select a word to enter **Say it like** (for example, FY-uh), mark stress, or pick the note sounding on a melody track. **After** sets the letter where **Split syllable** cuts. Select the continuation to join it back. Editing line text preserves matching words.
 

@@ -106,7 +106,7 @@ pub(crate) fn lyrics(s: &Studio, ids: Vec<edit::ClipId>) {
             *t = dry;
         }
         let frames = crate::audio::render_range(&mix, a, b, Some(&tracks), false, cancel)?;
-        let words = crate::speech::words(&frames, 48000, cancel, &|stage| {
+        let words = crate::speech::sung_words(&frames, 48000, cancel, &|stage| {
             use crate::speech::Stage::*;
             match stage {
                 Downloading(x) => {
