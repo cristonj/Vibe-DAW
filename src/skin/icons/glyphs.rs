@@ -11,6 +11,7 @@ pub enum Glyph {
     Bookmark,
     Brain,
     Branch,
+    Brush,
     Check,
     ChevronDown,
     ChevronLeft,
@@ -20,6 +21,7 @@ pub enum Glyph {
     Download,
     Drum,
     Ellipsis,
+    Eraser,
     File,
     Folder,
     Guitar,
@@ -41,6 +43,7 @@ pub enum Glyph {
     Pin,
     Play,
     Plus,
+    Pointer,
     Redo,
     Repeat,
     Save,
@@ -58,8 +61,8 @@ pub enum Glyph {
     ZoomOut,
 }
 #[cfg(test)]
-pub const GLYPH_COUNT: usize = 55;
-pub const GRID: [usize; 2] = [8, 7];
+pub const GLYPH_COUNT: usize = 58;
+pub const GRID: [usize; 2] = [8, 8];
 /// Physical icon size and its 8-bit coverage sheet, in ascending order.
 pub const SHEETS: [(usize, &[u8]); 20] = [
     (13, include_bytes!("13.png")),

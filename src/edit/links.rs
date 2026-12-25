@@ -1,5 +1,5 @@
 use super::*;
-fn content(dst: &mut Clip, src: &Clip) {
+pub(super) fn content(dst: &mut Clip, src: &Clip) {
     let mut x = src.clone();
     x.id = dst.id;
     x.start = dst.start;

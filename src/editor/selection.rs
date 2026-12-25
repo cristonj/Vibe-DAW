@@ -233,7 +233,8 @@ impl Studio {
         if m.shift && y == 0 {
             self.shift_notes(0., 0, f32::from(x) * step);
         } else {
-            self.shift_notes(f32::from(x) * step, y * if m.shift { 12 } else { 1 }, 0.);
+            self.shift_notes(f32::from(x) * step, 0, 0.);
+            self.nudge_pitch(y * if m.shift { 12 } else { 1 });
         }
         true
     }

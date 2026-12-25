@@ -162,7 +162,7 @@ fn the_pencil_draws_in_one_undo_step_and_other_lanes_open_by_name() {
     }
     let before = h.studio.project.clone();
     h.key(Key::B);
-    assert!(h.studio.lane.pencil && !h.studio.draw_notes);
+    assert!(h.studio.lane.pencil && h.studio.pen == Default::default());
     let out = h.tick(vec![]);
     let from = strip(&out, "−24.0 dB").right_center() + vec2(100., 0.);
     h.drag(from, from + vec2(240., -30.));

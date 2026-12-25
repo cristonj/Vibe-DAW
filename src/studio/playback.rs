@@ -16,6 +16,12 @@ pub(crate) struct Section {
     version: Option<std::sync::Arc<Project>>,
 }
 impl Section {
+    /// Clips that came to be beside the ones that play are heard as well.
+    pub fn join(&mut self, clips: &[u64]) {
+        if clips.iter().any(|id| self.ids.contains(id)) {
+            self.ids.extend(clips);
+        }
+    }
     // Retain routing, automation and effects. Stable IDs survive track reordering.
     fn song(&self, source: &Project) -> Option<Project> {
         let mut song = source.clone();

@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     dsp::analysis,
-    edit::{self, Pattern, PatternKey},
+    edit::{self, Pattern, PatternKey, RackPattern},
     files::Sample,
     plugins,
     producer::{sample_catalog::RECORDINGS, sample_sources},
@@ -54,6 +54,8 @@ pub(crate) enum Item {
     /// Shows a plug-in's own window, adding the plug-in to the track if needed.
     Window(String),
     Pattern(PatternKey),
+    /// A pattern for the whole rack.
+    Rack(HexId),
     NewPattern,
     SavePreset,
     AddFolder,
@@ -69,13 +71,13 @@ impl Item {
     fn placeable(&self) -> bool {
         matches!(
             self,
-            Self::Recording(_) | Self::Take(_) | Self::File(_) | Self::Pattern(_)
+            Self::Recording(_) | Self::Take(_) | Self::File(_) | Self::Pattern(_) | Self::Rack(_)
         )
     }
     /// Whether a track can take it when it is dropped there.
     pub(crate) fn suits(&self, t: &Track) -> bool {
         match self {
-            Self::Pattern(_) => t.sound != Sound::Audio && !t.bus,
+            Self::Pattern(_) | Self::Rack(_) => t.sound != Sound::Audio && !t.bus,
             _ => t.sound == Sound::Audio,
         }
     }
@@ -316,6 +318,8 @@ type Built = (
     Vec<PathBuf>,
     Vec<(String, Option<usize>)>,
     Vec<Pattern>,
+    // Patterns for the whole rack, with how many copies the song has.
+    Vec<(RackPattern, usize)>,
 );
 
 /// The song's patterns, found again only when its clips change.
@@ -721,6 +725,11 @@ impl Library {
             recent.to_vec(),
             plugs.iter().map(known).collect::<Vec<_>>(),
             self.phrases.read(p),
+            edit::rack_patterns(p)
+                .into_iter()
+                .map(|r| (r.places(p).len(), r))
+                .map(|(uses, r)| (r, uses))
+                .collect::<Vec<_>>(),
         );
         if self.built.as_ref() == Some(&key) {
             return;
@@ -756,9 +765,25 @@ impl Library {
                 t.leaf(1, name, "", Item::Take(i));
             }
         });
-        let phrases = &key.5;
-        let count = phrases.len();
+        // The parts of a rack pattern are listed as the one they make up.
+        let part = |one: &Pattern| match one.key {
+            PatternKey::Link(link) => key.6.iter().any(|(r, _)| r.has(link)),
+            PatternKey::Clip(_) => false,
+        };
+        let phrases: Vec<_> = key.5.iter().filter(|one| !part(one)).collect();
+        let count = phrases.len() + key.6.len();
         tree.head(0, "Patterns".into(), "Patterns", count, None, |t| {
+            for (r, uses) in &key.6 {
+                let rows = t.rows.len();
+                t.leaf(1, &r.name, "pattern rack", Item::Rack(r.id));
+                if let Some(row) = t.rows.get_mut(rows) {
+                    row.note = match uses {
+                        0 => "Not in song".into(),
+                        1 => "Whole rack".into(),
+                        n => format!("Whole rack ×{n}"),
+                    };
+                }
+            }
             for one in phrases {
                 let rows = t.rows.len();
                 let more = format!("pattern {}", one.track);
@@ -1445,6 +1470,10 @@ impl Studio {
                 self.add_pattern(Some(key), place);
                 Ok(())
             }
+            Item::Rack(id) => {
+                self.add_rack_pattern(id, place.beat);
+                Ok(())
+            }
             Item::NewPattern => {
                 self.add_pattern(None, place);
                 Ok(())
@@ -1533,6 +1562,7 @@ impl Studio {
         let mut show = None;
         let mut rename = None;
         let mut drop_pattern = None;
+        let mut open = None;
         let mut keep = None;
         let mut naming = None;
         let selected = self
@@ -1619,6 +1649,12 @@ impl Studio {
                             act = Some((item.clone(), true));
                         } else if hit.row.clicked() && item.audible() {
                             act = Some((item.clone(), false));
+                        }
+                        if let Item::Rack(id) = item
+                            && hit.row.clicked()
+                            && !hit.row.double_clicked()
+                        {
+                            open = Some(*id);
                         }
                         if let Item::Pattern(key) = item {
                             let one = lib.phrases.all.iter().find(|p| p.key == *key);
@@ -1730,6 +1766,9 @@ impl Studio {
         if let Some((i, j)) = show {
             self.select(i, Some(j));
             self.dock = Dock::Editor;
+        }
+        if let Some(id) = open {
+            self.open_rack_pattern(id);
         }
         if let Some((key, name)) = rename {
             self.arrange_edit(|p| {
@@ -1882,6 +1921,7 @@ fn draw_row(
                 Item::Voice(sound) => Icon::Instrument(*sound),
                 Item::Plugin(_) | Item::Sound(..) => Icon::Sliders,
                 Item::Pattern(_) => Icon::Music,
+                Item::Rack(_) => Icon::Tracks,
                 Item::AskSounds(_) => Icon::Search,
                 Item::Window(_) => Icon::Expand,
                 Item::SavePreset | Item::AddFolder | Item::NewPattern => Icon::Plus,
@@ -1903,7 +1943,7 @@ fn draw_row(
                         "Use on the selected track"
                     }
                     Item::Voice(_) => "Add a track",
-                    Item::Pattern(_) => "Add a linked copy at the playhead",
+                    Item::Pattern(_) | Item::Rack(_) => "Add a linked copy at the playhead",
                     _ => "Add at the playhead",
                 };
                 let key = Rect::from_center_size(pos2(r.right() - 15., mid), vec2(24., 23.));

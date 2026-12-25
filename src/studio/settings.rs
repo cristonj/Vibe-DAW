@@ -240,6 +240,8 @@ impl Studio {
         self.zoom = p.zoom;
         self.velocity = p.velocity;
         self.length = p.length;
+        self.in_key = p.in_key;
+        self.right_erases = p.right_erases;
         self.show_producer = p.show_producer;
         self.producer_left = p.producer_left;
         self.count_time = p.count_time;
@@ -262,6 +264,8 @@ impl Studio {
             zoom: self.zoom,
             velocity: self.velocity,
             length: self.length,
+            in_key: self.in_key,
+            right_erases: self.right_erases,
             show_producer: self.show_producer,
             producer_left: self.producer_left,
             count_time: self.count_time,
@@ -467,6 +471,13 @@ impl Studio {
             velocity_slider(ui, &mut self.velocity, ACCENT);
             self.velocity = self.velocity.clamp(0.05, 1.);
         });
+
+        flag(
+            ui,
+            "Right-click removes a note",
+            "Ctrl+right-click opens its menu. Dragging with the right button always erases.",
+            &mut self.right_erases,
+        );
 
         group(ui, "Suggestions");
         let mut prefs = self.producer.studio_prefs();

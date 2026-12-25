@@ -1,7 +1,7 @@
 //! The grid, zoom, and moving things by hand.
 
 use super::*;
-use crate::editor::Snap;
+use crate::editor::{Snap, draw::Pen};
 use crate::studio::panes::Panes;
 
 impl Harness {
@@ -432,7 +432,7 @@ fn drawing_sets_the_length_and_octaves_step_the_view() {
     h.studio.selected_mut().unwrap().notes.clear();
     h.studio.snap = 0.5.into();
     h.key(Key::B);
-    assert!(h.studio.draw_notes);
+    assert!(h.studio.pen == Pen::Draw);
     h.tick(vec![]);
     let row = Harness::ink(&h.tick(vec![]), "C4");
     let from = pos2(row.left() + 150., row.center().y);

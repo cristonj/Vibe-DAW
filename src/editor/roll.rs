@@ -1,9 +1,11 @@
 //! Piano roll and drum step grid with shared note gestures and auditioning.
 
 use super::*;
+pub(crate) mod draw;
 pub(super) mod expression;
 mod lane;
 mod paint;
+use draw::{Eraser, Pen, Sheet, tag};
 use paint::grip;
 
 /// What a drag on a note changes.
@@ -13,8 +15,8 @@ pub(crate) enum NoteGrip {
     Move(u8),
     Left,
     Right,
-    /// The end of a new note follows the pointer.
-    Draw,
+    /// Makes it louder or softer.
+    Loud,
 }
 const RESIZE_WIDTH: f32 = 5.;
 
@@ -34,12 +36,15 @@ impl Studio {
             .unwrap_or((1., 0.));
         let mut scale = old;
         let mut lane = lane::Lane::load(ui);
+        self.held_wheel(ui);
         let mut fit_notes = false;
         ui.horizontal_wrapped(|ui| {
             if ui.available_width() < 580. {
                 ui.spacing_mut().item_spacing.x = 5.;
                 ui.spacing_mut().button_padding.x = 7.;
             }
+            // Without the captions everything still fits one line.
+            let tight = !drums && ui.available_width() < 850.;
             menu::grid_menu(
                 ui,
                 &mut self.snap,
@@ -47,16 +52,11 @@ impl Studio {
                 false,
             );
             if !drums {
-                let draw = tool(ui, Icon::Pen, "Draw notes by dragging");
-                if draw.clicked() {
-                    self.draw_notes ^= true;
+                self.pens(ui);
+                if !tight {
+                    label(ui, "Length");
                 }
-                if self.draw_notes {
-                    let under = draw.rect.with_min_y(draw.rect.bottom() - 2.);
-                    ui.painter().rect_filled(under, 0., ACCENT);
-                }
-                label(ui, "Length");
-                ui.add(number_key(
+                let hit = ui.add(number_key(
                     DragValue::new(&mut dur)
                         .range(MIN_NOTE_BEATS..=MAX_BEATS)
                         .clamp_existing_to_range(false)
@@ -64,10 +64,12 @@ impl Studio {
                         .speed(0.05)
                         .custom_formatter(|v, _| Snap::length_label(v))
                         .custom_parser(Snap::read_length),
-                ))
-                .named("Note length");
+                )).named("Note length");
+                hit.on_hover_text("Length of the next or selected note");
             }
-            label(ui, "Vel");
+            if !tight {
+                label(ui, "Vel");
+            }
             self.velocity_field(ui, &mut vel, accent);
             if !drums
                 && ui
@@ -475,6 +477,34 @@ impl Studio {
                     }
                 }
             }
+            let picks = ui.input(|i| {
+                let m = i.modifiers;
+                m.ctrl || m.command || m.shift
+            });
+            let spot = |p: Pos2| vec2((p.x - x0) / ppb, (p.y - r.top()) / row);
+            let (at, press, pressed) = ui.input(|i| {
+                let p = &i.pointer;
+                (p.interact_pos(), p.press_origin(), p.primary_pressed())
+            });
+            let sheet = Sheet {
+                grid: grid_now.unless_shift(ui.ctx()),
+                meter: &meter,
+                origin,
+                length,
+                scale: vec2(ppb, row),
+            };
+            // The pen writes as soon as the button goes down.
+            if pressed
+                && !drums
+                && !picks
+                && matches!(self.pen, Pen::Draw | Pen::Paint)
+                && response.is_pointer_button_down_on()
+                && let Some(p) = press
+            {
+                self.begin_sketch(spot(p), &sheet);
+            }
+            let over = ui.rect_contains_pointer(p.clip_rect().intersect(grid));
+            self.eraser = self.arm_eraser(ui, over, !drums && !picks, &spot);
             let preview = tools_ui::preview(ui.ctx());
             let c = preview
                 .as_ref()
@@ -494,21 +524,14 @@ impl Studio {
             }
             let mut stroke = self.drum_stroke;
             let begun = response.drag_started_by(PointerButton::Primary);
-            let picks = ui.input(|i| {
-                let m = i.modifiers;
-                m.ctrl || m.command || m.shift
-            });
-            let mut write = None;
-            if begun && !picks {
-                let press = ui.input(|i| i.pointer.press_origin());
-                if drums {
-                    stroke = press.map(|p| (true, p));
-                } else if self.draw_notes {
-                    write = press;
-                }
+            if begun && !picks && drums {
+                stroke = press.map(|p| (true, p));
             }
-            let drawing = write.is_some() || self.note_drag.is_some_and(|d| d.2 == NoteGrip::Draw);
-            let band = if drawing || stroke.is_some() {
+            if drums && let (Some(Eraser::At(_)), None) = (self.eraser, stroke) {
+                stroke = press.map(|p| (false, p));
+            }
+            let erasing = matches!(self.eraser, Some(Eraser::At(_)));
+            let band = if self.sketch.is_some() || stroke.is_some() || erasing {
                 None
             } else {
                 selection::marquee(&response, &p)
@@ -518,6 +541,8 @@ impl Studio {
                 selected = ids.first().copied();
             }
             let mut command = None;
+            let mut tip = String::new();
+            let (mut copy, mut louder) = (false, 0.);
             let mut drag = self.note_drag;
             let mut lane_for = [-1_i32; 128];
             for (i, (pitch, _)) in lanes.iter().enumerate() {
@@ -726,8 +751,18 @@ impl Studio {
                     bend = Some((i, expr));
                     continue;
                 }
-                note_menu::show(&hit, Some(n), &mut command, self);
+                if erasing || self.sketch.is_some() {
+                    continue;
+                }
                 let m = ui.input(|i| i.modifiers);
+                if self.right_erases && !(m.ctrl || m.command) {
+                    if hit.secondary_clicked() {
+                        remove = Some(i);
+                        continue;
+                    }
+                } else {
+                    note_menu::show(&hit, Some(n), &mut command, self);
+                }
                 if drums
                     && !picks
                     && !ids.contains(&i)
@@ -748,15 +783,19 @@ impl Studio {
                     let press = ui.input(|i| i.pointer.press_origin()).filter(|_| !drums);
                     let held = press.map_or(NoteGrip::Move(n.pitch), |a| grip(rect, a, n.pitch));
                     // Ctrl only picks, even when the hand slips.
-                    drag = (!ui.input(|i| i.modifiers.ctrl || i.modifiers.command))
-                        .then_some((n.start, n.duration, held));
+                    let ctrl = m.ctrl || m.command;
+                    let held = if ctrl && m.shift && !drums {
+                        NoteGrip::Loud
+                    } else {
+                        held
+                    };
+                    drag = (!ctrl || held == NoteGrip::Loud).then_some((n.start, n.duration, held));
+                    // The ones that stay behind are the copies.
+                    copy = m.alt && hit.drag_started_by(PointerButton::Primary);
                 }
-                let held = if drawing {
-                    selected == Some(i) && response.dragged_by(PointerButton::Primary)
-                } else {
-                    hit.dragged_by(PointerButton::Primary)
-                };
-                if held && let Some((start, duration, grip)) = drag {
+                if hit.dragged_by(PointerButton::Primary)
+                    && let Some((start, duration, grip)) = drag
+                {
                     let d = ui.input(|i| {
                         i.pointer
                             .interact_pos()
@@ -771,9 +810,11 @@ impl Studio {
                     let nudge = grid_now.nudge(&meter, origin + start);
                     let vertical = d.x.abs() < (nudge * ppb * 0.5).clamp(3., 6.);
                     match grip {
-                        NoteGrip::Right | NoteGrip::Draw => {
-                            let still = vertical && grip == NoteGrip::Right;
-                            new.duration = if still {
+                        NoteGrip::Loud => {
+                            louder = -ui.input(|i| i.pointer.delta().y) / 160.;
+                        }
+                        NoteGrip::Right => {
+                            new.duration = if vertical {
                                 duration
                             } else {
                                 let q = origin + n.start;
@@ -805,13 +846,26 @@ impl Studio {
                             };
                             if !drums {
                                 new.pitch =
-                                    (pitch as i32 - (d.y / row).round() as i32).clamp(0, 127) as u8
+                                    (pitch as i32 - (d.y / row).round() as i32).clamp(0, 127) as u8;
+                                let key = SongKey::parse(self.project.key_at(origin + new.start));
+                                if self.in_key
+                                    && new.pitch != pitch
+                                    && let Some(key) = key
+                                {
+                                    new.pitch = draw::into_key(new.pitch, &key.mask());
+                                }
                             }
                         }
                     }
                     if n.pitch != new.pitch {
                         audition = Some((new.pitch, new.velocity))
                     }
+                    let key = self.project.key_at(origin + new.start);
+                    tip = match grip {
+                        NoteGrip::Move(_) => pitch_name_in(new.pitch, key),
+                        NoteGrip::Loud => format!("Vel {:.0}%", n.velocity * 100.),
+                        _ => Snap::length_label(new.duration.into()),
+                    };
                     edit = Some((i, new));
                 }
             }
@@ -820,8 +874,19 @@ impl Studio {
             if response.clicked() || band.is_some() || selected.is_some() {
                 self.release_track();
             }
-            self.note = selected;
-            self.notes_selected = ids;
+            if self.sketch.is_none() {
+                self.note = selected;
+                self.notes_selected = ids;
+            }
+            if copy {
+                let ids = self.note_indices();
+                let c = self.selected_mut().unwrap();
+                let copies: Vec<_> = ids.iter().map(|&i| c.notes[i]).collect();
+                c.notes.extend(copies);
+            }
+            if louder != 0. {
+                self.shift_velocities(louder);
+            }
             let cell_at = |x: f32| grid_now.cell(&meter, origin, origin + (x - x0) / ppb);
             note_menu::show(&response, None, &mut command, self);
             if let Some((i, e)) = bend {
@@ -834,25 +899,15 @@ impl Studio {
                 let beat = cell_at(pos.x).0 - origin;
                 let pitch = pitch_at((((pos.y - r.top()) / row) as usize).min(rows - 1));
                 self.note_command(cmd, &response.ctx, beat, pitch, &mut audition);
-            } else if let Some(pos) = write {
-                let (left, right) = cell_at(pos.x);
-                let (b, lane) = (left - origin, ((pos.y - r.top()) / row) as usize);
-                if lane < rows && b >= 0. && b < length {
-                    let (n, vel) = (pitch_at(lane), self.velocity);
-                    let now = ui.input(|i| i.pointer.interact_pos()).unwrap_or(pos);
-                    let to = origin + (now.x - x0) / ppb;
-                    let end = grid_now.unless_shift(ui.ctx()).snap(&meter, origin, to);
-                    let c = self.selected_mut().unwrap();
-                    let dur = (end.max(right) - left).min(length - b).max(MIN_NOTE_BEATS);
-                    c.add(n, b, dur, vel);
-                    let i = c.notes.len() - 1;
-                    self.notes_selected = [i].into();
-                    self.note = Some(i);
-                    // Held where it was pressed, so the end lands under the pointer.
-                    let at = origin + (pos.x - x0) / ppb;
-                    self.note_drag = Some((b, at - left, NoteGrip::Draw));
-                    audition = Some((n, vel));
+            } else if self.sketch.is_some() {
+                let down = ui.input(|i| i.pointer.primary_down());
+                tip = self.sketch(at.map(spot).filter(|_| down), &sheet, ui.ctx());
+                if !down {
+                    self.sketch = None;
                 }
+            } else if !drums && let (Some(Eraser::At(last)), Some(now)) = (self.eraser, at) {
+                self.erase(last, spot(now), sheet.scale);
+                self.eraser = Some(Eraser::At(spot(now)));
             } else if let Some((on, last)) = self.drum_stroke {
                 let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(last);
                 let pos = pos.clamp(grid.min, grid.max - Vec2::splat(0.5));
@@ -879,18 +934,16 @@ impl Studio {
                 let bar = meter.bar_at(origin + removed.start);
                 self.ghost
                     .roll((meter.bar_end(bar) - origin).min(length), None, drums);
-                self.note = None
+                self.note = None;
+                self.notes_selected.clear();
             } else if let Some((i, n)) = edit {
                 let old = self.selected().unwrap().notes[i];
                 let left = self.note_drag.is_some_and(|d| d.2 == NoteGrip::Left);
                 if self.notes_selected.len() > 1 && left {
                     self.trim_starts(n.start - old.start);
                 } else if self.notes_selected.len() > 1 {
-                    self.shift_notes(
-                        n.start - old.start,
-                        i16::from(n.pitch) - i16::from(old.pitch),
-                        n.duration - old.duration,
-                    );
+                    self.shift_notes(n.start - old.start, 0, n.duration - old.duration);
+                    self.move_pitch(old.pitch, n.pitch);
                 } else {
                     self.selected_mut().unwrap().notes[i] = n
                 }
@@ -902,17 +955,27 @@ impl Studio {
                 let b = left - origin;
                 let lane = ((pos.y - r.top()) / row) as usize;
                 if lane < rows && b >= 0. && b < length {
-                    let n = pitch_at(lane);
-                    let dur = if drums { right - left } else { self.length };
-                    let vel = self.velocity;
-                    self.notes_selected.clear();
-                    let c = self.selected_mut().unwrap();
-                    c.add(n, b, dur.min(length - b).max(MIN_NOTE_BEATS), vel);
-                    self.note = (!drums).then_some(c.notes.len() - 1);
-                    self.ghost.roll(b, Some(n), drums);
-                    audition = Some((n, vel))
+                    if drums {
+                        let (n, vel) = (pitch_at(lane), self.velocity);
+                        self.notes_selected.clear();
+                        let c = self.selected_mut().unwrap();
+                        c.add(
+                            n,
+                            b,
+                            (right - left).min(length - b).max(MIN_NOTE_BEATS),
+                            vel,
+                        );
+                        self.note = None;
+                        self.ghost.roll(b, Some(n), drums);
+                        audition = Some((n, vel))
+                    } else {
+                        self.write_note(lane as i32, b, length);
+                    }
                 }
+            } else if !drums && over && response.hovered() && !ui.input(|i| i.pointer.any_down()) {
+                self.preview_note(&p, at.map(spot), &sheet, pos2(x0, r.top()), picks);
             }
+            self.pull_view(ui, at, press);
             if head >= 0. && head < length {
                 playhead(&p, x0 + head * ppb, r.top(), r.bottom())
             }
@@ -966,6 +1029,10 @@ impl Studio {
                 .interact(ruler, ui.id().with("roll ruler"), Sense::click_and_drag())
                 .on_hover_cursor(CursorIcon::PointingHand);
             self.ruler_input(&hit, x0, ppb, origin, self.snap);
+            if let Some(at) = at {
+                let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(grid));
+                tag(&p, at, &tip);
+            }
         });
         self.follow_settled(ui, follow_id, result.state.offset.x);
         ui.data_mut(|d| {
@@ -993,6 +1060,17 @@ impl Studio {
         }
         if let Some((n, v)) = audition {
             self.audition_note(n, v)
+        }
+        // The next note takes after the one that was just chosen or changed.
+        if !drums
+            && self.notes_selected.len() <= 1
+            && !ui.input(|i| i.pointer.any_down())
+            && let Some(n) = self
+                .note
+                .and_then(|i| self.selected()?.notes.get(i).copied())
+        {
+            self.length = n.duration;
+            self.velocity = n.velocity;
         }
     }
 }
