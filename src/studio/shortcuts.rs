@@ -224,7 +224,7 @@ impl Command {
             Play | Stop | Record | LoopToggle | Metronome | BarBack | BarOn | CueBack | CueOn
             | Listen | Loop => 0,
             Undo | Redo | AltRedo | Duplicate | Delete | Split | Find | Mute | Solo | AddTrack
-            | DrawNotes => 1,
+            | DrawNotes | PaintNotes | EraseNotes => 1,
             Suggest | IdeaListen | IdeaBack | IdeaOn => 2,
             Follow | ZoomIn | ZoomOut | ZoomFit | ZoomSelection | ShowEditor | ShowRack
             | ShowMixer | ShowAutomation | ShowCues | Teleprompter | Settings | Palette => 3,
