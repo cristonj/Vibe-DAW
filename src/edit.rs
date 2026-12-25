@@ -22,6 +22,7 @@ pub mod midi;
 pub mod patterns;
 pub(crate) mod print;
 pub mod rack;
+pub mod racks;
 pub mod sections;
 pub mod takes;
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub use links::*;
 pub use midi::*;
 pub use patterns::*;
 pub use rack::*;
+pub use racks::*;
 pub use sections::*;
 pub use takes::*;
 

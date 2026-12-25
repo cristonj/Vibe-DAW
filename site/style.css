@@ -260,7 +260,7 @@ h1 {
 .links {justify-content:center;gap:40px;margin-top:42px;color:var(--subtle);flex-wrap:wrap}
 .intro .links {margin-top:16px;gap:0 40px}
 .links .get {min-height:56px}
-/* A Producer prompt that types example requests above the studio. */
+/* A Cue prompt that types example requests above the studio. */
 .prompt {
   display:flex;
   align-items:center;

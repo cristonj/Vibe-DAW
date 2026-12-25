@@ -250,31 +250,38 @@ impl Norm {
 
 impl Net {
     pub fn get() -> &'static Self {
-        static NET: std::sync::LazyLock<Net> = std::sync::LazyLock::new(|| {
-            let mut n = Numbers(include_bytes!("../transcribe.bin"));
-            let first = n.dense(CLUES, WIDE);
-            let layers = (0..)
-                .zip(APART)
-                .map(|(i, apart)| Layer {
-                    apart,
-                    time: n.turned(TAPS),
-                    key: n.turned(REACH),
-                    norm: n.norm(),
-                    up: n.dense(WIDE, DEEP),
-                    down: n.dense(DEEP, WIDE),
-                    all: (i % 2 == 1).then(|| n.dense(WIDE, WIDE)),
-                })
-                .collect();
-            let net = Net {
-                first,
-                layers,
-                norm: n.norm(),
-                last: n.dense(WIDE, 3),
-            };
-            assert!(n.0.is_empty(), "transcribe.bin fits another network");
-            net
-        });
+        static NET: std::sync::LazyLock<Net> =
+            std::sync::LazyLock::new(|| Net::load(include_bytes!("../transcribe.bin")));
         &NET
+    }
+    pub fn guitar() -> &'static Self {
+        static NET: std::sync::LazyLock<Net> =
+            std::sync::LazyLock::new(|| Net::load(include_bytes!("../guitar.bin")));
+        &NET
+    }
+    fn load(bytes: &[u8]) -> Self {
+        let mut n = Numbers(bytes);
+        let first = n.dense(CLUES, WIDE);
+        let layers = (0..)
+            .zip(APART)
+            .map(|(i, apart)| Layer {
+                apart,
+                time: n.turned(TAPS),
+                key: n.turned(REACH),
+                norm: n.norm(),
+                up: n.dense(WIDE, DEEP),
+                down: n.dense(DEEP, WIDE),
+                all: (i % 2 == 1).then(|| n.dense(WIDE, WIDE)),
+            })
+            .collect();
+        let net = Net {
+            first,
+            layers,
+            norm: n.norm(),
+            last: n.dense(WIDE, 3),
+        };
+        assert!(n.0.is_empty(), "Weights fit another network");
+        net
     }
     /// Steps on each side that can change an answer.
     pub fn reach(&self) -> usize {

@@ -5,6 +5,7 @@ use eframe::App;
 
 mod arrows;
 mod clipboard;
+mod drawing;
 mod editing;
 mod find;
 mod grid;
@@ -12,6 +13,7 @@ mod guide;
 mod keys;
 mod metronome;
 mod mixer;
+mod rack;
 mod song_key;
 mod tempo;
 

@@ -154,6 +154,62 @@ impl Store {
             parts,
         )
     }
+    /// Whether the history of `tip` includes this checkpoint.
+    fn reaches(&self, tip: String, hash: &str) -> Result<bool> {
+        let mut seen = std::collections::HashSet::new();
+        let mut next = vec![tip];
+        while let Some(h) = next.pop() {
+            if h == hash {
+                return Ok(true);
+            }
+            if seen.insert(h.clone()) {
+                next.extend(self.node(&h)?.parents);
+            }
+        }
+        Ok(false)
+    }
+    /// The song without a Cue turn and what that changed, or None to leave the song alone.
+    pub(super) fn settle(
+        &self,
+        parts: &[String],
+        keep: bool,
+        current: &Project,
+    ) -> Result<Option<(Box<Project>, String)>> {
+        let newest = parts
+            .first()
+            .context("This edit is not in the song's history.")?;
+        let head = self.resolve(&self.refs()?, "HEAD")?;
+        ensure!(
+            self.reaches(head, newest)?,
+            "This edit belongs to another version. Switch to it in History first."
+        );
+        let mut song = current.clone();
+        for hash in parts {
+            ensure!(
+                !self.node(hash)?.parents.is_empty(),
+                "The song before this edit is not in its history."
+            );
+            let (before, after) = self.pair(hash)?;
+            let (next, report) = revert(&before, &after, &song);
+            if let Some(first) = report.conflicts.first() {
+                // A later overlapping change is safe to keep, never to discard.
+                if keep {
+                    return Ok(None);
+                }
+                anyhow::bail!(
+                    "Later changes overlap this edit, so nothing was discarded · {first}"
+                );
+            }
+            song = next;
+        }
+        let changes = diff(current, &song);
+        if keep {
+            ensure!(!changes.is_empty(), "This edit is no longer in the song.");
+            return Ok(None);
+        }
+        Ok((!changes.is_empty())
+            .then(|| (Box::new(song), format!("Discarded · {}", changes.summary()))))
+    }
     pub(super) fn pair(&self, r: &str) -> Result<(Project, Project)> {
         let h = self.resolve(&self.refs()?, r)?;
         let node = self.node(&h)?;

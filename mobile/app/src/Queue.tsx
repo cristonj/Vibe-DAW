@@ -5,7 +5,7 @@ import { shift, waiting, type Waiting } from "./state";
 import { IconButton, Notice, Sheet, Txt, explain } from "./ui";
 import { c, font, type } from "./theme";
 
-/** Messages waiting for Producer, in the order it will read them. */
+/** Messages waiting for Cue, in the order it will read them. */
 export function Queue({
   queue,
   save,
@@ -22,7 +22,7 @@ export function Queue({
     [error, fail] = useState("");
   const items = waiting(queue);
   const list = JSON.stringify(queue);
-  // Producer may take the next message while this is open.
+  // Cue may take the next message while this is open.
   useEffect(() => edit(undefined), [list]);
   async function change(now: Waiting[]) {
     if (busy || !save) return;
@@ -43,7 +43,7 @@ export function Queue({
         Up next
       </Txt>
       <Txt role="footnote" color={c.muted} style={{ marginTop: 4 }}>
-        Producer starts these in order when it is free.
+        Cue starts these in order when it is free.
       </Txt>
       {!!error && (
         <View style={{ marginTop: 10 }}>

@@ -341,7 +341,7 @@ impl Request {
         }
         ensure!(
             target.is_none_or(|id| !omitted.contains(&id)),
-            "Locked clip exceeds the 12,000-note Producer limit"
+            "Locked clip exceeds the 12,000-note Cue limit"
         );
         // Share complete curves or summarize and protect them. Give the
         // selected track first use of the point budget, as with clip notes.

@@ -230,6 +230,11 @@ pub(super) fn changes(
                     }
                 });
             }
+            // The listening card under it has Keep and Discard instead.
+            let by_ear = listen::decides(work, &history.versions);
+            if by_ear && work.regions.is_empty() {
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
                 let key = |name: &str, i, ink| {
                     InkButton::new(name.to_owned())
@@ -238,7 +243,8 @@ pub(super) fn changes(
                 };
                 let from = work.regions.iter().map(|r| r.start).min_by(f32::total_cmp);
                 let to = work.regions.iter().map(|r| r.end).max_by(f32::total_cmp);
-                if let (Some(from), Some(to)) = (from, to)
+                if !by_ear
+                    && let (Some(from), Some(to)) = (from, to)
                     && ui
                         .add(key("Listen", Icon::Play, FG))
                         .on_hover_text("Plays the part of the song this reply changed.")
@@ -250,7 +256,7 @@ pub(super) fn changes(
                         tracks: None,
                     });
                 }
-                if newest && history.newest_turn() == Some(turn) {
+                if !by_ear && newest && history.newest_turn() == Some(turn) {
                     if ui
                         .add(key("Undo", Icon::Undo, FG))
                         .on_hover_text("Takes back everything this reply did, in one step.")
@@ -258,7 +264,8 @@ pub(super) fn changes(
                     {
                         commands.push(Action::Undo);
                     }
-                } else if history.versions.turn(turn).is_some()
+                } else if !by_ear
+                    && history.versions.turn(turn).is_some()
                     && ui
                         .add(key("Go back to this", Icon::History, FG))
                         .on_hover_text("Returns the song to how it was right after this reply. You can undo that too.")
@@ -329,7 +336,7 @@ pub(super) fn waiting(ui: &mut Ui, a: &mut Producer, selection: &controls::Conte
                 if tool(ui, Icon::Pen, "Edit").clicked() {
                     take = Some(i);
                 }
-                if running && a.can_steer() && tool(ui, Icon::Send, "Tell Producer now").clicked() {
+                if running && a.can_steer() && tool(ui, Icon::Send, "Tell Cue now").clicked() {
                     now = Some(i);
                 }
                 let words = text.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -247,7 +247,7 @@ impl Proposal {
                 edits: vec![],
                 actions: vec![],
             },
-            Err(e) => bail!("Producer returned an invalid proposal ({e}). No edits applied."),
+            Err(e) => bail!("Cue returned an invalid proposal ({e}). No edits applied."),
         };
         ensure!(
             reply.edits.len() <= 2048 && reply.message.len() <= 16384,
@@ -255,7 +255,7 @@ impl Proposal {
         );
         ensure!(
             !ask || reply.edits.is_empty(),
-            "Producer tried to edit in Ask mode. Nothing was changed."
+            "Cue tried to edit in Ask mode. Nothing was changed."
         );
         let mut p = source.clone();
         separate(&mut p);
@@ -613,6 +613,9 @@ impl Proposal {
         }
         sampler.credit(&mut p);
         p.validate()?;
+        for action in &reply.actions {
+            action.validate(&p)?;
+        }
         Ok(Self {
             base: source.clone(),
             project: p,

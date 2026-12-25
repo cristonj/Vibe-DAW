@@ -2,16 +2,18 @@
 //! transcribe.cpp engine. Both are downloaded once, checked against the digests
 //! below and kept in the Vibe folder. The engine runs in a process of its own,
 //! so nothing it does can take the studio down.
-use crate::dsp::signal::resample;
+use crate::{
+    dsp::signal::resample,
+    fetch::{Asset, download, unpack},
+};
 use anyhow::{Context, Result, bail, ensure};
-use sha2::{Digest, Sha256};
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     fs,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{LazyLock, Mutex, PoisonError},
+    sync::{Mutex, PoisonError},
     time::Duration,
 };
 
@@ -20,11 +22,6 @@ const RATE: u32 = 16_000;
 /// Megabytes of the first download, for people to know beforehand.
 pub const DOWNLOAD: &str = "750 MB";
 
-struct Asset {
-    url: &'static str,
-    sha256: &'static str,
-    size: u64,
-}
 const MODEL: Asset = Asset {
     url: "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/843b1b175ace04f5a89d379c79e2518c0d065b25/parakeet-unified-en-0.6b-Q8_0.gguf",
     sha256: "4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795",
@@ -78,17 +75,6 @@ const ENGINE: Option<Asset> = if cfg!(all(windows, target_arch = "x86_64")) {
     None
 };
 
-static CLIENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-    ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(5)
-        .timeout_connect(Some(Duration::from_secs(8)))
-        .timeout_recv_response(Some(Duration::from_secs(20)))
-        .user_agent(concat!("Vibe/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
-});
-
 /// A word as it was sung or said, in seconds from the start.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Spoken {
@@ -126,128 +112,6 @@ fn library() -> &'static str {
 /// The model and engine are on this computer.
 pub fn ready() -> bool {
     home().is_ok_and(|h| engine_folder(&h).join(library()).is_file() && model_file(&h).is_file())
-}
-
-fn hex(hash: Sha256) -> String {
-    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
-/// Downloads to a neighbouring file, continuing where an earlier try stopped,
-/// and moves it into place only once its digest matches.
-fn download(
-    asset: &Asset,
-    to: &Path,
-    cancel: &dyn Fn() -> bool,
-    progress: &dyn Fn(u64),
-) -> Result<()> {
-    let mut part = to.as_os_str().to_owned();
-    part.push(".part");
-    let part = PathBuf::from(part);
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&part)?;
-    let mut have = file.metadata()?.len();
-    if have > asset.size {
-        file.set_len(0)?;
-        have = 0;
-    }
-    if have < asset.size {
-        let mut request = CLIENT.get(asset.url);
-        if have > 0 {
-            request = request.header("Range", format!("bytes={have}-"));
-        }
-        let mut reply = request
-            .call()
-            .context("Could not download the speech model. Check your connection.")?;
-        // A server that ignores the range starts from the beginning.
-        if reply.status().as_u16() != 206 {
-            file.set_len(0)?;
-            have = 0;
-        }
-        file.seek(SeekFrom::Start(have))?;
-        let mut body = reply
-            .body_mut()
-            .with_config()
-            .limit(asset.size - have + 1)
-            .reader();
-        let mut buffer = vec![0; 256 * 1024];
-        loop {
-            ensure!(!cancel(), "Cancelled");
-            let n = body
-                .read(&mut buffer)
-                .context("The download stopped. Try again to continue it.")?;
-            if n == 0 {
-                break;
-            }
-            file.write_all(&buffer[..n])?;
-            have += n as u64;
-            progress(have);
-        }
-    }
-    ensure!(
-        have == asset.size,
-        "The download stopped early. Try again to continue it."
-    );
-    file.seek(SeekFrom::Start(0))?;
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0; 1024 * 1024];
-    loop {
-        ensure!(!cancel(), "Cancelled");
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buffer[..n]);
-    }
-    file.sync_all()?;
-    drop(file);
-    if hex(hash) != asset.sha256 {
-        fs::remove_file(&part)?;
-        bail!("The download was damaged. Try again.");
-    }
-    fs::rename(&part, to)?;
-    Ok(())
-}
-
-/// The regular files of a tar archive, each under one flat, plain name.
-fn unpack(mut tar: impl Read, folder: &Path) -> Result<()> {
-    let mut header = [0; 512];
-    loop {
-        if tar.read_exact(&mut header).is_err() || header.iter().all(|b| *b == 0) {
-            return Ok(());
-        }
-        let text = |r: std::ops::Range<usize>| {
-            let bytes = &header[r];
-            let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-            String::from_utf8_lossy(&bytes[..end]).trim().to_owned()
-        };
-        let size = u64::from_str_radix(&text(124..136), 8).context("Damaged engine archive")?;
-        ensure!(size < 1 << 30, "Damaged engine archive");
-        let path = format!("{}/{}", text(345..500), text(0..100));
-        // The first folder names the archive. Licenses keep theirs in the name.
-        let name: Vec<_> = path
-            .split('/')
-            .filter(|s| !matches!(*s, "" | "." | ".."))
-            .skip(1)
-            .collect();
-        let name = name.join("-").replace(['\\', ':'], "-");
-        let mut body = (&mut tar).take(size);
-        if matches!(header[156], b'0' | 0) && !name.is_empty() {
-            let mut file = fs::File::create(folder.join(name))?;
-            ensure!(
-                std::io::copy(&mut body, &mut file)? == size,
-                "Damaged engine archive"
-            );
-        } else {
-            std::io::copy(&mut body, &mut std::io::sink())?;
-        }
-        std::io::copy(
-            &mut (&mut tar).take(size.next_multiple_of(512) - size),
-            &mut std::io::sink(),
-        )?;
-    }
 }
 
 /// Fetches whatever is missing. Two requests at once share one download.
@@ -337,6 +201,158 @@ fn phrases(x: &[f32]) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
+/// Find strong, fixed-delay copies across multiple parts of a take. The
+/// second difference reduces correlation from a sustained fundamental.
+fn reduce_echo(x: &mut [f32]) {
+    use rustfft::{FftPlanner, num_complex::Complex32};
+    const N: usize = 65536;
+    const WINDOW: usize = N / 2;
+    if x.len() < 3 * WINDOW {
+        return;
+    }
+    let mut planner = FftPlanner::new();
+    let forward = planner.plan_fft_forward(N);
+    let inverse = planner.plan_fft_inverse(N);
+    let mut buf = vec![Complex32::default(); N];
+    for _ in 0..2 {
+        let mut votes = vec![0.; RATE as usize * 3 / 4];
+        let mut active = 0;
+        for window in x
+            .as_chunks::<WINDOW>()
+            .0
+            .iter()
+            .step_by((x.len() / WINDOW / 32).max(1))
+        {
+            buf.fill(Complex32::default());
+            for (v, w) in buf.iter_mut().zip(window.windows(3)) {
+                v.re = w[0] - 2. * w[1] + w[2];
+            }
+            forward.process(&mut buf);
+            for v in &mut buf {
+                *v = Complex32::new(v.norm_sqr(), 0.);
+            }
+            inverse.process(&mut buf);
+            let power = buf[0].re;
+            // A repeating waveform has several equally strong peaks. It is
+            // unsafe to subtract any of them from the original singing.
+            if power < N as f32 * 1e-5 {
+                continue;
+            }
+            active += 1;
+            for (sum, v) in votes.iter_mut().zip(&buf) {
+                *sum += v.re / power;
+            }
+        }
+        if active < 3 {
+            return;
+        }
+        let (lag, peak) = votes
+            .iter()
+            .enumerate()
+            .skip(RATE as usize * 30 / 1000)
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap();
+        let strength = peak / active as f32;
+        if strength < 0.18
+            || votes
+                .iter()
+                .enumerate()
+                .skip(RATE as usize * 30 / 1000)
+                .any(|(i, v)| i.abs_diff(lag) > 8 && *v > peak * 0.9)
+        {
+            break;
+        }
+        let gain = (strength * 1.15).min(0.75);
+        for i in (lag..x.len()).rev() {
+            x[i] -= gain * x[i - lag];
+        }
+    }
+}
+
+/// Check sung phrases against a second pass with reduced rumble and sibilance.
+/// Only vocal tracks use this path. Microphone dictation stays single-pass.
+pub fn sung_words(
+    frames: &[[f32; 2]],
+    rate: u32,
+    cancel: &dyn Fn() -> bool,
+    tell: &dyn Fn(Stage),
+) -> Result<Vec<Spoken>> {
+    let progress = |offset: f32, stage| match stage {
+        Stage::Listening(x) => tell(Stage::Listening(offset + x * 0.5)),
+        other => tell(other),
+    };
+    let mono: Vec<_> = frames.iter().map(|f| (f[0] + f[1]) * 0.5).collect();
+    let mut samples = resample(&mono, f64::from(rate) / f64::from(RATE));
+    reduce_echo(&mut samples);
+    let mut dry = recognize(samples.clone(), cancel, &|s| progress(0., s))?;
+    ensure!(!cancel(), "Cancelled");
+    if dry.is_empty() {
+        tell(Stage::Listening(1.));
+        return Ok(dry);
+    }
+    let alpha = |hz: f32| 1. - (-std::f32::consts::TAU * hz / RATE as f32).exp();
+    let (low, high) = (alpha(85.), alpha(4800.));
+    let (mut bass, mut voice) = (0., 0.);
+    for x in &mut samples {
+        bass += low * (*x - bass);
+        voice += high * (*x - bass - voice);
+        *x = voice;
+    }
+    let check = recognize(samples, cancel, &|s| progress(0.5, s))?;
+    if !check.is_empty() {
+        mark_uncertain(&mut dry, &check);
+    }
+    tell(Stage::Listening(1.));
+    Ok(dry)
+}
+
+fn mark_uncertain(dry: &mut Vec<Spoken>, check: &[Spoken]) {
+    let key = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase()
+    };
+    let keys: Vec<_> = check.iter().map(|w| key(&w.text)).collect();
+    let mut next = 0;
+    let mut uncertain = vec![];
+    for w in dry.iter() {
+        let text = key(&w.text);
+        while next < check.len() && check[next].start < w.start - 0.35 {
+            next += 1;
+        }
+        let found = (next..check.len())
+            .take_while(|&i| check[i].start <= w.start + 0.35)
+            .find(|&i| !text.is_empty() && keys[i] == text);
+        if let Some(i) = found {
+            next = i + 1;
+        }
+        uncertain.push(found.is_none());
+    }
+    let mut out = Vec::with_capacity(dry.len());
+    let mut i = 0;
+    while i < dry.len() {
+        let mut end = i + 1;
+        if uncertain[i] {
+            while end < dry.len() && uncertain[end] && dry[end].start - dry[end - 1].end < 0.8 {
+                end += 1;
+            }
+        }
+        // Keep isolated spelling differences and never fill silent gaps.
+        if end - i >= 3 {
+            out.push(Spoken {
+                text: "*indistinct*".into(),
+                start: dry[i].start,
+                end: dry[end - 1].end,
+            });
+        } else {
+            out.extend_from_slice(&dry[i..end]);
+        }
+        i = end;
+    }
+    *dry = out;
+}
+
 /// The words in a recording, in order. Blocks, so call it off the interface.
 pub fn words(
     frames: &[[f32; 2]],
@@ -344,11 +360,22 @@ pub fn words(
     cancel: &dyn Fn() -> bool,
     tell: &dyn Fn(Stage),
 ) -> Result<Vec<Spoken>> {
+    let mono: Vec<f32> = frames.iter().map(|f| (f[0] + f[1]) * 0.5).collect();
+    recognize(
+        resample(&mono, f64::from(rate) / f64::from(RATE)),
+        cancel,
+        tell,
+    )
+}
+
+fn recognize(
+    mut x: Vec<f32>,
+    cancel: &dyn Fn() -> bool,
+    tell: &dyn Fn(Stage),
+) -> Result<Vec<Spoken>> {
     let home = home()?;
     prepare(&home, cancel, tell)?;
     tell(Stage::Listening(0.));
-    let mono: Vec<f32> = frames.iter().map(|f| (f[0] + f[1]) * 0.5).collect();
-    let mut x = resample(&mono, f64::from(rate) / f64::from(RATE));
     // Quiet takes are as clear as loud ones.
     let top = x.iter().fold(0_f32, |m, v| m.max(v.abs()));
     if top > 1e-4 {
@@ -455,7 +482,7 @@ impl Drop for Listeners {
     }
 }
 
-fn program() -> Result<PathBuf> {
+pub(crate) fn program() -> Result<PathBuf> {
     let exe = std::env::current_exe()?;
     // Tests are a program of their own, beside the studio's folder.
     if cfg!(test) {
@@ -515,7 +542,7 @@ fn sized(size: u64, want: usize) -> Result<()> {
     ensure!(size == want as u64, "The speech engine has changed.");
     Ok(())
 }
-fn plain(path: &std::ffi::OsStr) -> Result<CString> {
+pub(crate) fn plain(path: &std::ffi::OsStr) -> Result<CString> {
     let path = path
         .to_str()
         .context("The Vibe folder has an unusual name")?;
@@ -636,6 +663,51 @@ fn hear(args: &[std::ffi::OsString]) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn reduce_only_a_clear_repeated_delay() {
+        let mut clean = vec![0.; 4 * 32768];
+        for i in (100..clean.len()).step_by(32768) {
+            clean[i] = 1.;
+        }
+        let mut echo = clean.clone();
+        for i in 1600..clean.len() {
+            echo[i] += clean[i - 1600] * 0.5;
+        }
+        reduce_echo(&mut echo);
+        assert!(echo[1700].abs() < 0.15);
+        assert_eq!(echo[100], 1.);
+        let mut periodic = vec![0.; clean.len()];
+        for i in (0..clean.len()).step_by(80) {
+            periodic[i] = 1.;
+        }
+        let before = periodic.clone();
+        reduce_echo(&mut periodic);
+        assert_eq!(periodic, before);
+    }
+
+    #[test]
+    fn sung_disagreement_preserves_timing_and_clear_words() {
+        let word = |text: &str, start| Spoken {
+            text: text.into(),
+            start,
+            end: start + 0.4,
+        };
+        let mut dry = vec![
+            word("Here,", 0.),
+            word("a", 0.5),
+            word("b", 1.),
+            word("c", 1.5),
+            word("again", 2.),
+        ];
+        mark_uncertain(&mut dry, &[word("here", 0.1), word("again", 2.)]);
+        assert_eq!(dry.len(), 3);
+        assert_eq!(dry[1].text, "*indistinct*");
+        assert_eq!((dry[1].start, dry[1].end), (0.5, 1.9));
+        let mut separated = vec![word("one", 0.), word("two", 2.), word("three", 4.)];
+        mark_uncertain(&mut separated, &[]);
+        assert_eq!(separated.len(), 3);
+    }
+
     /// Point VIBE_TEST_VOICE at a recording. Fetches the model on first use.
     #[test]
     #[ignore = "requires a recording and the speech model"]
@@ -643,7 +715,7 @@ mod tests {
         let path = std::env::var_os("VIBE_TEST_VOICE").context("Set VIBE_TEST_VOICE")?;
         let sample = crate::files::Sample::decode(fs::read(path)?, usize::MAX)?;
         let start = std::time::Instant::now();
-        let heard = words(&sample.frames, sample.rate, &|| false, &|_| {})?;
+        let heard = sung_words(&sample.frames, sample.rate, &|| false, &|_| {})?;
         println!(
             "{:.0} s of sound in {:?}",
             sample.seconds(),
@@ -680,33 +752,5 @@ mod tests {
             "{parts:?}"
         );
         assert!(phrases(&vec![0.; rate * 5]).is_empty());
-    }
-
-    #[test]
-    fn archives_unpack_flat_and_stay_in_their_folder() -> Result<()> {
-        let mut tar = vec![];
-        for (name, body) in [
-            ("engine/libtranscribe.so", &b"code"[..]),
-            ("engine/licenses/ggml/LICENSE", b"MIT"),
-            ("../../outside", b"no"),
-        ] {
-            let mut head = [0_u8; 512];
-            head[..name.len()].copy_from_slice(name.as_bytes());
-            head[124..135].copy_from_slice(format!("{:011o}", body.len()).as_bytes());
-            head[156] = b'0';
-            tar.extend(head);
-            tar.extend(body);
-            tar.resize(tar.len().next_multiple_of(512), 0);
-        }
-        tar.resize(tar.len() + 1024, 0);
-        let folder = tempfile::tempdir()?;
-        let inside = folder.path().join("in");
-        fs::create_dir(&inside)?;
-        unpack(&tar[..], &inside)?;
-        assert_eq!(fs::read(inside.join("libtranscribe.so"))?, b"code");
-        assert_eq!(fs::read(inside.join("licenses-ggml-LICENSE"))?, b"MIT");
-        assert_eq!(fs::read_dir(folder.path())?.count(), 1);
-        assert_eq!(fs::read_dir(&inside)?.count(), 2);
-        Ok(())
     }
 }

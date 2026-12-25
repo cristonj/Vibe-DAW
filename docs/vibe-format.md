@@ -13,6 +13,10 @@ Save normally. Vibe chooses the oldest supported format that can represent the s
 
 Automation on the master and changed instrument sounds need Vibe 0.11.1. Older releases refuse those songs and leave the file alone. Names of sampler recordings are kept under `extensions`. Vibe 0.10.0 and newer open those songs.
 
+Vibe 0.12.0 stores whole-rack patterns in `project.extensions` under `org.vibedaw.rack-patterns`. Each pattern has an ID, a name, a length in beats and a list of track and phrase IDs. The music stays in ordinary linked clips. Older readers that support the song's file version can play those clips, but editing a clip there may break its association with the rest of the rack.
+
+Stem separation writes ordinary audio tracks. Opening or playing an existing split does not require the separator model.
+
 The highest requirement wins. Removing the last feature that needs a newer reader can lower the version on the next save. Existing releases may refuse version 5 or 6. Updating the reader keeps these features intact.
 
 ## Rules for readers and writers

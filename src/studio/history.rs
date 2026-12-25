@@ -22,8 +22,8 @@ fn routine(summary: &str) -> bool {
 fn author(cp: &Checkpoint) -> String {
     match &cp.author {
         Author::Musician => "You".into(),
-        Author::Producer { title, .. } if title.is_empty() => "Producer".into(),
-        Author::Producer { title, .. } => format!("Producer · {title}"),
+        Author::Producer { title, .. } if title.is_empty() => "Cue".into(),
+        Author::Producer { title, .. } => format!("Cue · {title}"),
     }
 }
 /// Versions in lane order. The current one leads, so its line stays leftmost.

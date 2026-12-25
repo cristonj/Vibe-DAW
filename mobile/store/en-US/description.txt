@@ -1,4 +1,4 @@
-Vibe on iPhone is a companion to Vibe, the free, open-source music studio for Windows, macOS and Linux. Pair it with your computer to hear your songs and work with Producer away from the desk.
+Vibe on iPhone is a companion to Vibe, the free, open-source music studio for Windows, macOS and Linux. Pair it with your computer to hear your songs and work with Cue away from the desk.
 
 You need Vibe running on a computer to use your own songs. To look around first, tap Try the demo.
 
@@ -15,9 +15,9 @@ READ THE SCORE
 Open a shared song as sheet music.
 
 WORK WITH PRODUCER
-Producer is the optional AI assistant in Vibe. Ask a question, make a plan or describe an edit. Its edits land in the song as you watch, and one undo takes them back.
+Cue is the optional AI assistant in Vibe. Ask a question, make a plan or describe an edit. Its edits land in the song as you watch, and one undo takes them back.
 
-Producer runs on your computer with the Codex, Antigravity or Claude Code client you connected there. It sends your message and details of the song to that provider. Your provider's limits, charges and terms apply. You can use the rest of the app without Producer.
+Cue runs on your computer with the Codex, Antigravity or Claude Code client you connected there. It sends your message and details of the song to that provider. Your provider's limits, charges and terms apply. You can use the rest of the app without Cue.
 
 PAIR ONCE
 1. In Vibe on your computer, open Projects, then Connect, and choose Host on this computer.

@@ -416,7 +416,7 @@ export const Worked = memo(function Worked({ turn }: { turn: Turn }) {
         style={({ pressed }) => [fold, pressed && { opacity: 0.7 }]}
       >
         <Txt role="footnote" color={c.muted} style={tabular}>
-          {turn.workedSecs || count ? label : "Producer"}
+          {turn.workedSecs || count ? label : "Cue"}
         </Txt>
         {!!turn.origin && (
           <Txt
@@ -459,7 +459,7 @@ export const Worked = memo(function Worked({ turn }: { turn: Turn }) {
   );
 });
 
-/** Producer stopped to ask. Tap an answer, or type another one below. */
+/** Cue stopped to ask. Tap an answer, or type another one below. */
 export function Asks({
   question,
   answer,

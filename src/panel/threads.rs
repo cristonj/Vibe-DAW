@@ -60,6 +60,8 @@ impl Producer {
         }
     }
     pub(crate) fn exchange(&mut self, next: &mut Self) {
+        // Sound for a card that is about to leave the screen would start unasked.
+        self.listening.cancel();
         // Prefer the thread's own route. Pick up any account first connected in
         // another tab, without replacing a pinned request's model or effort.
         if !next.busy() {
@@ -492,7 +494,7 @@ impl Producer {
         landed.conflicts.extend(conflicts);
         let turn = landed.turn;
         let author = self.author(turn);
-        let summary = "Edits in progress".into();
+        let summary = crate::versions::LANDING.into();
         history.versions.land(author, summary, project);
         true
     }
@@ -627,6 +629,11 @@ impl Producer {
         for a in &mut self.chats {
             process(a, project, history, &mut author);
         }
+        updated |= self.pin_cards(&history.versions);
+        for a in &mut self.chats {
+            updated |= a.pin_cards(&history.versions);
+        }
+        updated |= self.settle_cards(history);
         if let Some(id) = author {
             if self.chat_id != id {
                 self.expire();
@@ -822,7 +829,7 @@ impl Producer {
     pub(crate) fn load_threads(&mut self, data: Archive) -> anyhow::Result<()> {
         anyhow::ensure!(
             data.version == 1 && !data.threads.is_empty(),
-            "Unknown Producer history version"
+            "Unknown Cue history version"
         );
         let mut loaded = Vec::with_capacity(data.threads.len());
         for record in data.threads {
@@ -842,10 +849,7 @@ impl Producer {
                 "Invalid saved draft"
             );
             let mut a = self.fresh();
-            anyhow::ensure!(
-                record.producer_notes.len() <= 2048,
-                "Invalid Producer notes"
-            );
+            anyhow::ensure!(record.producer_notes.len() <= 2048, "Invalid Cue notes");
             a.producer_notes = record.producer_notes;
             a.switch_route(record.provider);
             a.history_thread = record.history_thread;

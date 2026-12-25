@@ -118,7 +118,7 @@ impl Studio {
         let demo = self.project.name == Project::demo().name;
         let open = if demo { "A demo song is open. " } else { "" };
         let words = format!(
-            "{open}Take a two-minute look around and connect the AI app Producer works with, or go straight to making music."
+            "{open}Take a two-minute look around and connect the AI app Cue works with, or go straight to making music."
         );
         let r = card(ctx, "welcome", screen.center() - size / 2., width, |ui| {
             ui.horizontal(|ui| {
@@ -369,7 +369,7 @@ impl Studio {
         let what = asking.what.title().to_owned();
         let mut choice = None;
         let r = self.edge_card(ctx, "guide asks", |ui| {
-            label(ui, &format!("Producer wants to {verb}"));
+            label(ui, &format!("Cue wants to {verb}"));
             ui.label(title(&what, 14.));
             if ui.ink_button("Show me").clicked() {
                 choice = Some(true);

@@ -131,7 +131,7 @@ impl Inputs {
         let source = match source {
             Source::Pick => Source::Picked(picker::paths(
                 ctx,
-                picker::Dialog::files().title("Attach to Producer"),
+                picker::Dialog::files().title("Attach to Cue"),
             )),
             source => source,
         };

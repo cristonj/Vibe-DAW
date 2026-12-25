@@ -95,7 +95,7 @@ The summary includes tempo points (`beat`, `second`, `bpm`, optional `ramp`) and
 
 The optional `capabilities` array in `list` advertises independently versioned features. Missing or unknown entries enable nothing. Each call uses an ordinary paired stream. Song writes use the same revision, desktop dirty-state and Undo checks as other edits. The worker prepares the file before the studio checks the disk stamp and commits it.
 
-- `voice.1` accepts an optional `recording` in an idle `producer.send`. Use standard base64 of a mono, 24 kHz, 16-bit PCM WAV up to 30 seconds. This is a Producer attachment. For private dictation, send a separate `speech.start` with only `recording` in the same format, up to 90 seconds. Only the paired computer transcribes it.
+- `voice.1` accepts an optional `recording` in an idle `producer.send`. Use standard base64 of a mono, 24 kHz, 16-bit PCM WAV up to 30 seconds. This is a Cue attachment. For private dictation, send a separate `speech.start` with only `recording` in the same format, up to 90 seconds. Only the paired computer transcribes it.
 - `lyrics.1` accepts `speech.start` with `id`, `revision` and zero-based audio `track` instead. The computer renders the dry recording, up to ten minutes. Once done, send a `song.edit` with `{"kind":"heard","job":"…"}` against the same revision. The desktop lyric writer skips occupied bars and rejects a result with no room.
 - Both speech paths return an opaque `job`. Poll `speech.status` with that job for `stage` (`preparing`, `downloading`, `listening`, `done`), optional `progress` from 0 to 1 and dictation `text` on completion. Release the job with `speech.cancel` on cancellation or after using the result. One phone job runs at a time on a computer. Only the initiating device can read or cancel it. A minute without polling expires the job.
 - `chords.1` accepts `chords:true` on `score`. The optional response array `chords` holds ordered entries with one-based `bar`, `name` and optional `shape`. A shape carries `base`, `rows`, open MIDI pitches in `open`, and `strings` from highest to lowest. Each string is null for mute or `[fret,finger]`, with fret zero for open. A `barre` is null or `[fret,firstString,lastString]` using zero-based indices. Repeated fingerings use the desktop eight-bar rule. Limits are 2,048 bars and 4,096 entries.
@@ -107,7 +107,7 @@ The optional `capabilities` array in `list` advertises independently versioned f
 - `undo.1` adds optional `undo` and `redo` to the summary, each the name of the change it would step over, such as `Mix Bass`. Send `{"kind":"undo"}` or `{"kind":"redo"}` in `song.edit`. The host remembers up to 30 steps for each of the last four songs, for an hour. Level moves on one control within four seconds undo together. If the computer saved something after the phone's last change, that shows up as a step of its own.
 - `takes.1` accepts a recording as `{"kind":"take","name":"Take 3","audio":"...","startBeat":16,"track":null}`. The audio is base64 of the file the phone recorded, and the whole request may be up to 41 MB. `startBeat` is where the first recorded sample belongs. Sound before bar 1 is trimmed. A null track makes a new one. A given track must be an audio track with room there. The host removes the silence an AAC encoder adds in front.
 - `songs.1` accepts the edit `{"kind":"rename","name":"..."}` and two requests. `song.copy` takes `id` and a new `name` and returns the summary of the copy. `song.delete` takes `id` and `revision` and moves the file into a **Deleted songs** folder beside it, so nothing is erased. The host refuses while the song is playing or has unsaved changes on the computer.
-- `queue.1` accepts `producer.queue` with `id`, `thread`, `was` and `now`. `was` lists the waiting messages the phone showed. `now` lists what should remain, in order, as `{"from":0,"text":"..."}` where `from` is a position in `was`. The host refuses if Producer has already started one of them.
+- `queue.1` accepts `producer.queue` with `id`, `thread`, `was` and `now`. `was` lists the waiting messages the phone showed. `now` lists what should remain, in order, as `{"from":0,"text":"..."}` where `from` is a position in `was`. The host refuses if Cue has already started one of them.
 
 ### Mix preview (phone)
 
@@ -126,9 +126,9 @@ to the app. The extension follows `format`. Local `core.progress` requests use t
 
 The phone caches the latest summary per pairing and song ID, and reuses previews by ID and revision. `core.cachedSong` reads the saved summary while `song` checks the current revision. When `knownRevision` matches, the core can return `unchanged:true` to JavaScript. Unlinking clears that pairing’s cache. The `core.*` operations stay on the device.
 
-## Producer
+## Cue
 
-Producer still runs on the host, with the host's provider connection
+Cue still runs on the host, with the host's provider connection
 and history. The phone works on the selected project. The host opens
 that song in a tab when needed, without switching the visible tab if it can.
 
@@ -159,14 +159,14 @@ Thread = {
 }
 ```
 
-`producer.threads` accepts optional `includeArchived:true` and `query` for title and message search. `search:true` in the response identifies hosts supporting this filter. Otherwise the phone searches titles and previews. Rows can include `pinned` and `archived`. A row’s `pending` flag means Producer needs an answer. Thread `question` and `plan` and turn `origin` (model and effort) are optional.
+`producer.threads` accepts optional `includeArchived:true` and `query` for title and message search. `search:true` in the response identifies hosts supporting this filter. Otherwise the phone searches titles and previews. Rows can include `pinned` and `archived`. A row’s `pending` flag means Cue needs an answer. Thread `question` and `plan` and turn `origin` (model and effort) are optional.
 
-Edits land in the song while Producer works. Thread `pending` and `permission`
+Edits land in the song while Cue works. Thread `pending` and `permission`
 are fixed values that hosts through 0.8 used for edits awaiting a decision.
 
 Phones poll `producer.thread` about once a second while `busy`, and every few
 seconds otherwise. A send to a busy thread queues the message,
-as the desktop composer does. The phone sends no mode. Producer decides
+as the desktop composer does. The phone sends no mode. Cue decides
 whether to answer, plan or edit.
 Errors such as "Reconnect before sending." come back as `error` responses.
 
@@ -211,7 +211,7 @@ Commit the generated page so regular app builds need no Python packages.
 
 ### Limits
 
-- Phones can start at most three Producer turns at a time per song and create
+- Phones can start at most three Cue turns at a time per song and create
   at most 64 threads per song. Sends to a busy thread queue up to eight
   messages.
 - The host re-checks that the device is still paired just before the studio
@@ -221,7 +221,7 @@ Commit the generated page so regular app builds need no Python packages.
 
 ### Rich parts
 
-While Producer is working, `live.question` and `live.attachments` carry the pending question and names of files. Completed turns retain `attachments` as names only. Group track, notes and audio previews for each `edit` behind the changes disclosure. Keep charts and independent mentions visible.
+While Cue is working, `live.question` and `live.attachments` carry the pending question and names of files. Completed turns retain `attachments` as names only. Group track, notes and audio previews for each `edit` behind the changes disclosure. Keep charts and independent mentions visible.
 
 Each turn in `producer.thread` has a `parts` array, possibly empty. Keep displaying the existing text fields.
 Indices are zero-based in the relevant project. All times are absolute

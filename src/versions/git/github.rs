@@ -298,7 +298,7 @@ impl Timeline {
                     }
                 } else {
                     ui.hyperlink_to(format!("Private · {}", t.base), t.url());
-                    ui.label(format!("Save “{}” with recordings, lyrics and history, including checkpoint details and Producer thread titles. Everyone with access to the repo can read them.",song.name));
+                    ui.label(format!("Save “{}” with recordings, lyrics and history, including checkpoint details and Cue thread titles. Everyone with access to the repo can read them.",song.name));
                     ui.horizontal_wrapped(|ui| {
                         if ui.ink_button("Save to GitHub").clicked() {
                             send = Some((t.clone(), false));

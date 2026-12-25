@@ -25,6 +25,12 @@ pub(super) struct Work {
     pub checks: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<crate::producer::board::Step>,
+    /// Passages to compare by ear.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub listen: Vec<listen::ListenCard>,
+    /// What was decided on those cards about everything the reply changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<listen::Decision>,
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub regions: Vec<remote::Region>,
@@ -209,6 +215,8 @@ pub(super) fn validate_chat(chat: &Conversation) -> anyhow::Result<()> {
                 && t.work.boundaries.len() <= 64
                 && t.work.contexts.len() <= t.work.boundaries.len() + 1
                 && t.work.contexts.iter().all(|s| s.len() <= 512)
+                && t.work.listen.len() <= crate::producer::actions::MAX_LISTEN_SPOTS
+                && t.work.listen.iter().all(|c| c.validate().is_ok())
                 && {
                     let mut from = 0;
                     t.work
@@ -244,7 +252,7 @@ impl Library {
         let (tx, rx) = mpsc::sync_channel(1);
         self.transfer = Some(rx);
         let dialog = if save.is_some() {
-            Dialog::save("Producer.vibechat")
+            Dialog::save("Cue.vibechat")
         } else {
             Dialog::file()
         };
@@ -534,10 +542,19 @@ impl Producer {
         ui: &mut Ui,
         project: &Project,
         history: &crate::model::History,
+        heard: Option<(CardKey, f32)>,
         revert: &mut Option<u64>,
     ) -> bool {
         let mut action = None;
         let blocked = self.pinned();
+        let turns = self.history.len();
+        let landing = self.pending.is_some();
+        let room = listen::Room {
+            meter: &project.meter,
+            repo: self.repo.as_ref(),
+            versions: &history.versions,
+            heard,
+        };
         let first = self.history.len().saturating_sub(8 + self.library.older);
         if first > 0
             && ui
@@ -593,9 +610,15 @@ impl Producer {
             });
             assistant_message(ui, t.mode, &t.origin, &t.answer, t.worked_secs);
             ui.push_id(("changes", self.chat_id, i), |ui| {
-                let newest = i + 1 == self.history.len() && !blocked;
+                let newest = i + 1 == turns && !blocked;
                 let commands = &mut self.commands;
                 cards::changes(ui, project, &t.work, newest, commands, revert, history);
+            });
+            ui.push_id(("listen", self.chat_id, i), |ui| {
+                let newest = i + 1 == turns;
+                let state = (newest, newest && landing);
+                let key = (self.chat_id, i);
+                listen::show(ui, key, &t.work, &mut self.listening, &room, state);
             });
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;

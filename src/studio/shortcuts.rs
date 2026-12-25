@@ -1,6 +1,7 @@
 //! Route keyboard commands according to focus and the active editor.
 
 use super::*;
+use crate::editor::draw::Pen;
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Debug)]
 pub(crate) struct Chord {
@@ -142,6 +143,8 @@ commands! {
     ZoomFit, "Zoom to fit", "Zoom to fit", [Ctrl Num0], Studio, "timeline whole song 100%";
     ZoomSelection, "Zoom to selection", "Zoom to selection", [Z], Studio, "timeline clips bars closer";
     DrawNotes, "Draw by dragging", "Draw by dragging", [B], Studio, "pencil pen write notes automation piano roll curve";
+    PaintNotes, "Paint notes", "Paint notes", [P], Studio, "brush draw repeat run piano roll";
+    EraseNotes, "Erase notes", "Erase notes", [E], Studio, "eraser rubber remove delete piano roll";
     ShowEditor, "Show notes", "Show piano roll", [Alt Num1], Studio, "editor midi drums audio clip";
     ShowRack, "Show rack", "Show rack", [Alt Num2], Studio, "instruments steps patterns";
     ShowMixer, "Show mixer", "Show mixer", [Alt Num3], Studio, "volume pan levels loudness";
@@ -149,7 +152,7 @@ commands! {
     ShowCues, "Show lyrics", "Show lyrics and notes", [Alt Num5], Studio, "words text sections cues";
     Teleprompter, "Teleprompter", "Teleprompter", [L], Studio, "lyrics words sing stage";
     Rename, "Rename project", "Rename project", [F2], Studio, "title name song";
-    Producer, "Focus Producer", "Focus Producer", [Ctrl K], Global, "ai chat ask prompt agent";
+    Producer, "Focus Producer", "Focus Cue", [Ctrl K], Global, "ai chat ask prompt agent producer";
     Threads, "Find threads", "Find threads", [Ctrl P], Global, "chats conversations";
     NewThread, "New thread", "New thread", [Ctrl T], Global, "chat conversation ask";
     Sidebar, "Toggle sidebar", "Toggle sidebar", [Ctrl B], Global, "thread list column";
@@ -201,7 +204,7 @@ const FIXED: &[(&str, &str)] = &[
     ("Go to the next note, clip or point", "Alt+Arrows"),
     ("Accept a suggestion", "Tab"),
     ("Accept part of a suggestion", "Ctrl+Right"),
-    ("Send to Producer", "Enter"),
+    ("Send to Cue", "Enter"),
 ];
 
 /// The groups in Settings, in order.
@@ -210,7 +213,7 @@ const PARTS: [&str; 6] = [
     "Editing",
     "Suggestions",
     "View",
-    "Producer",
+    "Cue",
     "Projects and files",
 ];
 impl Command {
@@ -221,7 +224,7 @@ impl Command {
             Play | Stop | Record | LoopToggle | Metronome | BarBack | BarOn | CueBack | CueOn
             | Listen | Loop => 0,
             Undo | Redo | AltRedo | Duplicate | Delete | Split | Find | Mute | Solo | AddTrack
-            | DrawNotes => 1,
+            | DrawNotes | PaintNotes | EraseNotes => 1,
             Suggest | IdeaListen | IdeaBack | IdeaOn => 2,
             Follow | ZoomIn | ZoomOut | ZoomFit | ZoomSelection | ShowEditor | ShowRack
             | ShowMixer | ShowAutomation | ShowCues | Teleprompter | Settings | Palette => 3,
@@ -684,7 +687,9 @@ impl Studio {
             ZoomFit => self.zoom_by = Some(0.),
             ZoomSelection => self.zoom_to_selection(),
             DrawNotes if self.dock == Dock::Automation => self.lane.pencil ^= true,
-            DrawNotes => self.draw_notes ^= true,
+            DrawNotes => self.pen.toggle(Pen::Draw),
+            PaintNotes => self.pen.toggle(Pen::Paint),
+            EraseNotes => self.pen.toggle(Pen::Erase),
             ShowEditor => self.show_dock(Dock::Editor),
             ShowMixer => self.show_dock(Dock::Mixer),
             ShowAutomation => self.show_dock(Dock::Automation),

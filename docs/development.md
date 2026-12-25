@@ -6,6 +6,8 @@ Vibe is one Rust crate built with eframe/egui. The [user guide](guide.md) covers
 
 For local UI work, run `cargo run --locked`. When checking optimized audio or a large song during development, use `cargo run --locked --profile quick`. This profile uses incremental compilation and skips link-time optimization. Reuse the same profile across edits to keep its build cache warm. The first dev build optimizes dependencies, so allow extra time after a clean checkout. Use the release profile for distribution. It keeps ThinLTO and splits compilation across 16 codegen units.
 
+Run `cargo test --locked --profile quick` when a test processes a lot of audio. It shares its optimized dependencies with quick runs of the app. `.cargo/config.toml` links with the bundled `rust-lld` on Windows. Linux x64 uses it by default and macOS keeps Apple's linker. Changing a profile, the linker or `RUSTFLAGS` can rebuild every dependency, so leave them alone between edits.
+
 Use stable Rust. Windows needs MSVC build tools. macOS needs the Xcode command line tools. Linux needs a C toolchain, pkg-config and ALSA development headers. The desktop workflow lists the packages for the Ubuntu runners. Windows packaging uses Python 3.11 or newer.
 
 ```powershell
@@ -20,7 +22,7 @@ Normal tests use scripted provider subprocesses. Seven ignored diagnostics in `s
 
 To check a real edit, `cargo test --locked live_chatgpt_edit -- --ignored --nocapture` requests two playable parts on the built-in demo. Set `VIBE_SMOKE_AUDIO=1` to include an excerpt. The test prints stage changes, elapsed time and counts. Its five-minute diagnostic limit applies only to the test.
 
-To compare prompt changes, `cargo test --locked live_prompt_eval -- --ignored --nocapture` sends three open-ended briefs and prints Producer's message plus simple signals per track (distinct clips, velocity variety, off-grid notes, samples used). Set `VIBE_EVAL_ONLY=0`, `1` or `2` to run one brief. Run it on both versions of the prompts and compare.
+To compare prompt changes, `cargo test --locked live_prompt_eval -- --ignored --nocapture` sends three open-ended briefs and prints Cue's message plus simple signals per track (distinct clips, velocity variety, off-grid notes, samples used). Set `VIBE_EVAL_ONLY=0`, `1` or `2` to run one brief. Run it on both versions of the prompts and compare.
 
 The sample pipeline has two opt-in checks. `cargo test --locked live_sample_retrieval -- --ignored --nocapture` fetches a catalog recording. `cargo test --locked live_sample_production -- --ignored --nocapture` asks your signed-in ChatGPT client for a sampled arrangement, reopens it and exports a WAV. Set `VIBE_SMOKE_OUTPUT` to a fresh directory to keep both files. The default test suite uses the embedded guitar and fixtures. See [sample sources and credits](samples.md).
 
@@ -35,7 +37,7 @@ Audio goes through WASAPI, Core Audio or ALSA. To try an ASIO driver on Windows,
 | `src/mixer.rs`, `src/skin.rs`, `src/skin/` | Mixer, shared controls and the animated logo |
 | `src/audio.rs`, `src/audio/` | Renderer, live playback and stress tests |
 | `src/model.rs`, `src/files.rs`, `src/midi.rs` | Project model, `.vibe` files, audio import, WAV export and MIDI |
-| `src/panel.rs`, `src/panel/`, `src/producer.rs`, `src/producer/` | Producer panel, live edits, instructions and skills |
+| `src/panel.rs`, `src/panel/`, `src/producer.rs`, `src/producer/` | Cue panel, live edits, instructions and skills |
 | `src/providers.rs`, `src/providers/` | Codex App Server, Antigravity ACP and Claude Code clients, plan limits and the usage ledger |
 | `src/studio/settings.rs`, `src/studio/settings/` | Settings window, one file per larger page |
 | `site/` | Portal source. Netlify publishes only the allowlisted files in `dist-portal/` |
@@ -44,9 +46,9 @@ Audio goes through WASAPI, Core Audio or ALSA. To try an ASIO driver on Windows,
 
 CPAL handles audio output, Symphonia decodes imports, hound writes WAV and midly reads and writes MIDI. Playback, offline export and mix excerpts share one renderer.
 
-## Project tabs and Producer threads
+## Project tabs and Cue threads
 
-The foreground session supplies the editor and the only output device. Switching tabs moves project state, history, selection, local or cloud destination and the Producer into place. `src/studio/thread_browser/sidebar.rs` draws the one thread list that the panel and the column share. `src/studio/closed_threads.rs` summarizes the archives of recent projects that are not open. Every connected provider is available to every thread: accounts are checked once per window in `src/panel/settings.rs` and handed to each thread. Inactive projects keep their request channels and undo stacks. They skip editor layout and audio rendering.
+The foreground session supplies the editor and the only output device. Switching tabs moves project state, history, selection, local or cloud destination and the Cue panel into place. `src/studio/thread_browser/sidebar.rs` draws the one thread list that the panel and the column share. `src/studio/closed_threads.rs` summarizes the archives of recent projects that are not open. Every connected provider is available to every thread: accounts are checked once per window in `src/panel/settings.rs` and handed to each thread. Inactive projects keep their request channels and undo stacks. They skip editor layout and audio rendering.
 
 Each thread owns its request and draft queues. The provider worker publishes its draft after each batch of edits, and the UI thread lands at most one batch per song per update. `src/panel/threads.rs` lands a batch as its difference from the thread’s previous draft. When the musician or another thread changed the song in between, a three-way merge combines both. All batches of one turn share an undo step and a checkpoint. `src/studio/glow.rs` lights what changed. A queued follow-up reads the updated song and checks its sharing scope again. Closing the app never authorizes a future send.
 
@@ -158,9 +160,26 @@ cargo test --release --locked hears_every_instrument -- --ignored --nocapture
 | `listening_performance` | Writing down a five-minute recording as a line and as chords, how soon it stops when cancelled, and the interface cost while and after it listens |
 | `hears_every_instrument` | The share of notes heard correctly from each built-in instrument and a synthetic voice |
 
+### Embedded models
+
+| Model | Trainable parameters | Used for |
+| --- | ---: | --- |
+| General note listener | 191,747 | Pitched recordings in the score |
+| Guitar listener | 191,747 | Guitar parts, including tablature |
+| Drum listener | 99,369 | Classifying attacks into nine drum sounds |
+| Tab suggestions | 45,895 | Harmony, melody and groove suggestions |
+
+The drum count excludes 788 normalization values and nine decision thresholds. The Tab file holds three networks. These small models ship with the Rust code that reads their weights. Parakeet and BS-RoFormer are external models.
+
 `src/dsp/transcribe.bin` holds the listener's 191,747 weights as little-endian 16-bit floats. `src/dsp/transcribe/ear.rs` measures the sound in four spectra at thirds of a semitone and `src/dsp/transcribe/net.rs` runs the network. Any change to what `ear.rs` measures needs a new training run. It learned only from rendered audio whose notes are known exactly: single notes from [NSynth](https://magenta.tensorflow.org/datasets/nsynth) (CC BY 4.0) arranged into lines and chords, plus drawn sung and bowed lines, played through random rooms, amplifiers and effects. Recordings labelled by people are used only for testing. `BAR` sets how sure Vibe must be to write a note and favors leaving one out over inventing one.
 
-These results count a note as right when its pitch is exact and its start is within 50 ms:
+Guitar parts use a second set of 191,747 weights in `src/dsp/guitar.bin`. It starts from the general listener and adds repeated strums, bends, clean EGFxSet electric guitar recordings and Groove drum backing. Guitar uses an onset threshold of 2.0. The score cache distinguishes guitar, other pitched parts and drums.
+
+Use `scripts/export_listener.py CHECKPOINT OUTPUT` to export a new file. Exporting the original c-40k checkpoint must reproduce transcribe.bin byte for byte. For the research check, run `python scripts/real_notes.py score ROOT WORKSPACE c-40k.pt a-partial.pt --every=7 --held-out` with the local listening workspace and preprocessed GuitarSet and Vocadito recordings. The Python scorer checks pitch and onset within 50 ms. It does not measure note lengths, fingerings or page layout.
+
+On 308 held-out GuitarSet takes (53,303 notes), the general checkpoint at 1.5 missed 13,494 notes and added 3,577. The guitar checkpoint at 2.0 missed 12,086 and added 2,937. Most of the gain came from accompaniment. Solo misses rose from 1,790 to 2,006. Keep the general listener for voice and bass.
+
+The original general listener results count a note as right when its pitch is exact and its start is within 50 ms:
 
 | Test, none of it used in training | Notes found | Written notes that are right |
 | --- | --- | --- |
@@ -173,9 +192,15 @@ Two people writing down the same singers agree with each other at an F of 0.70, 
 
 Frame times include CPU layout and tessellation. Device latency, GPU presentation and OS scheduling require hardware testing. Each Mac runner must pass three consecutive live-edit runs. The two live tests fail if the application runs short of audio after playback starts. They cannot detect downstream driver faults or evaluate sound quality.
 
+### Optional stem model
+
+Before public hosting, place `vibe-stems-1.gguf.zst` in `~/.vibe/stems/`. Split into stems verifies the compressed archive against the pinned size and SHA-256, installs the model and downloads the platform engine once. Cue requires the installed model for every clip length. Both the GPU and CPU use BS-RoFormer.
+
+Keep `VIBE_HOSTED_STEMS` unset until redistribution has been cleared and the release asset in `src/stems.rs` has been published and verified. Set it to `1` at build time to enable first-use downloads. For a smoke test, build Vibe, set `VIBE_TEST_STEMS` to a folder of aligned drums.wav, bass.wav, vocals.wav and other.wav, then run `cargo test --locked a_real_mix_comes_apart -- --ignored --nocapture`. Use `VIBE_TEST_BACKEND=missing,cpu` to exercise fallback.
+
 ## Release
 
-The [desktop workflow](../.github/workflows/desktop.yml) builds with the locked Rust dependencies on Windows x64, Apple silicon, Intel Mac, Ubuntu x64 and Ubuntu ARM64. Each runner runs the ordinary tests and exercises the live audio path. Linux and Mac runners launch the demo and capture the interface. The Windows packaging tool extracts the installer payload with WiX and verifies its executable against the portable copy. The Mac packaging job combines both slices with lipo, ad hoc signs the app, verifies the signature and launches the app from the mounted disk image. This build has no Apple notarization. The Linux job builds a DEB and portable archive, compares their executables and launches the extracted package under Xvfb.
+The [desktop workflow](../.github/workflows/desktop.yml) builds with the locked Rust dependencies on Windows x64, Apple silicon, Intel Mac, Ubuntu x64 and Ubuntu ARM64. Apple silicon tests and the Mac packaging job run on macOS 26, and the Intel slice is built and tested on an Intel Mac with macOS 15. Each runner runs the ordinary tests and exercises the live audio path. Linux and Mac runners launch the demo and capture the interface. The Windows packaging tool extracts the installer payload with WiX and verifies its executable against the portable copy. The Mac packaging job combines both slices with lipo, ad hoc signs the app, verifies the signature and launches the app from the mounted disk image. This build has no Apple notarization. The Linux job builds a DEB and portable archive, compares their executables and launches the extracted package under Xvfb.
 
 Run `python3 scripts/desktop.py linux` after a release build on Linux. For macOS, set `MACOSX_DEPLOYMENT_TARGET=12.0` before compiling each slice. Run `python3 scripts/desktop.py test-mac` on each Mac and `python3 scripts/desktop.py macos --arm <arm64-binary> --intel <x86_64-binary>` on the packaging Mac. Output packages go in `target/dist`.
 

@@ -184,6 +184,15 @@ fn musical_edits_apply() -> Result<()> {
 }
 
 #[test]
+fn stem_split_rejects_the_removed_estimate_option() {
+    assert!(serde_json::from_value::<Op>(json!({"op":"stems","track":0,"clip":0})).is_ok());
+    assert!(
+        serde_json::from_value::<Op>(json!({"op":"stems","track":0,"clip":0,"estimate":true}))
+            .is_err()
+    );
+}
+
+#[test]
 fn audio_edits_apply_without_touching_the_source_recordings() -> Result<()> {
     let p = song();
     let q = run(
@@ -219,21 +228,20 @@ fn audio_edits_apply_without_touching_the_source_recordings() -> Result<()> {
     assert_eq!(q.tracks.last().unwrap().name, "Print");
     assert!(q.samples.iter().any(|s| s.peak(0, s.frames.len()) > 0.05));
 
-    // Separation, slicing and takes start from the plain recording.
+    // Slicing and takes start from the plain recording.
     let q = run(
         &p,
         json!([
-            {"op":"stems","track":2,"clip":0},
             {"op":"track_delete","tracks":[1]},
             {"op":"takes","clips":[[2,0],[2,1]]},
             {"op":"take","track":2,"clip":0,"take":0},
             {"op":"take","track":2,"clip":0,"take":0,"rating":4}
         ]),
     )?;
-    assert_eq!(q.tracks.len(), 7);
+    assert_eq!(q.tracks.len(), 3);
     let take = &q.tracks[1].clips[0];
     assert_eq!((take.sample, take.takes[0].rating), (Some(1), 4));
-    assert!(take.muted);
+    assert!(!take.muted);
     run(&p, json!([{"op":"slice","track":2,"clip":0,"grid":1}]))?;
     Ok(())
 }

@@ -963,14 +963,14 @@ impl Studio {
                 .layout(Layout::right_to_left(Align::Center)),
             |ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
-                let toggle = icon_key(ui, Icon::Producer, "Toggle Producer", self.show_producer)
-                    .on_hover_text("Toggle Producer · Right-click to move");
+                let toggle = icon_key(ui, Icon::Producer, "Toggle Cue", self.show_producer)
+                    .on_hover_text("Toggle Cue · Right-click to move");
                 if toggle.clicked() {
                     self.show_producer = !self.show_producer;
                 }
                 toggle.context_menu(|ui| {
                     if ui
-                        .add(InkButton::selectable(self.show_producer, "Show Producer"))
+                        .add(InkButton::selectable(self.show_producer, "Show Cue"))
                         .clicked()
                     {
                         self.show_producer = !self.show_producer;

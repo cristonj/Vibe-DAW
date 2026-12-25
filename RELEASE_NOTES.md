@@ -1,66 +1,22 @@
-## What's new in Vibe 0.11.2
+## What's new in Vibe 0.12.0
 
-Vibe now shows new users around and helps them connect an AI app. Producer can point at anything in the app or your song. Record starts with one click, sheet music prints and saves as PDF, and audio tools let you hear the result first.
+Producer is now **Cue**. Your conversations, settings and shortcuts carry over. Press **Ctrl+K** to ask Cue for a change, or search for either name in **Find any action**.
 
-![The Vibe studio](https://raw.githubusercontent.com/cristonj/Vibe-DAW/v0.11.2/site/studio.webp)
+### Hear an edit before deciding
 
-### Getting started
+- Ask Cue to compare a passage before and after an edit. Click a waveform to loop it, then click the other to switch at the same beat. Press Space to stop.
+- **Keep** leaves the edit in place. **Discard** takes back the whole reply in one undoable step, even when the card shows several passages. If later edits overlap, Vibe leaves the song alone.
 
-- The first launch offers a two-minute tour of the demo song. Each step waits for you to try it, or press **Next**. **Skip** or **Esc** leaves at any point.
-- Sign in to Codex, Antigravity or Claude Code from the tour.
-- Take it again from **Settings → Updates & about → Look around**.
+### Draw notes and build patterns
 
-### Producer can show you
+- In the piano roll, press **B** to draw, **P** to paint repeated notes or **E** to erase. Scroll while dragging to change velocity. Use **Chords** to write several notes at once and **In key** to stay in the song's key.
+- Save several tracks as one rack pattern. Edit linked copies together, or make a variation for the next section. Older versions can play the underlying clips if they support your song's file version, but editing there may break the pattern links.
 
-- Ask "where do I change this?" and Producer opens the right place and outlines the control, clip, bars or notes. Your song and undo are left alone, and **Back** returns to where you were.
-- For something with several steps, Producer runs a short tour in your own song. **Show me** does a step for you, and one undo takes it back.
-- When you ask to be shown something, it goes straight there. When showing it was Producer's idea and you are busy, Vibe asks first.
-- **Find any action** (**Ctrl+Shift+P**) also finds buttons and settings, and takes you to them.
+### Audio and notation
 
-### Recording
-
-- After the first take, **Record** starts right away with the same choices, also while the song plays. Right-click it to change them.
-- Record several inputs of an interface at once, each on its own track.
-- Hear your input through headphones while you record.
-- Choose the sample rate, buffer and output pair in **Settings → Audio & MIDI**. **Measure** finds the round-trip delay and lines later takes up with the song.
-
-### Audio tools
-
-- Repair, tuning, normalizing, quantizing and silence removal open a panel where you set the strength and switch between **Before** and **After** while the clip loops. The song changes only when you press **Apply**.
-- **Removed** plays just what a repair takes out. Loudness targets can be typed.
-
-### Sheet music
-
-- **Pages** shows the music as it prints. Add a title, subtitle, composer and footer, choose A4 or Letter, and print or save a PDF.
-- **Even timing** moves the music at one speed.
-- The window sits below the transport, so Play and the tempo stay in reach.
-
-### Easier to read and use
-
-- Positions, lengths, levels and negative numbers are written the same way in every panel.
-- Fader marks are evenly spaced, and nothing shows through beside the master.
-- **Settings** keeps one size on every page and groups the shortcuts.
-- Lists line up with their search box. Threads show whether they are working, waiting, stopped or done by shape as well as color.
-- The arrow keys move and resize clips, notes and automation points.
-- Controls have names that screen readers can say. **Settings → General → Reduce motion** turns off animation.
-
-### Phone app
-
-These need the next TestFlight build of the iPhone app and Vibe 0.11.2 on your computer.
-
-- Send a take to the song. It lands where you sang it.
-- Undo and redo what you changed from the phone.
-- Loop a section, set the master level, and rename, duplicate or delete songs.
-- Select several notes and edit them together, and fill several bars of the rack before saving.
-
-### Website
-
-- Phones and small windows download much smaller pictures.
-- **Delete account…** on the web account page removes your cloud songs and their audio.
-
-### Before sharing a project
-
-Songs save as before, and Vibe 0.11.1 opens them.
+- Guitar transcription uses a dedicated model. The score keeps short, successive notes separate when grouping chords.
+- Vocal transcription checks the words twice and flags uncertain passages. Echo reduction handles distinct repeats.
+- **Split into stems** now requires BS-RoFormer. The old splitter has been removed. The model is not included or automatically downloaded, so splitting is disabled on a fresh install. Existing stem tracks and normal track export still work.
 
 ### Which file to download
 
@@ -73,6 +29,6 @@ Songs save as before, and Vibe 0.11.1 opens them.
 
 Windows packages are unsigned. The universal Mac image lacks Apple notarization. Compare your download with `SHA256SUMS.txt` before installing. Linux needs glibc 2.35 or newer.
 
-Already have Vibe? Click **Update to 0.11.2** in the footer when it appears, or press **Check now** in **Settings → Updates & about**.
+Already have Vibe? Click **Update to 0.12.0** in the footer when it appears, or press **Check now** in **Settings → Updates & about**.
 
-[Installation and platform notes](https://github.com/cristonj/Vibe-DAW/blob/v0.11.2/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/Vibe-DAW/blob/v0.11.2/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/Vibe-DAW/compare/v0.11.1...v0.11.2)
+[Installation and platform notes](https://github.com/cristonj/VibeDAW/blob/v0.12.0/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/VibeDAW/blob/v0.12.0/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/VibeDAW/compare/v0.11.2...v0.12.0)

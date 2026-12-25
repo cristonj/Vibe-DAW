@@ -58,7 +58,15 @@ impl Studio {
                     if back.version.is_none() {
                         self.history.versions.edit(&old, &self.project, None);
                     }
+                    let place = (self.track, self.clip);
+                    let view = (self.pitch_top, self.roll_focus);
+                    let lanes = std::mem::take(&mut self.drum_lanes);
                     self.select(back.primary.track, back.primary.clip);
+                    if place == (self.track, self.clip) {
+                        // The rows stay where the eyes are.
+                        (self.pitch_top, self.roll_focus) = view;
+                        self.drum_lanes = lanes;
+                    }
                     self.picked = back.primary.picked;
                     self.note = back.primary.note;
                     self.notes_selected = back.notes;
@@ -163,6 +171,7 @@ impl Studio {
                     player.update(&p, self.beat, true);
                 }
             }
+            A::Listen { .. } => anyhow::bail!("Listening comparisons belong to a Cue reply."),
             A::Stop => self.stop(),
             A::Seek { beat } => self.seek(beat.clamp(0., self.project.beats())),
             A::Loop { enabled, from, to } => {

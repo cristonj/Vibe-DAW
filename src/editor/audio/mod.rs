@@ -101,7 +101,12 @@ fn tools_menu(ui: &mut Ui, s: &mut Studio, ids: &[edit::ClipId]) {
     if menu::clicked(ui, "Write lyrics from vocal") {
         jobs::lyrics(s, ids.to_vec());
     }
-    run(ui, "Split into stems (estimate)", Tool::Stems);
+    if crate::stems::available() {
+        run(ui, "Split into stems", Tool::Stems);
+    } else {
+        ui.add_enabled(false, InkButton::new("Split into stems"))
+            .on_disabled_hover_text("Requires the BS-RoFormer model and a supported processor.");
+    }
     run(ui, "Detect key and tempo", Tool::Detect);
 }
 

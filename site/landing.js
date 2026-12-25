@@ -1,7 +1,7 @@
 // Small enhancements for the landing page. Everything still reads and links
 // correctly without JavaScript.
 
-// Type a few example requests into the Producer prompt.
+// Type a few example requests into the Cue prompt.
 (() => {
   const text = document.querySelector('.prompt-text');
   if (!text || matchMedia('(prefers-reduced-motion: reduce)').matches) return;

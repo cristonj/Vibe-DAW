@@ -17,7 +17,7 @@ Vibe opens those as separate projects with independent histories.
 
 - **Nothing is lost.** Every meaningful change becomes a checkpoint you can
   return to, including ones you later undo.
-- **Parallel work is normal.** Each Producer thread, and anyone else, can work
+- **Parallel work is normal.** Each Cue thread, and anyone else, can work
   on its own version of the song. Versions combine at the musical level:
   tracks, clips, notes, automation points and cues, not lines of text.
 - **Conflicts are musical, not textual.** When two versions change the same
@@ -33,7 +33,7 @@ Vibe opens those as separate projects with independent histories.
 | Term | Meaning | Git analogue |
 | --- | --- | --- |
 | Checkpoint | An immutable snapshot of the song plus who made it, why and when | commit |
-| Version | A named, movable pointer to a checkpoint: `Main`, `Producer · Brighter hook` | branch |
+| Version | A named, movable pointer to a checkpoint: `Main`, `Cue · Brighter hook` | branch |
 | Combine | Bring one version's changes into another | merge |
 | Alternate | A conflicting clip kept next to the original so you can pick one | conflict |
 | Compare | Show what changed between two checkpoints in the arrangement and piano roll | diff |
@@ -45,14 +45,14 @@ Tracks, clips, cues, automation lanes and inserts keep a permanent random ID.
 Notes are matched by pitch and start, and automation points by beat. The MVC
 specification defines both.
 
-Positional IDs remain what Producer sees in its prompt. The app maps them to
+Positional IDs remain what Cue sees in its prompt. The app maps them to
 permanent IDs at the boundary, so prompts stay compact.
 
 ## Checkpoints
 
 Vibe records a checkpoint:
 
-- Before a Producer turn's first edit, and again when the turn ends or stops. Its
+- Before a Cue turn's first edit, and again when the turn ends or stops. Its
   edits land one batch at a time and share one checkpoint.
 - After a burst of musician edits settles. The undo history's existing grouping
   decides the boundary; a checkpoint is cut when there is a pause, or a switch of
@@ -63,10 +63,10 @@ Vibe records a checkpoint:
 - On save, locally or to the cloud.
 
 The summary for musician edits is generated locally from the diff
-("Edited Velvet keys · Fm7, 6 notes"). Producer checkpoints use its reply.
+("Edited Velvet keys · Fm7, 6 notes"). Cue checkpoints use its reply.
 
 A 700 ms pause outside a pointer drag settles an edit burst. Changing editor,
-track, clip or project, a Producer edit, undoing and saving also separate
+track, clip or project, a Cue edit, undoing and saving also separate
 edits.
 
 ## Storage
@@ -136,7 +136,7 @@ merges field by field:
 
 1. **Project scalars** (bpm, key, swing, meter, loop, master): take whichever
    side changed. If both changed to different values, keep A's and report the
-   conflict in the result ("Tempo stayed 96 BPM; Producer's version used 140").
+   conflict in the result ("Tempo stayed 96 BPM; Cue's version used 140").
    Tempo and meter are never averaged.
 2. **Tracks**, keyed by ID:
    - Added on one side: added. Added on both: both kept.
@@ -155,7 +155,7 @@ merges field by field:
    - Both sides changing the same note differently is a **note conflict**.
 5. **Note conflicts and overlapping clip changes become alternates.** The clip
    keeps A's notes, and B's version of the clip is placed on a new muted
-   *alternate* lane under the same track, named "Hook · from Producer". The
+   *alternate* lane under the same track, named "Hook · from Cue". The
    arrangement shows a small "2 alternates" badge. Swap, audition, keep one or
    keep both. Nothing is silently dropped and the song always stays playable.
 6. **Automation lanes** merge per point by beat, like notes.
@@ -178,18 +178,18 @@ with no UI or I/O, which keeps it exhaustively testable.
 
 This is the main reason for the design.
 
-- **Every Producer request records its base checkpoint.** When the proposal
+- **Every Cue request records its base checkpoint.** When the proposal
   arrives, the app no longer requires the song to be unchanged since the
   request. It combines the proposal onto the current song using the request's
-  base as O. The musician can keep editing while Producer works, and the
+  base as O. The musician can keep editing while Cue works, and the
   proposal still lands cleanly.
-- **Each thread works on its own version** (`Producer · <thread title>`) when
+- **Each thread works on its own version** (`Cue · <thread title>`) when
   the musician enables *Work in parallel*. Several threads can draft
   alternatives at once. Applying a proposal combines that version into Main.
-- **Producer sees what changed.** Its context gains a compact `since_last_turn`
+- **Cue sees what changed.** Its context gains a compact `since_last_turn`
   diff ("You moved Pocket to bar 9 and muted Air"), so it builds on the
   musician's edits instead of overwriting them.
-- **Producer can branch for comparison.** A future edit operation,
+- **Cue can branch for comparison.** A future edit operation,
   `{"op":"try","variants":[…]}`, asks for two or three alternatives as separate
   versions. The musician auditions them A/B and keeps one.
 - **Revert is exact.** "Revert to here" on a turn restores that turn's

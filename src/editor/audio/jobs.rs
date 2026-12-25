@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use crate::{
-    dsp::{analysis, repair, separate, tune},
+    dsp::{analysis, repair, tune},
     files::Sample,
 };
 use anyhow::{Context as _, Result, ensure};
@@ -106,7 +106,7 @@ pub(crate) fn lyrics(s: &Studio, ids: Vec<edit::ClipId>) {
             *t = dry;
         }
         let frames = crate::audio::render_range(&mix, a, b, Some(&tracks), false, cancel)?;
-        let words = crate::speech::words(&frames, 48000, cancel, &|stage| {
+        let words = crate::speech::sung_words(&frames, 48000, cancel, &|stage| {
             use crate::speech::Stage::*;
             match stage {
                 Downloading(x) => {
@@ -267,7 +267,19 @@ pub(super) fn process(
                 continue;
             }
             Stems => {
-                let parts = separate::stems(f, r, cancel).context("Separation stopped")?;
+                let parts = crate::stems::split(f, r, cancel, &|stage| {
+                    use crate::stems::Stage::*;
+                    match stage {
+                        Downloading(x) => {
+                            progress.stage("Downloading the stem separator");
+                            progress.set(x.into());
+                        }
+                        Splitting(x) => {
+                            progress.stage("");
+                            part.set(f64::from(x) * 0.9);
+                        }
+                    }
+                })?;
                 let plain_clip = c.offset == 0.
                     && !c.reverse
                     && !c.repeat

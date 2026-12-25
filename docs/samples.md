@@ -1,4 +1,4 @@
-# Producer sample credits
+# Cue sample credits
 
 The 64 starter recordings in the [sample catalog](../src/producer/sample_catalog.rs) come from six collections released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Each entry pins a source revision, file path and SHA-256 digest. The table links to those exact revisions and their license files.
 
@@ -15,15 +15,15 @@ The 64 starter recordings in the [sample catalog](../src/producer/sample_catalog
 
 The [index builder](../scripts/index_vcsl.py) uses the same pinned Versilian Community Sample Library revision and license linked above. It adds 4,180 searchable recordings, including winds, harps, organs, keyboards and percussion. Search runs locally. Only selected files download. Each must match its Git blob ID and the 8 MiB and 20-second limits. The index starts with the filename pitch. A [correction table](../scripts/vcsl_roots.tsv) overrides 40 likely octave errors found in a check of 112 cached pitched recordings. IDs and recording bytes stay the same. A strong harmonic can fool pitch detection. Check the actual sound before layering.
 
-Producer can audition catalog, online, attached and project recordings without adding a track. Ask it to compare transients, pitch, decay and fit in the song. It can measure the recording even when the provider cannot listen to audio. A preview alone does not add an unused recording to the project credits.
+Cue can audition catalog, online, attached and project recordings without adding a track. Ask it to compare transients, pitch, decay and fit in the song. It can measure the recording even when the provider cannot listen to audio. A preview alone does not add an unused recording to the project credits.
 
 ## Online search
 
-When the library lacks a sound, Producer can search two public collections: short sounds on [Freesound](https://freesound.org), through the [Openverse](https://openverse.org) index, and audio on [Wikimedia Commons](https://commons.wikimedia.org). Only recordings marked CC0, public domain or CC BY, up to 60 seconds and 16 MiB, are offered. Non-commercial and share-alike licenses are left out. Openverse allows about ten new searches a day without an account. Vibe remembers earlier results, and Commons keeps working after that. Freesound recordings arrive as its high-quality MP3 previews.
+When the library lacks a sound, Cue can search two public collections: short sounds on [Freesound](https://freesound.org), through the [Openverse](https://openverse.org) index, and audio on [Wikimedia Commons](https://commons.wikimedia.org). Only recordings marked CC0, public domain or CC BY, up to 60 seconds and 16 MiB, are offered. Non-commercial and share-alike licenses are left out. Openverse allows about ten new searches a day without an account. Vibe remembers earlier results, and Commons keeps working after that. Freesound recordings arrive as its high-quality MP3 previews.
 
 CC BY asks you to credit the author when you publish. Vibe saves that line with the song and lists it under **Sample credits** in **Export audio**, ready to copy. Licenses are stated by the people who uploaded the recordings, so open the linked page before a commercial release.
 
-Producer receives titles and opaque IDs, never addresses. Vibe downloads only from `cdn.freesound.org` and `upload.wikimedia.org`, and remembers a digest of each file so a later download must match.
+Cue receives titles and opaque IDs, never addresses. Vibe downloads only from `cdn.freesound.org` and `upload.wikimedia.org`, and remembers a digest of each file so a later download must match.
 
 ## The offline guitar
 

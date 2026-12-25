@@ -865,7 +865,7 @@ impl Studio {
                         &p,
                         r.center() + vec2(0., 14.),
                         Align2::CENTER_CENTER,
-                        "Add a track, drop audio or MIDI, or ask the Producer.",
+                        "Add a track, drop audio or MIDI, or ask Cue.",
                         14.,
                         DIM,
                     )

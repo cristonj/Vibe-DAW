@@ -210,8 +210,8 @@ fn gather(played: &mut [(f32, f32, u8)]) {
     let mut from = 0;
     for i in 0..played.len() {
         let (a, _, midi) = played[i];
-        let again = played[from..i].iter().any(|n| n.2 == midi);
-        if a - played[from].0 >= ROLL || again {
+        // Separate attacks must overlap to form a rolled chord.
+        if a - played[from].0 >= ROLL || played[from..i].iter().any(|n| n.2 == midi || n.1 <= a) {
             from = i;
         }
         played[i].0 = played[from].0;
@@ -482,6 +482,9 @@ mod tests {
 
     #[test]
     fn loose_playing_lands_on_the_same_beats() {
+        let mut run = [(0., 0.03, 60), (0.05, 0.4, 62), (0.07, 0.4, 65)];
+        gather(&mut run);
+        assert_eq!(run.map(|n| n.0), [0., 0.05, 0.05]);
         // A rolled chord is one chord, and one late note is no triplet.
         let rolled = [(0.767, 0.2), (0.79, 0.18), (0.82, 0.15)];
         assert_eq!(written(Signature::new(4, 4), &rolled), "r18 6 r24 r48");

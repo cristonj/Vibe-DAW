@@ -18,9 +18,9 @@ fn heading(ui: &mut Ui) -> bool {
         bold(16.),
         FG,
     );
-    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Back to Producer"));
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Back to Cue"));
     hit.on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("Back to Producer · Esc")
+        .on_hover_text("Back to Cue · Esc")
         .clicked()
 }
 

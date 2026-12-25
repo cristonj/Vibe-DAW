@@ -54,7 +54,7 @@ pub fn rack_rows(p: &Project, chosen: impl Fn(u64) -> Option<u8>) -> Vec<RackRow
 }
 
 /// The clip that holds a step, and where the step starts inside it.
-fn holder(t: &Track, beat: f32) -> Option<(usize, f32)> {
+pub(super) fn holder(t: &Track, beat: f32) -> Option<(usize, f32)> {
     let i = t
         .clips
         .iter()
@@ -149,7 +149,7 @@ pub fn fill_rack_row(
     velocity: f32,
 ) -> Result<String> {
     ensure!(step >= 1. / 64., "Choose a longer step");
-    let steps = ((range.end - range.start) / step).round() as usize;
+    let steps = ((range.end - range.start) / step - 1e-3).ceil().max(0.) as usize;
     for k in 0..steps {
         let beat = range.start + k as f32 * step;
         let hit = every > 0 && k % every == 0;

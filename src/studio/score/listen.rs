@@ -7,7 +7,7 @@ use crate::{
         Cancel,
         drums::drums,
         stretch::Place,
-        transcribe::{Heard, transcribe},
+        transcribe::{Heard, guitar, transcribe},
     },
     files::Sample,
     model::{Clock, Note, SharedList},
@@ -27,6 +27,7 @@ const BREATH: f32 = 0.3;
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Notes,
+    Guitar,
     Hits,
 }
 struct Job {
@@ -72,6 +73,7 @@ fn hear(sample: &Sample, kind: Kind, cancel: Cancel) -> Option<Notes> {
     }
     let listener = match kind {
         Kind::Notes => transcribe,
+        Kind::Guitar => guitar,
         Kind::Hits => drums,
     };
     let notes: Notes = listener(&sample.frames, sample.rate, cancel)?.into();
@@ -190,6 +192,8 @@ pub(super) fn update(
     };
     let mut kind = if part.clef == Clef::Percussion {
         Kind::Hits
+    } else if part.instrument == "Guitar" {
+        Kind::Guitar
     } else {
         Kind::Notes
     };

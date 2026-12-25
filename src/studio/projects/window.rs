@@ -165,7 +165,7 @@ impl Studio {
                     label(
                         ui,
                         if cloud {
-                            "Sign in with the Google or Apple account you used in the web studio. Old songs open as copies. Your Producer account stays separate."
+                            "Sign in with the Google or Apple account you used in the web studio. Old songs open as copies. Your Cue account stays separate."
                         } else {
                             "Use the browser profile where you made your songs. Vibe reads a copy and leaves your originals untouched. Sign in for account-linked songs."
                         },

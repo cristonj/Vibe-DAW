@@ -76,11 +76,11 @@ const tabIcons = {
   Mixer: icons.SlidersHorizontal,
   Lyrics: icons.Mic,
   Score: icons.Music,
-  Producer: icons.Message,
+  Cue: icons.Message,
 };
 const readScore: import("./score/types").ScoreCall = (r) =>
   call<ScoreResult>(r);
-const tabs = ["Arrange", "Mixer", "Lyrics", "Score", "Producer"] as const;
+const tabs = ["Arrange", "Mixer", "Lyrics", "Score", "Cue"] as const;
 function Studio({
   song,
   route,
@@ -504,7 +504,7 @@ function Studio({
                         ["+ Clip", () => piano(index, null)],
                       ]
                     : []),
-                  ["Ask Producer", proposal],
+                  ["Ask Cue", proposal],
                 ] as [string, () => void][]
               ).map(([label, action]) => (
                 <Key
@@ -670,7 +670,7 @@ function Studio({
           />
         </Modal>
       )}
-      {tab === "Producer" && <Threads song={song} navigation={navigation} />}
+      {tab === "Cue" && <Threads song={song} navigation={navigation} />}
     </View>
   );
 }

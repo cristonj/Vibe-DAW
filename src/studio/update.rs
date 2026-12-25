@@ -62,6 +62,8 @@ impl Studio {
                 }
                 self.history.versions.compare = None;
                 self.history.versions.listening = false;
+                let discarded = self.history.versions.discarded.take();
+                let place = self.focused();
                 let mut focus = self.editor_selection();
                 if let Some((old, _)) = &applied
                     && old != &self.history.versions.status.current
@@ -70,7 +72,12 @@ impl Studio {
                 }
                 self.history
                     .record(std::mem::replace(&mut self.project, p), focus, false);
-                self.select(0, None);
+                if let Some(turn) = discarded {
+                    self.history.mark_discard(turn);
+                    self.refocus(place);
+                } else {
+                    self.select(0, None);
+                }
                 self.changed();
                 self.status = applied
                     .map(|(_, msg)| msg)
@@ -294,6 +301,7 @@ impl eframe::App for Studio {
         if self.capture.is_some() {
             self.showcase_meters();
         }
+        self.comparison_tick(ctx);
         if !self.playing {
             self.producer.audition_end = None;
         }
@@ -444,7 +452,10 @@ impl eframe::App for Studio {
         {
             self.history.versions.flush()
         }
-        let down = ctx.input(|i| i.pointer.primary_down());
+        // The right button erases notes, which is one stroke as well.
+        let down = ctx.input(|i| {
+            i.pointer.primary_down() || (self.eraser.is_some() && i.pointer.secondary_down())
+        });
         let held = down || self.riding() || self.writing_pass();
         let field = field.filter(|&id| !held && typing::field(ctx) == Some(id));
         self.settle_folder(ctx);
@@ -474,6 +485,8 @@ impl eframe::App for Studio {
             self.drag = None;
             self.note_drag = None;
             self.drum_stroke = None;
+            self.sketch = None;
+            self.eraser = None;
             if !self.riding() && field.is_none() {
                 self.typing = None;
                 self.history.finish()

@@ -45,6 +45,16 @@ const BATCH: usize = 64;
 /// Notes in order of their attacks. Empty when nothing has a clear pitch,
 /// None when cancelled.
 pub fn transcribe(frames: &[Frame], rate: u32, cancel: Cancel) -> Option<Vec<Heard>> {
+    listen(frames, rate, cancel, Net::get(), BAR)
+}
+
+/// A stricter onset threshold keeps repeated strums without accepting as
+/// many spurious notes. The general listener remains better for some voices.
+pub fn guitar(frames: &[Frame], rate: u32, cancel: Cancel) -> Option<Vec<Heard>> {
+    listen(frames, rate, cancel, Net::guitar(), 2.0)
+}
+
+fn listen(frames: &[Frame], rate: u32, cancel: Cancel, net: &Net, bar: f32) -> Option<Vec<Heard>> {
     if rate == 0 || frames.is_empty() {
         return Some(vec![]);
     }
@@ -59,8 +69,8 @@ pub fn transcribe(frames: &[Frame], rate: u32, cancel: Cancel) -> Option<Vec<Hea
     let gain = 1. / top;
     sound.iter_mut().for_each(|v| *v *= gain);
     let ear = Ear::new(rate);
-    let belief = believe(&ear, &sound, cancel)?;
-    let mut notes = belief.notes();
+    let belief = believe(&ear, &sound, cancel, net, bar)?;
+    let mut notes = belief.notes(bar);
     let levels = steps(notes.len(), cancel, |range| {
         let mut desk = ear.desk();
         range
@@ -106,8 +116,7 @@ struct Reader<'a> {
 
 /// Listens to every step. Each stretch starts early enough to know all that
 /// matters to its first answer, so the split never changes a note.
-fn believe(ear: &Ear, sound: &[f32], cancel: Cancel) -> Option<Belief> {
-    let net = Net::get();
+fn believe(ear: &Ear, sound: &[f32], cancel: Cancel, net: &Net, bar: f32) -> Option<Belief> {
     let count = ear.steps(sound.len());
     let loud = ear.loud(sound, cancel)?;
     let reach = net.reach();
@@ -150,7 +159,7 @@ fn believe(ear: &Ear, sound: &[f32], cancel: Cancel) -> Option<Belief> {
                     r.memory.step(None, &mut told);
                 }
                 if step >= r.span.start + reach {
-                    r.found.add(step - reach, &told);
+                    r.found.add(step - reach, &told, bar);
                 }
             }
             r.at = to;
@@ -164,11 +173,11 @@ fn believe(ear: &Ear, sound: &[f32], cancel: Cancel) -> Option<Belief> {
     Some(all)
 }
 impl Belief {
-    fn add(&mut self, step: usize, told: &[[f32; 3]; KEYS]) {
+    fn add(&mut self, step: usize, told: &[[f32; 3]; KEYS], bar: f32) {
         let mut on = 0;
         for (key, &[sure, sounding, shift]) in told.iter().enumerate() {
             on |= u128::from(sounding > HOLD) << key;
-            if sure > BAR - HINT {
+            if sure > bar - HINT {
                 self.starts.push(Start {
                     step,
                     key,
@@ -180,7 +189,7 @@ impl Belief {
         self.sounding.push(on);
     }
     /// One note for every rise of belief in a start.
-    fn notes(&self) -> Vec<Heard> {
+    fn notes(&self, bar: f32) -> Vec<Heard> {
         let mut keys = vec![vec![]; KEYS];
         for s in &self.starts {
             keys[s.key].push(*s);
@@ -188,7 +197,7 @@ impl Belief {
         let mut out = vec![];
         for (key, starts) in keys.iter().enumerate() {
             let mut kept: Vec<(Start, f32)> = vec![];
-            for (i, s) in starts.iter().enumerate().filter(|(_, s)| s.sure > BAR) {
+            for (i, s) in starts.iter().enumerate().filter(|(_, s)| s.sure > bar) {
                 let near = &starts[i.saturating_sub(2)..(i + 3).min(starts.len())];
                 let beaten = near
                     .iter()
@@ -384,6 +393,14 @@ mod tests {
         let (f, heard) = score(&play(Voice::SYNTHS[0], &tune), 48_000, &tune);
         assert!(f > 0.7, "chords {f}: {heard:?}");
 
+        let guitar_notes = guitar(&play(Voice::SYNTHS[0], &tune), 48_000, &|| false).unwrap();
+        assert!(!guitar_notes.is_empty());
+        assert!(
+            guitar_notes
+                .iter()
+                .all(|n| n.end > n.start && n.level.is_finite())
+        );
+
         let mut seed = 7u32;
         let noise: Vec<Frame> = (0..96_000)
             .map(|_| {
@@ -393,6 +410,7 @@ mod tests {
             .collect();
         for quiet in [&[][..], &[[0.; 2]; 10], &[[0.; 2]; 48_000], &noise] {
             assert_eq!(transcribe(quiet, 48_000, &|| false), Some(vec![]));
+            assert_eq!(guitar(quiet, 48_000, &|| false), Some(vec![]));
         }
         assert_eq!(transcribe(&noise, 48_000, &|| true), None);
     }

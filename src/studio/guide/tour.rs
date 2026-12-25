@@ -76,7 +76,7 @@ pub(super) fn intro(p: &Project, find: &str) -> anyhow::Result<Route> {
     };
     let first = format!("Press Play, or the spacebar.{yours}");
     let undo = format!(
-        "Undo takes back any change, including Producer’s. Press {find} to find anything else by name."
+        "Undo takes back any change, including Cue’s. Press {find} to find anything else by name."
     );
     let mut tour: Tour = serde_json::from_value(json!({"name":"Around Vibe","steps":[
         {"text":first,
@@ -93,7 +93,7 @@ pub(super) fn intro(p: &Project, find: &str) -> anyhow::Result<Route> {
          "show":{"highlight":["Record audio"]}},
         {"text":"The Browser has sounds, loops and presets. Drag one into the song.",
          "show":{"highlight":["Browser"]}},
-        {"text":"Tell Producer what you want, such as “make the bass busier in bar 5”, and it edits the song. It works through an AI app you sign in to.",
+        {"text":"Tell Cue what you want, such as “make the bass busier in bar 5”, and it edits the song. It works through an AI app you sign in to.",
          "show":{"place":"producer"}},
         {"text":undo,"show":{"highlight":["Undo"]}}
     ]}))?;

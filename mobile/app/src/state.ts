@@ -176,9 +176,9 @@ export type Thread = {
   updatedAt?: number;
   error: string | null;
   queue: string[];
-  /** Producer waits for this answer before it goes on. */
+  /** Cue waits for this answer before it goes on. */
   question?: null | { question: string; options: string[] };
-  /** The checklist Producer keeps while it works. */
+  /** The checklist Cue keeps while it works. */
   plan?: null | { step: string; status: "todo" | "doing" | "done" }[];
   live: null | {
     steps: string[];

@@ -203,7 +203,7 @@ impl Studio {
                         ui.add_space(6.);
                         label(
                             ui,
-                            "Nothing by that name. Ask Producer instead: describe what you want.",
+                            "Nothing by that name. Ask Cue instead: describe what you want.",
                         );
                     }
                     for (i, e) in found.iter().enumerate() {
@@ -275,6 +275,9 @@ fn the_palette_finds_actions_by_everyday_words() {
         top(&mut s, "sett prov").as_deref(),
         Some("Settings · Providers")
     );
+    for query in ["cue", "producer"] {
+        assert!(s.palette_found(query).iter().any(|e| e.name == "Focus Cue"));
+    }
     assert_eq!(top(&mut s, "qqqq"), None);
     // Typing and pressing Enter does it, then the window goes away.
     s.palette.open = true;

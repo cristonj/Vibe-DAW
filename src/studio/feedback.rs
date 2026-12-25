@@ -89,7 +89,7 @@ impl Studio {
     pub(super) fn sound_options(&mut self, ui: &mut Ui) {
         let mut prefs = self.producer.sound_settings();
         let before = prefs;
-        let note = "They stay out of exports and audio sent to Producer.";
+        let note = "They stay out of exports and audio sent to Cue.";
         flag(ui, "Clicks and dial ticks", note, &mut prefs.enabled);
         ui.add_enabled_ui(prefs.enabled, |ui| {
             row(ui, "Click volume", "", |ui| {

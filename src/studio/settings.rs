@@ -30,7 +30,7 @@ impl Page {
             "Studio",
             &[Self::General, Self::Sound, Self::Editing, Self::Shortcuts],
         ),
-        ("Producer", &[Self::Producer, Self::Providers, Self::Usage]),
+        ("Cue", &[Self::Producer, Self::Providers, Self::Usage]),
         ("Vibe", &[Self::Files, Self::About]),
     ];
     pub(super) fn title(self) -> &'static str {
@@ -240,6 +240,8 @@ impl Studio {
         self.zoom = p.zoom;
         self.velocity = p.velocity;
         self.length = p.length;
+        self.in_key = p.in_key;
+        self.right_erases = p.right_erases;
         self.show_producer = p.show_producer;
         self.producer_left = p.producer_left;
         self.count_time = p.count_time;
@@ -262,6 +264,8 @@ impl Studio {
             zoom: self.zoom,
             velocity: self.velocity,
             length: self.length,
+            in_key: self.in_key,
+            right_erases: self.right_erases,
             show_producer: self.show_producer,
             producer_left: self.producer_left,
             count_time: self.count_time,
@@ -366,7 +370,7 @@ impl Studio {
         let mut editor = !self.panes.collapsed;
         flag(ui, "Track headers", "", &mut tracks);
         flag(ui, "Editor", "", &mut editor);
-        flag(ui, "Producer", "", &mut self.show_producer);
+        flag(ui, "Cue", "", &mut self.show_producer);
         flag(
             ui,
             "Follow playhead",
@@ -382,7 +386,7 @@ impl Studio {
         });
         self.panes.tracks_hidden = !tracks;
         self.panes.collapsed = !editor;
-        row(ui, "Producer side", "", |ui| {
+        row(ui, "Cue side", "", |ui| {
             let sides = [(true, "Left"), (false, "Right")];
             if let Some(left) = choices(ui, &sides, |s| s == self.producer_left) {
                 self.producer_left = left;
@@ -468,6 +472,13 @@ impl Studio {
             self.velocity = self.velocity.clamp(0.05, 1.);
         });
 
+        flag(
+            ui,
+            "Right-click removes a note",
+            "Ctrl+right-click opens its menu. Dragging with the right button always erases.",
+            &mut self.right_erases,
+        );
+
         group(ui, "Suggestions");
         let mut prefs = self.producer.studio_prefs();
         let mut on = prefs.autocomplete.contains(&true);
@@ -494,7 +505,7 @@ impl Studio {
     fn producer_page(&mut self, ui: &mut Ui) {
         use crate::panel::WISHES;
         let mut prefs = self.producer.studio_prefs();
-        group(ui, "What Producer may do");
+        group(ui, "What Cue may do");
         flag(
             ui,
             "Listen to the song",
@@ -550,7 +561,7 @@ impl Studio {
         group(ui, "Your own skills");
         let own = crate::producer::skills::personal();
         let note = if own.is_empty() {
-            "Put a folder with a SKILL.md inside to teach Producer something new.".to_owned()
+            "Put a folder with a SKILL.md inside to teach Cue something new.".to_owned()
         } else {
             let names: Vec<_> = own.iter().map(|g| g.title).collect();
             format!("{}. New ones appear after a restart.", names.join(", "))
@@ -600,7 +611,7 @@ impl Studio {
                 }
             },
         );
-        let note = "Keeps your projects, accounts and what you told Producer.";
+        let note = "Keeps your projects, accounts and what you told Cue.";
         row(ui, "All settings", note, |ui| {
             if ui.ink_button("Restore defaults").clicked() {
                 self.keys.reset = Some(super::shortcuts::Reset::Everything);

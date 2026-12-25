@@ -322,9 +322,7 @@ impl Session {
             drop(desk);
             let done = worker.join();
             sent?;
-            done.ok()
-                .flatten()
-                .context("Producer's draft was interrupted")?
+            done.ok().flatten().context("Cue's draft was interrupted")?
         })?;
         self.rpc.check()?;
         Ok(Output::Reply(proposal))

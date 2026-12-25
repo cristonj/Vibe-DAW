@@ -10,6 +10,7 @@ VST is a registered trademark of Steinberg Media Technologies GmbH.
 
 Vibe writes down recordings with numbers fitted to these collections, all under CC BY 4.0,
 https://creativecommons.org/licenses/by/4.0/. No recording is included.
+EGFxSet (clean electric guitar tones) by Hegel Pedroza, Gerardo Meza and Iran R. Roman, https://zenodo.org/records/7044411
 NSynth by Engel, Resnick, Roberts, Dieleman, Eck, Simonyan and Norouzi, https://magenta.tensorflow.org/datasets/nsynth
 Expanded Groove MIDI Dataset by Callender, Hawthorne and Engel, https://magenta.tensorflow.org/datasets/e-gmd
 Groove MIDI Dataset by Gillick, Roberts, Engel, Eck and Bamman, https://magenta.tensorflow.org/datasets/groove
@@ -19,6 +20,10 @@ Speech in recordings is read by two downloads that Vibe fetches the first time t
 Neither is included here:
 transcribe.cpp 0.6.0 with ggml, MIT, https://github.com/handy-computer/transcribe.cpp
 Parakeet Unified EN 0.6B by NVIDIA, NVIDIA Open Model License, https://huggingface.co/nvidia/parakeet-unified-en-0.6b
+
+Optional stem separation uses these external components, neither included here:
+audio.cpp 0.9.9 with ggml, Apache-2.0 and MIT, https://github.com/0xShug0/audio.cpp
+BS-RoFormer model_bs_roformer_ep_17_sdr_9.6568 by ZFTurbo, converted to GGUF, MIT, https://github.com/ZFTurbo/Music-Source-Separation-Training
 
 Packages
 

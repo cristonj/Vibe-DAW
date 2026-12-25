@@ -348,13 +348,13 @@ impl Studio {
                 if working > 0 {
                     ui.label(format!(
                         "Closing will stop {}.",
-                        units::count(working, "running Producer request")
+                        units::count(working, "running Cue request")
                     ));
                 }
                 let temporary_here = self.temporary_threads(self.project_index());
                 if temporary_here {
                     ui.label(format!(
-                        "Save {} to keep its Producer threads on this device.",
+                        "Save {} to keep its Cue threads on this device.",
                         self.project.name
                     ));
                 }
