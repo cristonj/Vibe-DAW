@@ -166,6 +166,7 @@ impl Studio {
         });
     }
     fn listen_to(&mut self, section: Section) {
+        self.producer.listening.stop_pending();
         let source = section.version.as_deref().unwrap_or(&self.project);
         let Some(song) = section.song(source) else {
             return;
@@ -257,6 +258,7 @@ impl Studio {
         }
     }
     pub(super) fn play(&mut self) {
+        self.producer.listening.stop_pending();
         if self.section.is_some() || self.ghost.listen_origin.is_some() {
             self.stop();
             return;
@@ -281,6 +283,7 @@ impl Studio {
     }
     /// Return to where playback started. Once there, go to bar 1.
     pub(crate) fn stop(&mut self) {
+        self.producer.listening.stop_pending();
         let again = !self.playing && self.beat == self.play_origin;
         self.playing = false;
         self.meters.stop();

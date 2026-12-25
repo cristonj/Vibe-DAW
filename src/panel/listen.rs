@@ -229,7 +229,16 @@ impl Rendered {
         let mut song = self.song.clone();
         song.bpm = h.bpm;
         song.samples = vec![h.sample.clone()];
-        song.tracks[0].volume_db = h.gain_db;
+        // Already mixed. Use the raw frozen path and compensate for center pan.
+        let at = song.clock().seconds(song.tracks[0].clips[0].start.into());
+        song.tracks[0].frozen = Some(crate::model::Frozen {
+            sample: 0,
+            spans: vec![crate::model::FrozenSpan {
+                start: (at * f64::from(EXPORT_RATE)).round() as u64,
+                sample: 0,
+            }],
+        });
+        song.tracks[0].volume_db = h.gain_db + 10. * std::f32::consts::LOG10_2;
         song
     }
 }
@@ -390,6 +399,11 @@ pub(crate) struct Listening {
     refusals: HashMap<u64, String>,
 }
 impl Listening {
+    pub(crate) fn stop_pending(&mut self) {
+        if let Some(render) = &mut self.render {
+            render.wanted = false;
+        }
+    }
     pub(super) fn cancel(&mut self) {
         if let Some(render) = self.render.take() {
             self.prepared.remove(&render.excerpt);
@@ -1035,8 +1049,19 @@ mod tests {
             assert!(sound.frames.iter().flatten().any(|v| v.abs() > 0.001));
             assert_eq!(sound.frames[0], [0.; 2]);
         }
-        // Matching is always on.
-        assert_eq!(b.tracks[0].volume_db, r.heard[1].gain_db);
+        // Rendering the audition must not color the mix or pan it twice.
+        for (song, side) in [(&a, 0), (&b, 1)] {
+            let played = excerpt(song, 4., 8., Progress::default().part(0., 1.))?;
+            let gain = crate::audio::db(r.heard[side].gain_db);
+            let edge = EXPORT_RATE as usize / 300;
+            let err = played[edge..played.len() - edge]
+                .iter()
+                .flatten()
+                .zip(song.samples[0].frames[edge..].iter().flatten())
+                .map(|(x, y)| (x - y * gain).abs())
+                .fold(0_f32, f32::max);
+            assert!(err < 0.0001, "audition error {err}");
+        }
         Ok(())
     }
 
@@ -1078,6 +1103,12 @@ mod tests {
         desk.start((1, 0, 0), gone.clone(), repo.clone(), true);
         assert!(wait(&mut desk).is_none());
         assert!(desk.troubles[&gone].contains("no longer in the song's history"));
+        // Stop while loading leaves the waveform cached without starting playback.
+        desk.kept.clear();
+        desk.start((1, 0, 0), excerpt.clone(), repo.clone(), true);
+        desk.stop_pending();
+        assert!(wait(&mut desk).is_none());
+        assert!(desk.find(&excerpt).is_some());
         // Preparing a waveform makes no sound.
         desk.kept.clear();
         desk.start((1, 0, 0), excerpt.clone(), repo, false);

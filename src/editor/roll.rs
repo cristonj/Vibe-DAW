@@ -24,6 +24,7 @@ impl Studio {
     pub(super) fn roll(&mut self, ui: &mut Ui, drums: bool) {
         let accent = tint(self.project.tracks[self.track].tint, color(self.track));
         let length = self.selected().unwrap().length;
+        self.held_wheel(ui);
         let (mut dur, mut vel) = self
             .note
             .and_then(|i| self.selected()?.notes.get(i))
@@ -36,7 +37,6 @@ impl Studio {
             .unwrap_or((1., 0.));
         let mut scale = old;
         let mut lane = lane::Lane::load(ui);
-        self.held_wheel(ui);
         let mut fit_notes = false;
         ui.horizontal_wrapped(|ui| {
             if ui.available_width() < 580. {

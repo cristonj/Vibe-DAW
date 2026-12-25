@@ -234,6 +234,26 @@ fn one_note_gets_louder_by_hand_and_alt_at_its_edge_makes_no_copy() {
 }
 
 #[test]
+fn wheel_on_an_existing_note_survives_toolbar_writeback() {
+    let mut r = Roll::new(Pen::Select);
+    r.h.studio.selected_mut().unwrap().add(60, 1., 1., 0.5);
+    r.h.tick(vec![]);
+    let at = r.at(1.5, 60);
+    r.h.tick(vec![Event::PointerMoved(at)]);
+    r.button(at, PointerButton::Primary, true, Modifiers::NONE);
+    let at = r.at(2.5, 60);
+    r.h.tick(vec![Event::PointerMoved(at)]);
+    assert!(r.h.studio.note_drag.is_some());
+    r.h.tick(vec![Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0., 80.),
+        modifiers: Modifiers::NONE,
+    }]);
+    r.button(at, PointerButton::Primary, false, Modifiers::NONE);
+    assert!(r.h.studio.selected().unwrap().notes[0].velocity > 0.5);
+}
+
+#[test]
 fn alt_drags_a_copy_and_the_wheel_sets_the_velocity() {
     let mut r = Roll::new(Pen::Select);
     r.h.studio.selected_mut().unwrap().add(60, 1., 1., 0.5);

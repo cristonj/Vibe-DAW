@@ -414,7 +414,7 @@ pub fn rack_pattern_from(p: &mut Project, from: f32, to: f32) -> Result<HexId> {
             "{} has muted clips next to others in these bars. Unmute or delete them first",
             t.name
         );
-        for old in &inside {
+        for (index, old) in inside.iter().enumerate() {
             let by = old.start - from;
             for n in &old.notes {
                 let mut n = *n;
@@ -423,10 +423,42 @@ pub fn rack_pattern_from(p: &mut Project, from: f32, to: f32) -> Result<HexId> {
                 n.start += by;
                 c.notes.push(n);
             }
+            // Control lanes originally ended at the clip boundary. Keep the
+            // last glide endpoint just before the reset, never glide across it.
+            let end = (old.end() - from).min(length);
+            let reset = end < length && !old.controls.is_empty();
+            let mut last = HashMap::new();
             for x in &old.controls {
                 let mut x = *x;
                 x.beat += by;
+                if reset {
+                    x.beat = x.beat.min(end.next_down().max(0.));
+                    last.insert(x.control, c.controls.len());
+                }
                 c.controls.push(x);
+            }
+            let next = inside.get(index + 1).filter(|clip| clip.start == old.end());
+            let mut lanes: Vec<_> = last.into_iter().collect();
+            lanes.sort_by_key(|&(_, i)| i);
+            for (control, i) in lanes {
+                c.controls[i].glide = false;
+                if next.is_some_and(|clip| {
+                    clip.controls
+                        .iter()
+                        .any(|p| p.control == control && p.beat == 0.)
+                }) {
+                    continue;
+                }
+                let value = match control {
+                    Control::Expression | Control::Cc(7 | 11) => 1.,
+                    _ => 0.,
+                };
+                c.controls.push(ControlPoint {
+                    control,
+                    beat: end,
+                    value,
+                    glide: false,
+                });
             }
         }
         if c.notes.is_empty() {
@@ -776,6 +808,33 @@ mod tests {
         assert_eq!(hits(&p, 1), [(0., 1)]);
         assert!(set_pattern_step(&mut p, id, 0., (1, 40), 1., 0.25, Some(0.9)).is_err());
         assert_eq!(hits(&p, 1), [(0., 1)]);
+        Ok(())
+    }
+
+    #[test]
+    fn joined_clips_reset_pitch_without_extending_a_glide() -> Result<()> {
+        let mut p = song();
+        for start in [0., 2.] {
+            let mut c = Clip::new("Part", start, 2.);
+            c.add(60, 0., 1., 0.8);
+            if start == 0. {
+                for (beat, value) in [(0., 0.), (2., 2.)] {
+                    c.controls.push(ControlPoint {
+                        control: Control::PitchBend,
+                        beat,
+                        value,
+                        glide: true,
+                    });
+                }
+            }
+            p.tracks[1].clips.push(c);
+        }
+        rack_pattern_from(&mut p, 0., 4.)?;
+        let points = &p.tracks[1].clips[0].controls;
+        assert_eq!(points.len(), 3);
+        assert!(points[0].glide && !points[1].glide);
+        assert!(points[1].beat < 2. && points[1].value == 2.);
+        assert_eq!((points[2].beat, points[2].value), (2., 0.));
         Ok(())
     }
 
