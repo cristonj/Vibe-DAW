@@ -7,8 +7,8 @@ import subprocess
 import brand
 
 OUTPUT = brand.SITE.parent / "dist-portal"
-RELEASES = "https://github.com/cristonj/Vibe-DAW/releases"
-VERSION = "0.11.2"
+RELEASES = "https://github.com/cristonj/VibeDAW/releases"
+VERSION = "0.12.0"
 PACKAGE_ROOT = f"{RELEASES}/download/v{VERSION}/"
 PACKAGES = ("Vibe-Windows-x64.msi", "Vibe-Windows-x64.exe",
             "Vibe-macOS-universal.dmg", "Vibe-Linux-x64.deb", "Vibe-Linux-arm64.deb",

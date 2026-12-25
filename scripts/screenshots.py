@@ -83,7 +83,7 @@ def refresh(folder, suffix):
             size = FRAME[compact]
             if frame.size != size:
                 raise ValueError(f"{src} expected {size}, got {frame.size}. Check display scaling.")
-            # A change to Producer's width can cut the last editor control off
+            # A change to Cue's width can cut the last editor control off
             # even when the window dimensions are identical.
             if target in ("drums", "piano", "lyrics", "automation", "mixer", "rack", "activity"):
                 left, top, right, bottom = box
@@ -91,7 +91,7 @@ def refresh(folder, suffix):
                 for y in (top + 20, (top + bottom) // 2, bottom - 22):
                     pixel = frame.getpixel((divider, y))
                     if max(abs(c - b) for c, b in zip(pixel, (46, 46, 46))) > 8:
-                        raise ValueError(f"{src} no longer aligns with the Producer divider at x={divider}")
+                        raise ValueError(f"{src} no longer aligns with the Cue divider at x={divider}")
             image = frame.crop(box) if box else frame.copy()
             if image.getextrema()[3] != (255, 255):
                 raise ValueError(f"Unexpected transparency in {src}")

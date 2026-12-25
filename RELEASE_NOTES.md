@@ -29,6 +29,6 @@ Producer is now **Cue**. Your conversations, settings and shortcuts carry over. 
 
 Windows packages are unsigned. The universal Mac image lacks Apple notarization. Compare your download with `SHA256SUMS.txt` before installing. Linux needs glibc 2.35 or newer.
 
-Already have Vibe? Click **Update to 0.12.0** in the footer when it appears, or press **Check now** in **Settings → Updates & about**.
+**Upgrading from an earlier version?** Save your work, quit Vibe and download the package for your platform from the assets below. The in-app updater may reject the new download address after the repository rename.
 
 [Installation and platform notes](https://github.com/cristonj/VibeDAW/blob/v0.12.0/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/VibeDAW/blob/v0.12.0/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/VibeDAW/compare/v0.11.2...v0.12.0)
