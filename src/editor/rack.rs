@@ -285,9 +285,10 @@ impl Studio {
                     )
                 };
                 self.rack_velocity(&hit, &rows, step, place);
-                let (left, right, by) = ui.input(|i| {
+                let (left, right, by, press) = ui.input(|i| {
                     let p = &i.pointer;
-                    (p.primary_down(), p.secondary_down(), p.delta())
+                    let down = (p.primary_down(), p.secondary_down());
+                    (down.0, down.1, p.delta(), p.press_origin())
                 });
                 // The right button clears once it moves, and opens a menu when
                 // it does not.
@@ -299,6 +300,11 @@ impl Studio {
                     && let Some(pos) = hit.interact_pointer_pos()
                     && (self.rack.stroke.is_some() || grid.contains(pos))
                 {
+                    // The step under the press goes as well, however slow the start.
+                    let by = match press {
+                        Some(press) if wipes && self.rack.stroke.is_none() => pos - press,
+                        _ => by,
+                    };
                     if wipes {
                         self.rack.stroke = Some(false);
                     }

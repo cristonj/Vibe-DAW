@@ -56,15 +56,17 @@ impl Studio {
                 if !tight {
                     label(ui, "Length");
                 }
-                let hit = ui.add(number_key(
-                    DragValue::new(&mut dur)
-                        .range(MIN_NOTE_BEATS..=MAX_BEATS)
-                        .clamp_existing_to_range(false)
-                        .max_decimals(3)
-                        .speed(0.05)
-                        .custom_formatter(|v, _| Snap::length_label(v))
-                        .custom_parser(Snap::read_length),
-                )).named("Note length");
+                let hit = ui
+                    .add(number_key(
+                        DragValue::new(&mut dur)
+                            .range(MIN_NOTE_BEATS..=MAX_BEATS)
+                            .clamp_existing_to_range(false)
+                            .max_decimals(3)
+                            .speed(0.05)
+                            .custom_formatter(|v, _| Snap::length_label(v))
+                            .custom_parser(Snap::read_length),
+                    ))
+                    .named("Note length");
                 hit.on_hover_text("Length of the next or selected note");
             }
             if !tight {
@@ -486,6 +488,16 @@ impl Studio {
                 let p = &i.pointer;
                 (p.interact_pos(), p.press_origin(), p.primary_pressed())
             });
+            // Kept as a place in the clip, because the view can scroll under a
+            // held note.
+            let held_at = response.id.with("held at");
+            if pressed && let Some(p) = press {
+                ui.data_mut(|d| d.insert_temp(held_at, spot(p)));
+            }
+            let pulled = ui
+                .data(|d| d.get_temp::<Vec2>(held_at))
+                .zip(at)
+                .map_or(Vec2::ZERO, |(from, to)| (spot(to) - from) * vec2(ppb, row));
             let sheet = Sheet {
                 grid: grid_now.unless_shift(ui.ctx()),
                 meter: &meter,
@@ -718,7 +730,7 @@ impl Studio {
                     rect,
                     p.clip_rect(),
                 );
-                let handles = ids.contains(&i) && ids.len() == 1;
+                let handles = ids.contains(&i) && ids.len() == 1 && !erasing;
                 if !drums
                     && n.expression.bend_from == 0.
                     && n.expression.bend_to == 0.
@@ -790,19 +802,15 @@ impl Studio {
                         held
                     };
                     drag = (!ctrl || held == NoteGrip::Loud).then_some((n.start, n.duration, held));
-                    // The ones that stay behind are the copies.
-                    copy = m.alt && hit.drag_started_by(PointerButton::Primary);
+                    // The ones that stay behind are the copies. Resizing makes none.
+                    copy = m.alt
+                        && matches!(drag, Some((_, _, NoteGrip::Move(_))))
+                        && hit.drag_started_by(PointerButton::Primary);
                 }
                 if hit.dragged_by(PointerButton::Primary)
                     && let Some((start, duration, grip)) = drag
                 {
-                    let d = ui.input(|i| {
-                        i.pointer
-                            .interact_pos()
-                            .zip(i.pointer.press_origin())
-                            .map(|(a, b)| a - b)
-                            .unwrap_or_default()
-                    });
+                    let d = pulled;
                     let mut new = *n;
                     // A pitch-only gesture must preserve human timing, even
                     // for a pickup or a note closer to the end than one step.
@@ -866,7 +874,10 @@ impl Studio {
                         NoteGrip::Loud => format!("Vel {:.0}%", n.velocity * 100.),
                         _ => Snap::length_label(new.duration.into()),
                     };
-                    edit = Some((i, new));
+                    // Loudness is changed for the whole selection below.
+                    if grip != NoteGrip::Loud {
+                        edit = Some((i, new));
+                    }
                 }
             }
             self.drum_stroke = stroke;
@@ -949,6 +960,7 @@ impl Studio {
                 }
                 self.ghost.roll(n.start, Some(n.pitch), drums);
             } else if response.clicked()
+                && (drums || self.pen != Pen::Erase)
                 && let Some(pos) = response.interact_pointer_pos()
             {
                 let (left, right) = cell_at(pos.x);

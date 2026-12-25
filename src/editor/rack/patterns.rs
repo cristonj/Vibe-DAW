@@ -5,7 +5,7 @@ use crate::{
     edit::{
         after_rack_pattern, delete_rack_pattern, new_rack_pattern, place_rack_pattern,
         rack_pattern_from, rack_patterns, rename_rack_pattern, resize_rack_pattern,
-        vary_rack_pattern,
+        room_for_rack_pattern, vary_rack_pattern,
     },
     model::HexId,
 };
@@ -70,6 +70,13 @@ impl Studio {
             .or_else(|| (places.iter()).min_by(|a, b| near(a).total_cmp(&near(b))));
         match known {
             Some(&at) => self.show_place(&r, at),
+            // Nothing to copy yet, so it only needs a place for its first step.
+            None if r.parts.is_empty() => {
+                match room_for_rack_pattern(&self.project, cursor, r.length) {
+                    Ok(at) => self.show_place(&r, at),
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
             None => {
                 self.add_rack_pattern(id, cursor);
             }
@@ -172,9 +179,20 @@ impl Studio {
                     ask = Some(Ask::Vary);
                 }
                 crate::skin::submenu(ui, "Rename", |ui| {
-                    let mut name = r.name.clone();
+                    // What is typed stays as it is, also while it is empty or
+                    // ends in a space.
+                    let id = Id::new(("rack pattern name", r.id));
+                    let typed = ui.data(|d| d.get_temp::<String>(id));
+                    let mut name = typed.unwrap_or_else(|| r.name.clone());
                     let field = field(ui, &mut name, 180., 60);
-                    if field.changed() {
+                    ui.data_mut(|d| {
+                        if field.has_focus() {
+                            d.insert_temp(id, name.clone());
+                        } else {
+                            d.remove::<String>(id);
+                        }
+                    });
+                    if field.changed() && !name.trim().is_empty() && name.trim() != r.name {
                         ask = Some(Ask::Rename(name));
                     }
                     if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {

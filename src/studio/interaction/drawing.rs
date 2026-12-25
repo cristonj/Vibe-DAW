@@ -193,6 +193,47 @@ fn the_right_button_erases_what_it_crosses() {
 }
 
 #[test]
+fn the_eraser_never_writes_and_escape_restores_the_next_length() {
+    let mut r = Roll::new(Pen::Erase);
+    r.draw(&[(1.1, 60)]);
+    assert_eq!(r.notes(), []);
+    r.h.studio.pen = Pen::Draw;
+    let points = [1.1, 1.8, 3.4].map(|beat| r.at(beat, 60));
+    r.button(points[0], PointerButton::Primary, true, Modifiers::NONE);
+    for p in &points[1..] {
+        r.h.tick(vec![Event::PointerMoved(*p)]);
+    }
+    assert!(r.h.studio.length > 0.5);
+    r.h.key(Key::Escape);
+    r.button(points[2], PointerButton::Primary, false, Modifiers::NONE);
+    assert_eq!(r.notes(), []);
+    assert_eq!(r.h.studio.length, 0.5);
+}
+
+#[test]
+fn one_note_gets_louder_by_hand_and_alt_at_its_edge_makes_no_copy() {
+    let mut r = Roll::new(Pen::Select);
+    r.h.studio.selected_mut().unwrap().add(60, 1., 1., 0.4);
+    r.h.tick(vec![]);
+    r.stroke(
+        PointerButton::Primary,
+        Modifiers::CTRL | Modifiers::SHIFT,
+        &[(1.5, 60), (1.5, 62), (1.5, 64)],
+    );
+    let note = r.h.studio.selected().unwrap().notes[0];
+    assert!(note.velocity > 0.45, "{}", note.velocity);
+    assert_eq!(r.notes(), [(1., 60, 1.)]);
+    // Just inside the right edge.
+    let edge = 2. - 3. / r.scale.x;
+    r.stroke(
+        PointerButton::Primary,
+        Modifiers::ALT,
+        &[(edge, 60), (2.5, 60), (3., 60)],
+    );
+    assert_eq!(r.notes().len(), 1);
+}
+
+#[test]
 fn alt_drags_a_copy_and_the_wheel_sets_the_velocity() {
     let mut r = Roll::new(Pen::Select);
     r.h.studio.selected_mut().unwrap().add(60, 1., 1., 0.5);

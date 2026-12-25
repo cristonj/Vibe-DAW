@@ -3,7 +3,7 @@
 //! places in the song are ordinary clips, so every other tool works on them.
 //! Only the list of parts is kept apart, among the song's extensions.
 use super::{links::content, *};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 const KEY: &str = "org.vibedaw.rack-patterns";
 pub const MAX_RACKS: usize = 256;
@@ -72,6 +72,11 @@ pub fn rack_patterns(p: &Project) -> Vec<RackPattern> {
     kept.and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default()
 }
+/// The phrases that rack patterns are made of.
+pub(super) fn rack_links(p: &Project) -> HashSet<HexId> {
+    let all = rack_patterns(p);
+    all.iter().flat_map(|r| &r.parts).map(|x| x.link).collect()
+}
 fn keep(p: &mut Project, all: &[RackPattern]) -> Result<()> {
     ensure!(
         all.len() <= MAX_RACKS,
@@ -133,25 +138,31 @@ fn share(p: &mut Project, (i, j): ClipId) {
     }
 }
 
+/// Whether no track that can play a pattern has a clip in these beats.
+fn free(p: &Project, start: f32, length: f32) -> bool {
+    let over = |c: &Clip| c.start < start + length - NEAR && c.end() > start + NEAR;
+    let mut clips = p.tracks.iter().filter(|t| plays(t)).flat_map(|t| &t.clips);
+    start + length <= MAX_BEATS && !clips.any(over)
+}
+/// The first bar from `beat` on where the whole rack is free this long.
+pub fn room_for_rack_pattern(p: &Project, beat: f32, length: f32) -> Result<f32> {
+    (p.meter.bar_at(beat)..=p.meter.bar_before(MAX_BEATS))
+        .map(|bar| p.meter.bar_start(bar))
+        .find(|&start| free(p, start, length))
+        .context("No room for this pattern")
+}
+
 /// An empty pattern, and the first bar from `beat` on where the whole rack has
 /// room for it.
 pub fn new_rack_pattern(p: &mut Project, beat: f32, bars: u32) -> Result<(HexId, f32)> {
     let mut all = rack_patterns(p);
-    let free = |start: f32, length: f32| {
-        let over = |c: &Clip| c.start < start + length - NEAR && c.end() > start + NEAR;
-        !p.tracks
-            .iter()
-            .filter(|t| plays(t))
-            .flat_map(|t| &t.clips)
-            .any(over)
-    };
     let last = p.meter.bar_before(MAX_BEATS);
     let (start, length) = (p.meter.bar_at(beat)..=last)
         .map(|bar| {
             let start = p.meter.bar_start(bar);
             (start, p.meter.bar_end(bar + bars.max(1) - 1) - start)
         })
-        .find(|&(start, length)| start + length <= MAX_BEATS && free(start, length))
+        .find(|&(start, length)| free(p, start, length))
         .context("No room for another pattern")?;
     let r = RackPattern {
         id: HexId::new(),
@@ -233,8 +244,10 @@ pub fn place_rack_pattern(p: &mut Project, id: HexId, beat: f32) -> Result<f32> 
     let all = rack_patterns(p);
     let r = &all[find(&all, id)?];
     let mut parts = vec![];
-    for (i, t) in p.tracks.iter().enumerate().filter(|(_, t)| plays(t)) {
+    for (i, t) in p.tracks.iter().enumerate() {
         if let Some(c) = r.link(t).and_then(|link| r.source(p, link)) {
+            ensure!(t.frozen.is_none(), "Unfreeze {} first", t.name);
+            ensure!(plays(t), "{} can't play notes", t.name);
             parts.push((i, c));
         }
     }
@@ -348,6 +361,8 @@ pub fn rack_pattern_from(p: &mut Project, from: f32, to: f32) -> Result<HexId> {
             let by = old.start - from;
             for n in &old.notes {
                 let mut n = *n;
+                // A clip cuts its notes off where it ends.
+                n.duration = n.duration.min(old.length - n.start).max(MIN_NOTE_BEATS);
                 n.start += by;
                 c.notes.push(n);
             }
@@ -358,6 +373,10 @@ pub fn rack_pattern_from(p: &mut Project, from: f32, to: f32) -> Result<HexId> {
             }
         }
         if c.notes.is_empty() {
+            // An empty clip would be in the way of a part drawn here later.
+            if (inside.iter()).all(|x| x.notes.is_empty() && x.controls.is_empty()) {
+                t.clips.retain(|c| !over(c));
+            }
             continue;
         }
         let link = HexId::new();
@@ -403,13 +422,15 @@ pub fn resize_rack_pattern(p: &mut Project, id: HexId, length: f32) -> Result<()
             let by = k as f32 * old;
             for n in &notes {
                 let mut n = *n;
+                // It was cut off at the old end, so it is in every repeat.
+                n.duration = n.duration.min(old - n.start);
                 n.start += by;
                 if n.start < length - NEAR {
-                    n.duration = n.duration.min(length - n.start);
+                    n.duration = n.duration.min(length - n.start).max(MIN_NOTE_BEATS);
                     c.notes.push(n);
                 }
             }
-            for x in &controls {
+            for x in controls.iter().filter(|x| x.beat <= old) {
                 let mut x = *x;
                 x.beat += by;
                 if x.beat <= length {
@@ -425,6 +446,7 @@ pub fn resize_rack_pattern(p: &mut Project, id: HexId, length: f32) -> Result<()
     }
     for &(i, j) in &ids {
         let (t, c) = (&p.tracks[i], &p.tracks[i].clips[j]);
+        ensure!(t.frozen.is_none(), "Unfreeze {} first", t.name);
         ensure!(
             t.fits(c.start, length, Some(j)),
             "{} has no room for a longer pattern at bar {}",
@@ -640,6 +662,60 @@ mod tests {
         assert_eq!(place_rack_pattern(&mut p, id, 4.)?, 4.);
         assert_eq!(hits(&p, 0), [(4., 1)]);
         assert!(p.patterns.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_deleted_pattern_leaves_nothing_behind_but_an_unlinked_one_can_be_used_again() -> Result<()>
+    {
+        let mut p = song();
+        let (id, _) = new_rack_pattern(&mut p, 0., 1)?;
+        set_pattern_step(&mut p, id, 0., (0, 36), 0., 0.25, Some(0.9))?;
+        let made = p.clone();
+        delete_rack_pattern(&mut p, id)?;
+        sync_links(&made, &mut p);
+        assert!(p.patterns.is_empty() && p.tracks[0].clips.is_empty());
+        // The clip stays in the song, and so does what the pattern plays.
+        let mut p = made.clone();
+        make_unique(&mut p, &[(0, 0)])?;
+        sync_links(&made, &mut p);
+        assert_eq!(place_rack_pattern(&mut p, id, 0.)?, 4.);
+        assert_eq!(hits(&p, 0), [(0., 1), (4., 1)]);
+        // So does changing the only copy.
+        let mut p = made.clone();
+        vary_rack_pattern(&mut p, id, 0.)?;
+        sync_links(&made, &mut p);
+        assert_eq!(place_rack_pattern(&mut p, id, 4.)?, 4.);
+        p.validate()
+    }
+
+    #[test]
+    fn bars_with_an_empty_clip_and_a_ringing_note_make_a_clean_pattern() -> Result<()> {
+        let mut p = song();
+        let mut c = Clip::new("Hit", 0., 1.);
+        c.add(36, 0.5, 3., 0.8);
+        p.tracks[0].clips.push(c);
+        p.tracks[1].clips.push(Clip::new("Empty", 0., 4.));
+        let id = rack_pattern_from(&mut p, 0., 4.)?;
+        assert_eq!(p.tracks[0].clips[0].notes[0].duration, 0.5);
+        assert!(p.tracks[1].clips.is_empty());
+        place_rack_pattern(&mut p, id, 4.)?;
+        set_pattern_step(&mut p, id, 0., (1, 40), 1., 0.25, Some(0.7))?;
+        assert_eq!(hits(&p, 1), [(0., 1), (4., 1)]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_frozen_part_is_never_left_out_of_a_copy() -> Result<()> {
+        let mut p = song();
+        let (id, _) = new_rack_pattern(&mut p, 0., 1)?;
+        for row in [(0, 36), (1, 40)] {
+            set_pattern_step(&mut p, id, 0., row, 0., 0.25, Some(0.9))?;
+        }
+        p.tracks[1].frozen = Some(crate::model::Frozen::single(0));
+        let error = place_rack_pattern(&mut p, id, 4.).unwrap_err();
+        assert!(error.to_string().contains("Unfreeze Bass"), "{error}");
+        assert!(resize_rack_pattern(&mut p, id, 8.).is_err());
         Ok(())
     }
 }

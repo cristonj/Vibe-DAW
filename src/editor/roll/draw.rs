@@ -183,6 +183,8 @@ pub(crate) struct Sketch {
     slot: f32,
     rows: BTreeMap<i32, i32>,
     velocity: f32,
+    /// The length and loudness of the next note before the stroke.
+    was: (f32, f32),
     heard: Vec<u8>,
     cancelled: bool,
 }
@@ -236,9 +238,9 @@ impl Sketch {
         } else {
             let at = sheet.origin + self.last.x;
             let end = sheet.grid.snap(sheet.meter, sheet.origin, at) - sheet.origin;
-            (left, end.max(right))
+            (left, end.max(right).min(sheet.length))
         };
-        vec![(from, to - from, self.row)]
+        vec![(from, (to - from).max(MIN_NOTE_BEATS), self.row)]
     }
 }
 
@@ -332,6 +334,7 @@ impl Studio {
             },
             rows: BTreeMap::from([(0, row)]),
             velocity: self.velocity,
+            was: (self.length, self.velocity),
             heard: vec![],
             cancelled: false,
         });
@@ -353,6 +356,7 @@ impl Studio {
             if c.notes[..] != s.before[..] {
                 c.notes = s.before.clone();
             }
+            (self.length, self.velocity) = s.was;
             self.note = None;
             self.notes_selected.clear();
             self.sketch = Some(s);

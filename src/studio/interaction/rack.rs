@@ -89,6 +89,20 @@ fn a_pattern_is_drawn_once_and_repeated_across_the_rack() {
 }
 
 #[test]
+fn an_empty_pattern_can_be_opened_again_for_its_first_step() {
+    let mut r = Rack::new();
+    r.choose("Bars of the song", "New pattern");
+    let id = r.h.studio.rack_shows().unwrap();
+    r.choose("Pattern 1", "Bars of the song");
+    assert_eq!(r.h.studio.rack_shows(), None);
+    r.h.studio.open_rack_pattern(id);
+    let a = r.at(0, 0, 8);
+    assert_eq!(r.h.studio.rack_shows(), Some(id));
+    r.drag(PointerButton::Primary, a, a);
+    assert_eq!(r.hits(0), [(0., 1)]);
+}
+
+#[test]
 fn a_variation_keeps_the_first_pattern_and_the_menu_switches_between_them() {
     let mut r = Rack::new();
     r.choose("Bars of the song", "New pattern");

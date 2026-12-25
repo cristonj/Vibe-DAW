@@ -37,16 +37,21 @@ arrangement
 	Zoom out
 piano_roll
 	Automation
+	Chords
 	Clip
 	Collapse editor
-	Draw notes by dragging
+	Draw
 	Duplicate
+	Erase
 	Fit notes
+	In key
 	Mixer
 	Note length
 	Notes & lyrics
+	Paint
 	Piano roll
 	Rack
+	Select
 	Show lane
 	Snap
 	Tools
@@ -58,6 +63,7 @@ piano_roll
 	Zoom out
 rack
 	Automation
+	Bars of the song
 	Collapse editor
 	Follow playhead
 	Mixer
@@ -420,6 +426,7 @@ settings_editing
 	New note length
 	New note velocity
 	Notes
+	Right-click removes a note
 	Snap
 	Suggest what comes next as I edit
 	Velocity

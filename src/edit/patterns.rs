@@ -238,14 +238,21 @@ pub(super) fn keep(before: &Project, after: &mut Project) {
             .patterns
             .retain(|c| c.link.is_none_or(|l| !linked.contains(&l)));
     }
+    let mut racks = None;
     let mut lost: Vec<Clip> = vec![];
     let mut alive = HashSet::new();
     for c in before.tracks.iter().flat_map(|t| t.clips.iter()) {
         let Some(link) = c.link.filter(|l| !linked.contains(l)) else {
             continue;
         };
-        // Unlinked, not removed.
-        if there.contains(&c.id.0) {
+        let (was, is) =
+            racks.get_or_insert_with(|| (racks::rack_links(before), racks::rack_links(after)));
+        if was.contains(&link) && !is.contains(&link) {
+            // Its rack pattern was deleted.
+            continue;
+        }
+        // Unlinked, not removed. A rack pattern still needs what it played.
+        if there.contains(&c.id.0) && !is.contains(&link) {
             alive.insert(link);
         } else if c.sample.is_none() && lost.iter().all(|x| x.link != Some(link)) {
             lost.push(c.clone());
