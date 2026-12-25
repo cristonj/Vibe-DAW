@@ -34,9 +34,10 @@ impl ListenSpot {
             self.from.is_finite()
                 && self.to.is_finite()
                 && self.from >= 0.
-                && self.to > self.from
-                && self.to <= MAX_BEATS,
-            "Invalid listen spot range"
+                && self.to - self.from >= 1.
+                && self.to <= MAX_BEATS
+                && self.from < project.beats(),
+            "A listen spot needs at least one beat inside the song"
         );
         let first_bar = project.meter.bar_at(self.from);
         let last_bar = project.meter.bar_before(self.to).max(first_bar);
@@ -144,6 +145,13 @@ impl Action {
                 | Self::Select { .. }
         )
     }
+    /// Passages to compare by ear in this action.
+    pub fn spots(&self) -> &[ListenSpot] {
+        match self {
+            Self::Listen { spots } => spots,
+            _ => &[],
+        }
+    }
     pub fn validate(&self, project: &Project) -> Result<()> {
         if let Self::Listen { spots } = self {
             ensure!(
@@ -177,6 +185,32 @@ pub fn branch_first(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn listen_spots_are_few_short_and_inside_the_song() {
+        let project = Project::demo();
+        let parse = |spots: serde_json::Value, ask| {
+            let raw = serde_json::json!({"message":"Compare",
+                "actions":[{"action":"listen","spots":spots}]});
+            crate::producer::Proposal::parse(&raw.to_string(), &project, ask)
+        };
+        let spot = |from: f32, to: f32| serde_json::json!({"name":"Hook","from":from,"to":to});
+        // Asking changes nothing, so it can offer older versions to compare too.
+        let p = parse(serde_json::json!([spot(0., 16.)]), true).unwrap();
+        assert_eq!(p.actions[0].spots().len(), 1);
+        for bad in [
+            serde_json::json!([]),
+            serde_json::json!(vec![spot(0., 4.); 5]),
+            // More than 16 bars, then more than 30 seconds at 96 BPM.
+            serde_json::json!([spot(0., 80.)]),
+            serde_json::json!([spot(0., 52.)]),
+            serde_json::json!([spot(4., 4.5)]),
+            serde_json::json!([spot(4000., 4004.)]),
+            serde_json::json!([{"name":" ","from":0,"to":4}]),
+            serde_json::json!([{"name":"Hook","from":0,"to":4,"after":""}]),
+        ] {
+            assert!(parse(bad.clone(), false).is_err(), "{bad}");
+        }
+    }
     #[test]
     fn read_only_allows_navigation_but_never_file_actions() {
         let raw = r#"{"message":"Ready","actions":[{"action":"play"},{"action":"seek","beat":4},{"action":"select","track":0},{"action":"open","panel":"settings"},{"action":"show","track":0,"highlight":["Pan"]},{"action":"stop"},{"action":"undo"},{"action":"export","kind":"stems"},{"action":"import_audio"},{"action":"record"},{"action":"loop","enabled":false},{"action":"redo"},{"action":"save_version","name":"A"},{"action":"restore_version","title":"B"}]}"#;

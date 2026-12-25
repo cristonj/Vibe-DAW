@@ -294,6 +294,7 @@ impl eframe::App for Studio {
         if self.capture.is_some() {
             self.showcase_meters();
         }
+        self.comparison_tick(ctx);
         if !self.playing {
             self.producer.audition_end = None;
         }

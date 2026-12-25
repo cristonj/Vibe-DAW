@@ -27,6 +27,8 @@ use store::Store;
 pub use store::{Author, Checkpoint};
 pub use store::{Entry, Status};
 
+/// Summary of a turn's checkpoint while more of it may follow.
+pub(crate) const LANDING: &str = "Edits in progress";
 const EDIT_IDLE: Duration = Duration::from_millis(700);
 const COLLECTION_GRACE: Duration = Duration::from_secs(30 * 86_400);
 
@@ -396,14 +398,46 @@ impl Timeline {
             .find(|(_, cp)| matches!(&cp.author,Author::Producer{turn,..} if *turn==key))
             .map(|(h, _)| h.clone())
     }
-    /// Returns `(before_hash, after_hash)` for a Producer turn once recorded.
+    /// The checkpoint a name means now: a version, a tag, `HEAD`, a hash or its
+    /// start, or a summary. `~1` after it is the one before.
+    pub fn find(&self, reference: &str) -> Option<String> {
+        let (name, back) = match reference.rsplit_once('~') {
+            Some((name, n)) => (name, n.parse::<usize>().ok()?),
+            None => (reference, 0),
+        };
+        let s = &self.status;
+        let name = if name == "HEAD" {
+            s.current.as_str()
+        } else {
+            name
+        };
+        let named = s.branches.get(name).or_else(|| s.tags.get(name));
+        let part = name.len() >= 7 && name.bytes().all(|b| b.is_ascii_hexdigit());
+        let mut hash = named.cloned().or_else(|| {
+            let mut rows = self.rows.iter();
+            let row = rows.find(|(h, cp)| (part && h.starts_with(name)) || cp.summary == name);
+            row.map(|(h, _)| h.clone())
+        })?;
+        for _ in 0..back {
+            let (_, cp) = self.rows.iter().find(|(h, _)| *h == hash)?;
+            hash = cp.parents.first()?.clone();
+        }
+        Some(hash)
+    }
+    /// The song before and after a Producer turn, once it is recorded. Edits the
+    /// musician made in between split a turn into several checkpoints.
     pub fn turn_pair(&self, id: u64) -> Option<(String, String)> {
         let key = format!("{id:016x}");
-        self.rows.iter().find_map(|(h, cp)| {
-            matches!(&cp.author, Author::Producer { turn, .. } if *turn == key)
-                .then(|| Some((cp.parents.first()?.clone(), h.clone())))
-                .flatten()
-        })
+        let mut own = self
+            .rows
+            .iter()
+            .filter(|(_, cp)| matches!(&cp.author, Author::Producer { turn, .. } if *turn == key));
+        let newest = own.next()?;
+        if newest.1.summary == LANDING {
+            return None;
+        }
+        let (_, first) = own.next_back().unwrap_or(newest);
+        Some((first.parents.first()?.clone(), newest.0.clone()))
     }
     pub fn poll(&mut self, ctx: &Context, can_restore: bool) -> Result<Option<Project>> {
         if let Some(b) = &self.pending {

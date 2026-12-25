@@ -171,6 +171,7 @@ impl Studio {
                     player.update(&p, self.beat, true);
                 }
             }
+            A::Listen { .. } => anyhow::bail!("Listening comparisons belong to a Producer reply."),
             A::Stop => self.stop(),
             A::Seek { beat } => self.seek(beat.clamp(0., self.project.beats())),
             A::Loop { enabled, from, to } => {

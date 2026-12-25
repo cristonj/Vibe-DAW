@@ -45,6 +45,33 @@ fn alternatives_reset_the_draft_and_wait_for_acceptance() -> Result<()> {
 }
 
 #[test]
+fn listen_spots_need_a_change_or_named_versions() -> Result<()> {
+    let req = request("Lift the chorus");
+    let prompt = req.prepare(None)?;
+    let mut draft = prompt.workspace(&req, Options::default(), false, &|| false, &|_| {});
+    let spot = serde_json::json!({"name":"Chorus","from":0,"to":4});
+    let listen = |draft: &mut workspace::Workspace<'_>, spots: serde_json::Value| {
+        let act = serde_json::json!({"actions":[{"action":"listen","spots":spots}]});
+        draft.call("act", &act)
+    };
+    let same = listen(&mut draft, serde_json::json!([spot]));
+    assert!(
+        same.failed && same.text.contains("has not changed"),
+        "{}",
+        same.text
+    );
+    let edit = serde_json::json!({"edits":[{"op":"cue","start":4,"text":"Lift","lyric":false}]});
+    assert!(!draft.call("edit", &edit).failed);
+    for failed in [false, true] {
+        // Three fit. Three more are over the limit of four.
+        let reply = listen(&mut draft, serde_json::json!([spot, spot, spot]));
+        assert_eq!(reply.failed, failed, "{}", reply.text);
+    }
+    assert_eq!(draft.finish("Compare them")?.actions.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn producer_chooses_skills_and_only_pins_and_facts_are_forced() -> Result<()> {
     let titles = |skills: Skills, note, audio| -> Vec<_> {
         let guides = skills.guides(note, audio);

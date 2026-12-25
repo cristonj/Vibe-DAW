@@ -498,6 +498,13 @@ Producer can write tracks, sampled audio clips, MIDI clips, note changes, drum p
 
 **Attach mix** is off by default and resets after each send. It sends up to 12 seconds of mono WAV from the position captured when attached, along with its peak and RMS levels. Vibe attaches audio only when the Codex model or Antigravity client advertises audio input. Client versions and model access vary, and a declined attachment stops the request. Producer reviews audio and proposes editable parts. Vibe synthesizes and mixes the sound locally. Treat its mix advice as a starting point and judge the result by ear.
 
+### Compare changes by ear
+
+Ask Producer to compare the chorus before and after an edit. On a
+[listening card](listening-cards.md), press **Play** and click either waveform
+to switch versions. **Send ratings** uses your current Producer mode and keeps
+your draft in the composer.
+
 ### Let Producer show you
 
 Ask where something is or how to do it, and Producer opens the right place and outlines it. The music, your selection and undo are left alone. Try:

@@ -741,3 +741,64 @@ fn queued_messages_keep_display_and_persist_their_own_selection_context() {
     assert_eq!(song.producer.history[1].work.contexts, [first_focus.label]);
     assert_eq!(song.producer.history[2].work.contexts, [second_focus.label]);
 }
+
+#[test]
+fn listening_cards_keep_their_checkpoints_and_send_ratings() {
+    let mut s = Song::new("Compare");
+    let tx = s.start("Faster");
+    let json = r#"{"message":"Faster","edits":[{"op":"tempo","bpm":128}],"actions":[{"action":"listen","spots":[{"name":"Groove","from":0,"to":4}]}]}"#;
+    let p = Proposal::parse(json, &s.project, false).unwrap();
+    assert!(tx.send(Ok(Output::Reply(p))).is_ok());
+    assert!(s.tick(true, true));
+    assert!(
+        s.producer.take_commands().is_empty(),
+        "a card is no command"
+    );
+    versions(&mut s);
+    s.tick(true, true);
+    let work = &s.producer.history[0].work;
+    let pair = s.undo.versions.turn_pair(work.checkpoint.unwrap()).unwrap();
+    let card = &work.listen[0];
+    let refs = (card.before_ref.clone(), card.after_ref.clone());
+    assert_eq!(refs, (Some(pair.0), Some(pair.1)));
+
+    // Rating marks the thread for saving, and the message leaves the draft alone.
+    let (requests, sent) = std::sync::mpsc::channel();
+    let a = &mut s.producer;
+    a.history[0].work.listen[0].verdict = Some(listen::Verdict::After);
+    a.prompt = "half a thought".into();
+    let request = Request {
+        attachments: vec![],
+        focus: Default::default(),
+        project: s.project.clone(),
+        track: 0,
+        clip: None,
+        note: None,
+        beat: 0.,
+        screen: String::new(),
+        skills: Skills::default(),
+        ask: false,
+        audio: false,
+        prompt: "Bar 1, Groove: I prefer After.".into(),
+        history: vec![],
+        conversation: None,
+    };
+    a.connection = None;
+    a.send_ratings(0, request.clone());
+    assert!(!a.history[0].work.listen[0].sent, "nobody to send it to");
+    a.connection = Some(Connected::default());
+    a.fixture = Some(requests);
+    let stamp = a.stamp();
+    a.send_ratings(0, request);
+    let (request, _reply) = sent.try_recv().unwrap();
+    assert_eq!(request.prompt, "Bar 1, Groove: I prefer After.");
+    assert_eq!(a.prompt, "half a thought");
+    assert!(a.history[0].work.listen[0].sent && a.stamp() != stamp);
+
+    let saved = serde_json::to_vec(&a.archive().unwrap()).unwrap();
+    let mut restored = Producer::default();
+    restored
+        .load_threads(serde_json::from_slice(&saved).unwrap())
+        .unwrap();
+    assert_eq!(restored.history[0].work.listen, a.history[0].work.listen);
+}

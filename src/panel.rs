@@ -19,6 +19,7 @@ mod compose;
 mod controls;
 mod conversations;
 mod ideas;
+mod listen;
 mod markdown;
 mod picker;
 pub(crate) mod remote;
@@ -28,6 +29,7 @@ mod thread_tests;
 mod threads;
 mod work;
 use conversations::{Conversation, Library, Turn};
+pub(crate) use listen::{CardKey, Wish};
 pub(crate) use picker::{PlanLeft, model_name};
 use serde::{Deserialize, Serialize};
 pub(crate) use settings::{Account, Delay, Devices, Standing, StudioPrefs, WISHES};
@@ -61,6 +63,8 @@ pub struct Producer {
     producer_notes: String,
     commands: Vec<crate::producer::actions::Action>,
     pub(crate) audition_end: Option<f32>,
+    /// Passages of this thread to compare by ear.
+    pub(crate) listening: listen::Listening,
     provider: Provider,
     connection: Option<Connected>,
     accounts: [Option<Connected>; 3],
@@ -318,6 +322,7 @@ impl Producer {
         self.note = None;
         self.audio = false;
         self.failed_prompt = None;
+        self.listening = Default::default();
         self.library.reset();
     }
     pub fn invalidate(&mut self) {
@@ -539,7 +544,7 @@ impl Producer {
         if self.sending {
             self.sent = self.recovery_prompt();
             self.sent_context.clear();
-            self.inputs.files = std::mem::take(&mut self.inputs.sent);
+            self.inputs.files.append(&mut self.inputs.sent);
             if self.prompt.is_empty() {
                 self.prompt = std::mem::take(&mut self.sent)
             } else {
@@ -586,6 +591,7 @@ impl Producer {
                     contexts.clear();
                 }
                 let generated = conversations::extract_title(&mut reply.message);
+                let listen = listen::take_cards(&mut reply.actions);
                 if self.history.is_empty() && self.chat_name.trim().is_empty() {
                     self.chat_name =
                         generated.unwrap_or_else(|| conversations::short_title(&self.sent));
@@ -602,6 +608,7 @@ impl Producer {
                         rows: job.rows(true),
                         checks: reply.checks.clone(),
                         plan: job.board().steps(),
+                        listen,
                         steps: job
                             .milestones()
                             .into_iter()
@@ -864,6 +871,7 @@ impl Studio {
         let mut offered = false;
         let plans = self.plans();
         let screen = self.screen_line();
+        let heard = self.compared_card();
         let a = &mut self.producer;
 
         let w = ui.available_width();
@@ -967,7 +975,7 @@ impl Studio {
                     a.session_ideas(ui, &self.project, self.track, self.clip, self.note, room);
             }
 
-            if a.transcript(ui, &self.project, &self.history, &mut revert) {
+            if a.transcript(ui, &self.project, &self.history, heard, &mut revert) {
                 self.focus_prompt = true;
             }
             if a.sending {
@@ -1056,7 +1064,30 @@ impl Studio {
             &mut self.focus_prompt,
             &mut new_thread,
         );
+        if let Some((turn, prompt)) = a.listening.ratings.take() {
+            let skills = a.active_skills();
+            a.send_ratings(
+                turn,
+                Request {
+                    attachments: vec![],
+                    focus: Default::default(),
+                    project: self.project.clone(),
+                    track: self.track,
+                    clip: self.clip,
+                    note: None,
+                    beat: self.beat,
+                    screen,
+                    skills,
+                    audio: false,
+                    ask: a.mode != Mode::Edit,
+                    prompt,
+                    history: vec![],
+                    conversation: None,
+                },
+            );
+        }
         a.remember();
+        let wishes = std::mem::take(&mut a.listening.wishes);
         if std::mem::take(&mut a.plans_wanted) {
             self.ask_plans(ui.ctx());
         }
@@ -1079,6 +1110,9 @@ impl Studio {
         }
         if let Some(id) = revert {
             self.queue(Action::Revert(id));
+        }
+        for wish in wishes {
+            self.compare_by_ear(wish);
         }
     }
 }

@@ -390,6 +390,11 @@ impl Studio {
         Ok(())
     }
 
+    /// Scrolls the arrangement to these beats unless they show already.
+    pub(crate) fn reveal_beats(&mut self, from: f32, to: f32) {
+        self.guide.glide = Some(Glide::to(Some((from, to)), false, None));
+    }
+
     /// What is on screen, in one line for Producer.
     pub(crate) fn screen_line(&self) -> String {
         let mut parts = vec![];

@@ -597,6 +597,22 @@ impl Workspace<'_> {
                 other => other,
             };
             action.validate(&self.draft.project)?;
+            let spots = action.spots();
+            if !spots.is_empty() {
+                let earlier: usize = self.actions.iter().map(|a| a.spots().len()).sum();
+                ensure!(
+                    earlier + spots.len() <= actions::MAX_LISTEN_SPOTS,
+                    "Attach up to {} listen spots per reply",
+                    actions::MAX_LISTEN_SPOTS
+                );
+                ensure!(
+                    self.draft.project != self.request.project
+                        || spots
+                            .iter()
+                            .all(|s| s.before.is_some() || s.after.is_some()),
+                    "The song has not changed. Edit it first, or name the versions to compare in before and after"
+                );
+            }
             let allowed = !self.request.ask || action.read_only();
             let name = a["action"].as_str().unwrap_or_default().replace('_', " ");
             let did = if allowed { "Queued" } else { "Skipped" };

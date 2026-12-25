@@ -60,6 +60,8 @@ impl Producer {
         }
     }
     pub(crate) fn exchange(&mut self, next: &mut Self) {
+        // Sound for a card that is about to leave the screen would start unasked.
+        self.listening.cancel();
         // Prefer the thread's own route. Pick up any account first connected in
         // another tab, without replacing a pinned request's model or effort.
         if !next.busy() {
@@ -492,7 +494,7 @@ impl Producer {
         landed.conflicts.extend(conflicts);
         let turn = landed.turn;
         let author = self.author(turn);
-        let summary = "Edits in progress".into();
+        let summary = crate::versions::LANDING.into();
         history.versions.land(author, summary, project);
         true
     }
@@ -626,6 +628,10 @@ impl Producer {
         process(self, project, history, &mut author);
         for a in &mut self.chats {
             process(a, project, history, &mut author);
+        }
+        updated |= self.pin_cards(&history.versions);
+        for a in &mut self.chats {
+            updated |= a.pin_cards(&history.versions);
         }
         if let Some(id) = author {
             if self.chat_id != id {
@@ -763,6 +769,7 @@ impl Producer {
             self.provider,
             self.skills.focus,
             self.skills.style,
+            self.listening.edits,
         )
             .hash(&mut h);
         (

@@ -1,6 +1,7 @@
 //! Transport, player synchronization and isolated note previews.
 
 use super::*;
+use crate::panel::{CardKey, Wish};
 
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -13,6 +14,8 @@ pub(crate) struct Section {
     origin: f32,
     /// Plays for the panel of an audio tool, perhaps another version of the song.
     pub trial: bool,
+    /// Plays one side of this comparison in a Producer reply.
+    card: Option<CardKey>,
     version: Option<std::sync::Arc<Project>>,
 }
 impl Section {
@@ -65,6 +68,7 @@ impl Studio {
             looping,
             origin: self.section.as_ref().map_or(self.beat, |s| s.origin),
             trial: false,
+            card: None,
             version: None,
         };
         self.listen_to(section);
@@ -88,6 +92,73 @@ impl Studio {
             looping: true,
             origin,
             trial: true,
+            card: None,
+            version,
+        });
+    }
+    /// Plays a comparison whose sound just became ready.
+    pub(super) fn comparison_tick(&mut self, ctx: &Context) {
+        if let Some((card, rendered)) = self.producer.listening.poll(ctx) {
+            self.compare_by_ear(Wish::Play(card, rendered));
+        }
+    }
+    /// The comparison that plays, and its beat.
+    pub(crate) fn compared_card(&self) -> Option<(CardKey, f32)> {
+        let card = self.section.as_ref()?.card?;
+        self.playing.then_some((card, self.beat))
+    }
+    pub(crate) fn compare_by_ear(&mut self, wish: Wish) {
+        match wish {
+            Wish::Play(card, rendered) => {
+                if self.recording.open {
+                    self.status = "Finish recording first.".into();
+                    return;
+                }
+                self.producer.listening.play(card, rendered);
+                self.play_comparison(true);
+            }
+            Wish::Switch => self.play_comparison(false),
+            Wish::Stop => {
+                if self.compared_card().is_some() {
+                    self.stop();
+                }
+            }
+            Wish::GoTo(from, to) => {
+                if self.compared_card().is_some() {
+                    self.stop();
+                }
+                self.seek(from);
+                self.selected_range = Some((from, to));
+                self.reveal_beats(from, to);
+            }
+        }
+    }
+    /// Loops the chosen side. While it plays, the other side takes over at the
+    /// same beat. The song itself is never touched.
+    fn play_comparison(&mut self, start: bool) {
+        let Some((card, song)) = self.producer.listening.song() else {
+            return;
+        };
+        let clips = song.tracks.iter().flat_map(|t| &t.clips);
+        let ids = clips.map(|c| c.id.0).collect();
+        let version = Some(std::sync::Arc::new(song));
+        if let Some(section) = self.section.as_mut().filter(|s| s.card == Some(card)) {
+            (section.ids, section.version) = (ids, version);
+            self.refresh_playback();
+            return;
+        }
+        if !start {
+            return;
+        }
+        self.stop_idea();
+        self.producer.audition_end = None;
+        let origin = self.section.as_ref().map_or(self.beat, |s| s.origin);
+        self.listen_to(Section {
+            ids,
+            looping: true,
+            origin,
+            trial: false,
+            card: Some(card),
             version,
         });
     }
@@ -253,6 +324,42 @@ fn stop_returns_to_the_start_of_playback_then_to_bar_one() {
     assert_eq!(s.beat, 0.);
 }
 #[test]
+fn a_comparison_switches_sides_in_place_and_leaves_the_song_alone() {
+    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(Context::default()));
+    let before = s.project.clone();
+    let card = (s.producer.id(), 0, 0);
+    s.producer.listening.rehearse(card, &before, 4., 8.);
+    // Nothing plays yet, so choosing a side starts nothing.
+    s.compare_by_ear(Wish::Switch);
+    assert!(s.section.is_none() && !s.playing);
+    let (_, song) = s.producer.listening.song().unwrap();
+    let first = song.samples[0].clone();
+    s.section = Some(Section {
+        ids: [song.tracks[0].clips[0].id.0].into(),
+        looping: true,
+        origin: 20.,
+        trial: false,
+        card: Some(card),
+        version: Some(std::sync::Arc::new(song)),
+    });
+    s.playing = true;
+    s.beat = 5.5;
+    s.producer.listening.choose_after(card);
+    s.compare_by_ear(Wish::Switch);
+    assert_eq!(s.compared_card(), Some((card, 5.5)));
+    let section = s.section.as_ref().unwrap();
+    let heard = section.version.as_deref().unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&heard.samples[0], &first));
+    let looped = section.song(heard).unwrap();
+    assert_eq!((looped.loop_start, looped.loop_end), (4., 8.));
+    s.compare_by_ear(Wish::Stop);
+    assert!(!s.playing && s.compared_card().is_none());
+    assert_eq!(s.beat, 20.);
+    s.compare_by_ear(Wish::GoTo(8., 16.));
+    assert_eq!((s.beat, s.selected_range), (8., Some((8., 16.))));
+    assert!(s.project == before && !s.history.can_undo());
+}
+#[test]
 fn selection_tracks_edits_without_changing_song_loop() {
     let mut p = Project::demo();
     let id = p.tracks[0].clips[0].id.0;
@@ -261,6 +368,7 @@ fn selection_tracks_edits_without_changing_song_loop() {
         looping: true,
         origin: 3.,
         trial: false,
+        card: None,
         version: None,
     };
     let before = (p.loop_start, p.loop_end, p.repeat);
