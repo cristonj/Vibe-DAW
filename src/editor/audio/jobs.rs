@@ -267,15 +267,12 @@ pub(super) fn process(
                 continue;
             }
             Stems => {
-                let parts = if crate::stems::AVAILABLE {
+                let parts = if crate::stems::available() {
                     crate::stems::split(f, r, cancel, &|stage| {
                         use crate::stems::Stage::*;
                         match stage {
                             Downloading(x) => {
-                                progress.stage(&format!(
-                                    "Downloading the stem separator · {}, once",
-                                    crate::stems::DOWNLOAD
-                                ));
+                                progress.stage("Downloading the stem separator");
                                 progress.set(x.into());
                             }
                             Splitting(x) => {

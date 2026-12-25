@@ -79,10 +79,19 @@ const ENGINE: Option<Asset> = if cfg!(all(windows, target_arch = "x86_64")) {
 } else {
     None
 };
-/// Megabytes of the first download, for people to know beforehand.
-pub const DOWNLOAD: &str = "175 MB";
-/// Whether this kind of computer can run the model at all.
-pub const AVAILABLE: bool = ENGINE.is_some();
+// Enable only after the release asset is published and verified.
+fn hosted() -> bool {
+    option_env!("VIBE_HOSTED_STEMS") == Some("1")
+}
+fn archive_file(home: &Path) -> PathBuf {
+    home.join("vibe-stems-1.gguf.zst")
+}
+fn available_in(home: &Path) -> bool {
+    ENGINE.is_some() && (hosted() || model_file(home).is_file() || archive_file(home).is_file())
+}
+pub fn available() -> bool {
+    home().is_ok_and(|h| available_in(&h))
+}
 /// The graphics card is several times faster. The processor always works.
 const BACKENDS: &[&str] = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     &["metal", "cpu"]
@@ -158,8 +167,17 @@ fn prepare(home: &Path, cancel: &dyn Fn() -> bool, tell: &dyn Fn(Stage)) -> Resu
     let Some(archive) = ENGINE else {
         bail!("Stem separation is not available for this processor yet.");
     };
+    ensure!(available_in(home), "Install the stem model first.");
+    ensure!(!cancel(), "Cancelled");
     fs::create_dir_all(home)?;
-    let total = (archive.size + MODEL.size) as f32;
+    let local = archive_file(home);
+    let fetch_model = !model.is_file() && !local.is_file();
+    let engine_bytes = if engine.join(library()).is_file() {
+        0
+    } else {
+        archive.size
+    };
+    let total = (engine_bytes + if fetch_model { MODEL.size } else { 0 }) as f32;
     if !engine.join(library()).is_file() {
         let packed = home.join("engine.archive");
         download(&archive, &packed, cancel, &|n| {
@@ -185,14 +203,27 @@ fn prepare(home: &Path, cancel: &dyn Fn() -> bool, tell: &dyn Fn(Stage)) -> Resu
     }
     if !model.is_file() {
         let packed = home.join("model.zst");
-        download(&MODEL, &packed, cancel, &|n| {
-            tell(Stage::Downloading((archive.size + n) as f32 / total));
-        })?;
+        let source = if fetch_model {
+            ensure!(hosted(), "Install the stem model first.");
+            download(&MODEL, &packed, cancel, &|n| {
+                tell(Stage::Downloading((engine_bytes + n) as f32 / total));
+            })?;
+            fs::File::open(&packed)?
+        } else {
+            let mut file = fs::File::open(local)?;
+            ensure!(
+                crate::fetch::verified(&MODEL, &mut file, cancel)?,
+                "The local stem model is damaged or the wrong version."
+            );
+            file
+        };
         let mut fresh = tempfile::NamedTempFile::new_in(home)?;
-        zstd::stream::copy_decode(fs::File::open(&packed)?, &mut fresh)?;
+        zstd::stream::copy_decode(source, &mut fresh)?;
         fresh.as_file().sync_all()?;
         fresh.persist(&model)?;
-        fs::remove_file(packed)?;
+        if fetch_model {
+            fs::remove_file(packed)?;
+        }
     }
     Ok(())
 }
@@ -578,7 +609,8 @@ fn hear(args: &[std::ffi::OsString]) -> Result<()> {
         );
         let free = call!(b"audiocpp_result_free", fn(*mut c_void));
         for at in list {
-            let mut x = mix.get(at..).context("Bad request")?.to_vec();
+            let end = at.saturating_add(PIECE).min(mix.len());
+            let mut x = mix.get(at..end).context("Bad request")?.to_vec();
             x.resize(PIECE, [0.; 2]);
             const SPLIT: &str = "Could not split this recording";
             let request = ask();
@@ -605,6 +637,7 @@ fn hear(args: &[std::ffi::OsString]) -> Result<()> {
                     ),
                     SPLIT,
                 )?;
+                ensure!(!name.is_null() && !data.is_null(), SPLIT);
                 let name = CStr::from_ptr(name).to_str()?;
                 let Some(n) = NAMES.iter().position(|n| *n == name) else {
                     continue;
@@ -616,6 +649,7 @@ fn hear(args: &[std::ffi::OsString]) -> Result<()> {
                 stems[n] = pack(std::slice::from_raw_parts(data.cast(), len));
             }
             free(result);
+            ensure!(stems.iter().all(|s| !s.is_empty()), SPLIT);
             let stems = stems.concat();
             // A card that loses its way can answer with noise that is no number.
             ensure!(
@@ -638,6 +672,24 @@ fn hear(args: &[std::ffi::OsString]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_local_model_is_never_installed() -> Result<()> {
+        if ENGINE.is_none() {
+            return Ok(());
+        }
+        let folder = tempfile::tempdir()?;
+        let h = folder.path();
+        fs::create_dir(engine_folder(h))?;
+        fs::write(engine_folder(h).join(library()), [])?;
+        assert_eq!(available_in(h), hosted());
+        fs::write(archive_file(h), b"broken")?;
+        assert!(available_in(h));
+        assert!(prepare(h, &|| false, &|_| {}).is_err());
+        assert!(!model_file(h).exists());
+        assert!(archive_file(h).exists());
+        Ok(())
+    }
 
     #[test]
     fn pieces_cover_everything_once() {

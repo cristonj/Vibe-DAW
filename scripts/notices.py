@@ -38,7 +38,7 @@ Neither is included here:
 transcribe.cpp 0.6.0 with ggml, MIT, https://github.com/handy-computer/transcribe.cpp
 Parakeet Unified EN 0.6B by NVIDIA, NVIDIA Open Model License, https://huggingface.co/nvidia/parakeet-unified-en-0.6b
 
-Stems are separated by two more downloads, fetched the same way and not included here either:
+Optional stem separation uses these external components, neither included here:
 audio.cpp 0.9.9 with ggml, Apache-2.0 and MIT, https://github.com/0xShug0/audio.cpp
 BS-RoFormer model_bs_roformer_ep_17_sdr_9.6568 by ZFTurbo, converted to GGUF, MIT, https://github.com/ZFTurbo/Music-Source-Separation-Training
 """

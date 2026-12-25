@@ -784,8 +784,10 @@ impl Op {
                     p.tracks.push(t);
                 }
                 p.tracks[i].clips[j].muted = true;
-                if modelled || !crate::stems::AVAILABLE {
+                if modelled {
                     format!("{} · Split into four stems", c.name)
+                } else if !crate::stems::available() {
+                    format!("{} · Split into four stems by a quick estimate", c.name)
                 } else {
                     format!(
                         "{} · Split into four stems by a quick estimate. Audio tools > Split into stems sounds much cleaner but takes longer",

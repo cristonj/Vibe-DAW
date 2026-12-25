@@ -88,6 +88,23 @@ pub fn download(
         "The download stopped early. Try again to continue it."
     );
     file.seek(SeekFrom::Start(0))?;
+    file.sync_all()?;
+    if !verified(asset, &mut file, cancel)? {
+        drop(file);
+        fs::remove_file(&part)?;
+        bail!("The download was damaged. Try again.");
+    }
+    drop(file);
+    fs::rename(&part, to)?;
+    Ok(())
+}
+
+/// Check the same bytes whether the archive came from disk or the network.
+pub fn verified(asset: &Asset, file: &mut fs::File, cancel: &dyn Fn() -> bool) -> Result<bool> {
+    if file.metadata()?.len() != asset.size {
+        return Ok(false);
+    }
+    file.rewind()?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 1024 * 1024];
     loop {
@@ -98,21 +115,17 @@ pub fn download(
         }
         hash.update(&buffer[..n]);
     }
-    file.sync_all()?;
-    drop(file);
-    if hex(hash) != asset.sha256 {
-        fs::remove_file(&part)?;
-        bail!("The download was damaged. Try again.");
-    }
-    fs::rename(&part, to)?;
-    Ok(())
+    file.rewind()?;
+    Ok(hex(hash) == asset.sha256)
 }
 
 /// The regular files of a tar archive, each under one flat, plain name.
 pub fn unpack(mut tar: impl Read, folder: &Path) -> Result<()> {
     let mut header = [0; 512];
     loop {
-        if tar.read_exact(&mut header).is_err() || header.iter().all(|b| *b == 0) {
+        tar.read_exact(&mut header)
+            .context("Incomplete engine archive")?;
+        if header.iter().all(|b| *b == 0) {
             return Ok(());
         }
         let text = |r: std::ops::Range<usize>| {
@@ -151,7 +164,11 @@ pub fn unpack(mut tar: impl Read, folder: &Path) -> Result<()> {
         if header[156] == b'2' && !name.is_empty() {
             let to = text(157..257);
             let link = folder.join(&name);
-            if !to.is_empty() && !to.contains('/') && !link.exists() {
+            if !to.is_empty()
+                && !matches!(to.as_str(), "." | "..")
+                && !to.contains('/')
+                && !link.exists()
+            {
                 std::os::unix::fs::symlink(to, link)?;
             }
         }
