@@ -167,7 +167,7 @@ cargo test --release --locked hears_every_instrument -- --ignored --nocapture
 | Drum listener | 99,369 | Classifying attacks into nine drum sounds |
 | Tab suggestions | 45,895 | Harmony, melody and groove suggestions |
 
-The drum count excludes 788 normalization values and nine decision thresholds. The Tab file holds three networks. These small models ship with the Rust code that reads their weights. Parakeet and BS-RoFormer are external models. The built-in stem estimate uses signal processing.
+The drum count excludes 788 normalization values and nine decision thresholds. The Tab file holds three networks. These small models ship with the Rust code that reads their weights. Parakeet and BS-RoFormer are external models.
 
 `src/dsp/transcribe.bin` holds the listener's 191,747 weights as little-endian 16-bit floats. `src/dsp/transcribe/ear.rs` measures the sound in four spectra at thirds of a semitone and `src/dsp/transcribe/net.rs` runs the network. Any change to what `ear.rs` measures needs a new training run. It learned only from rendered audio whose notes are known exactly: single notes from [NSynth](https://magenta.tensorflow.org/datasets/nsynth) (CC BY 4.0) arranged into lines and chords, plus drawn sung and bowed lines, played through random rooms, amplifiers and effects. Recordings labelled by people are used only for testing. `BAR` sets how sure Vibe must be to write a note and favors leaving one out over inventing one.
 
@@ -192,7 +192,7 @@ Frame times include CPU layout and tessellation. Device latency, GPU presentatio
 
 ### Optional stem model
 
-Before public hosting, place `vibe-stems-1.gguf.zst` in `~/.vibe/stems/`. Split into stems verifies the compressed archive against the pinned size and SHA-256, installs the model and downloads the platform engine once. Without the model, the standard build offers the built-in estimate. Producer uses the model only after installation and when the estimated time fits its deadline.
+Before public hosting, place `vibe-stems-1.gguf.zst` in `~/.vibe/stems/`. Split into stems verifies the compressed archive against the pinned size and SHA-256, installs the model and downloads the platform engine once. Producer requires the installed model for every clip length. Both the GPU and CPU use BS-RoFormer.
 
 Keep `VIBE_HOSTED_STEMS` unset until redistribution has been cleared and the release asset in `src/stems.rs` has been published and verified. Set it to `1` at build time to enable first-use downloads. For a smoke test, build Vibe, set `VIBE_TEST_STEMS` to a folder of aligned drums.wav, bass.wav, vocals.wav and other.wav, then run `cargo test --locked a_real_mix_comes_apart -- --ignored --nocapture`. Use `VIBE_TEST_BACKEND=missing,cpu` to exercise fallback.
 

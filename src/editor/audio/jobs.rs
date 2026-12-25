@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use crate::{
-    dsp::{analysis, repair, separate, tune},
+    dsp::{analysis, repair, tune},
     files::Sample,
 };
 use anyhow::{Context as _, Result, ensure};
@@ -267,23 +267,19 @@ pub(super) fn process(
                 continue;
             }
             Stems => {
-                let parts = if crate::stems::available() {
-                    crate::stems::split(f, r, cancel, &|stage| {
-                        use crate::stems::Stage::*;
-                        match stage {
-                            Downloading(x) => {
-                                progress.stage("Downloading the stem separator");
-                                progress.set(x.into());
-                            }
-                            Splitting(x) => {
-                                progress.stage("");
-                                part.set(f64::from(x) * 0.9);
-                            }
+                let parts = crate::stems::split(f, r, cancel, &|stage| {
+                    use crate::stems::Stage::*;
+                    match stage {
+                        Downloading(x) => {
+                            progress.stage("Downloading the stem separator");
+                            progress.set(x.into());
                         }
-                    })?
-                } else {
-                    separate::stems(f, r, cancel).context("Separation stopped")?
-                };
+                        Splitting(x) => {
+                            progress.stage("");
+                            part.set(f64::from(x) * 0.9);
+                        }
+                    }
+                })?;
                 let plain_clip = c.offset == 0.
                     && !c.reverse
                     && !c.repeat

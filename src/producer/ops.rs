@@ -6,7 +6,7 @@ use super::sampling::Sampler as Tools;
 use super::*;
 use crate::{
     audio,
-    dsp::{analysis, repair, separate, tune},
+    dsp::{analysis, repair, tune},
     edit::{self, ClipId},
     editor::tools,
     files::Sample,
@@ -735,13 +735,11 @@ impl Op {
                 let (i, j) = ids.clip(p, (track, clip))?;
                 let c = p.tracks[i].clips[j].clone();
                 let s = p.samples[c.sample.context("Choose recorded audio")?].clone();
-                // Producer never starts a download, and cannot wait for long.
-                let modelled = !cfg!(test) && crate::stems::soon(s.seconds());
-                let stems = if modelled {
-                    crate::stems::split(&s.frames, s.rate, cancel, &|_| {})?
-                } else {
-                    separate::stems(&s.frames, s.rate, cancel).context("Cancelled")?
-                };
+                ensure!(
+                    crate::stems::ready(),
+                    "BS-RoFormer is not ready. Set up the model in Audio tools > Split into stems before asking Producer to split audio."
+                );
+                let stems = crate::stems::split(&s.frames, s.rate, cancel, &|_| {})?;
                 let plain_clip = c.offset == 0.
                     && !c.reverse
                     && !c.repeat
@@ -784,16 +782,7 @@ impl Op {
                     p.tracks.push(t);
                 }
                 p.tracks[i].clips[j].muted = true;
-                if modelled {
-                    format!("{} · Split into four stems", c.name)
-                } else if !crate::stems::available() {
-                    format!("{} · Split into four stems by a quick estimate", c.name)
-                } else {
-                    format!(
-                        "{} · Split into four stems by a quick estimate. Audio tools > Split into stems sounds much cleaner but takes longer",
-                        c.name
-                    )
-                }
+                format!("{} · Split into four stems with BS-RoFormer", c.name)
             }
             Op::Place {
                 source,

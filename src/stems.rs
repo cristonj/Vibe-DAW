@@ -3,7 +3,7 @@
 //! checked against the digests below and kept in the Vibe folder. The engine
 //! runs in a process of its own, so nothing it does can take the studio down.
 use crate::{
-    dsp::{separate::Stems, signal::resample},
+    dsp::signal::resample,
     fetch::{Asset, download, unpack},
     speech::{plain, program},
 };
@@ -22,6 +22,13 @@ use std::{
     },
     time::Duration,
 };
+
+pub struct Stems {
+    pub drums: Vec<[f32; 2]>,
+    pub bass: Vec<[f32; 2]>,
+    pub vocals: Vec<[f32; 2]>,
+    pub other: Vec<[f32; 2]>,
+}
 
 pub const FLAG: &str = "--split-stems";
 const RATE: u32 = 44_100;
@@ -133,19 +140,6 @@ fn library() -> &'static str {
 pub fn ready() -> bool {
     home().is_ok_and(|h| engine_folder(&h).join(library()).is_file() && model_file(&h).is_file())
 }
-/// Seconds of work for each second of sound, as measured the last time.
-fn pace(home: &Path) -> PathBuf {
-    home.join("pace")
-}
-/// It is all here, and this much sound would be done within a few minutes.
-pub fn soon(seconds: f32) -> bool {
-    const PROCESSOR_ALONE: f32 = 8.;
-    let pace = home()
-        .and_then(|h| Ok(fs::read_to_string(pace(&h))?.trim().parse::<f32>()?))
-        .unwrap_or(PROCESSOR_ALONE);
-    ready() && seconds * pace < 6. * 60.
-}
-
 /// The libraries and license of a zipped engine, side by side.
 fn unzip(packed: &Path, folder: &Path) -> Result<()> {
     let mut zip = zip::ZipArchive::new(fs::File::open(packed)?)?;
@@ -167,7 +161,10 @@ fn prepare(home: &Path, cancel: &dyn Fn() -> bool, tell: &dyn Fn(Stage)) -> Resu
     let Some(archive) = ENGINE else {
         bail!("Stem separation is not available for this processor yet.");
     };
-    ensure!(available_in(home), "Install the stem model first.");
+    ensure!(
+        available_in(home),
+        "BS-RoFormer is not installed. Install the stem model before splitting."
+    );
     ensure!(!cancel(), "Cancelled");
     fs::create_dir_all(home)?;
     let local = archive_file(home);
@@ -270,17 +267,7 @@ pub fn split(
 ) -> Result<Stems> {
     let home = home()?;
     prepare(&home, cancel, tell)?;
-    let start = std::time::Instant::now();
-    let stems = split_in(&home, BACKENDS, frames, rate, cancel, tell)?;
-    let sound = frames.len() as f32 / rate as f32;
-    // Starting up would make a short clip look slow.
-    if sound > 20. {
-        let _ = fs::write(
-            pace(&home),
-            (start.elapsed().as_secs_f32() / sound).to_string(),
-        );
-    }
-    Ok(stems)
+    split_in(&home, BACKENDS, frames, rate, cancel, tell)
 }
 fn split_in(
     home: &Path,

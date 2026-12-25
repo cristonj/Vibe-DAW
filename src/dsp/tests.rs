@@ -122,14 +122,6 @@ fn restoration() {
             .sum::<f32>()
     };
     assert!(err(&clean) < err(&noisy));
-    let s = separate::stems(&noisy, R, &|| false).unwrap();
-    for (i, v) in noisy.iter().enumerate() {
-        for c in 0..2 {
-            assert!(
-                (s.drums[i][c] + s.bass[i][c] + s.vocals[i][c] + s.other[i][c] - v[c]).abs() < 1e-6
-            )
-        }
-    }
 }
 #[test]
 fn envelope() {
@@ -306,13 +298,6 @@ fn benchmark_on_real_music() {
             .unwrap()
             .len()
             .to_string()
-    });
-    time("stems", &|| {
-        let s = separate::stems(x, rate, &never).unwrap();
-        [s.drums, s.bass, s.vocals, s.other]
-            .iter()
-            .map(|s| format!("{:?} ", analysis::levels(s, rate).lufs))
-            .collect()
     });
     time("tune", &|| {
         tune::tune(x, rate, &Default::default(), &never)

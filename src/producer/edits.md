@@ -46,7 +46,7 @@ Audio
 {"op":"crossfade","left":[0,0],"right":[0,1],"seconds":0.02}, {"op":"normalize","clips":…,"db":-1,"lufs"?:true}, {"op":"strip_silence","clips":…,"db"?:-45,"min"?:0.3}
 {"op":"repair","clips":…,"kind":"denoise|declick|declip|dehum|deess|debreath|remove_dc","amount"?:0.5,"noise"?:[0,1] (beats holding only noise),"hz"?:60}
 {"op":"tune","clips":…,"key"?:"A minor" or "chromatic","strength"?:0.8,"glide_ms"?:40,"vibrato"?:1,"formant"?:0,"guide"?:[2,0]} corrects one voice. A MIDI guide sets the exact melody. glide_ms 0 is the hard effect.
-{"op":"stems","track":0,"clip":0} splits a mix into four new tracks: drums, bass, vocals, other. Expect some bleed.
+{"op":"stems","track":0,"clip":0} splits a mix into four new tracks: drums, bass, vocals, other. Uses the installed BS-RoFormer model even on long songs. Some bleed is possible. If the model is unavailable or fails, report that to the user.
 {"op":"place","source":"project-2","name":"Door slam","start":16,"track"?:3,"gain_db"?:0} puts a whole recording on the timeline, on a new track unless you name one. {"op":"replace_audio","clips":…,"source":"project-2"}. Sources are project recordings, sample library IDs or audio attachment source IDs from this request.
 {"op":"takes","clips":…} stacks recordings behind the first. {"op":"take","track":0,"clip":0,"take":1} plays a take, with "from","to" comps only that range, "rating":4 rates it, "delete":true removes it.
 
