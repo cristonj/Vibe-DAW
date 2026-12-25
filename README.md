@@ -8,7 +8,7 @@
 
 A complete music studio for Windows, macOS and Linux, with an AI producer that edits the same notes, clips and effects you do. Native, offline-first and free for good.
 
-**[Download](https://vibedaw.org/)** · [User guide](docs/guide.md) · [Releases](https://github.com/cristonj/Vibe-DAW/releases) · [Contributing](CONTRIBUTING.md)
+**[Download](https://vibedaw.org/)** · [User guide](docs/guide.md) · [Releases](https://github.com/cristonj/VibeDAW/releases) · [Contributing](CONTRIBUTING.md)
 
 ![Last Light with the arrangement, mixer and a Cue conversation](site/studio.webp)
 
@@ -22,7 +22,7 @@ You can describe a musical goal even if you don’t know the technique to achiev
 
 You decide how much to delegate. Cue can help arrange a whole song, edit a few selected bars or explain a mix without changing anything. The full studio works offline without AI.
 
-This page describes the latest work on `main`. See the [release notes](https://github.com/cristonj/Vibe-DAW/releases/latest) for what’s in the current download.
+This page describes the latest work on `main`. See the [release notes](https://github.com/cristonj/VibeDAW/releases/latest) for what’s in the current download.
 
 ## Highlights
 

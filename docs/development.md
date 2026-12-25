@@ -200,7 +200,25 @@ Keep `VIBE_HOSTED_STEMS` unset until redistribution has been cleared and the rel
 
 ## Release
 
-The [desktop workflow](../.github/workflows/desktop.yml) builds with the locked Rust dependencies on Windows x64, Apple silicon, Intel Mac, Ubuntu x64 and Ubuntu ARM64. Apple silicon tests and the Mac packaging job run on macOS 26, and the Intel slice is built and tested on an Intel Mac with macOS 15. Each runner runs the ordinary tests and exercises the live audio path. Linux and Mac runners launch the demo and capture the interface. The Windows packaging tool extracts the installer payload with WiX and verifies its executable against the portable copy. The Mac packaging job combines both slices with lipo, ad hoc signs the app, verifies the signature and launches the app from the mounted disk image. This build has no Apple notarization. The Linux job builds a DEB and portable archive, compares their executables and launches the extracted package under Xvfb.
+Complete these steps for every update before tagging. Include refreshed files in the release PR and record which build you checked.
+
+1. Update the README, guide, installation and upgrade instructions, feature names and release notes. Check the examples against the release build.
+2. Refresh the images with the commands below, using the same executable for both captures. Run them from the repository root with Pillow, NumPy and Chrome available.
+
+   ```sh
+   python scripts/screenshots.py --exe <path-to-vibe>
+   python scripts/tour.py --exe <path-to-vibe>
+   python scripts/social.py
+   ```
+
+3. Inspect the README and guide screenshots, every desktop and phone tour crop and the social preview. Check for clipped controls, outdated labels and private data. Adjust frames in `site/style.css` or `scripts/screenshots.py` and regenerate as needed.
+4. Update titles, descriptions, image alt text, Open Graph and Twitter metadata, and any affected store listings. Check version and platform names. Run `python scripts/test_brand.py` and `python scripts/test_portal.py` after installing the portal dependencies. Keep public download links on the current release until the new assets are available.
+5. After publishing, check the live site, guide links and anonymous downloads against the new version and checksums.
+
+
+The [desktop workflow](../.github/workflows/desktop.yml) builds with the locked Rust dependencies on Windows x64, Apple silicon, Intel Mac, Ubuntu x64 and Ubuntu ARM64. Apple silicon tests run on macOS 26. Intel Macs running macOS 15 build and test the Intel slice and package the universal DMG by default. Each runner runs the ordinary tests and exercises the live audio path. Linux and Mac runners launch the demo and capture the interface. The Windows packaging tool extracts the installer payload with WiX and verifies its executable against the portable copy. The Mac packaging job combines both slices with lipo, ad hoc signs the app, verifies the signature and launches the app from the mounted disk image. This build has no Apple notarization. The Linux job builds a DEB and portable archive, compares their executables and launches the extracted package under Xvfb.
+
+If packaging stalls after both Mac builds succeed, run `gh workflow run desktop.yml --ref <branch> -f mac_run=<source-run-id>` with the original desktop push run. The recovery job checks the source revision, combines the saved slices and tests the mounted image. It does not publish a release.
 
 Run `python3 scripts/desktop.py linux` after a release build on Linux. For macOS, set `MACOSX_DEPLOYMENT_TARGET=12.0` before compiling each slice. Run `python3 scripts/desktop.py test-mac` on each Mac and `python3 scripts/desktop.py macos --arm <arm64-binary> --intel <x86_64-binary>` on the packaging Mac. Output packages go in `target/dist`.
 

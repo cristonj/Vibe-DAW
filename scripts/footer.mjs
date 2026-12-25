@@ -6,7 +6,7 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CreatorProjects } from '@cristonj/project-footer';
 
-const repo = 'https://github.com/cristonj/Vibe-DAW';
+const repo = 'https://github.com/cristonj/VibeDAW';
 const links = h('nav', { className: 'site-links', 'aria-label': 'Vibe' },
   h('a', { href: repo + '/releases' }, 'All releases'),
   h('a', { href: repo + '#privacy-and-provider-terms' }, 'Privacy & terms'),
