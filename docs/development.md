@@ -158,6 +158,17 @@ cargo test --release --locked hears_every_instrument -- --ignored --nocapture
 | `listening_performance` | Writing down a five-minute recording as a line and as chords, how soon it stops when cancelled, and the interface cost while and after it listens |
 | `hears_every_instrument` | The share of notes heard correctly from each built-in instrument and a synthetic voice |
 
+### Embedded models
+
+| Model | Trainable parameters | Used for |
+| --- | ---: | --- |
+| General note listener | 191,747 | Pitched recordings in the score |
+| Guitar listener | 191,747 | Guitar parts, including tablature |
+| Drum listener | 99,369 | Classifying attacks into nine drum sounds |
+| Tab suggestions | 45,895 | Harmony, melody and groove suggestions |
+
+The drum count excludes 788 normalization values and nine decision thresholds. The Tab file holds three networks. These small models ship with the Rust code that reads their weights. Parakeet and BS-RoFormer are external models. The built-in stem estimate uses signal processing.
+
 `src/dsp/transcribe.bin` holds the listener's 191,747 weights as little-endian 16-bit floats. `src/dsp/transcribe/ear.rs` measures the sound in four spectra at thirds of a semitone and `src/dsp/transcribe/net.rs` runs the network. Any change to what `ear.rs` measures needs a new training run. It learned only from rendered audio whose notes are known exactly: single notes from [NSynth](https://magenta.tensorflow.org/datasets/nsynth) (CC BY 4.0) arranged into lines and chords, plus drawn sung and bowed lines, played through random rooms, amplifiers and effects. Recordings labelled by people are used only for testing. `BAR` sets how sure Vibe must be to write a note and favors leaving one out over inventing one.
 
 Guitar parts use a second set of 191,747 weights in `src/dsp/guitar.bin`. It starts from the general listener and adds repeated strums, bends, clean EGFxSet electric guitar recordings and Groove drum backing. Guitar uses an onset threshold of 2.0. The score cache distinguishes guitar, other pitched parts and drums.
