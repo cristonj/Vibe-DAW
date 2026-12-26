@@ -858,7 +858,12 @@ fn a_kept_session_continues_only_its_own_conversation() -> Result<()> {
             panic!()
         };
         assert_eq!(p.message, (turns + 1).to_string());
-        assert!(job.submitted.load(SeqCst));
+        // The reply can arrive before the thread that wrote the request says so.
+        let end = Instant::now() + Duration::from_secs(10);
+        while !job.submitted.load(SeqCst) {
+            assert!(Instant::now() < end);
+            thread::sleep(Duration::from_millis(5));
+        }
     }
     Ok(())
 }
