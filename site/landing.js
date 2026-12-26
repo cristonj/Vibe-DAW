@@ -318,12 +318,7 @@ const swarm = shot => {
   };
 };
 
-// Scroll-driven showcase: zero buttons to click, zero scroll-trapping.
-// - 2-step stops wipe seamlessly from Before -> After under a glowing playhead
-//   as you scroll past them.
-// - 3–4 step stops glide into a sticky 3D card stack as you scroll down.
-// - The 8-agent swarm scrubs live 0/8 -> 8/8 with your scroll.
-// - Upcoming images pre-warm gently ahead of the viewport so nothing pops in.
+// The eight agents' song fills in with the scroll, and pictures load ahead of it.
 const clamp = (value, low = 0, high = 1) => Math.max(low, Math.min(high, value));
 const ease = t => t * t * (3 - 2 * t);
 (() => {
@@ -340,120 +335,30 @@ const ease = t => t * t * (3 - 2 * t);
   }, {rootMargin: '100% 0px'});
   document.querySelectorAll('img[loading="lazy"]').forEach(img => preload.observe(img));
 
-  const scrubbers = [];
-
-  // Eight agents write one song: scrub 0/8 -> 8/8 directly with scroll position.
-  for (const figure of document.querySelectorAll('figure.swarm')) {
-    const shot = figure.querySelector('.shot');
-    const scene = swarm(shot);
-    if (reduced.matches) {
-      scene.draw();
-      continue;
+  // Each part lands as the picture moves up the screen.
+  const shot = document.querySelector('.swarm .shot');
+  const scene = swarm(shot);
+  if (reduced.matches) {
+    scene.draw();
+    return;
+  }
+  let scheduled = 0;
+  const run = () => {
+    scheduled = 0;
+    const {top, bottom} = shot.getBoundingClientRect();
+    if (bottom < 0 || top > innerHeight) {
+      scene.stop();
+      return;
     }
-    scene.draw(0);
-    let maxReached = 0;
-    scrubbers.push(() => {
-      const r = shot.getBoundingClientRect();
-      const vh = innerHeight || 1;
-      if (r.bottom < 0 || r.top > vh) {
-        scene.stop();
-        return;
-      }
-      // Sweep 0 -> 1 as the top of the shot travels from 78% down to 28% of the screen.
-      const p = clamp((vh * .78 - r.top) / (vh * .5));
-      maxReached = Math.max(maxReached, p);
-      // Let users scrub backward slightly, or settle fully merged once past center.
-      const shown = p >= .98 ? undefined : p;
-      scene.draw(shown);
-    });
-  }
-
-  const wipeStops = new Set(['Autocomplete', 'Sheet music']);
-  const syncSizes = [];
-
-  for (const stop of document.querySelectorAll('.stops li')) {
-    const figures = [...stop.querySelectorAll(':scope > figure')];
-    if (figures.length === 2 && wipeStops.has(stop.dataset.mark) && !reduced.matches) {
-      // True Before -> After transformation: live scroll-driven glowing playhead wipe.
-      stop.classList.add('wipe-pair');
-      const [before, after] = figures;
-      after.classList.add('after');
-      const stage = document.createElement('div');
-      stage.className = 'wipe-stage';
-      const syncSize = () => {
-        const s = getComputedStyle(before);
-        stage.style.setProperty('--w', s.getPropertyValue('--w').trim() || '1280');
-        stage.style.setProperty('--h', s.getPropertyValue('--h').trim() || '768');
-      };
-      syncSizes.push(syncSize);
-      const needle = document.createElement('i');
-      needle.className = 'needle';
-      needle.setAttribute('aria-hidden', 'true');
-      const copy = document.createElement('div');
-      copy.className = 'wipe-copy';
-      const p1 = document.createElement('p');
-      p1.innerHTML = before.querySelector('figcaption')?.innerHTML || '';
-      const p2 = document.createElement('p');
-      p2.innerHTML = after.querySelector('figcaption')?.innerHTML || '';
-      copy.append(p1, p2);
-      stop.querySelector('h3').after(stage, copy);
-      stage.append(before, after, needle);
-      syncSize();
-      scrubbers.push(() => {
-        const r = stage.getBoundingClientRect();
-        const vh = innerHeight || 1;
-        if (r.bottom < -100 || r.top > vh + 100) return;
-        const center = r.top + r.height * .5;
-        const raw = clamp((vh * .72 - center) / (vh * .44));
-        const p = ease(raw);
-        stage.style.setProperty('--p', p.toFixed(4));
-        needle.style.opacity = Math.sin(p * Math.PI).toFixed(3);
-        stop.classList.toggle('flipped', p > .52);
-      });
-    } else if (figures.length >= 2) {
-      // Multi-screen story: sticky 3D card stack, numbered cleanly with zero buttons.
-      const stack = document.createElement('div');
-      stack.className = 'stack-list';
-      stop.querySelector('h3').after(stack);
-      figures.forEach((figure, i) => {
-        figure.style.setProperty('--step', i);
-        const tag = document.createElement('span');
-        tag.className = 'step-tag';
-        tag.textContent = `${i + 1} / ${figures.length}`;
-        figure.querySelector('figcaption')?.prepend(tag);
-        stack.append(figure);
-      });
-    }
-  }
-
-  if (scrubbers.length || syncSizes.length) {
-    let scheduled = 0;
-    const run = () => {
-      scheduled = 0;
-      for (const fn of scrubbers) fn();
-    };
-    const wake = () => {
-      if (!scheduled) scheduled = requestAnimationFrame(run);
-    };
-    addEventListener('scroll', wake, {passive: true});
-    addEventListener('resize', () => {
-      for (const fn of syncSizes) fn();
-      wake();
-    }, {passive: true});
-    run();
-  }
+    const progress = clamp((innerHeight * .78 - top) / (innerHeight * .5));
+    scene.draw(progress >= .98 ? undefined : progress);
+  };
+  const wake = () => scheduled ||= requestAnimationFrame(run);
+  addEventListener('scroll', wake, {passive: true});
+  addEventListener('resize', wake, {passive: true});
+  scene.draw(0);
+  run();
 })();
-
-// Light the sentence one word at a time, like the teleprompter.
-document.querySelectorAll('.spoken').forEach(line => {
-  const words = line.textContent.split(' ');
-  line.replaceChildren(...words.flatMap((word, i) => {
-    const span = document.createElement('span');
-    span.textContent = word;
-    span.style.setProperty('--i', i);
-    return [span, ' '];
-  }));
-});
 
 // Stars behind the open source section.
 (() => {
