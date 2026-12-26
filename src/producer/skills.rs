@@ -2,17 +2,15 @@
 //! the project or network are loaded. The musician's own skills in `~/.vibe/skills`
 //! stay out of the instruction layer and join a message only when it names them.
 //!
-//! Producer sees an index and reads individual procedures on demand.
 //! Nothing is injected because a keyword appeared: mentioning a genre must not
-//! pull in that genre's recipe. Only the musician's pinned focus and style, and
-//! facts about the request (a selected note, an attached excerpt), are forced.
+//! pull in that genre's recipe. A message has the ones the musician pinned or named.
 //!
 //! TASKS and STYLES indices are persisted in preferences. Append new entries;
 //! never reorder or remove existing ones.
 #[derive(Clone, Copy, Debug)]
 pub struct Guide {
     pub title: &'static str,
-    /// When the skill helps. Producer reads this to decide whether to use it.
+    /// When the skill helps, for the musician who picks it.
     pub when: &'static str,
     pub advice: &'static str,
 }
@@ -148,7 +146,6 @@ fn personal_skills_load_from_folders_and_never_enter_the_library() {
     assert_eq!(found[1].when, "Only on request.");
     assert_eq!(found[1].advice, "# Petty\nBe thorough.");
     assert!(load(&dir.path().join("missing")).is_empty());
-    assert!(!library().contains("Petty"));
 }
 
 const fn guide(title: &'static str, when: &'static str, advice: &'static str) -> Guide {
@@ -355,37 +352,10 @@ pub struct Skills {
 }
 
 impl Skills {
-    /// Guidance that is always included: the musician's pinned focus and style,
-    /// plus skills implied by facts of the request rather than its wording.
-    pub fn guides(self, note_selected: bool, audio: bool) -> Vec<Guide> {
-        let mut guides = vec![];
-        if note_selected || self.clip_only {
-            guides.push(SELECTION)
-        }
-        if audio {
-            guides.push(LISTEN)
-        }
-        if let Some(g) = self.focus.and_then(|i| TASKS.get(i))
-            && !guides.iter().any(|s| s.title == g.title)
-        {
-            guides.push(*g)
-        }
-        if let Some(g) = self.style.and_then(|i| STYLES.get(i)) {
-            guides.push(*g)
-        }
-        guides
+    /// The musician's pinned focus and style.
+    pub fn guides(self) -> Vec<Guide> {
+        let focus = self.focus.and_then(|i| TASKS.get(i));
+        let style = self.style.and_then(|i| STYLES.get(i));
+        focus.into_iter().chain(style).copied().collect()
     }
-}
-
-/// The whole library. Producer chooses.
-pub fn library() -> String {
-    let mut out = String::from(
-        "SKILL LIBRARY. Short procedures you may draw on. Decide yourself which, if any, fit this request; most requests need one or two, many need none. A genre word in the request is context, not an order to apply that style's recipe: blend, borrow from several, or ignore them when the musician's own material points elsewhere. Style notes are starting points, never templates. A message's guidance field holds the ones the musician chose.\n",
-    );
-    for (kind, list) in [("Task", TASKS), ("Style", STYLES)] {
-        for g in list {
-            out.push_str(&format!("- {kind} · {} — use when {}.\n", g.title, g.when));
-        }
-    }
-    out
 }

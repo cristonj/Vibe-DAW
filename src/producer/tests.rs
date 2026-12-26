@@ -72,32 +72,21 @@ fn listen_spots_need_a_change_or_named_versions() -> Result<()> {
 }
 
 #[test]
-fn producer_chooses_skills_and_only_pins_and_facts_are_forced() -> Result<()> {
-    let titles = |skills: Skills, note, audio| -> Vec<_> {
-        let guides = skills.guides(note, audio);
-        guides.iter().map(|g| g.title).collect()
-    };
-    assert!(titles(Skills::default(), false, false).is_empty());
-    assert_eq!(titles(Skills::default(), true, false), ["Selection"]);
-    assert_eq!(titles(Skills::default(), false, true), ["Listening"]);
+fn only_pinned_skills_are_forced() -> Result<()> {
+    let titles = |s: Skills| -> Vec<_> { s.guides().iter().map(|g| g.title).collect() };
+    assert!(titles(Skills::default()).is_empty());
     let pinned = Skills {
         focus: skills::TASKS.iter().position(|g| g.title == "Mix"),
         style: skills::STYLES.iter().position(|g| g.title == "Jazz"),
         clip_only: false,
     };
-    assert_eq!(titles(pinned, false, false), ["Mix", "Jazz"]);
-    // The instructions offer every skill, with when-to-use text.
+    assert_eq!(titles(pinned), ["Mix", "Jazz"]);
     for g in skills::TASKS.iter().chain(skills::STYLES) {
-        assert!(
-            INSTRUCTIONS.contains(&format!(" {} — use when ", g.title)),
-            "{}",
-            g.title
-        );
         assert!(!g.when.is_empty() && !g.advice.is_empty());
     }
     let p = request("Make a trap beat").prepare(None)?;
     // Mentioning a genre never forces its recipe.
-    assert_eq!(p.data["guidance"], serde_json::json!([]));
+    assert!(p.data.get("guidance").is_none());
     Ok(())
 }
 #[test]
@@ -112,7 +101,7 @@ fn personal_skills_reach_producer_only_when_named() -> Result<()> {
         );
     }
     for text in ["Be petty about the mix", "Open notes/petty"] {
-        assert_eq!(guidance(text)?, serde_json::json!([]));
+        assert!(guidance(text)?.is_null());
     }
     Ok(())
 }
@@ -127,7 +116,7 @@ fn instructions_are_separate_from_untrusted_data_and_obey_overrides() -> Result<
     let guidance = p.data["guidance"].as_array().unwrap();
     let titles: Vec<_> = guidance.iter().map(|g| g["title"].as_str()).collect();
     assert_eq!(titles, [Some("Mix"), Some("Jazz")]);
-    assert!(p.data["mode"].as_str().unwrap().starts_with("ASK."));
+    assert!(p.data["mode"].as_str().unwrap().starts_with("Read only."));
     assert!(p.data["excerpt"].is_null());
     assert!(
         p.parse(
@@ -295,7 +284,6 @@ fn listening_context_is_bounded_by_the_actual_render() -> Result<()> {
     assert_eq!(data["excerpt"]["seconds"], 1.25);
     assert_eq!(data["excerpt"]["end_beat"], 32.);
     assert!(data["excerpt"]["rms_dbfs"].as_f64().is_some_and(|n| n < 0.));
-    assert_eq!(data["guidance"][0]["title"], "Listening");
     r.audio = false;
     assert!(r.prepare(Some(&wav)).is_err());
     Ok(())
@@ -396,7 +384,7 @@ fn producer_automation_protects_unseen_points_and_omits_private_plugin_data() ->
     );
     assert_eq!(
         channel["vst3"][0],
-        serde_json::json!({"name":"My keys","insert":0,"instrument":true,"bypass":false})
+        serde_json::json!({"name":"My keys","insert":0,"instrument":true})
     );
     assert!(!data.to_string().contains(id) && !data.to_string().contains("45158"));
     for raw in [
@@ -462,35 +450,124 @@ fn sample_edits_round_trip_without_network_and_obey_thread_permissions() -> Resu
 }
 
 #[test]
-fn parallel_requests_merge_disjoint_edits_and_require_conflict_decisions() -> Result<()> {
-    use serde_json::json;
-    let mut req = request("Two agents");
+fn a_mistaken_edit_says_how_it_is_written() -> Result<()> {
+    use serde_json::{Value, json};
+    let req = request("Fix it");
     let prompt = req.prepare(None)?;
     let mut d = prompt.workspace(&req, Options::default(), false, &|| false, &|_| {});
-    let submit = json!({"op":"submit","requests":[
-        {"name":"Pulse","edits":[{"op":"tempo","bpm":112}]},
-        {"name":"Fast","edits":[{"op":"tempo","bpm":135}]},
-        {"name":"Words","edits":[{"op":"cue","start":3,"text":"Ready","lyric":false}]}
-    ]});
-    let r = d.call("mvc", &submit);
-    assert!(!r.failed, "{}", r.text);
-    for name in ["Pulse", "Words"] {
-        let r = d.call("mvc", &json!({"op":"merge","name":name}));
-        assert!(r.text.contains("\"merged\":true"), "{}", r.text);
-    }
-    let conflict = d.call("mvc", &json!({"op":"merge","name":"Fast"}));
-    assert!(
-        conflict.text.contains("\"merged\":false"),
-        "{}",
-        conflict.text
+    let mut say = |edit: Value| d.call("edit", &json!({"edits":[edit]})).text;
+    let wrong = say(json!({"op":"clip_move","clip":[0,0],"by":4}));
+    assert!(wrong.contains("clip_move clips start?"), "{wrong}");
+    let wrong = say(json!({"op":"delete_clip","clips":[[0,0]]}));
+    assert!(wrong.contains("clip_delete clips"), "{wrong}");
+    assert!(say(json!({"op":"polish"})).contains("Edits: track clip"));
+    // Only the edit that failed is sent again.
+    let kept = d.call(
+        "edit",
+        &json!({"edits":[{"op":"tempo","bpm":100},{"op":"mix","track":99,"pan":0},{"op":"tempo","bpm":104}]}),
     );
-    let result = d.finish("Two changes and one alternative")?;
-    assert_eq!(result.project.bpm, 112.);
-    assert_eq!(result.project.cues.len(), req.project.cues.len() + 1);
-    assert_eq!(result.actions.len(), 1);
-    req.ask = true;
-    let mut d = prompt.workspace(&req, Options::default(), false, &|| false, &|_| {});
-    assert!(d.call("mvc", &submit).failed);
+    assert!(
+        kept.failed && kept.text.contains(r#"\"edit\":1"#),
+        "{}",
+        kept.text
+    );
+    assert!(
+        d.call("edit", &json!({"fix":[{"edit":9,"op":null}]}))
+            .failed
+    );
+    d.call(
+        "edit",
+        &json!({"edits":[{"op":"mix","track":99,"pan":0},{"op":"tempo","bpm":104},{"op":"nonsense"}]}),
+    );
+    let fixed = d.call(
+        "edit",
+        &json!({"fix":[{"edit":0,"track":0,"width":0.5},{"edit":2,"op":null}]}),
+    );
+    assert!(!fixed.failed, "{}", fixed.text);
+    // One bad question leaves the others their answers.
+    let asked = d.call(
+        "inspect",
+        &json!({"queries":[{"get":"pitch"},{"get":"plugins"}]}),
+    );
+    assert!(
+        !asked.failed && asked.text.contains("installed"),
+        "{}",
+        asked.text
+    );
+    let mut say = |edit: Value| d.call("edit", &json!({"edits":[edit]})).text;
+    // Notes read back the way they were shown.
+    let right = say(json!({"op":"patch","track":0,"clip":0,"add":[[60,0,1,0.5],[64,0,1]]}));
+    assert!(right.contains("add 2"), "{right}");
+    let add = json!([[60, 0, 1, 127], [64, 5000, 1, 64]]);
+    let late = say(json!({"op":"patch","track":0,"clip":0,"add":add}));
+    assert!(late.contains("[64, 5000, 1, 0.50"), "{late}");
+    // A trimmed clip can still be moved in the same call, and any drum plays.
+    let call = json!({"edits":[{"op":"clip_trim","clips":[[0,0]],"from":2,"to":4},
+        {"op":"clip_move","clips":[[0,0]],"start":100},
+        {"op":"track","name":"Ride","sound":"drums"},
+        {"op":"drums","track":req.project.tracks.len(),"name":"Ride","start":0,"lanes":{"\"51\"":"x...x...x...x..."}}]});
+    let kept = d.call("edit", &call);
+    assert!(!kept.failed, "{}", kept.text);
+    let song = d.finish("Fixed")?.project;
+    assert_eq!((song.bpm, song.tracks[0].fx.width), (104., 0.5));
+    Ok(())
+}
+#[test]
+fn one_id_brings_a_whole_instrument() {
+    let rows = sampling::catalog("upright piano sustains");
+    let whole = |r: &&serde_json::Value| r[3].as_str().is_some_and(|s| s.contains("whole"));
+    assert!(
+        rows.len() <= 14 && rows.iter().find(whole).is_some(),
+        "{rows:?}"
+    );
+    let mut names: Vec<_> = rows.iter().map(|r| r[1].to_string()).collect();
+    names.dedup();
+    assert_eq!(names.len(), rows.len());
+    // A real piano's lowest key. The files call it A-1.
+    let knight = |r: &&serde_json::Value| r[1].as_str().is_some_and(|s| s.contains("Knight"));
+    let row = rows.iter().find(knight).unwrap();
+    assert_eq!(row[3], "whole instrument, A0–C8");
+    // It was played at two strengths. The softer one is a whisper.
+    assert!(row[1].as_str().unwrap().contains("vl2"), "{row}");
+    // Notes above the highest bass recording are played from it, not from the one below.
+    let bass = sample_catalog::RECORDINGS
+        .iter()
+        .find(|r| r.id == "bass-e1");
+    let mut bass = sampling::relatives(bass.unwrap());
+    bass.sort_by_key(|r| r.root);
+    let picked = sampling::spread(&bass, 36, 51);
+    let roots: Vec<_> = picked.iter().filter_map(|r| r.root).collect();
+    assert_eq!(roots, [36, 40, 43, 45]);
+    let pianos = sampling::catalog("kawai sustains");
+    let kawai = |r: &&serde_json::Value| r[1].as_str().is_some_and(|s| s.contains("GPiano sus"));
+    assert_eq!(pianos.iter().filter(kawai).count(), 1, "{pianos:?}");
+}
+#[test]
+fn cue_remembers_what_it_is_told_to() -> Result<()> {
+    use serde_json::json;
+    let mut req = request("Dry drums from now on");
+    let options = Options::default();
+    let memory = options.memory.clone();
+    let mut prompt = req.prepare(None)?;
+    let mut d = prompt.workspace(&req, options, false, &|| false, &|_| {});
+    let note = json!({"about":"song","name":"Drums","text":"Keep them dry"});
+    assert!(!d.call("remember", &note).failed);
+    let read = d.call(
+        "inspect",
+        &json!({"queries":[{"get":"memory","name":"drums"}]}),
+    );
+    assert!(read.text.contains("Keep them dry"));
+    assert!(
+        d.call("remember", &json!({"about":"me","name":"x","text":"y"}))
+            .failed
+    );
+    req.prompt = "Again".into();
+    let options = Options {
+        memory,
+        ..Default::default()
+    };
+    prompt.configure(&options, false);
+    assert_eq!(prompt.data["memory"]["song"]["drums"], "Keep them dry");
     Ok(())
 }
 
@@ -529,25 +606,23 @@ fn remix_video_attachment() -> Result<()> {
 }
 
 #[test]
-fn inspect_recording_score_and_reference_without_edits() -> Result<()> {
+fn inspect_recording_and_score_without_edits() -> Result<()> {
     let mut req = request("Check this recording");
     req.ask = true;
     let prompt = req.prepare(None)?;
     let mut draft = prompt.workspace(&req, Options::default(), false, &|| false, &|_| {});
-    let result=draft.call("inspect",&serde_json::json!({"queries":[{"get":"score","tracks":[0],"first":1,"last":2},{"get":"audition","source":"guitar-e3"},{"get":"reference","topic":"place"}]}));
+    let result=draft.call("inspect",&serde_json::json!({"queries":[{"get":"score","tracks":[0],"first":1,"last":2},{"get":"audition","source":"guitar-e3"}]}));
     assert!(!result.failed, "{}", result.text);
-    assert!(result.wav.is_none());
+    assert!(result.wavs.is_empty());
     let data: serde_json::Value = serde_json::from_str(&result.text)?;
     let rows = &data["results"];
     assert_eq!(rows[0]["ticks_per_beat"], 24, "{}", rows[0]);
     assert_eq!(rows[1]["catalog_midi"], 52);
     assert_eq!(rows[1]["audio_attached"], false);
-    assert!(rows[2].as_str().unwrap().contains("project-2"));
     assert_eq!(draft.finish("Checked")?.project, req.project);
-    assert!(!INSTRUCTIONS.contains("guitar-g4"));
-    // The list of controls is a third of it. It spares four lookups before a show.
-    assert!(INSTRUCTIONS.len() < 37000);
-    println!("Base instruction bytes {}", INSTRUCTIONS.len());
+    // All of it is here, so there is nothing to look up. Keep it to one page.
+    assert!(INSTRUCTIONS.len() < 10_500, "{}", INSTRUCTIONS.len());
+    assert!(!INSTRUCTIONS.contains("{PLACES}") && !INSTRUCTIONS.contains("{MOST_STEPS}"));
     Ok(())
 }
 #[test]
@@ -556,4 +631,21 @@ fn sample_search_prefers_exact_sources_and_corrected_roots() {
     let row = &sampling::catalog("vcsl-9c45488360f1b7")[0];
     assert_eq!(row[2], 84);
     assert!(row[1].as_str().unwrap().contains("C6"));
+}
+
+#[test]
+fn an_empty_reply_keeps_finished_edits() -> Result<()> {
+    let req = request("Slower");
+    let prompt = req.prepare(None)?;
+    let start = || prompt.workspace(&req, Options::default(), false, &|| false, &|_| {});
+    assert!(start().finish("").is_err());
+    let mut draft = start();
+    draft.call(
+        "edit",
+        &serde_json::json!({"edits":[{"op":"tempo","bpm":90}]}),
+    );
+    let done = draft.finish("")?;
+    assert_eq!(done.project.bpm, 90.);
+    assert!(!done.message.is_empty());
+    Ok(())
 }

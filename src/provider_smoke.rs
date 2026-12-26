@@ -96,107 +96,6 @@ fn live_chatgpt_reply() {
     turnaround(Provider::OpenAI, false);
 }
 #[test]
-#[ignore = "sends the built-in demo through the signed-in ChatGPT plan"]
-fn live_chatgpt_edit() {
-    edits(Provider::OpenAI)
-}
-#[test]
-#[ignore = "sends the built-in demo through the signed-in Google plan"]
-fn live_gemini_edit() {
-    edits(Provider::Google)
-}
-/// Set VIBE_SMOKE_EXE to a built Vibe, which the client starts for its tools.
-fn edits(provider: Provider) {
-    use crate::model::Sound;
-    use std::sync::mpsc::RecvTimeoutError;
-    let c = selected(provider);
-    let audio = std::env::var("VIBE_SMOKE_AUDIO").is_ok_and(|v| v == "1");
-    assert!(!audio || c.audio, "Selected model has no audio");
-    let project = Project::demo();
-    let mut request = Request {
-        attachments: vec![],
-        focus: Default::default(),
-        project: project.clone(),
-        track: 0,
-        clip: None,
-        note: None,
-        skills: Default::default(),
-        beat: 0., screen: String::new(),
-        audio,
-        ask: false,
-        history: vec![],
-        conversation: Some((1, 0)),
-        prompt: "Add two new tracks for bar 1 only. Give the pluck and lead one short note each that fits the opening chord. Leave everything else alone.".into(),
-    };
-    let started = Instant::now();
-    let job = Job::start(provider, Some(request.clone()), Some(c.clone()));
-    let mut last = None;
-    let reply = loop {
-        match job.result.recv_timeout(Duration::from_millis(100)) {
-            Ok(Ok(Output::Reply(reply))) => break reply,
-            Ok(Ok(_)) => panic!("No reply"),
-            Ok(Err(e)) => panic!("Provider operation failed. {e}"),
-            Err(RecvTimeoutError::Timeout) if started.elapsed() < Duration::from_secs(300) => {
-                let activity = job.activity();
-                if last != Some(activity.stage) {
-                    println!("{:.2}s {activity:?}", started.elapsed().as_secs_f32());
-                    last = Some(activity.stage);
-                }
-            }
-            Err(e) => panic!("Live diagnostic ended. {e}"),
-        }
-    };
-    let milestones = job.milestones();
-    println!(
-        "Final activity {:?}. Recent stages {milestones:?}",
-        job.activity()
-    );
-    assert!(job.activity().output_chars > 0);
-    assert_eq!(job.activity().stage, "Checking response");
-    assert!(
-        milestones
-            .iter()
-            .any(|(label, _)| *label == "Editing the draft")
-    );
-    reply.project.validate().unwrap();
-    assert!(!reply.message.trim().is_empty());
-    let (before, added) = reply.project.tracks.split_at(project.tracks.len());
-    assert_eq!(before, project.tracks.as_slice());
-    assert_eq!(added.len(), 2);
-    for sound in [Sound::Pluck, Sound::Lead] {
-        let part = added
-            .iter()
-            .find(|t| t.sound == sound)
-            .expect("Missing part");
-        assert_eq!(part.clips.len(), 1);
-        assert_eq!(part.clips[0].notes.len(), 1);
-        assert!(part.clips[0].end() <= 4.);
-    }
-    println!(
-        "{provider:?} proposed playable pluck and lead clips in {:.2}s, audio={audio}. {} changes for review.",
-        started.elapsed().as_secs_f32(),
-        reply.changes.len()
-    );
-    // The same client continues, so this should start much sooner.
-    let started = Instant::now();
-    request.project = reply.project;
-    request.conversation = Some((1, 1));
-    request.history = vec![(request.prompt, reply.message)];
-    request.prompt = "Make the new lead note an octave lower.".into();
-    let pitch = |p: &Project| p.tracks[p.tracks.len() - 1].clips[0].notes[0].pitch;
-    let before = pitch(&request.project);
-    let Output::Reply(next) = wait(Job::start(provider, Some(request), Some(c))) else {
-        panic!("No reply")
-    };
-    println!(
-        "Follow-up in {:.2}s. {:?} {}",
-        started.elapsed().as_secs_f32(),
-        next.changes,
-        next.message
-    );
-    assert!(!next.changes.is_empty() && before != pitch(&next.project));
-}
-#[test]
 #[ignore = "sends one synthetic text request using the signed-in Google plan"]
 fn live_gemini_reply() {
     turnaround(Provider::Google, false);
@@ -211,182 +110,171 @@ fn native_audio_turns() {
     });
 }
 
+/// What `live_tasks` asks for, in the words musicians use, and the song it starts from.
+const TASKS: [(&str, &str, &str); 10] = [
+    ("new", "empty", "make something lofi hip hop"),
+    (
+        "samples",
+        "demo",
+        "can you find samples to use instead of the midi instruments",
+    ),
+    (
+        "extend",
+        "demo",
+        "extend it, make the intro build slower and have a bigger payoff",
+    ),
+    ("lyrics", "demo", "write and fit some lyrics"),
+    ("balance", "loud", "Rebalance all the tracks as needed"),
+    (
+        "stutter",
+        "recording",
+        "at bar 3 can the recording stutter out, and put more reverb on the last bit",
+    ),
+    (
+        "remix",
+        "recording",
+        "remix this into something really new and fresh and techno, kinda hard",
+    ),
+    (
+        "nudge",
+        "demo",
+        "move the last glass motif a little later, it sounds misplaced",
+    ),
+    ("show", "demo", "show me how to export as a wav"),
+    // Only hearing can answer this. They are a pipe organ, an electric guitar and a clap.
+    (
+        "hear",
+        "takes",
+        "I forgot to name these. what's playing in take 1, 2 and 3?",
+    ),
+];
+fn song(kind: &str) -> Project {
+    let mut p = Project::demo();
+    match kind {
+        "empty" => return Project::default(),
+        "loud" => {
+            p.tracks[0].volume_db = 5.;
+            p.tracks[1].volume_db = -20.;
+            p.tracks[2].volume_db = 3.;
+            p.tracks[3].volume_db = 4.;
+        }
+        "takes" => {
+            use crate::producer::{sample_catalog::RECORDINGS, sample_sources::load};
+            p = Project::default();
+            for (i, id) in ["vcsl-e1edb88fdb7768", "guitar-e3", "clap"]
+                .into_iter()
+                .enumerate()
+            {
+                let item = RECORDINGS.iter().find(|r| r.id == id).unwrap();
+                let sound = load(item, &|| false).unwrap();
+                let name = format!("Take {}", i + 1);
+                let mut clip = crate::model::Clip::new(&name, i as f32 * 8., 8.);
+                clip.length = clip.length.min(sound.seconds() * p.bpm / 60.);
+                clip.sample = Some(i);
+                let sample = crate::files::Sample::from_frames(sound.frames.to_vec(), sound.rate);
+                p.samples.push(sample.unwrap());
+                let mut take = crate::model::Track::new(&name, crate::model::Sound::Audio);
+                take.clips.push(clip);
+                p.tracks.push(take);
+            }
+        }
+        "recording" => {
+            let frames = crate::audio::render_range(&p, 0., 16., None, true, &|| false).unwrap();
+            let sample = crate::files::Sample::from_frames(frames, crate::audio::EXPORT_RATE);
+            let mut clip = crate::model::Clip::new("Band take", 0., 16.);
+            clip.sample = Some(p.samples.len());
+            p.samples.push(sample.unwrap());
+            let mut take = crate::model::Track::new("Band take", crate::model::Sound::Audio);
+            take.clips.push(clip);
+            p.tracks = vec![take];
+        }
+        _ => {}
+    }
+    p.validate().unwrap();
+    p
+}
+/// Has a real model do one everyday task and writes where the time went, so prompts and tools
+/// can be compared. `VIBE_TASK` names it, `VIBE_TASK_OUT` a folder for the report and song.
 #[test]
-#[ignore = "uses the signed-in ChatGPT plan and downloads CC0 recordings for a new blank project"]
-fn live_sample_production() -> anyhow::Result<()> {
-    let provider = Provider::OpenAI;
+#[ignore = "sends one music task through a signed-in plan"]
+fn live_tasks() {
+    use crate::providers::tools::CALLS;
+    let name = std::env::var("VIBE_TASK").expect("Set VIBE_TASK");
+    let (_, kind, prompt) = TASKS
+        .into_iter()
+        .find(|t| t.0 == name)
+        .expect("No such task");
+    let provider = match std::env::var("VIBE_SMOKE_PROVIDER").as_deref() {
+        Ok("openai") => Provider::OpenAI,
+        Ok("claude") => Provider::Claude,
+        _ => Provider::Google,
+    };
     let c = selected(provider);
-    let request=Request {
+    let project = song(kind);
+    let request = Request {
         attachments: vec![],
         focus: Default::default(),
-        project: Project::default(), track:0, clip:None, note:None, skills:Default::default(),
-        beat:0., screen:String::new(), audio:false, ask:false, history:vec![],conversation:None,
-        prompt:std::env::var("VIBE_SMOKE_BRIEF").unwrap_or_else(|_|"Make an emo rock beat with a chopped electric guitar sample and half-time drums. Use actual samples, not just MIDI.".to_owned())
+        project: project.clone(),
+        track: 0,
+        clip: None,
+        note: None,
+        skills: Default::default(),
+        beat: 0.,
+        screen: "Arrangement".into(),
+        audio: false,
+        ask: false,
+        history: vec![],
+        conversation: Some((1, 0)),
+        prompt: prompt.into(),
     };
-    let started = Instant::now();
-    let job = Job::start(provider, Some(request), Some(c));
-    let mut last = None;
+    let model = c.model.clone();
+    let start = Instant::now();
+    // The app lets Cue listen by default. `VIBE_TASK_DEAF` shows what hearing is worth.
+    let options = crate::producer::Options {
+        listen: std::env::var_os("VIBE_TASK_DEAF").is_none(),
+        ..Default::default()
+    };
+    let job = Job::with_options(provider, Some(request), Some(c), options);
     let result = loop {
-        match job.result.recv_timeout(Duration::from_millis(160)) {
-            Ok(result) => break result?,
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                if started.elapsed() < Duration::from_secs(600) =>
-            {
-                let stage = job.activity().stage;
-                if last != Some(stage) {
-                    println!("{:.1}s {stage}", started.elapsed().as_secs_f32());
-                    last = Some(stage)
-                }
-            }
-            _ => anyhow::bail!("No response in the diagnostic window"),
+        // Nobody is at the screen, so answer as a musician with no preference would.
+        if let Some((guide, reply)) = job.board().take_guide() {
+            let _ = reply.send(Ok(format!("Showing {}.", guide.title())));
+        }
+        if job.board().question().is_some() {
+            job.board().answer("Whatever you think is best");
+        }
+        if let Ok(result) = job.result.recv_timeout(Duration::from_millis(20)) {
+            break result;
+        }
+        if start.elapsed() > Duration::from_secs(600) {
+            break Err(anyhow::anyhow!("Still going after ten minutes"));
         }
     };
-    let Output::Reply(proposal) = result else {
-        anyhow::bail!("No proposal")
-    };
-    let project = proposal.project;
-    project.validate()?;
-    let clips = project
-        .tracks
+    let wall = start.elapsed().as_secs_f32();
+    let calls = CALLS.lock().unwrap();
+    let tools: f32 = calls.iter().map(|c| c.took.as_secs_f32()).sum();
+    let trace: Vec<_> = calls
         .iter()
-        .flat_map(|t| t.clips.iter())
-        .filter(|c| c.sample.is_some())
-        .count();
-    println!(
-        "{} tracks, {} sample clips, {} embedded recordings",
-        project.tracks.len(),
-        clips,
-        project.samples.len()
-    );
-    assert!(
-        clips > 0
-            && project
-                .samples
-                .iter()
-                .any(|s| s.peak(0, s.frames.len()) > 0.01),
-        "Missing audible samples"
-    );
-    let tmp = tempfile::tempdir()?;
-    let dir = std::env::var_os("VIBE_SMOKE_OUTPUT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| tmp.path().to_owned());
-    let song = dir.join("sample-production.vibe");
-    let wav = dir.join("sample-production.wav");
-    anyhow::ensure!(
-        !song.exists() && !wav.exists(),
-        "Use a fresh output directory"
-    );
-    crate::files::save(&project, &song)?;
-    let (loaded, _) = crate::files::load(&song)?;
-    assert_eq!(loaded.samples.len(), project.samples.len());
-    crate::audio::export(&loaded, &wav)?;
-    println!(
-        "Saved, reopened and exported {} bytes",
-        std::fs::metadata(wav)?.len()
-    );
-    Ok(())
-}
-
-/// Prints what Producer proposes for a few open-ended briefs so prompt changes can
-/// be compared by ear and by simple signals of generic output. Asserts nothing about taste.
-#[test]
-#[ignore = "sends three creative briefs through the signed-in ChatGPT plan"]
-fn live_prompt_eval() {
-    let briefs: [(&str, bool); 3] = [
-        ("Make a dark trap beat.", false),
-        ("Write a lo-fi loop with a jazzy feel.", false),
-        ("The hook feels generic. Make it more interesting.", true),
-    ];
-    let only = std::env::var("VIBE_EVAL_ONLY").ok();
-    for (i, (brief, demo)) in briefs.into_iter().enumerate() {
-        if only.as_deref().is_some_and(|o| o != i.to_string()) {
-            continue;
+        .map(|c| {
+            serde_json::json!({"at":(c.began - start).as_secs_f32(),"took":c.took.as_secs_f32(),
+                "tool":c.tool,"args":c.args,"failed":c.failed,"answer":c.answer})
+        })
+        .collect();
+    let spent = *crate::providers::ledger::SPENT.lock().unwrap();
+    let mut report = serde_json::json!({"task":name,"model":model,"wall":wall,"tools":tools,"spent":spent,
+        "calls":trace,"instructions":crate::producer::INSTRUCTIONS.len()});
+    let dir =
+        std::path::PathBuf::from(std::env::var_os("VIBE_TASK_OUT").expect("Set VIBE_TASK_OUT"));
+    match result {
+        Ok(Output::Reply(reply)) => {
+            report["message"] = serde_json::json!(reply.message);
+            report["changes"] = serde_json::json!(reply.changes);
+            report["checks"] = serde_json::json!(reply.checks);
+            crate::files::save(&reply.project, &dir.join(format!("{name}.vibe"))).unwrap();
         }
-        let c = selected(Provider::OpenAI);
-        let project = if demo {
-            Project::demo()
-        } else {
-            Project::default()
-        };
-        let request = Request {
-            attachments: vec![],
-            focus: Default::default(),
-            project: project.clone(),
-            track: 0,
-            clip: None,
-            note: None,
-            skills: Default::default(),
-            beat: 0.,
-            screen: String::new(),
-            audio: false,
-            ask: false,
-            history: vec![],
-            conversation: None,
-            prompt: brief.into(),
-        };
-        let started = Instant::now();
-        let reply = match Job::start(Provider::OpenAI, Some(request), Some(c))
-            .result
-            .recv_timeout(Duration::from_secs(600))
-        {
-            Ok(Ok(Output::Reply(r))) => r,
-            other => {
-                println!(
-                    "\n### {brief}\nFAILED {:?}",
-                    other.err().map(|e| e.to_string()).or(Some("error".into()))
-                );
-                continue;
-            }
-        };
-        let p = &reply.project;
-        println!(
-            "\n### {brief}\n{:.0}s · {} changes · {} BPM (was {}) · meter {:?}\n> {}",
-            started.elapsed().as_secs_f32(),
-            reply.changes.len(),
-            p.bpm,
-            project.bpm,
-            p.meter,
-            reply.message.replace('\n', "\n> ")
-        );
-        for (t, track) in p.tracks.iter().enumerate() {
-            if project.tracks.get(t) == Some(track) {
-                continue;
-            }
-            let notes: Vec<_> = track.clips.iter().flat_map(|c| c.notes.iter()).collect();
-            let mut vel: Vec<u32> = notes
-                .iter()
-                .map(|n| (n.velocity * 100.).round() as u32)
-                .collect();
-            vel.sort();
-            vel.dedup();
-            let off_grid = notes
-                .iter()
-                .filter(|n| ((n.start * 2.).fract()).abs() > 1e-3)
-                .count();
-            let clips: Vec<_> = track
-                .clips
-                .iter()
-                .map(|c| {
-                    c.notes
-                        .iter()
-                        .map(|n| (n.pitch, (n.start * 100.) as i32))
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            let mut unique = clips.clone();
-            unique.sort();
-            unique.dedup();
-            println!(
-                "- {} ({:?}): {} clips ({} distinct), {} notes, {} velocities, {} off the 8th grid, samples {}",
-                track.name,
-                track.sound,
-                track.clips.len(),
-                unique.len(),
-                notes.len(),
-                vel.len(),
-                off_grid,
-                track.clips.iter().filter(|c| c.sample.is_some()).count()
-            );
-        }
+        Ok(_) => report["error"] = serde_json::json!("No reply"),
+        Err(e) => report["error"] = serde_json::json!(format!("{e:#}")),
     }
+    std::fs::write(dir.join(format!("{name}.json")), report.to_string()).unwrap();
+    println!("{name}: {wall:.1}s, {tools:.1}s in {} calls", calls.len());
 }

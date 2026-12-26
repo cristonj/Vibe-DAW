@@ -406,23 +406,24 @@ fn whoever_asks_to_be_shown_is_shown_at_once() {
     assert!(answer.try_recv().unwrap().is_ok() && h.studio.dock == Dock::Mixer);
 }
 #[test]
-fn everything_the_instructions_highlight_is_there_to_point_at() {
+fn what_the_instructions_show_is_there_to_point_at() {
     let mut h = long(1440., 900., 1.);
     h.studio.project = Project::demo();
-    let text = include_str!("../../producer/showing.md");
-    let mut found = 0;
-    for line in text.lines().filter(|l| l.starts_with("{\"action\":\"show")) {
-        let mut show: Value = serde_json::from_str(line).unwrap();
-        show.as_object_mut().unwrap().remove("action");
-        let lights = show["highlight"].as_array().map_or(0, Vec::len);
+    let example = crate::producer::INSTRUCTIONS
+        .split("{\"action\":\"show\"")
+        .nth(1);
+    let example = example.unwrap().split(". ").next().unwrap();
+    let mut show: Value = serde_json::from_str(&format!("{{\"action\":\"show\"{example}")).unwrap();
+    show.as_object_mut().unwrap().remove("action");
+    let more = json!({"place":"mixer","highlight":[{"control":"Pan","track":0},{"control":"Volume","track":1}]});
+    for show in [show, more] {
+        let lights = show["highlight"].as_array().unwrap().len();
         let said = h.go(show).unwrap();
-        assert!(!said.contains("could not"), "{line}: {said}");
-        assert!(h.studio.guide_lit().len() >= lights, "{line}");
-        found += lights;
+        assert!(!said.contains("could not"), "{said}");
+        assert!(h.studio.guide_lit().len() >= lights);
         h.studio.guide_close(&h.ctx.clone());
         h.tick(vec![]);
     }
-    assert!(found > 4);
 }
 #[test]
 fn an_unanswered_question_soon_lets_producer_go_on_in_words() {

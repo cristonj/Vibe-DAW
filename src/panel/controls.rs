@@ -129,7 +129,7 @@ fn insert_menu(ui: &mut Ui, a: &mut Producer, s: &ContextSelection<'_>) {
                 .clip
                 .and_then(|j| s.project.tracks.get(s.track)?.clips.get(j))
                 .filter(|c| c.sample.is_none());
-            let guides = a.active_skills().guides(s.note.is_some(), a.audio);
+            let guides = a.active_skills().guides();
             skills_menu(
                 ui,
                 a,

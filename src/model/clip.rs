@@ -213,8 +213,13 @@ impl Clip {
                     && (MIN_NOTE_BEATS..=MAX_BEATS).contains(&n.duration)
                     && (0.0..=1.).contains(&n.velocity)
                     && n.color <= NOTE_COLORS,
-                "Invalid note in {}",
-                self.name
+                "Note [{}, {}, {}, {}] does not fit in {}. It needs a pitch up to 127, a start inside the clip's {} beats and a velocity from 0 to 1",
+                n.pitch,
+                n.start,
+                n.duration,
+                n.velocity,
+                self.name,
+                self.length
             );
         }
         Ok(())

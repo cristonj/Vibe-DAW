@@ -2,7 +2,7 @@
 //! them. No provider-supplied URL, shell command, file path or credential.
 use super::{
     online,
-    sample_catalog::{RECORDINGS, STARTERS},
+    sample_catalog::{RECORDINGS, Recording, STARTERS},
     sample_render::{self, Hit},
     sample_sources,
 };
@@ -14,7 +14,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     collections::HashMap,
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -103,6 +103,40 @@ impl<'a> Sampler<'a> {
         self.owed.extend(credit);
         Ok((sample, origin))
     }
+    /// Recordings of the instrument `source` belongs to, close enough together for the notes
+    /// from `low` to `high`, and the instrument's name.
+    pub fn instrument(&mut self, source: &str, low: u8, high: u8) -> Result<(String, Notes)> {
+        let one = RECORDINGS.iter().find(|r| r.id == source);
+        let one = one.context("Only library recordings have a whole instrument. Give samples as [[source, root note]]")?;
+        let (name, mut all) = (instrument(one.name), relatives(one));
+        all.retain(|r| r.root.is_some());
+        ensure!(
+            !all.is_empty(),
+            "{name} has no pitch. Give samples as [[source, note]]"
+        );
+        all.sort_by_key(|r| r.root);
+        let picked = spread(&all, low, high);
+        (self.progress)("Finding recordings");
+        let missing: Vec<_> = picked
+            .iter()
+            .filter(|r| !self.cache.contains_key(r.id))
+            .collect();
+        ensure!(
+            self.cache.len() + missing.len() < MAX_SOURCES,
+            "This request has loaded all the recordings it can"
+        );
+        let cancel = self.cancel;
+        let loaded =
+            crate::parallel::passages(missing.clone(), |r| sample_sources::load(r, cancel));
+        for (r, sample) in missing.into_iter().zip(loaded) {
+            let label = format!("{} · {} · CC0", r.name, r.source);
+            self.cache.insert(r.id.into(), (sample?, label, None));
+        }
+        let notes = picked
+            .iter()
+            .filter_map(|r| Some((r.id.to_owned(), r.root?)));
+        Ok((name, notes.collect()))
+    }
     /// Keeps the credits its new recordings ask for with the song.
     pub fn credit(&mut self, p: &mut Project) {
         for line in self.owed.drain(..) {
@@ -122,13 +156,10 @@ impl<'a> Sampler<'a> {
         } = part;
         let t = p.tracks.get_mut(track).context("Missing audio track")?;
         ensure!(
-            t.sound == Sound::Audio
-                && start >= 0.
-                && length >= 0.01
-                && start + length <= MAX_BEATS
-                && t.fits(start, length, None),
-            "Sample clips need empty space on an audio track"
+            t.sound == Sound::Audio && start >= 0. && length >= 0.01,
+            "Sample clips go on an audio track and last at least 0.01 beats"
         );
+        super::room(t, &p.meter, start, length)?;
         ensure!(
             !(self.cancel)() && self.rendered.fetch_add(1, Ordering::Relaxed) < MAX_RENDERS,
             "Cancelled, or this request has made {MAX_RENDERS} sample clips. More fit in the next message"
@@ -178,6 +209,78 @@ pub(super) struct Part {
     hits: Vec<Hit>,
 }
 
+/// Recordings and the note each was played at.
+pub(super) type Notes = Vec<(String, u8)>;
+/// A recording's name without its note and which take it was, so the same for every
+/// recording of one instrument played one way.
+fn instrument(name: &str) -> String {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let take = |w: &str| w.to_lowercase().strip_prefix("rr").is_some_and(digits);
+    let note = |w: &str| {
+        let rest = w
+            .strip_prefix(|c| matches!(c, 'A'..='G'))
+            .unwrap_or_default();
+        let rest = rest.strip_prefix(['#', 'b']).unwrap_or(rest);
+        digits(rest.strip_prefix('-').unwrap_or(rest))
+    };
+    let words = name.split_whitespace().filter(|w| !take(w) && !note(w));
+    words.collect::<Vec<_>>().join(" ")
+}
+/// Enough of an instrument's recordings, sorted by root, for the notes from `low` to `high`.
+pub(super) fn spread(all: &[&'static Recording], low: u8, high: u8) -> Vec<&'static Recording> {
+    let from = all.partition_point(|r| r.root <= Some(low)).max(1) - 1;
+    let to = all.partition_point(|r| r.root < Some(high)) + 1;
+    let near = &all[from..to.clamp(from + 1, all.len())];
+    let mut picked: Vec<&Recording> = vec![];
+    for (i, r) in near.iter().enumerate() {
+        // A recording sounds natural a tone or so either way. Notes above the last one have
+        // no other, so it always counts.
+        let apart = |n: u8| {
+            picked
+                .last()
+                .is_none_or(|last| r.root >= last.root.map(|root| root + n))
+        };
+        if apart(3) || (i + 1 == near.len() && apart(1)) {
+            picked.push(r);
+        }
+    }
+    picked
+}
+type Family = (&'static str, String);
+/// Every recording by its instrument.
+static INSTRUMENTS: LazyLock<HashMap<Family, Vec<&'static Recording>>> = LazyLock::new(|| {
+    let mut all: HashMap<Family, Vec<_>> = HashMap::new();
+    for r in RECORDINGS.iter() {
+        all.entry((r.source, instrument(r.name)))
+            .or_default()
+            .push(r);
+    }
+    all
+});
+pub(super) fn relatives(r: &Recording) -> Vec<&'static Recording> {
+    let family = (r.source, instrument(r.name));
+    INSTRUMENTS.get(&family).cloned().unwrap_or_default()
+}
+
+/// How hard it was played, from the `v2` or `vl2` in its name, and the name without that.
+fn strength(name: &str) -> (Option<u8>, String) {
+    let level = |w: &str| w.strip_prefix("vl").or(w.strip_prefix('v'))?.parse().ok();
+    let words = name.split_whitespace().filter(|w| level(w).is_none());
+    let plain = words.collect::<Vec<_>>().join(" ");
+    (name.split_whitespace().find_map(level), plain)
+}
+/// The same instrument played at a usual strength. The softest takes are whispers.
+fn typical(r: &'static Recording) -> &'static Recording {
+    let (_, plain) = strength(&instrument(r.name));
+    let same = |(source, name): &Family| *source == r.source && strength(name).1 == plain;
+    let takes = INSTRUMENTS.iter().filter(|(family, _)| same(family));
+    let mut takes: Vec<_> = takes.map(|(_, all)| all[0]).collect();
+    takes.sort_by_key(|r| strength(r.name).0);
+    takes[takes.len() / 2]
+}
+
+/// `[source, name, root]` per recording. An instrument recorded note by note is one row, with
+/// its range.
 pub(super) fn catalog(request: &str) -> Vec<serde_json::Value> {
     let lower = request.to_lowercase();
     let words: Vec<_> = lower.split_whitespace().take(12).collect();
@@ -217,11 +320,30 @@ pub(super) fn catalog(request: &str) -> Vec<serde_json::Value> {
         matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         matches.into_iter().map(|(_, r)| r).collect()
     };
-    if !words.is_empty() {
-        rows.truncate(32);
-    }
-    rows.iter()
-        .map(|r| serde_json::json!([r.id, r.name, r.root]))
+    let mut seen = std::collections::HashSet::new();
+    rows.retain(|r| {
+        let new = seen.insert((r.source, strength(&instrument(r.name)).1));
+        new || relatives(r).iter().all(|r| r.root.is_none())
+    });
+    rows.truncate(14);
+    rows.into_iter()
+        .map(|r| match r.root {
+            Some(_) if r.id != lower => typical(r),
+            _ => r,
+        })
+        .map(|r| {
+            let mut notes: Vec<_> = relatives(r).iter().filter_map(|r| r.root).collect();
+            notes.sort_unstable();
+            notes.dedup();
+            match notes[..] {
+                [low, _, .., high] if r.id != lower => {
+                    let range =
+                        format!("whole instrument, {}–{}", pitch_name(low), pitch_name(high));
+                    serde_json::json!([r.id, instrument(r.name), r.root, range])
+                }
+                _ => serde_json::json!([r.id, r.name, r.root]),
+            }
+        })
         .collect()
 }
 

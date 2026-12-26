@@ -247,7 +247,9 @@ pub fn trim_clips(
         if c.start >= b || c.end() <= a {
             p.tracks[i].clips.remove(j);
         } else {
-            p.tracks[i].clips[j] = piece(p, c, a.max(c.start), b.min(c.end()))?;
+            let id = c.id;
+            let kept = piece(p, c, a.max(c.start), b.min(c.end()))?;
+            p.tracks[i].clips[j] = Clip { id, ..kept };
         }
     }
     done(p, "Trimmed clips", a)

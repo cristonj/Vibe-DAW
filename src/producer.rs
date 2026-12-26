@@ -26,7 +26,7 @@ mod sampling;
 #[cfg(test)]
 mod tests;
 pub use context::{INSTRUCTIONS, Prompt};
-mod learned;
+pub mod memory;
 pub mod skills;
 pub use skills::Skills;
 
@@ -38,11 +38,35 @@ const POINTS_PER_EDIT: usize = 1024;
 struct Reply {
     message: String,
     #[serde(default)]
-    notes: Option<String>,
-    #[serde(default)]
     edits: Vec<serde_json::Value>,
     #[serde(default)]
     actions: Vec<Action>,
+}
+
+/// Notes as a message shows them, or with named fields as a script does. Velocities can be
+/// written the MIDI way too.
+fn notes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Note>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged, expecting = "a note is [pitch, start, duration, velocity]")]
+    enum Written {
+        Row(u8, f32, f32, f32),
+        Plain(u8, f32, f32),
+        Named(Note),
+    }
+    let all = Vec::<Written>::deserialize(d)?.into_iter();
+    let mut all: Vec<_> = all
+        .map(|n| match n {
+            Written::Row(pitch, start, duration, velocity) => {
+                Note::new(pitch, start, duration, velocity)
+            }
+            Written::Plain(pitch, start, duration) => Note::new(pitch, start, duration, 0.8),
+            Written::Named(note) => note,
+        })
+        .collect();
+    if all.iter().any(|n| n.velocity > 1.) {
+        all.iter_mut().for_each(|n| n.velocity /= 127.);
+    }
+    Ok(all)
 }
 
 #[derive(Deserialize, Debug)]
@@ -52,23 +76,23 @@ enum Edit {
     Track {
         name: String,
         sound: Sound,
-        /// Lets a bus or a track to record on start without a clip.
         #[serde(default)]
         bus: bool,
-        #[serde(default)]
-        empty: bool,
     },
     Clip {
         track: usize,
         name: String,
         start: f32,
         length: f32,
+        #[serde(deserialize_with = "notes")]
         notes: Vec<Note>,
     },
     Patch {
         track: usize,
         clip: usize,
+        #[serde(default)]
         remove: Vec<usize>,
+        #[serde(default, deserialize_with = "notes")]
         add: Vec<Note>,
     },
     Drums {
@@ -85,6 +109,7 @@ enum Edit {
     Notes {
         track: usize,
         clip: usize,
+        #[serde(deserialize_with = "notes")]
         notes: Vec<Note>,
     },
     /// Without a track it is the master's volume.
@@ -102,6 +127,7 @@ enum Edit {
         drive: Option<f32>,
         delay: Option<f32>,
         space: Option<f32>,
+        width: Option<f32>,
     },
     Meter {
         bar: u32,
@@ -114,6 +140,7 @@ enum Edit {
     Cue {
         start: f32,
         text: String,
+        #[serde(default)]
         lyric: bool,
     },
 }
@@ -124,13 +151,28 @@ enum Step {
 }
 impl Step {
     fn read(value: &serde_json::Value) -> Result<Self> {
-        match ops::Op::deserialize(value) {
-            Ok(op) => Ok(Self::More(Box::new(op))),
-            Err(e) if e.to_string().starts_with("unknown variant") => {
-                Ok(Self::Basic(Edit::deserialize(value)?))
-            }
-            Err(e) => Err(e.into()),
+        let unknown = |e: &serde_json::Error| e.to_string().starts_with("unknown variant");
+        let e = match ops::Op::deserialize(value) {
+            Ok(op) => return Ok(Self::More(Box::new(op))),
+            Err(e) if unknown(&e) => match Edit::deserialize(value) {
+                Ok(edit) => return Ok(Self::Basic(edit)),
+                Err(e) => e,
+            },
+            Err(e) => e,
+        };
+        // Say how it is written, so the next try works without looking anything up.
+        let op = value["op"].as_str().unwrap_or_default();
+        if let Some(form) = context::form(op) {
+            bail!("{e}. Write it as: {form}")
         }
+        let shares = |name: &str| name.split('_').any(|w| op.split('_').any(|o| o == w));
+        let near: Vec<_> = context::forms().filter(|(name, _)| shares(name)).collect();
+        if near.is_empty() {
+            let all: Vec<_> = context::forms().map(|(name, _)| name).collect();
+            bail!("There is no edit called {op}. Edits: {}", all.join(" "))
+        }
+        let near: Vec<_> = near.into_iter().map(|(_, form)| form).collect();
+        bail!("There is no edit called {op}. Close:\n{}", near.join("\n"))
     }
 }
 
@@ -157,8 +199,29 @@ pub(crate) fn draft_stage(bytes: &[u8]) -> Option<&'static str> {
     })
 }
 
+/// Says what is in the way when a clip does not fit.
+fn room(t: &Track, meter: &MeterMap, start: f32, length: f32) -> Result<()> {
+    if t.fits(start, length, None) {
+        return Ok(());
+    }
+    let clash = |c: &&Clip| c.end() > start && c.start < start + length;
+    let Some((i, c)) = t.clips.iter().enumerate().find(|(_, c)| clash(c)) else {
+        bail!("A clip has to start and end inside the song, on a track that is not a bus")
+    };
+    bail!(
+        "No open space on {}: its clip {i}, {}, fills bars {}–{}. Add to that one with patch, or delete it first",
+        t.name,
+        c.name,
+        meter.bar_at(c.start),
+        meter.bar_before(c.end())
+    )
+}
 fn grid(name: &str, start: f32, lanes: BTreeMap<String, String>, meter: &MeterMap) -> Result<Clip> {
-    let steps = lanes.values().next().context("Missing drum lanes")?.len();
+    let steps = lanes
+        .values()
+        .map(String::len)
+        .max()
+        .context("Missing drum lanes")?;
     let mut c = Clip::new(name, start, steps as f32 * 0.25);
     let first = meter.bar_at(start);
     let last = meter.bar_before(c.end());
@@ -173,12 +236,12 @@ fn grid(name: &str, start: f32, lanes: BTreeMap<String, String>, meter: &MeterMa
         let pitch = key
             .parse::<u8>()
             .context("Use MIDI pitch numbers for drum lanes")?;
-        ensure!(key == pitch.to_string(), "Invalid drum lane number");
         ensure!(
-            DRUMS.iter().any(|r| r.0 == pitch) && lane.len() == steps,
-            "Invalid lane or mismatched drum grid length"
+            !lane.is_empty() && (steps.is_multiple_of(lane.len()) || lane.len().is_multiple_of(4)),
+            "Lane {pitch} has {} steps. Write whole beats of four",
+            lane.len()
         );
-        for (i, hit) in lane.bytes().enumerate() {
+        for (i, hit) in lane.bytes().cycle().take(steps).enumerate() {
             let velocity = match hit {
                 b'X' => 0.98,
                 b'x' => 0.72,
@@ -207,7 +270,6 @@ struct Scope {
 pub struct Proposal {
     pub message: String,
     pub changes: Vec<String>,
-    pub notes: Option<String>,
     pub checks: Vec<String>,
     pub actions: Vec<Action>,
     /// The song this started from, for combining it with later edits.
@@ -243,7 +305,6 @@ impl Proposal {
             Ok(r) => r,
             Err(_) if !raw.starts_with('{') && !raw.is_empty() => Reply {
                 message: raw.chars().take(8192).collect(),
-                notes: None,
                 edits: vec![],
                 actions: vec![],
             },
@@ -263,9 +324,8 @@ impl Proposal {
         let mut touched = HashSet::new();
         let mut written_lanes = HashSet::new();
         let mut points_left = AUTOMATION_BUDGET;
-        let mut new_tracks = vec![];
         let mut ids = Ids::new(&p);
-        let mut apply = |index: usize, value: serde_json::Value| -> Result<()> {
+        let mut apply = |value: serde_json::Value| -> Result<()> {
             let mut edit = match Step::read(&value)? {
                 Step::Basic(edit) => edit,
                 Step::More(op) => {
@@ -319,12 +379,7 @@ impl Proposal {
             }
             let detail = match edit {
                 Edit::Sample(part) => sampler.clip(source, &mut p, part)?,
-                Edit::Track {
-                    name,
-                    sound,
-                    bus,
-                    empty,
-                } => {
+                Edit::Track { name, sound, bus } => {
                     let label = if bus {
                         format!("New bus · {name}")
                     } else {
@@ -332,9 +387,6 @@ impl Proposal {
                     };
                     let mut t = Track::new(&name, if bus { Sound::Audio } else { sound });
                     t.bus = bus;
-                    if !bus && !empty {
-                        new_tracks.push((index, t.id.0));
-                    }
                     p.tracks.push(t);
                     label
                 }
@@ -346,11 +398,7 @@ impl Proposal {
                     notes,
                 } => {
                     let t = p.tracks.get_mut(track).context("Missing target track")?;
-                    ensure!(
-                        t.fits(start, length, None),
-                        "No open space on {}. Edit the existing clip or use a new track.",
-                        t.name
-                    );
+                    room(t, &p.meter, start, length)?;
                     let label = format!(
                         "{} · {name} · bars {}–{} · {} notes",
                         t.name,
@@ -403,11 +451,7 @@ impl Proposal {
                     let t = p.tracks.get_mut(track).context("Missing drum track")?;
                     ensure!(t.sound == Sound::Drums, "Step patterns need a drum track");
                     let c = grid(&name, start, lanes, &p.meter)?;
-                    ensure!(
-                        t.fits(start, c.length, None),
-                        "No open space on {} for this drum pattern.",
-                        t.name
-                    );
+                    room(t, &p.meter, start, c.length)?;
                     let label = format!(
                         "{} / {name} · bars {}–{} · {} hits",
                         t.name,
@@ -424,10 +468,7 @@ impl Proposal {
                     let source = t.clips.get(clip).context("Missing repeat clip")?;
                     let start = source.end();
                     let end = start + source.length * count as f32;
-                    ensure!(
-                        t.fits(start, source.length * count as f32, None),
-                        "Repeat needs empty bars after the original"
-                    );
+                    room(t, &p.meter, start, source.length * count as f32)?;
                     ensure!(
                         source.notes.len() * count <= 100_000,
                         "Too many repeated notes"
@@ -542,17 +583,20 @@ impl Proposal {
                     drive,
                     delay,
                     space,
+                    width,
                 } => {
                     let t = p.tracks.get_mut(track).context("Missing mixer channel")?;
                     let mut label = t.name.clone();
-                    for (target, (key, src, dst)) in AutomationTarget::ALL.into_iter().zip([
-                        ("dB", volume_db, &mut t.volume_db),
-                        ("pan", pan, &mut t.pan),
-                        ("Hz", cutoff, &mut t.cutoff),
-                        ("drive", drive, &mut t.drive),
-                        ("delay", delay, &mut t.delay),
-                        ("space", space, &mut t.space),
-                    ]) {
+                    use AutomationTarget::{Cutoff, Delay, Drive, Pan, Space, Volume, Width};
+                    for (target, key, src, dst) in [
+                        (Volume, "dB", volume_db, &mut t.volume_db),
+                        (Pan, "pan", pan, &mut t.pan),
+                        (Cutoff, "Hz", cutoff, &mut t.cutoff),
+                        (Drive, "drive", drive, &mut t.drive),
+                        (Delay, "delay", delay, &mut t.delay),
+                        (Space, "space", space, &mut t.space),
+                        (Width, "width", width, &mut t.fx.width),
+                    ] {
                         if let Some(x) = src {
                             ensure!(
                                 !t.automation.active().any(|lane| lane.target == target),
@@ -596,20 +640,17 @@ impl Proposal {
             Ok(())
         };
         for (index, value) in reply.edits.into_iter().enumerate() {
-            apply(index, value).map_err(|e| anyhow::anyhow!("edit[{index}]: {e:#}"))?;
-        }
-        for (index, id) in new_tracks {
-            ensure!(
-                p.tracks.iter().filter(|t| t.id.0 == id).all(|t| t
-                    .clips
-                    .iter()
-                    .any(|c| c.sample.is_some() || !c.notes.is_empty())),
-                "edit[{index}]: New tracks need a playable clip, or empty:true to record on"
-            );
+            apply(value).map_err(|e| anyhow::anyhow!("edit[{index}]: {e:#}"))?;
         }
         crate::edit::sync_links(source, &mut p);
-        if source.tracks.is_empty() && !p.tracks.is_empty() {
-            p.loop_end = p.beats()
+        // A loop around the whole song stays around it as the song grows. An empty song's is four bars.
+        let bounds = |p: &Project| (p.loop_start, p.loop_end);
+        let around = match source.tracks.is_empty() {
+            true => (0., source.meter.bar_end(4)),
+            false => source.whole(),
+        };
+        if bounds(source) == around && bounds(&p) == around {
+            (p.loop_start, p.loop_end) = p.whole();
         }
         sampler.credit(&mut p);
         p.validate()?;
@@ -621,7 +662,6 @@ impl Proposal {
             project: p,
             message: reply.message,
             changes,
-            notes: reply.notes,
             checks: vec![],
             actions: reply
                 .actions

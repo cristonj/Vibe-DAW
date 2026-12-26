@@ -7,22 +7,25 @@ use std::{io::Cursor, sync::LazyLock};
 /// Every message has the same instructions, so providers can reuse what they already read.
 /// What differs between messages is in their data.
 pub static INSTRUCTIONS: LazyLock<String> = LazyLock::new(|| {
-    [
-        include_str!("instructions.md"),
-        include_str!("inspect.md"),
-        include_str!("edits.md")
-            .split("EVERYTHING ELSE")
-            .next()
-            .unwrap(),
-        &skills::library(),
-        include_str!("reference.md"),
-        &places::showing(),
-    ]
-    .join("\n")
+    include_str!("cue.md")
+        .replace("\r\n", "\n")
+        .replace("{PLACES}", &places::names())
+        .replace("{MOST_STEPS}", &places::MOST_STEPS.to_string())
 });
-const EDIT: &str = "AUTO. Infer the musician’s intent. Answer questions and give plans without edits. For a request to change the song, use the editing tools. If unclear, ask before editing.";
-const ASK: &str = "ASK. Read only. The song cannot change, so the edit tool and edits in scripts refuse. Give concrete musical advice with track names, bars and one listening test where useful. For factual questions answer directly.";
-const LOCKED: &str = "CLIP LOCK. Only patch or notes operations on the selected MIDI clip are permitted. Do not change anything else.";
+/// How the instructions write one edit, to repeat when it was written another way.
+pub(super) fn form(op: &str) -> Option<&'static str> {
+    forms().find(|(name, _)| *name == op).map(|(_, line)| line)
+}
+/// Every edit the instructions list, by name.
+pub(super) fn forms() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let (_, list) = INSTRUCTIONS.split_once("\nWrite:\n").unwrap_or_default();
+    let (list, _) = list.split_once("\n\n").unwrap_or_default();
+    let edits = list.lines().filter(|l| !l.ends_with(':'));
+    edits.filter_map(|l| Some((l.split(' ').next()?, l)))
+}
+const EDIT: &str = "Edit when they ask for a change. A question only needs an answer.";
+const ASK: &str = "Read only. Nothing can change, so answer or advise, with track names and bars.";
+const LOCKED: &str = "Clip lock. Only patch or notes on the selected clip.";
 // Reserve room for the brief, IDs and chat. Never truncate a clip halfway through
 // its note list: partial reads could make an all-notes replacement destructive.
 const NOTE_BUDGET: usize = 12000;
@@ -35,22 +38,19 @@ pub struct Prompt {
 
 impl Prompt {
     pub(crate) fn configure(&mut self, options: &Options, hears: bool) {
-        self.data["draft_audio"] = json!(options.listen && hears);
+        self.data["can_listen"] = json!(options.listen && hears);
         self.data["web_research"] = json!(options.web);
         self.data["online_samples"] = json!(options.online);
-        if !options.notes.is_empty() {
-            self.data["producer_notes"] = json!(options.notes);
-        }
-        if !options.wishes.is_empty() {
-            self.data["standing_wishes"] = json!(options.wishes);
-        }
+        self.data["memory"] = options.memory.brief();
+        tidy(&mut self.data);
     }
     /// Shortens the message for a conversation whose last one described the song as `before`.
     pub(crate) fn follow(&mut self, before: &Value) {
         let data = self.data.as_object_mut().expect("A message is an object");
         let song = data.remove("session").unwrap_or_default();
+        // It read or wrote these itself.
         data.remove("recent_chat");
-
+        data.remove("memory");
         data.insert("session_changes".into(), changes(before, &song));
     }
     pub(crate) fn check(&self) -> Result<()> {
@@ -94,10 +94,62 @@ fn changes(before: &Value, now: &Value) -> Value {
         .filter(|(i, row)| before["tracks"][*i] != **row)
         .map(|(_, row)| row.clone())
         .collect();
+    // Back at its default, so no longer mentioned.
+    for (key, _) in before.as_object().into_iter().flatten() {
+        if now.get(key).is_none() {
+            changed.insert(key.clone(), Value::Null);
+        }
+    }
     if !tracks.is_empty() {
         changed.insert("tracks".into(), tracks.into());
     }
     changed.into()
+}
+
+/// Leaves out what is at its default and writes numbers no longer than they need to be. A
+/// long song is mostly these, and the model reads all of it.
+fn tidy(v: &mut Value) {
+    // Zero where these start. Elsewhere it is a place in the song.
+    const ZERO: [&str; 10] = [
+        "pan",
+        "drive",
+        "delay",
+        "space",
+        "gain_db",
+        "offset",
+        "semitones",
+        "fade_in",
+        "fade_out",
+        "swing",
+    ];
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(tidy),
+        Value::Object(m) => {
+            m.values_mut().for_each(tidy);
+            m.retain(|key, v| match v {
+                Value::Null | Value::Bool(false) => false,
+                Value::String(s) => !s.is_empty(),
+                Value::Array(a) => !a.is_empty() || matches!(&**key, "tracks" | "clips" | "notes"),
+                Value::Object(o) => !o.is_empty(),
+                Value::Number(n) => {
+                    let n = n.as_f64();
+                    !(n == Some(0.) && ZERO.contains(&&**key)
+                        || n == Some(18000.) && key == "cutoff")
+                }
+                Value::Bool(true) => true,
+            });
+        }
+        Value::Number(n) if n.is_f64() => {
+            let x = n.as_f64().unwrap_or_default();
+            let x = (x * 10000.).round() / 10000.;
+            *v = if x.fract() == 0. {
+                json!(x as i64)
+            } else {
+                json!(x)
+            };
+        }
+        _ => {}
+    }
 }
 
 fn meters(bytes: &[u8], start: f32, bpm: f32) -> Result<Value> {
@@ -295,7 +347,7 @@ impl Request {
         if target.is_some() {
             mode.push(LOCKED)
         }
-        let mut guides = self.skills.guides(note.is_some(), self.audio);
+        let mut guides = self.skills.guides();
         for guide in skills::requested(&self.prompt) {
             if !guides.iter().any(|g| g.title == guide.title) {
                 guides.push(guide)
@@ -369,6 +421,18 @@ impl Request {
         }
         let tracks:Vec<_>=p.tracks.iter().enumerate().map(|(i,t)|{
             let mut row = channel(p, i);
+            // The full settings are for scripts and queries. Here these say nothing new.
+            let fields = row.as_object_mut().unwrap();
+            fields.remove("next_clip");
+            if t.routing.duck.is_none() {
+                fields.remove("duck");
+            }
+            if t.routing.sends == crate::model::Routing::default().sends {
+                fields.remove("sends");
+            }
+            if fields["active"] == true {
+                fields.remove("active");
+            }
             let notes = |j: usize, c: &Clip| {
                 if omitted.contains(&(i, j)) {
                     json!({"notes_omitted":c.notes.len()})
@@ -394,7 +458,7 @@ impl Request {
             }
             row
         }).collect();
-        let data = json!({
+        let mut data = json!({
             "mode":mode.join(" "),
             "guidance":guidance,
             "session":{"name":p.name,"bpm":p.bpm,"key":p.key,"swing":p.swing,"master_db":p.master_db,"master_automation":master(p),"meter":p.meter,
@@ -410,6 +474,7 @@ impl Request {
             "name_thread":self.history.is_empty() && self.conversation.is_none_or(|(_,n)| n==0),
             "recent_chat":self.history,"musician_request":self.prompt
         });
+        tidy(&mut data);
         Ok(Prompt {
             data,
             scope: Scope {
@@ -425,33 +490,4 @@ impl Request {
             },
         })
     }
-}
-
-pub(super) fn reference(topic: &str) -> Result<Value> {
-    let edits = include_str!("edits.md");
-    let topic = topic.trim().to_ascii_lowercase();
-    let text = match topic.as_str() {
-        "script" => include_str!("script.md"),
-        "actions" => include_str!("actions.md"),
-        "sampling" => include_str!("sampling.md"),
-        "showing" => return Ok(json!(places::showing())),
-        "edits" => edits,
-        name => {
-            ensure!(
-                name.len() <= 48 && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
-                "Use an operation name"
-            );
-            let key = format!(r#""op":"{name}""#);
-            let line = edits
-                .lines()
-                .find(|l| l.contains(&key))
-                .context("Unknown operation. Read edits, script, actions, sampling or showing.")?;
-            let common = edits
-                .lines()
-                .find(|l| l.starts_with("EVERYTHING ELSE"))
-                .unwrap_or_default();
-            return Ok(json!(format!("{common}\n{line}")));
-        }
-    };
-    Ok(json!(text))
 }

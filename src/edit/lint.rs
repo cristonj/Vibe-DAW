@@ -13,14 +13,18 @@ pub fn problems(p: &Project) -> Vec<String> {
         }
         let mut audible = t.bus || t.frozen.is_some();
         let mut end = 0.;
+        // One line for each kind of slip, however often it happens.
+        let (mut overlaps, mut strays) = (vec![], vec![]);
         let mut sorted: Vec<_> = t.clips.iter().collect();
         sorted.sort_by(|x, y| x.start.total_cmp(&y.start));
         for c in sorted {
             let name = format!("{label}, {} at bar {}", c.name, p.meter.bar_at(c.start));
-            if c.start < end {
-                out.push(format!("{name} overlaps another clip"))
+            if !c.muted && c.start < end - 0.005 {
+                overlaps.push(c.start)
             }
-            end = end.max(c.end());
+            if !c.muted {
+                end = end.max(c.end());
+            }
             if let Some(i) = c.sample {
                 let duration = k.span(c.start.into(), c.end().into()) as f32;
                 if c.fade_in + c.fade_out > duration {
@@ -63,13 +67,27 @@ pub fn problems(p: &Project) -> Vec<String> {
                     if t.sound != Sound::Drums
                         && tools::scale(key).is_some_and(|mask| !mask[n.pitch as usize % 12])
                     {
-                        out.push(format!(
-                            "{name} has {} outside {key}",
-                            pitch_name_in(n.pitch, key)
-                        ));
+                        strays.push((pitch_name_in(n.pitch, key), key, c.start))
                     }
                 }
             }
+        }
+        if let Some(first) = overlaps.first() {
+            let (n, bar) = (overlaps.len(), p.meter.bar_at(*first));
+            out.push(format!(
+                "{label} overlapping clips: {n}, first at bar {bar}"
+            ))
+        }
+        if let Some((_, key, first)) = strays.first() {
+            let mut names: Vec<_> = strays.iter().map(|(name, ..)| name.clone()).collect();
+            names.sort_unstable();
+            names.dedup();
+            out.push(format!(
+                "{label} notes outside {key}: {} ({}), first at bar {}",
+                strays.len(),
+                names.join(" "),
+                p.meter.bar_at(*first)
+            ))
         }
         if !audible {
             out.push(format!("{label} has nothing audible"))

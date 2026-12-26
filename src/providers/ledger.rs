@@ -173,8 +173,19 @@ fn store(path: &Path, day: Date, row: Row) -> Result<()> {
     let bytes = serde_json::to_vec(&ledger)?;
     crate::files::atomic(path, |file| Ok(file.write_all(&bytes)?))
 }
+/// What the live diagnostics in this process used.
+#[cfg(test)]
+pub(crate) static SPENT: Mutex<Spent> = Mutex::new(Spent {
+    turns: 0,
+    input: 0,
+    cached: 0,
+    output: 0,
+    seconds: 0,
+});
 /// Adds one finished turn. Counting must never get in the way of a reply.
 pub(super) fn note(provider: Provider, model: &str, spent: Spent) {
+    #[cfg(test)]
+    lock(&SPENT).add(spent);
     if let (Some(path), Some(day)) = (path(), crate::clock::today()) {
         let row = Row {
             provider,

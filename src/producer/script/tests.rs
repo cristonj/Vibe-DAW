@@ -47,8 +47,9 @@ fn a_script_measures_edits_and_makes_sound_in_one_call() {
           string[i] += 0.498 * (string[i - delay] + string[i - delay - 1]);
         const room = dsp.gain(dsp.noise(0.4, "pink"), dsp.envelope([[0, 1], [0.4, 0]]));
         const wet = dsp.mix(string, {sound: dsp.convolve(string, room), gain: 0.02});
-        audio.place(dsp.normalize(wet, -6), {name: "String", start: bar(2)});
-        const heard = audio.render({track: song.tracks.length - 1, clip: 0});
+        const {track, clip} = audio.place(dsp.normalize(wet, -6), {name: "String", start: bar(2)});
+        edit("mix", {track, pan: 0});
+        const heard = audio.render({track, clip});
         print("placed", song.tracks.at(-1).name);
         return {
           change: after - before,
@@ -57,6 +58,7 @@ fn a_script_measures_edits_and_makes_sound_in_one_call() {
         };
         "#,
     );
+    assert!(answer.get("error").is_none(), "{answer}");
     let result = &answer["result"];
     assert!(
         (result["change"].as_f64().unwrap() + 6.).abs() < 0.5,
@@ -73,6 +75,42 @@ fn a_script_measures_edits_and_makes_sound_in_one_call() {
         song.tracks.last().unwrap().clips[0].start,
         song.meter.bar_start(2)
     );
+}
+
+#[test]
+fn a_mono_sound_has_two_sides_and_a_fade_can_be_points() {
+    let (answer, _) = script(
+        &crate::model::Project::demo(),
+        false,
+        r#"
+        const hiss = dsp.filter(dsp.noise(0.5, "pink"), "low_pass", 4000);
+        const env = dsp.envelope([[0, 0], [0.5, 1]], hiss.left.length, "ease_in");
+        const a = dsp.gain(hiss, env), b = dsp.gain({left: hiss, right: hiss}, [[0, 0], [0.5, 1]]);
+        return [env.length, a.length, b.left[0], b.right.length, a.every(Number.isFinite)];
+        "#,
+    );
+    assert_eq!(
+        answer["result"],
+        json!([24000, 24000, 0, 24000, true]),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_loop_around_the_whole_song_follows_it() {
+    let blank = crate::model::Project::default();
+    let track = "edit({op: 'track', name: 'Keys', sound: 'keys'});";
+    let clip =
+        "edit({op: 'clip', track: 0, name: 'A', start: 0, length: 32, notes: [[60, 0, 4]]});";
+    let chosen = "edit({op: 'song', loop: [16, 48]});";
+    for (code, bounds) in [
+        (format!("{track}{clip}"), (0., 32.)),
+        (format!("{chosen}{track}{clip}"), (16., 48.)),
+        (format!("{track}{clip}{chosen}"), (16., 48.)),
+    ] {
+        let (answer, song) = script(&blank, false, &code);
+        assert_eq!((song.loop_start, song.loop_end), bounds, "{answer}");
+    }
 }
 
 #[test]
@@ -96,4 +134,23 @@ fn a_failed_script_changes_nothing_and_says_where() {
         );
         assert_eq!(song.bpm, demo.bpm);
     }
+}
+
+#[test]
+fn a_script_ends_on_time_inside_slow_audio_work() {
+    let run = |code: &str, seconds| {
+        let began = Instant::now();
+        let script = Running::within(code.into(), Duration::from_secs_f32(seconds));
+        let error = script
+            .serve(&|| false, |_| Ok(Reply::Json(json!({"tracks":[]}))))
+            .unwrap_err();
+        assert!(error.to_string().contains("shorter audio"), "{error}");
+        began.elapsed()
+    };
+    // The engine alone would look at the clock only after thousands of these.
+    let busy = "const x = dsp.noise(5); for (;;) dsp.filter(x, 'low_pass', 900);";
+    assert!(run(busy, 0.5) < Duration::from_secs(3));
+    // One long call stops partway.
+    let long = "dsp.stretch(dsp.noise(300), 1.5, {pitch: 3});";
+    assert!(run(long, 0.5) < Duration::from_secs(GRACE.as_secs() + 3));
 }

@@ -136,20 +136,10 @@ pub fn write(all: &[Control]) -> String {
     text
 }
 
-/// How to show things and everything there is to show. Producer always has it,
-/// since looking controls up one by one keeps people waiting.
-pub fn showing() -> String {
-    let mut text = include_str!("showing.md").trim_end().to_owned();
-    text.push_str("\nCONTROLS by place:");
-    for place in Place::ALL {
-        let here = CONTROLS.iter().filter(|c| c.place == *place);
-        let names: Vec<_> = here
-            .map(|c| format!("{}{}", c.name, if c.each { "*" } else { "" }))
-            .collect();
-        text.push_str(&format!("\n{}: {}", place.name(), names.join(" | ")));
-    }
-    text.push('\n');
-    text
+/// Every place, for the instructions.
+pub fn names() -> String {
+    let all: Vec<_> = Place::ALL.iter().map(|p| p.name()).collect();
+    all.join(" ")
 }
 
 /// How many words of a search a control misses, then how closely the rest fit.
@@ -183,42 +173,17 @@ fn score(c: &Control, query: &str) -> Option<(usize, usize)> {
     let place = if named { 0 } else { 10 };
     Some((missed, total + place + usize::from(name != query)))
 }
-/// The controls and places that answer a search, best first.
-pub fn search(query: &str) -> Value {
-    let query = query.trim().to_lowercase();
-    let mut found: Vec<_> = CONTROLS
-        .iter()
-        .filter_map(|c| Some((score(c, &query)?, c)))
-        .collect();
-    // Extra words are fine, but only the closest answers are worth reading.
-    let least = found.iter().map(|((missed, _), _)| *missed).min();
-    found.retain(|((missed, _), _)| Some(*missed) == least);
+/// The controls closest to a name, best first, with how many of its words they miss and then
+/// how loosely the rest fit.
+fn closest(name: &str, place: Option<Place>) -> Vec<((usize, bool, usize), &'static Control)> {
+    let name = name.trim().to_lowercase();
+    let fits = |c: &'static Control| {
+        let (missed, rest) = score(c, &name)?;
+        Some(((missed, Some(c.place) != place, rest), c))
+    };
+    let mut found: Vec<_> = CONTROLS.iter().filter_map(fits).collect();
     found.sort_by_key(|(score, _)| *score);
-    let controls: Vec<_> = found
-        .iter()
-        .take(24)
-        .map(|(_, c)| {
-            let mut row = json!({"control":c.name,"place":c.place.name()});
-            if c.each {
-                row["per_track"] = json!(true)
-            }
-            row
-        })
-        .collect();
-    let places: Vec<_> = Place::ALL
-        .iter()
-        .filter(|p| {
-            let text = format!("{} {} {}", p.name(), p.title(), p.words()).to_lowercase();
-            !query.is_empty() && query.split_whitespace().all(|w| text.contains(w))
-        })
-        .map(|p| json!({"place":p.name(),"title":p.title()}))
-        .collect();
-    let mut result = json!({"controls":controls,"places":places});
-    if controls.is_empty() && places.is_empty() {
-        result["all_places"] = Place::ALL.iter().map(|p| p.name()).collect();
-        result["note"] = json!("Nothing by that name. Try one everyday word.");
-    }
-    result
+    found
 }
 
 /// A track by number or by name.
@@ -452,23 +417,29 @@ fn control(name: &str, place: Option<Place>) -> Result<(&'static Control, Option
         CONTROLS.iter().filter(same)
     };
     let found = named().find(|c| Some(c.place) == place).or(named().next());
-    let found = found.with_context(|| {
-        let near = search(short);
-        let near: Vec<_> = near["controls"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(5)
-            .filter_map(|c| c["control"].as_str())
-            .collect();
-        let near = if near.is_empty() {
-            String::new()
-        } else {
-            format!(" Close: {}.", near.join(", "))
-        };
-        format!("There is no control called {short}.{near} Search with inspect controls.")
-    })?;
-    Ok((found, owner))
+    if let Some(found) = found {
+        return Ok((found, owner));
+    }
+    // Everyday words are enough when one control fits them best.
+    let near = closest(short, place);
+    if let [(best @ (0, ..), c), rest @ ..] = &near[..]
+        && rest.first().is_none_or(|(next, _)| best < next)
+    {
+        return Ok((c, owner));
+    }
+    let name = |c: &'static Control| c.name.as_str();
+    let near: Vec<_> = near.into_iter().take(8).map(|(_, c)| name(c)).collect();
+    let there = CONTROLS.iter().filter(|c| Some(c.place) == place);
+    let there: Vec<_> = there.map(name).collect();
+    bail!(
+        "There is no control called {short}. Close: {}. {}",
+        near.join(", "),
+        place.map_or(String::new(), |p| format!(
+            "{} has {}",
+            p.title(),
+            there.join(", ")
+        ))
+    )
 }
 impl LightForm {
     fn full(&self) -> Light {
@@ -661,7 +632,7 @@ impl Show {
     }
 }
 /// Tours stay short enough to finish.
-const MOST_STEPS: usize = 24;
+pub const MOST_STEPS: usize = 24;
 impl Tour {
     pub fn resolve(&self, p: &Project) -> Result<Route> {
         ensure!(!self.steps.is_empty(), "A tour needs steps");
@@ -829,29 +800,21 @@ mod tests {
         let why = |v| format!("{:#}", show(v).unwrap_err());
         assert!(why(json!({"place":"garage"})).contains("piano_roll"));
         assert!(why(json!({"track":99})).contains("no track 99"));
-        assert!(why(json!({"highlight":["Metronom"]})).contains("Close: Metronome"));
+        assert!(why(json!({"highlight":["Metronome speed"]})).contains("Close: Metronome"));
         assert!(why(json!({"clip":0})).contains("track"));
         assert!(show(json!({})).is_err());
     }
     #[test]
-    fn producer_knows_every_control_before_it_is_asked() {
-        let all = showing();
-        assert!(INSTRUCTIONS.contains(&all));
-        let mut listed = 0;
-        for line in all.split("CONTROLS by place:\n").nth(1).unwrap().lines() {
-            let (place, names) = line.split_once(": ").unwrap();
-            let place = Place::named(place).unwrap();
-            // Every name works as it is written there.
-            for name in names.split(" | ").filter(|n| !n.is_empty()) {
-                let (c, _) = control(name, Some(place)).unwrap();
-                assert_eq!((c.place, c.each), (place, name.ends_with('*')), "{name}");
-                listed += 1;
-            }
+    fn a_control_answers_to_its_name_and_to_plain_words() {
+        let words: Vec<_> = INSTRUCTIONS.split_whitespace().collect();
+        assert!(Place::ALL.iter().all(|p| words.contains(&p.name())));
+        for c in CONTROLS.iter() {
+            let (found, _) = control(&c.name, Some(c.place)).unwrap();
+            assert_eq!((found.place, found.each), (c.place, c.each), "{}", c.name);
         }
-        assert_eq!(listed, CONTROLS.len());
-        assert!(control("Audio mix", None).is_ok());
-        let found = search("export as a wav please");
-        assert_eq!(found["controls"][0]["place"], "export");
+        assert_eq!(control("export WAV", None).unwrap().0.place, Place::Export);
+        let why = control("Sparkle", Some(Place::Export)).unwrap_err();
+        assert!(why.to_string().contains("WAV"), "{why}");
     }
     #[test]
     fn producer_says_when_the_musician_asked_to_be_shown() {
@@ -903,30 +866,5 @@ mod tests {
         let empty = route.plan.adapt(&Project::default()).unwrap();
         assert_eq!(empty.steps[0].go.place, Some(Place::Mixer));
         assert!(Tour::default().resolve(&p).is_err());
-    }
-
-    #[test]
-    fn everything_the_instructions_show_works_in_the_demo() {
-        use crate::producer::actions::Action;
-        let p = Project::demo();
-        let text = include_str!("showing.md");
-        let mut shown = 0;
-        for line in text.lines().filter(|l| l.starts_with("{\"action\"")) {
-            match serde_json::from_str(line).unwrap() {
-                Action::Show(show) => {
-                    show.resolve(&p).unwrap();
-                }
-                Action::Tour(tour) => {
-                    let route = tour.resolve(&p).unwrap();
-                    for s in route.steps.iter().filter(|s| !s.edits.is_empty()) {
-                        assert!(practice(&s.edits, &p).unwrap() != p);
-                    }
-                }
-                other => panic!("{other:?}"),
-            }
-            shown += 1;
-        }
-        assert_eq!(shown, 7);
-        assert!(text.contains(&format!("at most {MOST_STEPS}")));
     }
 }

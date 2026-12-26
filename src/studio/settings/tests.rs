@@ -203,6 +203,11 @@ fn choices_reach_the_studio_and_survive_a_restart() {
         Some("Studio interface")
     );
     d.s.producer.set_wishes("Keep replies short.".into());
+    let note = crate::producer::memory::Note::song("Dry drums", "No room on the kit");
+    d.s.producer.notes().push(note);
+    d.open(Page::Producer);
+    d.click("Forget");
+    assert!(d.s.producer.notes().is_empty());
     d.open(Page::About);
     d.click("Restore defaults");
     assert!(d.s.count_time, "it asks first");

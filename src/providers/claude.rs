@@ -29,7 +29,10 @@ fn cli(cmd: &mut Command) {
         "--permission-mode",
         "dontAsk",
     ])
-    .env("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
+    .env("ENABLE_CLAUDEAI_MCP_SERVERS", "false")
+    // Those are for programming.
+    .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
+    .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
 }
 
 fn identity() -> Result<String> {
@@ -222,6 +225,11 @@ pub(super) fn send(
         "--mcp-config",
     ])
     .arg(&relay);
+    // In place of Claude Code's own instructions for programming. A file, since they are
+    // longer than some systems allow on a command line.
+    let instructions = dir.path().join("cue.md");
+    fs::write(&instructions, &*crate::producer::INSTRUCTIONS)?;
+    cmd.arg("--system-prompt-file").arg(&instructions);
     if let Some(level) = selected.checked_effort()? {
         cmd.args(["--effort", level]);
     }
@@ -235,12 +243,7 @@ pub(super) fn turn(s: &mut Session, r: Request, mut options: Options) -> Result<
     options.listen = false;
     options.web = false;
     let (prompt, _) = s.message(&r, &options, false)?;
-    let text = format!(
-        "{}\nUse only the Vibe song tools. Listening is disabled. Use measurements and never claim to have heard audio.\nMusician and session data (JSON)\n{}",
-        *crate::producer::INSTRUCTIONS,
-        prompt.data
-    );
-    let mut content = vec![json!({"type":"text","text":text})];
+    let mut content = vec![json!({"type":"text","text":prompt.data.to_string()})];
     for file in &r.attachments {
         if let crate::producer::attachments::Kind::Image(mime) = file.kind {
             content.push(json!({"type":"image","source":{"type":"base64","media_type":mime,"data":STANDARD.encode(&file.bytes)}}));

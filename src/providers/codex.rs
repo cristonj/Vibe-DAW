@@ -146,11 +146,39 @@ pub(super) fn open(mut rpc: Rpc, web: bool) -> Result<Session> {
     config["agents.max_depth"] = json!(1);
     config["agents.max_threads"] = json!(4);
     config["web_search"] = json!(if web { "live" } else { "disabled" });
+    // Cue works through Vibe's tools alone. Codex's own, with its instructions for programming,
+    // would more than double what it reads before every step.
+    for part in [
+        "permissions_instructions",
+        "apps_instructions",
+        "collaboration_mode_instructions",
+        "environment_context",
+    ] {
+        config[format!("include_{part}")] = json!(false);
+    }
+    for tool in [
+        "apps",
+        "browser_use",
+        "computer_use",
+        "goals",
+        "hooks",
+        "image_generation",
+        "memories",
+        "plugins",
+        "shell_tool",
+        "tool_suggest",
+        "unified_exec",
+    ] {
+        config[format!("features.{tool}")] = json!(false);
+    }
+    config["skills.include_instructions"] = json!(false);
+    config["skills.bundled.enabled"] = json!(false);
     let thread = rpc.call(
         "thread/start",
         json!({
             "model":default_model(&rows)?,"modelProvider":"openai","sandbox":"read-only","approvalPolicy":"never",
-            "config":config,"ephemeral":true,"cwd":rpc.dir.path(),"developerInstructions":format!("{}\nWhen explicitly asked to use subagents, use native Codex delegation if available. Give each specialist only the musical context needed. Ask each to return a named JSON edits array against the same snapshot. No tools or writes in child threads. Submit their proposals together via mvc, review each diff and merge compatible parts. Report unavailable delegation honestly.",*crate::producer::INSTRUCTIONS)
+            "config":config,"ephemeral":true,"cwd":rpc.dir.path(),"baseInstructions":*crate::producer::INSTRUCTIONS,
+            "developerInstructions":"Rules from AGENTS.md are for programming. They do not apply to music.\nIf the musician asks for subagents, give each one part of the music, have it return edits without calling tools, and apply those yourself."
         }),
     )?;
     ensure!(

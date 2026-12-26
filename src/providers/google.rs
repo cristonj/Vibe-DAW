@@ -195,7 +195,9 @@ pub(super) fn open(mut rpc: Rpc, web: bool, saved: impl Fn() -> bool) -> Result<
     }
     let (id, session) = start(&mut rpc, &init, params)?;
     let kind = (Provider::Google, web);
-    Ok(Session::new(rpc, kind, &id, server, session))
+    let mut session = Session::new(rpc, kind, &id, server, session);
+    session.sounds = Some(Default::default());
+    Ok(session)
 }
 pub(super) fn turn(
     s: &mut Session,
@@ -240,7 +242,7 @@ pub(super) fn turn(
     }
     let mut prompt = vec![json!({"type":"text","text":text})];
     if let Some(wav) = audio {
-        prompt.push(json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)}));
+        prompt.push(audio_part(&wav));
     }
     for f in &r.attachments {
         use crate::producer::attachments::Kind;
@@ -253,13 +255,13 @@ pub(super) fn turn(
                 prompt
                     .push(json!({"type":"image","mimeType":mime,"data":STANDARD.encode(&f.bytes)}));
             }
-            Kind::Audio(_) if hears => prompt.push(
-                json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(&f.bytes)}),
-            ),
+            Kind::Audio(_) if hears => prompt.push(audio_part(&f.bytes)),
             _ => {}
         }
     }
     let id = s.id.clone();
+    let sounds = s.sounds.clone().unwrap_or_default();
+    lock(&sounds).clear();
     s.run(&r, &message, hears, options, move |rpc| {
         // ACP allows only one active prompt. Wait for its terminal response before
         // continuing on the same session, without resending media or restarting tools.
@@ -276,15 +278,24 @@ pub(super) fn turn(
                     (result["stopReason"] == "cancelled" && steering.cancelling()),
                 "Antigravity stopped before completing the turn"
             );
-            batch = steering.google_batch(&id, false);
-            if batch.is_empty() {
+            let heard = std::mem::take(&mut *lock(&sounds));
+            batch = steering.google_batch(&id, !heard.is_empty());
+            if batch.is_empty() && heard.is_empty() {
                 return Ok(());
             }
             prompt.clear();
+            if !heard.is_empty() {
+                let text = "Here is what you asked to hear, in order. Continue with the musician's request.";
+                prompt.push(json!({"type":"text","text":text}));
+                prompt.extend(heard.iter().map(audio_part));
+            }
             rpc.answer.clear();
             rpc.stream = Default::default();
         }
     })
+}
+fn audio_part(wav: impl AsRef<[u8]>) -> Value {
+    json!({"type":"audio","mimeType":"audio/wav","data":STANDARD.encode(wav)})
 }
 /// From 1.5.26 the client can show a server's tools to the model directly.
 fn names_eager_servers(init: &Value) -> bool {

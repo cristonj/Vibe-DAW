@@ -60,7 +60,8 @@ impl Mode {
 }
 #[derive(Default)]
 pub struct Producer {
-    producer_notes: String,
+    /// What Cue wrote down about this song. Its threads share it.
+    memory: std::sync::Arc<std::sync::Mutex<crate::producer::memory::Notes>>,
     commands: Vec<crate::producer::actions::Action>,
     pub(crate) audition_end: Option<f32>,
     /// Passages of this thread to compare by ear.
@@ -183,7 +184,6 @@ impl Producer {
         self.example();
         self.prefs.studio.expand_work = std::env::var_os("VIBE_STEPS").is_some();
         self.history.clear();
-        self.producer_notes.clear();
         self.commands.clear();
         self.prompt.clear();
         self.chat_name = "Fit the verse".into();
@@ -259,7 +259,6 @@ impl Producer {
     pub(crate) fn example_auto(&mut self) {
         self.example();
         self.history.clear();
-        self.producer_notes.clear();
         self.commands.clear();
         self.chat_name = "Open up the chorus".into();
     }
@@ -269,7 +268,6 @@ impl Producer {
     pub fn example_busy(&mut self) {
         self.example();
         self.history.clear();
-        self.producer_notes.clear();
         self.commands.clear();
         self.demo_reply = true;
         self.chat_name = "Second verse groove".into();
@@ -291,6 +289,7 @@ impl Producer {
         self.sent.clear();
         self.sent_context.clear();
         self.repo = None;
+        self.memory = Default::default();
         self.chats.clear();
         self.reset_thread();
     }
@@ -310,7 +309,6 @@ impl Producer {
         self.ready = false;
         self.demo_reply = false;
         self.history.clear();
-        self.producer_notes.clear();
         self.commands.clear();
         self.pending = None;
         self.prompt.clear();
@@ -367,8 +365,11 @@ impl Producer {
                 listen: self.prefs.studio.producer_listen,
                 web: self.prefs.studio.web_research,
                 online: self.prefs.studio.web_research,
-                notes: self.producer_notes.clone(),
-                wishes: self.prefs.wishes.trim().to_owned(),
+                memory: crate::producer::memory::Memory {
+                    song: self.memory.clone(),
+                    chats: self.earlier(),
+                    wishes: self.prefs.wishes.trim().to_owned(),
+                },
                 repo: self.repo.clone(),
                 ..Default::default()
             },
@@ -624,9 +625,6 @@ impl Producer {
                     provider: self.provider,
                     shared: false,
                 });
-                if let Some(notes) = reply.notes.clone() {
-                    self.producer_notes = notes;
-                }
                 if (!reply.changes.is_empty() || !reply.actions.is_empty())
                     && self.mode == Mode::Edit
                 {

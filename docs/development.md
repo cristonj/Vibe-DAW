@@ -18,13 +18,13 @@ cargo test --locked
 python -B scripts/test_package.py
 ```
 
-Normal tests use scripted provider subprocesses. Seven ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The others send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
+Normal tests use scripted provider subprocesses. The ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The others send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
 
-To check a real edit, `cargo test --locked live_chatgpt_edit -- --ignored --nocapture` requests two playable parts on the built-in demo. Set `VIBE_SMOKE_AUDIO=1` to include an excerpt. The test prints stage changes, elapsed time and counts. Its five-minute diagnostic limit applies only to the test.
+To compare changes to Cue’s instructions or tools, run `cargo test --locked --profile quick live_tasks -- --ignored --nocapture` before and after. It has a real model do one everyday task and writes a report with every tool call, its time, its answer and the tokens spent, next to the finished song. `VIBE_TASK` picks the task (`new`, `samples`, `extend`, `lyrics`, `balance`, `stutter`, `remix`, `nudge`, `show` or `hear`), `VIBE_TASK_OUT` is an existing folder for the results and `VIBE_SMOKE_EXE` is a built Vibe. `VIBE_SMOKE_PROVIDER`, `VIBE_SMOKE_MODEL` and `VIBE_SMOKE_EFFORT` choose the model. Set `VIBE_TASK_DEAF=1` to stop it listening to the song. Repeat each task, because the same model can take twice as long on another try.
 
-To compare prompt changes, `cargo test --locked live_prompt_eval -- --ignored --nocapture` sends three open-ended briefs and prints Cue's message plus simple signals per track (distinct clips, velocity variety, off-grid notes, samples used). Set `VIBE_EVAL_ONLY=0`, `1` or `2` to run one brief. Run it on both versions of the prompts and compare.
+Everything Cue is told lives in `src/producer/cue.md`, one page sent once per conversation. It lists the form of every edit, and a failed edit answers with that same line. Keep it short: say what a tool does and what it needs, then trust the model. A test caps the page at 10,500 bytes.
 
-The sample pipeline has two opt-in checks. `cargo test --locked live_sample_retrieval -- --ignored --nocapture` fetches a catalog recording. `cargo test --locked live_sample_production -- --ignored --nocapture` asks your signed-in ChatGPT client for a sampled arrangement, reopens it and exports a WAV. Set `VIBE_SMOKE_OUTPUT` to a fresh directory to keep both files. The default test suite uses the embedded guitar and fixtures. See [sample sources and credits](samples.md).
+To check sample downloads, run `cargo test --locked live_sample_retrieval -- --ignored --nocapture`. It fetches one catalog recording. The default test suite uses the embedded guitar and fixtures. See [sample sources and credits](samples.md).
 
 Audio goes through WASAPI, Core Audio or ALSA. To try an ASIO driver on Windows, install the Steinberg ASIO SDK and LLVM, set `CPAL_ASIO_DIR` to the SDK folder and build with `cargo run --locked --features asio`. The downloads leave it out because the SDK has its own license.
 
