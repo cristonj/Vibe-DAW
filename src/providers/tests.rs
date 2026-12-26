@@ -388,7 +388,8 @@ fn fixture_with(case: &str, shared: Arc<Shared>) -> Result<Rpc> {
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
     let mut rpc = Rpc::launch(cmd, dir, shared)?;
-    rpc.deadline = Instant::now() + Duration::from_secs(10);
+    // Unoptimized audio work is slow on a busy computer.
+    rpc.deadline = Instant::now() + Duration::from_secs(60);
     Ok(rpc)
 }
 #[test]
