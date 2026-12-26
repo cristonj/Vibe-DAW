@@ -43,21 +43,13 @@ SOLO = TAKE | {"SOLO": 1, "TRAY": 440}
 SHOTS = (
     ("live", "landing", None, {}),
     ("suggest", "autocomplete", DEMO, {"TRAY": 440}),
-    ("accepted", "accepted", DEMO, {"TRAY": 440}),
-    ("providers", "settings", None, {"PAGE": "providers"}),
-    ("usage", "settings", None, {"PAGE": "usage"}),
     ("working", "team", "empty", WIDE | {"STEP": 0}),
     ("merged", "team", "merged", WIDE),
-    ("clip-first", "team", "merged", LEAD),
-    ("clip-yours", "team", "yours", LEAD),
-    ("clip-theirs", "team", "theirs", LEAD),
     ("clip-both", "team", "both", LEAD),
-    ("conflict", "team", "conflict", WIDE | {"TRACK": 1}),
     ("compare", "team", "both", WIDE | {"TRACK": 5, "COMPARE": "merged.vibe"}),
     ("history", "team", "merged", WIDE | {"MENU": "history", "HISTORY": "log.json"}),
     ("take", "team", "guitar", SOLO),
     ("score", "team", "guitar", SOLO | {"MENU": "score", "HEARD": 1}),
-    ("lyrics", "suggest-lyric", None, {"TRAY": 400}),
     ("words", "song", DEMO, {"DOCK": "cues", "MENU": "word-focus", "TRAY": 400}),
     ("prompter", "prompter", None, {}),
     ("record", "record", DEMO, {"PUNCH": 1}),
@@ -71,13 +63,14 @@ SHOTS = (
     ("mixer", "team", "desk", {"LEVELS": 1, "TRAY": 440, "TRACK": 0, "BEAT": 0}),
 )
 # Figures that show something other than the picture of the same name.
-FIGURES = {"live-all": "live", "live-panel": "live", "live-mixer": "live", "restore": "history", "notation": "score"}
-CLASSES = {"working": "swarm", "merged": "swarm"} | dict.fromkeys(
-    ("clip-first", "clip-yours", "clip-theirs", "clip-both"), "clip")
-NAMES = (*(name for name, *_ in SHOTS if name not in ("live", "score", "mixer")), *FIGURES)
+FIGURES = {"live-all": "live", "restore": "history", "notation": "score"}
+CLASSES = {"working": "swarm", "merged": "swarm"}
+NAMES = (*(name for name, *_ in SHOTS if name not in ("live", "history", "score", "mixer")), *FIGURES)
 PHONE = "(max-width:760px)"
 # The page never shows a figure wider than this many times its size in points.
 SMALL = 1.45
+# The widest a figure gets on the page, beside its text or across the page.
+ROW, FULL = 800, 1240
 RATE = 48000
 
 
@@ -161,40 +154,16 @@ def night_bus():
     ], cues=((0, "Verse"), (16, "Hook")))
 
 
-def merges(base):
-    """One clip edited twice, then an edit that can't be combined with yours.
-    These are what `mvc merge` returned for the same edits."""
-    def edited(name, change):
-        out = deepcopy(base)
-        tracks = out["project"]["tracks"]
-        change(next(t for t in tracks if t["name"] == name)["clips"][0]["notes"], tracks)
-        return out
-
-    def yours(notes, _):
-        notes[-1]["duration"] = .5
-        notes += [note(69, 30, 1, .8), note(71, 31, 1, .8)]
-
-    def theirs(notes, _):
-        notes += [note(*at, .62, color=14) for at in (
-            (72, 0, 4), (71, 4, 2), (69, 6, 4), (64, 12, 4), (69, 16, 6), (65, 24, 4), (64, 28, 2))]
-
-    def both(notes, tracks):
-        last = [notes.pop()]
-        theirs(notes, tracks)
-        yours(last, tracks)
-        notes += last
-
-    def conflict(notes, tracks):
-        walk = [note(root + up, bar * 16 + 3 + i * 2, 1.6, .7) for bar, root in enumerate((45, 41, 36, 43))
-                for i, up in enumerate((12, 7, 10, 12, 7, 3))]
-        mine = tracks[1]["clips"][0]
-        held = [n for n in notes if n["start"] % 4 == 0]
-        other = clip(mine["name"], 0, 16, [n | {"duration": .25} for n in held] + walk, muted=True, group=mine["id"])
-        mine["notes"] = [n | {"duration": 1.25} for n in held] + walk
-        tracks.insert(2, track("Bass · alternates", "bass", [other]))
-
-    return {"yours": edited("Lead", yours), "theirs": edited("Lead", theirs),
-            "both": edited("Lead", both), "conflict": edited("Bass", conflict)}
+def merge(base):
+    """The melody after one edit changed its ending and another added a harmony.
+    This is what `mvc merge` returned for the same edits."""
+    out = deepcopy(base)
+    notes = next(t for t in out["project"]["tracks"] if t["name"] == "Lead")["clips"][0]["notes"]
+    last = notes.pop()
+    notes += [note(*at, .62, color=14) for at in (
+        (72, 0, 4), (71, 4, 2), (69, 6, 4), (64, 12, 4), (69, 16, 6), (65, 24, 4), (64, 28, 2))]
+    notes += [last | {"duration": .5}, note(69, 30, 1, .8), note(71, 31, 1, .8)]
+    return out
 
 
 def log(tracks):
@@ -314,7 +283,7 @@ def write(folder):
     empty = deepcopy(merged)
     for each in empty["project"]["tracks"]:
         each["clips"] = []
-    songs = {"merged": merged, "empty": empty, "guitar": guitar(), "drums": drums(), "desk": desk()} | merges(merged)
+    songs = {"merged": merged, "empty": empty, "guitar": guitar(), "drums": drums(), "desk": desk(), "both": merge(merged)}
     for name, data in songs.items():
         (folder / f"{name}.vibe").write_text(json.dumps(data), encoding="utf-8")
     (folder / "log.json").write_text(json.dumps(log(merged["project"]["tracks"])), encoding="utf-8")
@@ -345,7 +314,7 @@ def capture(exe, folder, shot):
 def frames(css):
     """The part of the window each figure shows, on a wide screen and on a phone."""
     wide, phone = {}, {}
-    start = css.index(".stops {--x")
+    start = css.index(".tour {--x")
     media = css.index("@media(max-width:760px)", start)
     for rules, found in ((css[start:media], wide), (css[media:css.index("\n}", media)], phone)):
         for names, body in re.findall(r"^ *(\.[\w.,-]+) {(--[^}]*)}", rules, re.M):
@@ -353,7 +322,7 @@ def frames(css):
                 found.setdefault(name[1:], {}).update((k, int(v)) for k, v in re.findall(r"--([xywh]):(\d+)", body))
 
     def part(name, *layers):
-        merged = wide["stops"] | {k: v for layer in layers for k, v in layer.get(CLASSES.get(name, name), {}).items()}
+        merged = wide["tour"] | {k: v for layer in layers for k, v in layer.get(CLASSES.get(name, name), {}).items()}
         return tuple(merged[k] for k in "xywh")
     return {name: (part(name, wide), part(name, wide, phone)) for name in NAMES}
 
@@ -373,10 +342,18 @@ def picture(name, css, alt):
     for suffix, (_, _, w, _), box, files in reversed(list(cuts(name, css))):
         width, height = box[2] - box[0], box[3] - box[1]
         sources = ", ".join(f"tour/{file} {px}w" for file, px in files)
-        sizes = f"min(calc(100vw - 40px),{min(1040, round(w * SMALL))}px)"
+        sizes = f"min(calc(100vw - 40px),{min(FULL if name in ("live-all", *CLASSES) else ROW, round(w * SMALL))}px)"
         tags.append(f'<source media="{PHONE}" srcset="{sources}" sizes="{sizes}" width="{width}" height="{height}">' if suffix else
                     f'<img src="tour/{files[-1][0]}" srcset="{sources}" sizes="{sizes}" width="{width}" height="{height}" loading="lazy" alt="{alt}">')
     return f"<picture>{''.join(tags)}</picture>" if len(tags) > 1 else tags[0]
+
+
+def retag(html, css):
+    """The page with the markup of every figure up to date."""
+    for name in NAMES:
+        html = re.sub(rf'(?:<picture><source[^>]*>)?<img src="tour/{name}-\d+[.]webp"[^>]*alt="([^"]*)"[^>]*>(?:</picture>)?',
+                      lambda old: picture(name, css, old[1]), html)
+    return html
 
 
 def files(css):
@@ -415,6 +392,8 @@ if __name__ == "__main__":
         args.out.mkdir(parents=True, exist_ok=True)
         css = (SITE / "style.css").read_text(encoding="utf-8")
         list(pool.map(lambda row: publish(*row, css, args.out), ready))
+        page = SITE / "index.html"
+        page.write_bytes(retag(page.read_bytes().decode(), css).encode())
         if not args.names:
             for old in set(args.out.glob("*.webp")) - {args.out / name for name in files(css)}:
                 old.unlink()

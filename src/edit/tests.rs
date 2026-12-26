@@ -188,6 +188,14 @@ fn sampler_and_print() -> Result<()> {
     unfreeze(&mut p, 0)?;
     resize_clips(&mut p, &[(1, 0)], false, false, 4.)?;
     assert!(problems(&p).iter().any(|x| x.contains("mismatch")));
+    // However often it happens, one kind of slip is one line.
+    let mut p = Project::demo();
+    p.key = "C major".into();
+    let repeat = p.tracks[1].clips[0].clone();
+    p.tracks[1].clips.extend(vec![repeat; 9]);
+    let label = format!("Track 2 ({})", p.tracks[1].name);
+    let about = problems(&p).into_iter().filter(|x| x.starts_with(&label));
+    assert_eq!(about.count(), 2);
     p.validate()
 }
 #[test]

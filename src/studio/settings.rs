@@ -509,7 +509,7 @@ impl Studio {
         flag(
             ui,
             "Listen to the song",
-            "Sends short excerpts to providers that can hear.",
+            "Sends audio of the song to providers that can hear.",
             &mut prefs.producer_listen,
         );
         flag(
@@ -571,6 +571,33 @@ impl Studio {
                 open_settings_item(ui.ctx(), Item::Skills);
             }
         });
+
+        group(ui, "What Cue remembers");
+        let notes = self.producer.remembered();
+        if notes.is_empty() {
+            label(
+                ui,
+                "Nothing yet. It writes down your taste, this song's plan and what worked.",
+            );
+        }
+        for note in notes {
+            let mut name = note.name.replace('-', " ");
+            if let Some(first) = name.get_mut(..1) {
+                first.make_ascii_uppercase()
+            }
+            let words: Vec<_> = note.text.split_whitespace().collect();
+            let mut text = words.join(" ");
+            if let Some((end, _)) = text.char_indices().nth(140) {
+                text.truncate(end);
+                text.truncate(text.rfind(' ').unwrap_or(end));
+                text.push('…');
+            }
+            row(ui, &name, &text, |ui| {
+                if ui.ink_button("Forget").clicked() {
+                    self.producer.forget(&note);
+                }
+            });
+        }
     }
 
     fn about_page(&mut self, ui: &mut Ui) {

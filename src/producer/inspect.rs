@@ -17,8 +17,9 @@ pub(super) enum Inspect {
         #[serde(default)]
         offset: usize,
     },
-    Reference {
-        topic: String,
+    /// Something remembered by name, in full.
+    Memory {
+        name: String,
     },
     Score {
         tracks: Vec<usize>,
@@ -80,11 +81,6 @@ pub(super) enum Inspect {
         online: bool,
     },
     Lyrics,
-    /// Controls and places by name, for show and tour.
-    Controls {
-        #[serde(default)]
-        query: String,
-    },
 }
 /// One clip on its own, through its channel.
 pub(super) fn alone(
@@ -136,6 +132,33 @@ pub(super) fn outline(p: &Project) -> Value {
         "file_limit_mb": crate::files::MAX_FILE / (1024 * 1024),
     });
     json!({"clip_fields":["clip","name","start","length"],"tracks":tracks,"cues":cues,"audio":audio})
+}
+/// The levels that decide a mix.
+/// People count tracks from 1, tools from 0.
+fn from_zero(problem: &str) -> String {
+    let track = problem.strip_prefix("Track ").and_then(|s| {
+        let (n, rest) = s.split_once(' ')?;
+        Some(format!("track {} {rest}", n.parse::<usize>().ok()? - 1))
+    });
+    track.unwrap_or_else(|| problem.into())
+}
+fn brief(l: &analysis::Levels) -> Value {
+    if l.peak_dbfs.is_none() {
+        return json!("silent");
+    }
+    let mut row = json!({"lufs":tenth(l.lufs),"peak_dbfs":tenth(l.peak_dbfs),
+        "crest_db":tenth(l.crest_db),"width_db":tenth(l.width_db)});
+    if l.clipped > 0 {
+        row["clipped"] = json!(l.clipped)
+    }
+    // Lower than this, it thins out in mono.
+    if l.correlation.is_some_and(|c| c < 0.2) {
+        row["correlation"] = json!(l.correlation)
+    }
+    row
+}
+pub(super) fn tenth(db: Option<f32>) -> Option<f32> {
+    db.map(|x| (x * 10.).round() / 10.)
 }
 fn changes(d: &crate::versions::Diff) -> Value {
     json!({"total":d.0.len(),"changes":d.0.iter().take(400).map(|c| json!({"part":c.key,"what":c.label})).collect::<Vec<_>>()})
@@ -205,30 +228,15 @@ impl Inspect {
             bail!("Expected listen")
         };
         let a = r.from.unwrap_or(0.);
-        let b = within(p, a, r.to.unwrap_or(p.beats()));
+        let b = heard(p, a, r.to.unwrap_or(p.beats()));
         ensure!(a >= 0. && a < b && a < 4096., "Invalid listen range");
         let tracks = r.tracks.as_deref().unwrap_or_default();
         ensure!(tracks.iter().all(|&i| i < p.tracks.len()), "Missing track");
-        let frames = render(p, a, b, tracks, cancel)?;
-        let mut bytes = std::io::Cursor::new(vec![]);
-        let mut writer = hound::WavWriter::new(
-            &mut bytes,
-            hound::WavSpec {
-                channels: 1,
-                sample_rate: RATE,
-                bits_per_sample: 16,
-                sample_format: hound::SampleFormat::Int,
-            },
-        )?;
-        for [l, r] in frames {
-            writer.write_sample(((l + r) * 16383.5) as i16)?
-        }
-        writer.finalize()?;
-        Ok(bytes.into_inner())
+        attachments::mono_wav(&render(p, a, b, tracks, cancel)?, RATE, 24_000)
     }
     pub fn stage(&self) -> &'static str {
         match self {
-            Self::Reference { .. } => "Checked the tool reference",
+            Self::Memory { .. } => "Read what it remembered",
             Self::Score { .. } => "Read sheet music",
             Self::Audition { .. } => "Checked a recording",
             Self::Attachment { .. } => "Read an attachment",
@@ -248,7 +256,6 @@ impl Inspect {
             Self::Samples { online: true, .. } => "Searching for sounds online",
             Self::Samples { .. } => "Searched recordings",
             Self::Lyrics => "Read lyrics",
-            Self::Controls { .. } => "Looked up controls",
         }
     }
     pub fn run(
@@ -267,7 +274,6 @@ impl Inspect {
                 .context("Missing clip")
         };
         Ok(match self {
-            Self::Reference { topic } => context::reference(topic)?,
             Self::Score {
                 tracks,
                 first,
@@ -275,7 +281,7 @@ impl Inspect {
                 concert,
             } => crate::studio::inspect_score(p, tracks, *first, *last, *concert)?,
             Self::Audition { .. } => bail!("Audition through the inspect tool"),
-            Self::Attachment { .. } => bail!("No attachment in this context"),
+            Self::Attachment { .. } | Self::Memory { .. } => bail!("Nothing to read here"),
             Self::Diff => changes(&crate::versions::diff(old, p)),
             Self::Outline => outline(p),
             Self::Track { track } => {
@@ -302,7 +308,6 @@ impl Inspect {
                 changes(&crate::versions::diff(&from, &to))
             }
             Self::Lyrics => json!(context::cues(p)),
-            Self::Controls { query } => places::search(query),
             Self::Samples {
                 query,
                 online: true,
@@ -397,7 +402,8 @@ impl Inspect {
                 };
                 let mut rows = vec![];
                 let mut bands = vec![];
-                let mut problems = crate::edit::problems(p);
+                let found = crate::edit::problems(p);
+                let mut problems: Vec<_> = found.iter().map(|s| from_zero(s)).collect();
                 for (passage, m) in passages.iter().zip(&measured) {
                     if passage.original {
                         continue;
@@ -406,7 +412,7 @@ impl Inspect {
                     if let Some(i) = id {
                         bands.push((i, m.bands));
                         if m.levels.peak_dbfs.is_none() {
-                            problems.push(format!("silent track {i}"))
+                            problems.push(format!("track {i} is silent in this passage"))
                         }
                     }
                     if m.levels.clipped > 0 {
@@ -415,15 +421,17 @@ impl Inspect {
                             id.map_or("mix".into(), |i| format!("track {i}"))
                         ))
                     }
-                    let mut row = json!({"track":id});
+                    let whole = |bands: &[f32; 10]| json!(bands.map(f32::round));
+                    let mut row = json!({"track":id.map_or(json!("mix"), |i| json!(i))});
                     if !matches!(self, Self::Spectrum(_)) {
-                        row["levels"] = json!(m.levels)
+                        row["levels"] = brief(&m.levels)
                     }
                     if !matches!(self, Self::Levels(_)) {
-                        row["spectrum"] = json!(m.bands)
+                        row["spectrum"] = whole(&m.bands)
                     }
                     if let Some(m) = find(true, id) {
-                        row["before"] = json!({"levels":m.levels,"spectrum":m.bands});
+                        row["before"] =
+                            json!({"levels":brief(&m.levels),"spectrum":whole(&m.bands)});
                     }
                     rows.push(row);
                 }
@@ -443,10 +451,15 @@ impl Inspect {
                         }
                     }
                     pairs.sort_by(|x, y| y.0.total_cmp(&x.0));
-                    pairs.truncate(100);
-                    return Ok(json!({"weaker_db_tracks_hz":pairs}));
+                    pairs.truncate(12);
+                    let pair = |(db, a, b, hz): &(f32, &usize, &usize, f32)| json!({"tracks":[a,b],"hz":hz,"weaker_db":db.round()});
+                    return Ok(pairs.iter().map(pair).collect());
                 }
-                json!({"from":a,"to":b,"bands_hz":analysis::BANDS,"rows":rows})
+                let mut out = json!({"from":a,"to":b,"rows":rows});
+                if !matches!(self, Self::Levels(_)) {
+                    out["bands_hz"] = json!(analysis::BANDS)
+                }
+                out
             }
         })
     }

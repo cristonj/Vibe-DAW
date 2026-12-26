@@ -2,6 +2,7 @@
 //! foreground thread holds the preferences writer. Switching never drops a job.
 use super::*;
 use crate::model::{History, Selection};
+use crate::producer::memory;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -52,6 +53,7 @@ impl Producer {
             accounts: self.accounts.clone(),
             prefs: self.prefs.clone(),
             mode: self.mode,
+            memory: self.memory.clone(),
             skills: Skills {
                 clip_only: false,
                 ..self.skills
@@ -726,10 +728,14 @@ impl Archive {
 pub(crate) struct Archive {
     version: u8,
     threads: Vec<Saved>,
+    /// What Cue wrote down about the song.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    memory: memory::Notes,
 }
 #[derive(Serialize, Deserialize)]
 struct Saved {
-    #[serde(default)]
+    /// One text per thread up to 0.12. The song's memory has it now.
+    #[serde(default, skip_serializing)]
     producer_notes: String,
     #[serde(default)]
     history_thread: Option<u64>,
@@ -756,6 +762,52 @@ struct Saved {
     followup_focus: Vec<crate::producer::MessageFocus>,
 }
 impl Producer {
+    /// What Cue wrote down about this song.
+    pub(crate) fn notes(&self) -> std::sync::MutexGuard<'_, memory::Notes> {
+        self.memory.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// Everything Cue wrote down that applies here.
+    pub(crate) fn remembered(&self) -> memory::Notes {
+        let mut all = memory::shared();
+        all.extend(self.notes().iter().cloned());
+        all
+    }
+    pub(crate) fn forget(&mut self, note: &memory::Note) {
+        let memory = memory::Memory {
+            song: self.memory.clone(),
+            ..Default::default()
+        };
+        if let Err(e) = memory.save(note.about, &note.name, "") {
+            self.error = Some(format!("{e:#}"));
+        }
+    }
+    /// This song's other conversations, newest first, for Cue to look back at.
+    pub(super) fn earlier(&self) -> Vec<memory::Chat> {
+        let short = |s: &str, most: usize| -> String { s.chars().take(most).collect() };
+        let mut others: Vec<_> = self
+            .chats
+            .iter()
+            .filter(|t| !t.history.is_empty())
+            .collect();
+        others.sort_by_key(|t| std::cmp::Reverse(t.updated));
+        let chat = |t: &&Self| memory::Chat {
+            title: conversations::caption(&t.chat_name, &t.history, "")
+                .trim()
+                .into(),
+            text: t.history[t.history.len().saturating_sub(4)..]
+                .iter()
+                .map(|h| {
+                    format!(
+                        "They: {}\nYou: {}",
+                        short(&h.question, 400),
+                        short(&h.answer, 800)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        others.iter().take(10).map(chat).collect()
+    }
     pub(crate) fn stamp(&self) -> u64 {
         // Constant cost with respect to transcript length. Only the active
         // composer changes on keyboard input. Worker completions mark separately.
@@ -787,6 +839,9 @@ impl Producer {
         if let Some(c) = &self.connection {
             (&c.model, &c.effort).hash(&mut h);
         }
+        for note in self.notes().iter() {
+            (&note.name, &note.text).hash(&mut h);
+        }
         h.finish()
     }
     pub(crate) fn archive(&self) -> Option<Archive> {
@@ -795,10 +850,11 @@ impl Producer {
         }
         Some(Archive {
             version: 1,
+            memory: self.notes().clone(),
             threads: self
                 .all()
                 .map(|a| Saved {
-                    producer_notes: a.producer_notes.clone(),
+                    producer_notes: String::new(),
                     history_thread: a.history_thread,
                     chat: a.snapshot(),
                     read_only: false,
@@ -831,6 +887,8 @@ impl Producer {
             data.version == 1 && !data.threads.is_empty(),
             "Unknown Cue history version"
         );
+        memory::check(&data.memory)?;
+        self.notes().extend(data.memory);
         let mut loaded = Vec::with_capacity(data.threads.len());
         for record in data.threads {
             conversations::validate_chat(&record.chat)?;
@@ -849,8 +907,12 @@ impl Producer {
                 "Invalid saved draft"
             );
             let mut a = self.fresh();
-            anyhow::ensure!(record.producer_notes.len() <= 2048, "Invalid Cue notes");
-            a.producer_notes = record.producer_notes;
+            if !record.producer_notes.is_empty() {
+                let title = record.chat.title.trim();
+                let title = if title.is_empty() { "plan" } else { title };
+                self.notes()
+                    .push(memory::Note::song(title, &record.producer_notes));
+            }
             a.switch_route(record.provider);
             a.history_thread = record.history_thread;
             a.restored_model = record.route;

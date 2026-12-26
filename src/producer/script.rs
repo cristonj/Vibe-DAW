@@ -31,6 +31,10 @@ const PRELUDE: &str = include_str!("script/prelude.js");
 /// Room for ten minutes of stereo audio and working copies.
 const MEMORY: usize = 1024 * 1024 * 1024;
 const TIME: Duration = Duration::from_secs(90);
+/// How long past that one native call may take before its answer is given up on.
+const GRACE: Duration = Duration::from_secs(5);
+/// Samples in ten minutes, the most one sound may have.
+const LONGEST: usize = RATE as usize * 600;
 
 /// Audio always crosses at this rate, so a script never has to convert.
 const RATE: u32 = crate::audio::EXPORT_RATE;
@@ -53,29 +57,59 @@ pub(super) struct Call {
     reply: SyncSender<Result<Reply>>,
 }
 
+/// When a script has to end. The engine looks only every few thousand steps of
+/// JavaScript, so each native call looks too.
+#[derive(Clone)]
+struct Limit {
+    stop: Arc<AtomicBool>,
+    end: Instant,
+    time: Duration,
+}
+impl Limit {
+    fn late(&self) -> bool {
+        Instant::now() > self.end
+    }
+    fn over(&self) -> bool {
+        self.stop.load(Relaxed) || self.late()
+    }
+    fn error(&self) -> anyhow::Error {
+        anyhow!(
+            "The script took over {} seconds. Work on shorter audio or fewer passes",
+            self.time.as_secs()
+        )
+    }
+}
+
 /// A script in progress. Dropping it stops the script.
 pub(super) struct Running {
     calls: Receiver<Call>,
-    stop: Arc<AtomicBool>,
+    limit: Limit,
     thread: Option<JoinHandle<Result<Value>>>,
 }
 impl Drop for Running {
     fn drop(&mut self) {
-        self.stop.store(true, Relaxed)
+        self.limit.stop.store(true, Relaxed)
     }
 }
 impl Running {
     pub fn start(code: String) -> Self {
+        Self::within(code, TIME)
+    }
+    fn within(code: String, time: Duration) -> Self {
         let (asks, calls) = channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = stop.clone();
+        let limit = Limit {
+            stop: Arc::new(AtomicBool::new(false)),
+            end: Instant::now() + time,
+            time,
+        };
+        let inside = limit.clone();
         let thread = std::thread::Builder::new()
             .name("vibe-script".into())
             .stack_size(4 * 1024 * 1024)
-            .spawn(move || run(&code, asks, stopped));
+            .spawn(move || run(&code, asks, inside));
         Self {
             calls,
-            stop,
+            limit,
             thread: thread.ok(),
         }
     }
@@ -90,7 +124,11 @@ impl Running {
                 Ok(call) => {
                     let _ = call.reply.send(answer(call.ask));
                 }
-                Err(RecvTimeoutError::Timeout) => ensure!(!cancel(), "Cancelled"),
+                Err(RecvTimeoutError::Timeout) => {
+                    ensure!(!cancel(), "Cancelled");
+                    let waited = Instant::now() < self.limit.end + GRACE;
+                    ensure!(waited, "{}", self.limit.error());
+                }
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
@@ -104,17 +142,15 @@ impl Running {
 type Samples<'js> = TypedArray<'js, f32>;
 
 /// Runs one script and returns what it returned, with anything it printed.
-fn run(code: &str, asks: Sender<Call>, stop: Arc<AtomicBool>) -> Result<Value> {
+fn run(code: &str, asks: Sender<Call>, limit: Limit) -> Result<Value> {
     let runtime = Runtime::new()?;
     runtime.set_memory_limit(MEMORY);
     runtime.set_max_stack_size(2 * 1024 * 1024);
-    let deadline = Instant::now() + TIME;
-    runtime.set_interrupt_handler(Some(Box::new(move || {
-        stop.load(Relaxed) || Instant::now() > deadline
-    })));
+    let inside = limit.clone();
+    runtime.set_interrupt_handler(Some(Box::new(move || inside.over())));
     let context = Context::full(&runtime)?;
     context.with(|ctx| {
-        connect(&ctx, asks)?;
+        connect(&ctx, asks, &limit)?;
         let _: () = ctx.eval(PRELUDE).catch(&ctx).map_err(explain)?;
         let main: Function = ctx.globals().get("__run")?;
         let mut options = EvalOptions::default();
@@ -124,9 +160,9 @@ fn run(code: &str, asks: Sender<Call>, stop: Arc<AtomicBool>) -> Result<Value> {
             .eval_with_options(format!("(() => {{{code}\n}})"), options)
             .catch(&ctx)
             .map_err(explain)?;
-        let result: String = main.call((script,)).catch(&ctx).map_err(explain)?;
-        ensure!(Instant::now() <= deadline, "The script ran out of time");
-        Ok(serde_json::from_str(&result)?)
+        let result = main.call::<_, String>((script,)).catch(&ctx);
+        ensure!(!limit.late(), "{}", limit.error());
+        Ok(serde_json::from_str(&result.map_err(explain)?)?)
     })
 }
 fn explain(e: rquickjs::CaughtError<'_>) -> anyhow::Error {
@@ -144,9 +180,15 @@ fn explain(e: rquickjs::CaughtError<'_>) -> anyhow::Error {
 }
 
 /// Gives the prelude its four native functions. Errors become ordinary exceptions.
-fn connect<'js>(ctx: &Ctx<'js>, asks: Sender<Call>) -> rquickjs::Result<()> {
+fn connect<'js>(ctx: &Ctx<'js>, asks: Sender<Call>, limit: &Limit) -> rquickjs::Result<()> {
     let host = Object::new(ctx.clone())?;
+    let on_time = |limit: &Limit| match limit.over() {
+        true => Err(limit.error()),
+        false => Ok(()),
+    };
+    let inside = limit.clone();
     let ask = move |ctx: &Ctx<'js>, ask: Ask| {
+        on_time(&inside).map_err(|e| throw(ctx, e))?;
         let (reply, answer) = sync_channel(1);
         let sent = asks.send(Call { ask, reply });
         sent.ok()
@@ -205,6 +247,7 @@ fn connect<'js>(ctx: &Ctx<'js>, asks: Sender<Call>) -> rquickjs::Result<()> {
             },
         )?,
     )?;
+    let inside = limit.clone();
     host.set(
         "process",
         Function::new(
@@ -212,7 +255,9 @@ fn connect<'js>(ctx: &Ctx<'js>, asks: Sender<Call>) -> rquickjs::Result<()> {
             move |ctx: Ctx<'js>, name: String, options: String, inputs: Vec<Samples<'js>>| {
                 let options = json(&ctx, &options)?;
                 let inputs: Vec<Vec<f32>> = inputs.iter().map(samples).collect();
-                let done = process(&name, &options, inputs).map_err(|e| throw(&ctx, e))?;
+                let done = on_time(&inside)
+                    .and_then(|_| process(&name, &options, inputs, &|| inside.over()))
+                    .map_err(|e| throw(&ctx, e))?;
                 let list = rquickjs::Array::new(ctx.clone())?;
                 match done {
                     Processed::Audio(outputs) => {
@@ -250,14 +295,19 @@ enum Processed {
     Reading(Value),
 }
 /// Native signal processing by name. `prelude.js` documents each one.
-fn process(name: &str, options: &Value, mut inputs: Vec<Vec<f32>>) -> Result<Processed> {
+fn process(
+    name: &str,
+    options: &Value,
+    mut inputs: Vec<Vec<f32>>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Processed> {
     use Processed::*;
     let number = |key: &str, default: f64| options[key].as_f64().unwrap_or(default);
     let text = |key: &str| options[key].as_str().unwrap_or_default();
     let length = || {
         let n = number("length", 0.);
         ensure!(
-            n >= 1. && n <= crate::files::MAX_FRAMES as f64,
+            n >= 1. && n <= LONGEST as f64,
             "Give a length in samples, up to ten minutes"
         );
         Ok(n as usize)
@@ -274,7 +324,15 @@ fn process(name: &str, options: &Value, mut inputs: Vec<Vec<f32>>) -> Result<Pro
             Audio(vec![re, im])
         }
         "convolve" => Audio(vec![signal::convolve(&take()?, &take()?)]),
-        "resample" => Audio(vec![signal::resample(&take()?, number("speed", 1.))]),
+        "resample" => {
+            let (x, speed) = (take()?, number("speed", 1.));
+            let length = x.len() as f64 / speed;
+            ensure!(
+                speed > 0. && length <= LONGEST as f64,
+                "Resample at a speed above 0 that keeps the sound under ten minutes"
+            );
+            Audio(vec![signal::resample(&x, speed)])
+        }
         "filter" => {
             let kind = signal::Filter::named(text("kind"))
                 .context("Kinds: low_pass, high_pass, band_pass, notch, peak, low_shelf, high_shelf, all_pass")?;
@@ -313,10 +371,8 @@ fn process(name: &str, options: &Value, mut inputs: Vec<Vec<f32>>) -> Result<Pro
                 v => serde_json::from_value(v)?,
             };
             let pitch = number("pitch", 0.) as f32;
-            let done = stretch::render(&frames, RATE, &map, seconds, pitch, formant, mode, &|| {
-                false
-            })
-            .context("Too long to stretch")?;
+            let done = stretch::render(&frames, RATE, &map, seconds, pitch, formant, mode, cancel)
+                .context("Too long to stretch")?;
             Audio(vec![
                 done.iter().map(|f| f[0]).collect(),
                 done.iter().map(|f| f[1]).collect(),

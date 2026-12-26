@@ -13,7 +13,7 @@ The 64 starter recordings in the [sample catalog](../src/producer/sample_catalog
 
 ## Extended search
 
-The [index builder](../scripts/index_vcsl.py) uses the same pinned Versilian Community Sample Library revision and license linked above. It adds 4,180 searchable recordings, including winds, harps, organs, keyboards and percussion. Search runs locally. Only selected files download. Each must match its Git blob ID and the 8 MiB and 20-second limits. The index starts with the filename pitch. A [correction table](../scripts/vcsl_roots.tsv) overrides 40 likely octave errors found in a check of 112 cached pitched recordings. IDs and recording bytes stay the same. A strong harmonic can fool pitch detection. Check the actual sound before layering.
+The [index builder](../scripts/index_vcsl.py) uses the same pinned Versilian Community Sample Library revision and license linked above. It adds 4,180 searchable recordings, including winds, harps, organs, keyboards and percussion. Search runs locally. Only selected files download. Each must match its Git blob ID and the 8 MiB and 20-second limits. Most filenames count octaves from C3 at MIDI 60, so the builder raises them to the note that sounds. A few folders differ. They were found by measuring up to five recordings in each of the 113 pitched folders, and the builder lists them. Vibe 0.12.1 and earlier played most of these instruments an octave too high.
 
 Cue can audition catalog, online, attached and project recordings without adding a track. Ask it to compare transients, pitch, decay and fit in the song. It can measure the recording even when the provider cannot listen to audio. A preview alone does not add an unused recording to the project credits.
 

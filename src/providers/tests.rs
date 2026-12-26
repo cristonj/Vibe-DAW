@@ -99,10 +99,10 @@ fn scripted_client() {
             }],"nextCursor":"next"})),
             "thread/start" => {
                 assert!(
-                    params["developerInstructions"]
+                    params["baseInstructions"]
                         .as_str()
                         .unwrap()
-                        .contains("Listening")
+                        .contains("You are Cue")
                 );
                 assert_eq!(params["sandbox"], "read-only");
                 assert_eq!(params["ephemeral"], true);
@@ -114,7 +114,19 @@ fn scripted_client() {
                 )
             }
             "config/read" => reply(json!({"config":{"mcp_servers":{"files":{"command":"files"}}}})),
+            // Antigravity drops audio from tool results, so it arrives as a message.
+            "session/prompt" if case == "google-tools-listen" && turns > 0 => {
+                assert_eq!(params["prompt"].as_array().unwrap().len(), 2);
+                let wav = STANDARD.decode(params["prompt"][1]["data"].as_str().unwrap());
+                assert!(wav.unwrap().starts_with(b"RIFF"));
+                notice(
+                    "session/update",
+                    json!({"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done"}}}),
+                );
+                reply(json!({"stopReason":"end_turn"}));
+            }
             "turn/start" | "session/prompt" if case.contains("tools") => {
+                turns += 1;
                 let mut vibe = tools::tests::Peer::from_config(&tools);
                 let answer = use_tools(&case, &mut vibe);
                 if case.starts_with("google") {
@@ -307,7 +319,7 @@ fn scripted_client() {
                     assert_eq!((model.as_str(), effort.as_str()), ("gemini-test", "high"));
                 }
                 let text = params["prompt"][0]["text"].as_str().unwrap();
-                assert!(text.contains(r#""title":"Listening""#) && text.contains("peak_dbfs"));
+                assert!(text.contains("peak_dbfs"));
                 if case == "google" {
                     assert!(text.contains("verse.txt"));
                     assert_eq!(params["prompt"][2]["mimeType"], "image/png");
@@ -376,7 +388,8 @@ fn fixture_with(case: &str, shared: Arc<Shared>) -> Result<Rpc> {
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
     let mut rpc = Rpc::launch(cmd, dir, shared)?;
-    rpc.deadline = Instant::now() + Duration::from_secs(10);
+    // Unoptimized audio work is slow on a busy computer.
+    rpc.deadline = Instant::now() + Duration::from_secs(60);
     Ok(rpc)
 }
 #[test]
@@ -694,14 +707,14 @@ fn use_tools(case: &str, vibe: &mut tools::tests::Peer) -> String {
         return "{broken".into();
     }
     if case.contains("json") {
-        return json!({"message":"Done","notes":"Check verse","edits":[{"op":"cue","text":"Intro","start":0.5,"lyric":false}],"actions":[{"action":"seek","beat":1}]}).to_string();
+        return json!({"message":"Done","edits":[{"op":"cue","text":"Intro","start":0.5,"lyric":false}],"actions":[{"action":"seek","beat":1}]}).to_string();
     }
     let r = vibe.tool(
         "edit",
         json!({"edits":[{"op":"tempo","bpm":100},{"op":"mix","track":99,"pan":0}]}),
     );
     assert_eq!(r["isError"], true);
-    assert!(text(&r).contains("edit[1]") && text(&r).contains("Nothing from this batch"));
+    assert!(text(&r).contains("edit[1]") && text(&r).contains("Nothing in this call"));
     let edits = json!([{"op":"cue","text":"Intro","start":0.5,"lyric":false}]);
     // A client may also send the array as a string.
     let r = vibe.tool("edit", json!({"edits":edits.to_string()}));
@@ -711,12 +724,18 @@ fn use_tools(case: &str, vibe: &mut tools::tests::Peer) -> String {
             "inspect",
             json!({"queries":[{"get":"listen","from":0,"to":0.1,"stems":false}]}),
         );
-        assert_eq!(r["content"][1]["type"], "audio");
+        if case.starts_with("google") {
+            assert!(r["content"][1].is_null() && text(&r).contains("next message"));
+        } else {
+            assert_eq!(r["content"][1]["type"], "audio");
+        }
     }
     assert_eq!(vibe.tool("shell", json!({}))["isError"], true);
-    vibe.tool("note", json!({"text":"Check verse"}));
+    let note = json!({"about":"song","name":"plan","text":"Check verse"});
+    assert_eq!(vibe.tool("remember", note)["isError"], false);
     vibe.tool("act", json!({"actions":[{"action":"seek","beat":1}]}));
-    "Done".into()
+    let waits = case == "google-tools-listen";
+    if waits { "Listening" } else { "Done" }.into()
 }
 fn with_tools(session: &mut Session) -> Result<Output> {
     let options = Options {
@@ -735,7 +754,6 @@ fn both_clients_edit_and_listen_through_vibes_tools() -> Result<()> {
         assert_eq!(p.project.bpm, Project::demo().bpm);
         assert_eq!(p.message, "Done", "{case}");
         assert_eq!(p.actions.len(), 1);
-        assert_eq!(p.notes.as_deref(), Some("Check verse"));
         assert_eq!(p.changes.len(), 1);
         let shown = lock(&session.rpc.shared.draft).take();
         assert!(case == "tools-json" || shown.unwrap() == p.project);
@@ -841,53 +859,6 @@ fn a_kept_session_continues_only_its_own_conversation() -> Result<()> {
         };
         assert_eq!(p.message, (turns + 1).to_string());
         assert!(job.submitted.load(SeqCst));
-    }
-    Ok(())
-}
-/// Asks a real model to show something and times it. `VIBE_SMOKE_EXE` is a built
-/// Vibe, `VIBE_SMOKE_ASK` the message with `VIBE_SMOKE_MODEL` and `VIBE_SMOKE_EFFORT`.
-#[test]
-#[ignore = "sends one message with the ChatGPT account on this computer"]
-fn live_show() -> Result<()> {
-    let wait = |job: &Job| job.result.recv_timeout(Duration::from_secs(60)).unwrap();
-    let Output::Connected(mut account) = wait(&Job::resume(Provider::OpenAI))? else {
-        bail!("Sign in first")
-    };
-    if let Ok(model) = env::var("VIBE_SMOKE_MODEL") {
-        assert!(account.select_model(&model));
-    }
-    account.effort = env::var("VIBE_SMOKE_EFFORT").ok();
-    let ask = env::var("VIBE_SMOKE_ASK")?;
-    let mut request = request(false);
-    request.project = Project::demo();
-    request.prompt = ask.clone();
-    let start = Instant::now();
-    let job = Job::start(Provider::OpenAI, Some(request), Some(account));
-    let mut shown = vec![];
-    let reply = loop {
-        if let Some((guide, reply)) = job.board().take_guide() {
-            let title = guide.title();
-            let asked = guide.asked();
-            shown.push(format!(
-                "{:.1?} {title} asked {asked} {guide:?}",
-                start.elapsed()
-            ));
-            let _ = reply.send(Ok(format!("Showing {title}.")));
-        }
-        if let Ok(done) = job.result.recv_timeout(Duration::from_millis(20)) {
-            break done?;
-        }
-        ensure!(start.elapsed() < Duration::from_secs(120), "Too slow");
-    };
-    println!(
-        "ASKED {ask}\nTOOK {:.1?}\nSHOWN {shown:#?}",
-        start.elapsed()
-    );
-    for row in job.rows(true) {
-        println!("ROW {}", row.label);
-    }
-    if let Output::Reply(reply) = reply {
-        println!("SAID {}", reply.message);
     }
     Ok(())
 }

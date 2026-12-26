@@ -107,6 +107,8 @@ impl Server {
         config[format!("mcp_servers.{NAME}")] = json!({
             "command": program()?, "args": [FLAG], "env": env,
             "default_tools_approval_mode": "approve", "tool_timeout_sec": 600,
+            // Without its tools Cue could only talk, so a failed start is an error to show.
+            "required": true,
             "supports_parallel_tool_calls": true
         });
         for name in others.iter().filter(|n| *n != NAME) {
@@ -119,6 +121,41 @@ impl Server {
         Ok(json!([{"name":NAME,"command":program()?,"args":[FLAG],"env":env}]))
     }
 }
+
+/// One tool call as a live diagnostic saw it.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct Call {
+    pub began: Instant,
+    pub took: Duration,
+    pub tool: String,
+    pub args: Value,
+    pub answer: String,
+    pub failed: bool,
+}
+#[cfg(test)]
+impl Call {
+    /// Notes a call before it runs, so one that never ends still shows.
+    pub fn begin(tool: &str, args: &Value) {
+        super::lock(&CALLS).push(Self {
+            began: Instant::now(),
+            took: Duration::ZERO,
+            tool: tool.into(),
+            args: args.clone(),
+            answer: "Still running".into(),
+            failed: true,
+        })
+    }
+    pub fn end(answer: &Answer) {
+        if let Some(call) = super::lock(&CALLS).last_mut() {
+            call.took = call.began.elapsed();
+            call.answer = answer.text.clone();
+            call.failed = answer.failed;
+        }
+    }
+}
+#[cfg(test)]
+pub(crate) static CALLS: Mutex<Vec<Call>> = Mutex::new(vec![]);
 
 /// The program a client starts for the relay: Vibe itself.
 pub(super) fn program() -> Result<PathBuf> {
@@ -191,7 +228,7 @@ fn answer(message: &Value, desk: &Desk) -> Option<Value> {
             drop(work);
             let answer = result.recv().ok()?;
             let mut content = vec![json!({"type":"text","text":answer.text})];
-            if let Some(wav) = answer.wav {
+            for wav in answer.wavs {
                 let data = STANDARD.encode(wav);
                 content.push(json!({"type":"audio","mimeType":"audio/wav","data":data}));
             }
@@ -204,8 +241,8 @@ fn answer(message: &Value, desk: &Desk) -> Option<Value> {
 /// True when an Antigravity permission request is for one of Vibe's own tools. Everything else,
 /// including a command that merely mentions Vibe, is declined.
 pub(super) fn ours(params: &Value) -> bool {
-    const TOOLS: [&str; 9] = [
-        "edit", "script", "inspect", "act", "plan", "ask", "note", "mvc", "skill",
+    const TOOLS: [&str; 7] = [
+        "edit", "script", "inspect", "act", "plan", "ask", "remember",
     ];
     let call = &params["toolCall"];
     let input = &call["rawInput"];
@@ -314,7 +351,7 @@ pub(super) mod tests {
                 if let Work::Call { tool, args, reply } = work {
                     let _ = reply.send(Answer {
                         text: format!("{tool} {}", args["n"]),
-                        wav: Some(vec![1, 2, 3]),
+                        wavs: vec![vec![1, 2, 3]],
                         failed: false,
                     });
                 }
@@ -324,7 +361,7 @@ pub(super) mod tests {
         let hello = peer.request("initialize", json!({"protocolVersion":"2025-03-26"}))?;
         assert_eq!(hello["result"]["protocolVersion"], "2025-03-26");
         let list = peer.request("tools/list", json!({}))?;
-        assert_eq!(list["result"]["tools"][0]["name"], "inspect");
+        assert_eq!(list["result"]["tools"][0]["name"], "edit");
         let idle = peer.request("tools/call", json!({"name":"inspect"}))?;
         assert_eq!(idle["error"]["code"], -32601);
         server.attend(Some(tx));

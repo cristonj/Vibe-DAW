@@ -1,4 +1,4 @@
-//! What the model may write. `edits.md` documents the same operations for it.
+//! What the model may write. The EDIT section of `cue.md` lists the same operations for it.
 use super::*;
 
 /// An explicit list of `[track, clip]`, or every clip that matches.
@@ -15,6 +15,18 @@ pub(in crate::producer) struct Filter {
     pub from: f32,
     pub to: Option<f32>,
     pub name: Option<String>,
+}
+/// Recordings with their root notes, or one of a library instrument for all of it.
+#[derive(Deserialize, Debug)]
+#[serde(untagged)]
+pub(in crate::producer) enum Recordings {
+    Each(Vec<(String, u8)>),
+    Whole(String),
+}
+impl Default for Recordings {
+    fn default() -> Self {
+        Self::Each(vec![])
+    }
 }
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
@@ -592,7 +604,7 @@ pub(in crate::producer) enum Op {
         #[serde(default)]
         name: String,
         #[serde(default)]
-        samples: Vec<(String, u8)>,
+        samples: Recordings,
         #[serde(default)]
         set: Value,
     },

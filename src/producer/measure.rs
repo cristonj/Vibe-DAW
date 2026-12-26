@@ -11,8 +11,10 @@ use std::{
 };
 
 pub(super) const RATE: u32 = crate::audio::EXPORT_RATE;
-/// The longest passage one question can cover.
-const MAX_SECONDS: f64 = 90.;
+/// The longest passage one question can cover, which is a whole song.
+const MAX_SECONDS: f64 = 600.;
+/// The most audio a model hears in one call.
+pub(super) const HEARD_SECONDS: f64 = 180.;
 /// Long enough to judge a passage and short enough to keep edits flowing.
 const CHECK_SECONDS: f64 = 30.;
 
@@ -56,8 +58,21 @@ pub(super) fn render(
 }
 /// The end of a passage, no later than `to`, that stays quick to render.
 pub(super) fn within(p: &Project, from: f32, to: f32) -> f32 {
+    until(p, from, to, MAX_SECONDS)
+}
+/// The end of a passage a model can take in at once.
+pub(super) fn heard(p: &Project, from: f32, to: f32) -> f32 {
+    until(p, from, to, HEARD_SECONDS)
+}
+fn until(p: &Project, from: f32, to: f32, seconds: f64) -> f32 {
     let clock = p.clock();
-    to.min(clock.beat(clock.seconds(from.into()) + MAX_SECONDS) as f32)
+    to.min(clock.beat(clock.seconds(from.into()) + seconds) as f32)
+}
+/// The end of a passage that starts at `from`, soon enough to check after every edit.
+pub(super) fn short(draft: &Project, old: &Project, from: f32, to: f32) -> f32 {
+    let clock = draft.clock();
+    let longest = clock.beat(clock.seconds(from.into()) + CHECK_SECONDS) as f32;
+    to.min(longest).min(draft.beats().max(old.beats()))
 }
 
 /// What is already known about the song as sent and the current draft.
@@ -113,9 +128,6 @@ impl Cache {
         (from, to): (f32, f32),
         cancel: Cancel,
     ) -> Result<(String, bool)> {
-        let clock = draft.clock();
-        let longest = clock.beat(clock.seconds(from.into()) + CHECK_SECONDS) as f32;
-        let to = to.min(longest).min(draft.beats().max(old.beats()));
         let passage = |original| Passage {
             original,
             from,
@@ -154,7 +166,7 @@ fn slips(p: &Project) -> Vec<String> {
     crate::edit::problems(p)
         .into_iter()
         .filter(|s| {
-            ["overlaps", "past the audio", "missing its", "clipped fades"]
+            ["overlap", "past the audio", "missing its", "clipped fades"]
                 .iter()
                 .any(|k| s.contains(k))
         })
@@ -190,5 +202,38 @@ mod tests {
         cache.measure(&p, &p, &both, &cancel)?;
         assert!((rendered + 1..rendered * 2).contains(&calls.load(Relaxed)));
         Ok(())
+    }
+    #[test]
+    fn tracks_that_share_a_stretched_recording_never_wait_for_themselves() {
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for round in 1..=12 {
+                let noise = crate::dsp::signal::noise(96_000, round, 0);
+                let frames = noise.iter().map(|&v| [v * 0.5; 2]).collect();
+                let mut p = Project::default();
+                p.samples
+                    .push(crate::files::Sample::from_frames(frames, RATE).unwrap());
+                let mut take = crate::model::Track::new("Take", crate::model::Sound::Audio);
+                let mut clip = crate::model::Clip::new("Take", 0., 8.);
+                clip.sample = Some(0);
+                clip.time.stretch = 1.5;
+                take.clips.push(clip);
+                p.tracks = vec![take; 6];
+                let passages: Vec<_> = (0..6)
+                    .map(|i| Passage {
+                        original: false,
+                        from: 0.,
+                        to: 1.,
+                        track: Some(i),
+                    })
+                    .collect();
+                Cache::default()
+                    .measure(&p, &p, &passages, &|| false)
+                    .unwrap();
+            }
+            let _ = done.send(());
+        });
+        let wait = std::time::Duration::from_secs(90);
+        assert!(finished.recv_timeout(wait).is_ok(), "Measuring never ended");
     }
 }

@@ -105,19 +105,40 @@ impl Board {
             .unwrap()
             .1
     }
+    /// Takes the steps once, then only which one it is on.
     pub(super) fn plan(&self, args: &Value) -> Result<Value> {
-        let mut steps: Vec<Step> = serde_json::from_value(args["steps"].clone())
-            .context("Provide steps as [{\"step\":\"…\",\"status\":\"todo|doing|done\"}]")?;
-        ensure!(
-            steps.len() <= MOST_STEPS,
-            "Use at most {MOST_STEPS} short steps"
-        );
-        for s in &mut steps {
-            s.step = short(&s.step, 90);
+        let mut steps = self.steps();
+        if !args["steps"].is_null() {
+            let list: Vec<String> = serde_json::from_value(args["steps"].clone())
+                .context("Give the steps as a list of a few words each")?;
+            ensure!(
+                list.len() <= MOST_STEPS,
+                "Use at most {MOST_STEPS} short steps"
+            );
+            let list = list.iter().map(|s| short(s, 90)).filter(|s| !s.is_empty());
+            let new = |step| Step {
+                step,
+                ..Default::default()
+            };
+            steps = list.map(new).collect();
         }
-        steps.retain(|s| !s.step.is_empty());
+        ensure!(!steps.is_empty(), "Give the steps first");
+        let now = args["doing"].as_u64().unwrap_or(0) as usize;
+        for (i, s) in steps.iter_mut().enumerate() {
+            s.status = match i.cmp(&now) {
+                std::cmp::Ordering::Less => Progress::Done,
+                std::cmp::Ordering::Equal => Progress::Doing,
+                std::cmp::Ordering::Greater => Progress::Todo,
+            };
+        }
         self.sheet().steps = steps;
         Ok(json!({"shown":true}))
+    }
+    /// The reply is there, so the list is done.
+    pub(super) fn finish(&self) {
+        for s in &mut self.sheet().steps {
+            s.status = Progress::Done;
+        }
     }
     /// Shows a question and waits. Without an answer, Producer decides and says so.
     pub(super) fn ask(&self, args: &Value, cancel: &dyn Fn() -> bool) -> Result<(String, String)> {
@@ -200,14 +221,20 @@ mod tests {
     }
 
     #[test]
-    fn the_checklist_replaces_itself_and_refuses_nonsense() {
+    fn the_checklist_is_sent_once_and_then_moves_on() {
         let board = Board::default();
-        let plan = json!({"steps":[{"step":"Write bass","status":"doing"},{"step":"Mix"}]});
-        board.plan(&plan).unwrap();
+        assert!(board.plan(&json!({"doing":1})).is_err());
+        board.plan(&json!({"steps":["Write bass","Mix"]})).unwrap();
         let steps = board.steps();
         assert_eq!(steps[0].status, Progress::Doing);
         assert_eq!(steps[1].status, Progress::Todo);
         assert!(board.plan(&json!({"steps":"Mix"})).is_err());
         assert_eq!(board.steps(), steps);
+        board.plan(&json!({"doing":1})).unwrap();
+        let steps = board.steps();
+        assert_eq!(steps[0].status, Progress::Done);
+        assert_eq!(steps[1].status, Progress::Doing);
+        board.finish();
+        assert_eq!(board.steps()[1].status, Progress::Done);
     }
 }

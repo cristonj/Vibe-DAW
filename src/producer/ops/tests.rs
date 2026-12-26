@@ -87,7 +87,7 @@ fn ids_hold_for_a_whole_response() -> Result<()> {
             json!([{"op":"track_set","tracks":[0],"volume":3}]),
             "unknown field",
         ),
-        (json!([{"op":"explode"}]), "unknown variant"),
+        (json!([{"op":"explode"}]), "no edit called explode"),
     ] {
         let e = format!("{:#}", run(&p, edits).unwrap_err());
         assert!(e.contains(reason), "{e}");
@@ -109,13 +109,30 @@ fn every_operation_is_documented_and_no_other() {
     let mut names = list(Op::deserialize(&known).unwrap_err());
     names.extend(list(Edit::deserialize(&known).unwrap_err()));
     assert!(names.len() > 70, "{names:?}");
-    let docs = concat!(include_str!("../edits.md"), include_str!("../sampling.md"));
-    let written: HashSet<_> = docs
-        .split("\"op\":\"")
-        .skip(1)
-        .map(|s| s.split('"').next().unwrap().to_owned())
-        .collect();
+    let written: HashSet<_> = context::forms().map(|(op, _)| op.to_owned()).collect();
     assert_eq!(names, written);
+    // Every field on the page is one the edit takes.
+    for (op, form) in context::forms() {
+        let wrong = json!({"op":op,"?":0});
+        let takes = Op::deserialize(&wrong).unwrap_err();
+        let takes = if names.contains(op) && takes.to_string().contains("unknown variant") {
+            list(Edit::deserialize(&wrong).unwrap_err())
+        } else {
+            list(takes)
+        };
+        let mut depth = 0;
+        let outside = form.chars().filter(|c| {
+            depth += i32::from("([{".contains(*c));
+            let out = depth == 0;
+            depth -= i32::from(")]}".contains(*c));
+            out
+        });
+        let outside: String = outside.collect();
+        let fields = outside.split(',').next().unwrap().split(' ').skip(1);
+        for field in fields.map(|f| f.trim_end_matches('?')) {
+            assert!(takes.contains(field), "{op} has no {field}: {takes:?}");
+        }
+    }
 }
 
 #[test]
@@ -192,6 +209,32 @@ fn stem_split_rejects_the_removed_estimate_option() {
     );
 }
 
+#[test]
+fn quiet_recordings_come_up_together() -> Result<()> {
+    let mut p = song();
+    let soft = |by: f32| {
+        let frames = p.samples[0].frames.iter();
+        Sample::from_frames(frames.map(|f| f.map(|x| x * by)).collect(), 48000)
+    };
+    p.samples = vec![soft(1.)?, soft(0.1)?, soft(0.001)?];
+    let gains = |samples: Value| -> Result<Vec<f32>> {
+        let q = run(&p, json!([{"op":"sampler","track":1,"samples":samples}]))?;
+        let zones = &q.tracks[1].sampler.as_ref().unwrap().zones;
+        Ok(zones.iter().map(|z| z.gain_db.round()).collect())
+    };
+    // The loudest sets the gain, so the others stay as quiet beside it as they were.
+    let loud = gains(json!([["project-0", 60]]))?[0];
+    assert!((5.0..=7.).contains(&loud), "{loud}");
+    assert_eq!(
+        gains(json!([["project-0", 36], ["project-2", 42]]))?,
+        [loud; 2]
+    );
+    assert_eq!(
+        gains(json!([["project-1", 60], ["project-2", 64]]))?,
+        [24.; 2]
+    );
+    Ok(())
+}
 #[test]
 fn audio_edits_apply_without_touching_the_source_recordings() -> Result<()> {
     let p = song();

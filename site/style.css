@@ -231,22 +231,20 @@ h1 {
 .links,.links a {display:flex;align-items:center}
 .links a {gap:9px;min-height:44px;font-weight:650}
 
-/* A headline, then one tour of the app's window for each part of the page. */
-.intro,.pitch,.vision,.proof,.community,.phone,.closing {text-align:center;margin:0 auto;padding-inline:var(--gutter)}
-.tour,.vision,.proof,.community,.phone {margin-bottom:var(--space)}
-:is(.intro,.pitch,.vision,.proof,.phone,.closing) p {margin:24px auto 0;max-width:58ch}
+/* Showpieces are centered. Each tour of the app reads from the left. */
+.proof,.community,.phone,.closing {text-align:center;margin:0 auto;padding-inline:var(--gutter)}
+.tour,.proof,.community,.phone {margin-bottom:var(--space)}
+:is(.proof,.phone,.closing) p {margin:24px auto 0;max-width:58ch}
+.tour {max-width:calc(1240px + 2 * var(--gutter));margin-inline:auto;padding-inline:var(--gutter)}
+.pitch p {margin-top:24px;text-wrap:pretty}
+.pitch p a {color:#fff;text-decoration:underline #ffffff6b}
+.pitch p a:hover {text-decoration-color:#fff}
 .pitch .ink {letter-spacing:-.016em}
 @media(min-width:990px) {
-  .pitch {
-    max-width:calc(1240px + 2 * var(--gutter));
-    display:grid;
-    grid-template-columns:1.25fr 1fr;
-    align-items:center;
-    gap:0 6%;
-    text-align:left;
-  }
+  .pitch {display:grid;grid-template-columns:1.25fr 1fr;align-items:center;gap:0 6%}
   .pitch h2 {font-size:clamp(44px,4.45vw,62px)}
-  .pitch h2 + p {margin:0;text-wrap:pretty}
+  .pitch h2 + p {margin:0}
+  .pitch h2:only-child {grid-column:1 / -1}
   .pitch .prompt {grid-column:1 / -1}
 }
 .closing {position:relative;padding-block:0 var(--space)}
@@ -258,16 +256,14 @@ h1 {
   background:radial-gradient(closest-side,#c3377630,#8a3dcf0d 54%,transparent);
 }
 .links {justify-content:center;gap:40px;margin-top:42px;color:var(--subtle);flex-wrap:wrap}
-.intro .links {margin-top:16px;gap:0 40px}
 .links .get {min-height:56px}
 /* A Cue prompt that types example requests above the studio. */
 .prompt {
   display:flex;
   align-items:center;
   gap:2px;
-  width:min(720px,100%);
   min-height:60px;
-  margin:clamp(40px,5vw,60px) auto 0;
+  margin-top:clamp(32px,4vw,52px);
   padding:0 10px 0 22px;
   border-radius:16px;
   background:var(--panel);
@@ -302,25 +298,16 @@ kbd {
 }
 
 /* Every picture is captured as a whole window of 1280 × 768. Each figure names the
-   part it frames, in points, and how long the scroll stays on it. scripts/tour.py
-   cuts the pictures to these numbers, so run it after changing one. */
-.stops {--x:0;--y:0;--w:1280;--h:768;--hold:62}
-.live-all {--hold:56}
-.live-panel {--x:880;--y:96;--w:400;--h:282}
-.live-mixer {--y:350;--w:870;--h:386}
-.suggest,.accepted {--y:388;--w:740;--h:349}
-.accepted {--wipe:1}
-.providers {--x:410;--y:175;--w:617;--h:405}
-.usage {--x:410;--y:101;--w:634;--h:393}
-.swarm {--y:96;--h:672;--hold:210}
-.clip {--y:356;--w:868;--h:388;--hold:46}
-.conflict {--y:138;--w:538;--h:326}
+   part it frames, in points. scripts/tour.py cuts the pictures to these numbers, so
+   run it after changing one. */
+.tour {--x:0;--y:0;--w:1280;--h:768}
+.suggest {--y:388;--w:740;--h:349}
+.swarm {--y:96;--h:672}
+.clip-both {--y:356;--w:868;--h:388}
 .compare {--y:96;--w:868;--h:470}
-.history {--x:322;--y:133;--w:636;--h:435}
-.restore {--x:322;--y:423;--w:636;--h:302;--hold:54}
+.restore {--x:322;--y:423;--w:636;--h:302}
 .take {--x:4;--y:423;--w:868;--h:241}
-.notation {--x:296;--y:214;--w:840;--h:277;--hold:84}
-.lyrics {--x:300;--y:388;--w:576;--h:284}
+.notation {--x:296;--y:214;--w:840;--h:277}
 .words {--x:300;--y:388;--w:576;--h:256}
 .prompter {--x:240;--y:158;--w:800;--h:426}
 .record {--x:422;--y:166;--w:438;--h:414}
@@ -331,20 +318,14 @@ kbd {
 .effects {--x:21;--y:116;--w:565;--h:330}
 .export {--x:383;--y:152;--w:514;--h:464}
 @media(max-width:760px) {
-  .live-all {--x:880;--y:96;--w:400;--h:642}
-  .live-mixer {--x:220;--y:398;--w:323;--h:332}
-  .suggest,.accepted {--x:180;--w:448}
-  .providers {--w:492;--h:172}
-  .usage {--w:320}
+  .live-all {--x:880;--y:96;--w:400;--h:282}
+  .suggest {--x:180;--w:448}
   .swarm {--y:140;--w:420;--h:620}
-  .clip {--x:356;--y:430;--w:512;--h:306}
-  .conflict {--w:420}
+  .clip-both {--x:356;--y:430;--w:512;--h:306}
   .compare {--w:414}
-  .history {--y:180;--w:420;--h:437}
   .restore {--y:471;--w:420;--h:254}
   .take {--w:440}
   .notation {--x:352;--y:264;--w:402;--h:216}
-  .lyrics {--w:390}
   .words {--w:440}
   .roll {--y:424;--w:470;--h:312}
   .drums {--w:500}
@@ -354,19 +335,27 @@ kbd {
   .automation {--x:110;--y:380;--w:500;--h:330}
 }
 
-/* Each stop flows naturally with scroll-driven cinema: 2-step stops wipe live
-   under a glowing playhead, 3–4 step stops glide into a sticky 3D card stack,
-   and single shots tilt smoothly into focus. Zero buttons to click. */
-.track {margin-top:clamp(40px,5vw,64px)}
-.stops {display:grid;gap:clamp(88px,10vw,148px);max-width:calc(1040px + 2 * var(--gutter));margin:0 auto;padding:0 var(--gutter);list-style:none;text-align:center}
-.stops h3 {margin:0 auto;font-size:clamp(24px,2.4vw,36px);font-weight:750;line-height:1.2;letter-spacing:-.03em;text-wrap:balance}
-.stops figcaption {margin:18px auto 0;max-width:62ch;color:var(--muted)}
-.stops figure + figure {margin-top:52px}
+/* One picture across the page, then a row for each feature with its text beside it. */
+.tour > figure {margin-top:clamp(32px,4vw,52px)}
+.pitch:has(.prompt) + figure {margin-top:20px}
+figcaption {margin-top:18px;color:var(--muted)}
+/* Keep words above the shadow of the picture beside them. */
+figcaption,.stops li > div:first-child {position:relative;z-index:1}
+.stops {display:grid;gap:clamp(64px,7vw,96px);margin:clamp(64px,7vw,96px) 0 0;padding:0;list-style:none}
+.pitch + .stops {margin-top:clamp(40px,4vw,56px)}
+.stops li {display:grid;gap:22px}
+.stops li > div {min-width:0}
+.stops h3 {margin:0;font-size:clamp(23px,2.1vw,31px);font-weight:750;line-height:1.2;letter-spacing:-.03em;text-wrap:balance}
+.stops p {margin-top:12px;max-width:46ch;color:var(--muted);text-wrap:pretty}
+.stops figure + figure {margin-top:16px}
+@media(min-width:900px) {
+  .stops li {grid-template-columns:minmax(0,1fr) minmax(0,2.1fr);gap:clamp(32px,5vw,68px);align-items:center}
+  .stops .shot {width:min(100%,calc(var(--w) * 1.45px),calc(480px * var(--w) / var(--h)))}
+}
 .shot {
   position:relative;
   width:min(100%,calc(var(--w) * 1.45px));
   aspect-ratio:calc(var(--w) / var(--h));
-  margin:24px auto 0;
   overflow:hidden;
   border-radius:14px;
   background:#0c0c0c;
@@ -375,7 +364,7 @@ kbd {
 .shot::after {content:"";position:absolute;inset:0;z-index:2;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff2e;pointer-events:none}
 .shot > picture {display:contents}
 .shot img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:0 0}
-/* The lines and the wipe between both pictures are placed in window points. */
+/* The lines between the pictures of the eight agents are placed in window points. */
 .swarm .shot > :is(picture,.wires) {
   display:block;
   position:absolute;
@@ -404,126 +393,6 @@ kbd {
 .listen:hover {filter:brightness(1.15)}
 .listen:focus-visible {outline:3px solid #ccb5ff;outline-offset:3px}
 
-/* Scroll-driven playhead wipe for 2-step Before -> After stops. */
-.wipe-pair {position:relative}
-.wipe-stage {
-  position:relative;
-  margin:24px auto 0;
-  width:min(100%,calc(var(--w) * 1.45px));
-  aspect-ratio:calc(var(--w) / var(--h));
-  border-radius:14px;
-  overflow:hidden;
-  background:#0c0c0c;
-  box-shadow:0 28px 80px #000a,0 0 90px -28px #ffffff14;
-}
-.wipe-stage::after {content:"";position:absolute;inset:0;z-index:4;border-radius:inherit;box-shadow:inset 0 0 0 1px #ffffff2e;pointer-events:none}
-.stops .wipe-stage > figure {
-  position:absolute;
-  inset:0;
-  margin:0;
-}
-.wipe-stage > figure .shot {
-  position:absolute;
-  inset:0;
-  width:100%;
-  height:100%;
-  margin:0;
-  aspect-ratio:auto;
-  border-radius:0;
-  box-shadow:none;
-}
-.wipe-stage > figure .shot::after {display:none}
-.wipe-stage > figure figcaption {display:none}
-.wipe-stage > figure.after {
-  z-index:2;
-  clip-path:inset(0 calc((1 - var(--p,0)) * 100%) 0 0);
-}
-.needle {
-  position:absolute;
-  z-index:3;
-  top:0;
-  bottom:0;
-  left:calc(var(--p,0) * 100%);
-  width:2px;
-  margin-left:-1px;
-  background:#fff;
-  box-shadow:0 0 14px 2px #ff3d93cc,0 0 40px 6px #a567ff88;
-  opacity:0;
-  pointer-events:none;
-}
-.needle::before {
-  content:"";
-  position:absolute;
-  left:-6px;
-  top:0;
-  border:7px solid transparent;
-  border-top:10px solid #fff;
-  border-bottom:0;
-}
-.wipe-copy {
-  position:relative;
-  min-height:2.8em;
-  margin:18px auto 0;
-  max-width:62ch;
-}
-.wipe-copy p {
-  margin:0;
-  color:var(--muted);
-  transition:opacity .25s ease,transform .25s ease;
-}
-.wipe-copy p:last-child {
-  position:absolute;
-  inset:0;
-  opacity:0;
-  transform:translateY(6px);
-  pointer-events:none;
-}
-.wipe-pair.flipped .wipe-copy p:first-child {opacity:0;transform:translateY(-6px);pointer-events:none}
-.wipe-pair.flipped .wipe-copy p:last-child {opacity:1;transform:none;pointer-events:auto}
-
-/* Sticky 3D card stack for multi-step stories: scroll naturally and watch each
-   step glide up cleanly over the last without covering any app UI. */
-.stack-list {
-  display:grid;
-  gap:clamp(28px,5svh,52px);
-  margin-top:26px;
-}
-.stack-list figure {
-  position:sticky;
-  top:calc(clamp(56px,9svh,104px) + env(safe-area-inset-top,0px) + var(--step,0) * 14px);
-  width:min(100%,calc(var(--w) * 1.45px + 36px));
-  margin:0 auto;
-  padding:clamp(12px,1.5vw,18px);
-  border-radius:20px;
-  background:var(--panel);
-  border:1px solid #ffffff1c;
-  box-shadow:0 28px 80px #000d,inset 0 1px 0 #ffffff1a;
-  transform-origin:50% 0;
-}
-.stack-list figure .shot {
-  margin:0 auto;
-  width:min(100%,calc(60svh * var(--w) / var(--h)));
-}
-.stack-list figure figcaption {
-  display:flex;
-  align-items:baseline;
-  justify-content:center;
-  gap:10px;
-  margin:14px auto 2px;
-  font-size:clamp(15.5px,1.35vw,18.5px);
-}
-.step-tag {
-  flex:none;
-  padding:2px 8px;
-  border-radius:999px;
-  background:#ffffff14;
-  border:1px solid #ffffff20;
-  font-size:11.5px;
-  font-weight:700;
-  letter-spacing:.04em;
-  color:var(--subtle);
-  font-variant-numeric:tabular-nums;
-}
 .wires {fill:none;overflow:visible;pointer-events:none}
 .wires path {stroke-width:2;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1}
 .wires line {stroke:#fff;stroke-width:2;opacity:0}
@@ -592,15 +461,6 @@ kbd {
 .drift i:nth-child(2) {right:-45vmax;top:0;background:radial-gradient(closest-side,#ff3d930a,transparent)}
 .drift i:nth-child(3) {left:10vmax;bottom:-60vmax;background:radial-gradient(closest-side,#ffa11908,transparent)}
 
-.vision .spoken {
-  max-width:21em;
-  margin-top:clamp(24px,3vw,40px);
-  font-size:clamp(24px,3.5vw,48px);
-  font-weight:700;
-  line-height:1.3;
-  letter-spacing:-.03em;
-  color:#fff;
-}
 .community,.closing {position:relative}
 .stars {position:absolute;z-index:-1;inset:-90px 0 auto;height:560px;pointer-events:none;-webkit-mask:radial-gradient(closest-side,#000,transparent);mask:radial-gradient(closest-side,#000,transparent)}
 .stars i {position:absolute;width:var(--size);height:var(--size);border-radius:50%;background:#fff;box-shadow:0 0 8px #ffffff;opacity:.5}
@@ -624,10 +484,7 @@ kbd {
     .drift i:nth-child(2) {animation-name:drift-b}
     .drift i:nth-child(3) {animation-name:drift-c}
     main section h2 {animation:focus-in linear both;animation-timeline:view();animation-range:entry -5% cover 28%}
-    .stops > li:not(.wipe-pair) > figure > .shot {animation:card-rise linear both;animation-timeline:view();animation-range:entry -5% cover 36%}
-    .stack-list figure {animation:stack-settle linear both;animation-timeline:view();animation-range:exit -20% exit 95%}
-    .spoken {view-timeline:--line}
-    .spoken span {animation:light linear both;animation-timeline:--line;animation-range:cover calc(16% + var(--i) * 1.7%) cover calc(23% + var(--i) * 1.7%)}
+    .tour .shot {animation:card-rise linear both;animation-timeline:view();animation-range:entry -5% cover 36%}
     /* The mixer slides past from the first channel to the master. */
     .console {overflow:clip;view-timeline:--desk}
     .console img {animation:pan linear both;animation-timeline:--desk;animation-range:cover 4% cover 96%}
@@ -646,8 +503,6 @@ kbd {
 @keyframes drift-c {50% {transform:translate(20vmax,-50vmax)} 100% {transform:translate(-20vmax,-70vmax)}}
 @keyframes focus-in {from {opacity:.15;transform:translateY(32px) scale(.96)} to {opacity:1;transform:none}}
 @keyframes card-rise {from {opacity:.45;transform:perspective(1200px) rotateX(8deg) translateY(34px) scale(.95)} to {opacity:1;transform:none}}
-@keyframes stack-settle {from {transform:none;filter:none} to {transform:scale(.94);filter:brightness(.68)}}
-@keyframes light {from {opacity:.16} to {opacity:1}}
 @keyframes pan {from {transform:none} to {transform:translateX(calc(100vw - 100%))}}
 @keyframes up {from {transform:translateY(24%) scale(.9)} to {transform:none}}
 @keyframes fan-left {from {transform:translate(76%,14%) scale(.86)} to {transform:rotate(-5deg)}}
@@ -723,7 +578,7 @@ footer {
 
 @media(max-width:760px) {
   /* Floating toolbars can cover content beyond the reported safe inset. */
-  .pitch {padding-top:88px}
+  .proof {padding-top:88px}
 }
 @media(max-width:840px) {
   .site-links {gap:0 22px}

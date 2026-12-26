@@ -1,7 +1,6 @@
 //! The working copy behind Producer's tools. The official client decides what to read and
 //! change. Each finished batch is published, and the studio lands it in the open song.
 use super::*;
-mod reviews;
 use crate::files::Sample;
 use inspect::Inspect;
 use measure::Cache;
@@ -20,19 +19,18 @@ pub struct Options {
     pub web: bool,
     /// Whether the sample search may look online.
     pub online: bool,
-    pub notes: String,
-    /// How this musician always wants Producer to work.
-    pub wishes: String,
+    pub memory: memory::Memory,
     /// Song history to inspect, restore from and merge.
     pub repo: Option<crate::versions::Repo>,
 }
 /// What a tool returns to the client.
 pub struct Answer {
     pub text: String,
-    pub wav: Option<Vec<u8>>,
+    /// Audio for the model to hear, in the order it asked.
+    pub wavs: Vec<Vec<u8>>,
     pub failed: bool,
 }
-type Reading = (Value, Option<Vec<u8>>);
+type Reading = (Value, Vec<Vec<u8>>);
 
 pub(crate) struct Workspace<'a> {
     request: &'a Request,
@@ -42,9 +40,9 @@ pub(crate) struct Workspace<'a> {
     stage: &'a dyn Fn(&'static str),
     hears: bool,
     draft: Draft,
-    reviews: BTreeMap<String, reviews::Branch>,
+    /// The last call that failed, until it is fixed.
+    held: Vec<Value>,
     actions: Vec<Action>,
-    notes: Option<String>,
     cache: Cache,
     check: Option<String>,
 }
@@ -87,101 +85,89 @@ fn page(mut v: Value, index: usize) -> Value {
     }
     json!({"page":index,"pages":chunks.len(),"json_fragment":chunks.get(index)})
 }
-/// The tools a client sees. A read-only request refuses changes instead of hiding tools, so
-/// one conversation can go back and forth between asking and editing.
+/// The tools a client sees. The instructions say how to use them. A read-only request refuses
+/// changes instead of hiding tools, so one conversation can go between asking and editing.
 pub(crate) fn tools() -> Value {
-    let list = |key: &str, tag: &str, about: &str| {
+    let list = |key: &str, tag: &str| {
         let item = json!({"type":"object","additionalProperties":true,"required":[tag],
             "properties":{tag:{"type":"string"}}});
-        json!({"type":"object","required":[key],
-            "properties":{key:{"type":"array","description":about,"items":item}}})
+        json!({"type":"object","required":[key],"properties":{key:{"type":"array","items":item}}})
     };
     let tool = |name: &str, title: &str, about: &str, schema: Value| {
         json!({"name":name,"title":title,"description":about,"inputSchema":schema,
             "annotations":{"readOnlyHint":name == "inspect","destructiveHint":false,"openWorldHint":false}})
     };
+    let text = |about: &str| json!({"type":"string","description":about});
     json!([
         tool(
-            "inspect",
-            "Read the song",
-            "Read or measure the current draft. Up to 32 queries per call.",
-            list(
-                "queries",
-                "get",
-                "Queries in the documented {\"get\":…} form."
-            ),
+            "edit",
+            "Edit the song",
+            "Change the open song: notes, sounds, mix, arrangement, audio and lyrics. A call lands whole or not at all, and returns a check of what changed.",
+            {
+                let mut schema = list("edits", "op");
+                schema.as_object_mut().unwrap().remove("required");
+                schema["properties"]["fix"] = json!({"type":"array",
+                    "description":"After a call failed, instead of edits: the number of each wrong edit and its fields that change",
+                    "items":{"type":"object","additionalProperties":true,"required":["edit"],
+                        "properties":{"edit":{"type":"integer"}}}});
+                schema
+            },
         ),
         tool(
-            "edit",
-            "Edit the draft",
-            "Apply a batch of edits to the open song. The batch lands whole or not at all. The result includes a check of what changed.",
-            list(
-                "edits",
-                "op",
-                "Edits in the documented {\"op\":…} form, applied in order."
-            ),
+            "inspect",
+            "Look or listen closer",
+            "Measure the song, find real instrument recordings, or read what the message left out. Up to 32 queries in one call.",
+            list("queries", "get"),
         ),
         tool(
             "script",
-            "Run a script on the draft",
-            "Run JavaScript that reads, measures, edits and makes sound in one call: loops, conditions, measure-and-adjust, and raw audio with fast DSP. Applies whole or not at all.",
-            json!({"type":"object","required":["code"],"properties":{"code":{"type":"string",
-                "description":"The body of a synchronous function. Uses the documented song, edit, inspect, audio and dsp. Return a short result."}}}),
+            "Run a script on the song",
+            "JavaScript that reads, measures, edits and makes sound in one call, for work with loops or measuring. Lands whole or not at all.",
+            json!({"type":"object","required":["code"],"properties":{"code":text("The body of a function. Return something short.")}}),
         ),
         tool(
             "act",
             "Control Vibe",
-            "Queue playback, navigation, version or export actions for when the edits land.",
-            list(
-                "actions",
-                "action",
-                "Actions in the documented {\"action\":…} form."
-            ),
+            "Play, record, export, save versions, or show the musician something on screen.",
+            list("actions", "action"),
         ),
         tool(
-            "mvc",
-            "Review parallel edits",
-            "Submit up to four named musical pull requests from the same draft. Review and merge by name, or keep an alternative for the musician. Never publishes to GitHub.",
-            json!({"type":"object","required":["op"],"properties":{
-                "op":{"type":"string","enum":["submit","list","review","merge","keep","close"]},
-                "name":{"type":"string"},
-                "requests":{"type":"array","items":{"type":"object","required":["name","edits"],"properties":{
-                    "name":{"type":"string"},"edits":{"type":"array","items":{"type":"object","additionalProperties":true}}}}},
-                "parts":{"type":"array","items":{"type":"string"}},
-                "prefer":{"type":"string","enum":["current","proposed"]},
-                "page":{"type":"integer"}
-            }})
+            "remember",
+            "Remember for next time",
+            "Save, replace or forget one note for later messages.",
+            json!({"type":"object","required":["about","name","text"],"properties":{
+                "about":{"type":"string","enum":["song","musician","skill"]},
+                "name":text("A few words. The same name replaces the note"),
+                "text":text("Up to 800 characters, or 4096 for a skill. Empty forgets it")}}),
         ),
         tool(
             "plan",
             "Show the plan",
-            "Show the musician a checklist for work with three or more steps, and send the whole list again as each step starts or finishes.",
-            json!({"type":"object","required":["steps"],"properties":{"steps":{"type":"array","maxItems":12,"items":{
-                "type":"object","required":["step","status"],"properties":{
-                    "step":{"type":"string","description":"A few plain words"},
-                    "status":{"type":"string","enum":["todo","doing","done"]}}}}}}),
+            "A checklist the musician sees during long work. Send steps once, then only doing, in the same step as other calls. Your reply finishes it.",
+            json!({"type":"object","properties":{
+                "steps":{"type":"array","maxItems":12,"items":text("A few plain words")},
+                "doing":{"type":"integer","description":"The step you are on, from 0"}}}),
         ),
         tool(
             "ask",
             "Ask the musician",
-            "Ask one question and wait for the answer. Only when a wrong guess would waste the work. Offer 2-4 short options, best first. They can also type their own.",
+            "One question, when a wrong guess would waste the work. Waits for the answer.",
             json!({"type":"object","required":["question"],"properties":{
                 "question":{"type":"string"},
-                "options":{"type":"array","maxItems":5,"items":{"type":"string"}}}}),
-        ),
-        tool(
-            "skill",
-            "Cue skills",
-            "List or read musical procedures. Save a new skill at revision 0, update or undo with the current revision. Built-ins are read-only.",
-            json!({"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["list","read","save","undo"]},"name":{"type":"string"},"revision":{"type":"integer"},"description":{"type":"string"},"procedure":{"type":"string"}}})
-        ),
-        tool(
-            "note",
-            "Remember the plan",
-            "Replace this thread's working notes: a concise musical plan, decisions and remaining work. Up to 2048 bytes.",
-            json!({"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}),
+                "options":{"type":"array","maxItems":5,"items":{"type":"string"},"description":"2 to 4 short ones, best first"}}}),
         ),
     ])
+}
+/// Some models quote the names inside an object twice, as in `{"\"36\"": …}`.
+fn unquoted(v: &Value) -> Value {
+    match v {
+        Value::Array(list) => list.iter().map(unquoted).collect(),
+        Value::Object(map) => {
+            let clean = |(k, v): (&String, _)| (k.trim_matches('"').to_owned(), unquoted(v));
+            Value::Object(map.iter().map(clean).collect())
+        }
+        other => other.clone(),
+    }
 }
 /// Accepts the documented array, or the same array as a string.
 fn items(args: &Value, key: &str) -> Result<Vec<Value>> {
@@ -211,15 +197,14 @@ impl Prompt {
             sampler,
             stage,
             hears,
-            reviews: BTreeMap::new(),
             draft: Draft {
                 project: request.project.clone(),
                 changes: vec![],
                 edits: 0,
                 points: 0,
             },
+            held: vec![],
             actions: vec![],
-            notes: None,
             cache: Cache::default(),
             check: None,
         }
@@ -228,96 +213,97 @@ impl Prompt {
 impl Workspace<'_> {
     /// Answers one tool call. A mistake is explained to the client, which can correct it.
     pub fn call(&mut self, tool: &str, args: &Value) -> Answer {
+        let args = &unquoted(args);
         let result = match tool {
-            "mvc" => self.mvc(args),
-            "edit" => items(args, "edits").and_then(|v| self.edit(&v)),
+            "edit" => self.batch(args).and_then(|v| self.edit(&v)),
             "inspect" => items(args, "queries").and_then(|v| self.inspect(&v)),
             "script" => self.script(args["code"].as_str().unwrap_or_default()),
             "act" => items(args, "actions").and_then(|v| self.act(v)),
-            "skill" => {
-                let write = matches!(args["action"].as_str(), Some("save" | "undo"));
-                let log = &self.options.log;
-                let step = log.start(
-                    if write {
-                        "Updating Cue skills"
-                    } else {
-                        "Checking Cue skills"
-                    },
-                    json!({"action":args["action"],"name":args["name"]}),
-                );
-                let result = learned::run(
-                    args,
-                    !self.request.ask && self.scope.target.is_none() && !(self.sampler.cancel)(),
-                );
-                log.finish(
-                    step,
-                    if write {
-                        result.as_ref().ok().cloned().unwrap_or_default()
-                    } else {
-                        Value::Null
-                    },
-                    result.is_err(),
-                );
-                result.map(|v| (v, None))
-            }
-            "note" => self.note(args["text"].as_str().unwrap_or_default()),
-            "plan" => self.options.board.plan(args).map(|v| (v, None)),
+            "remember" => self.remember(args),
+            "plan" => self.options.board.plan(args).map(|v| (v, vec![])),
             "ask" => self.ask(args),
             _ => Err(anyhow::anyhow!("Vibe has no tool named {tool}")),
         };
         let failed = result.is_err();
-        let (value, wav) = result.unwrap_or_else(|e| (json!({"error":format!("{e:#}")}), None));
+        let (value, wavs) = result.unwrap_or_else(|e| (json!({"error":format!("{e:#}")}), vec![]));
         Answer {
             text: value.to_string(),
-            wav,
+            wavs,
             failed,
         }
     }
+    /// The edits of a call, or those of the last one with its mistakes fixed.
+    fn batch(&mut self, args: &Value) -> Result<Vec<Value>> {
+        if args["fix"].is_null() {
+            return items(args, "edits");
+        }
+        let mut edits = self.held.clone();
+        for fix in items(args, "fix")? {
+            let i = fix["edit"].as_u64().context("Number each fix with edit")?;
+            let held = edits.get_mut(i as usize).and_then(Value::as_object_mut);
+            let held = held.with_context(|| format!("There is no failed edit {i} to fix"))?;
+            let fields = fix.as_object().into_iter().flatten();
+            // Another op has fields of its own.
+            if fix.get("op").is_some_and(|op| *op != held["op"]) {
+                held.clear();
+            }
+            held.extend(
+                fields
+                    .filter(|(k, _)| *k != "edit")
+                    .map(|(k, v)| (k.clone(), v.clone())),
+            );
+            held.retain(|_, v| !v.is_null());
+        }
+        edits.retain(|e| e.get("op").is_some());
+        Ok(edits)
+    }
     fn edit(&mut self, edits: &[Value]) -> Result<Reading> {
         (self.stage)("Editing the draft");
-        let (applied, renumbered) = match self.apply(edits) {
+        let before = self.draft.project.clone();
+        let applied = match self.apply(edits) {
             Ok(done) => done,
             Err(e) => {
                 let why = format!("{e:#}");
                 let log = &self.options.log;
                 log.edits(edits, &[], Some(&why), &self.draft.project);
-                return Err(
-                    e.context("Nothing from this batch was applied. Earlier batches remain")
+                self.held = edits.to_vec();
+                let number = why.strip_prefix("edit[").and_then(|s| s.split(']').next());
+                let number = number.unwrap_or("0");
+                bail!(
+                    "{why}\nNothing in this call landed, and Vibe has kept it. Send only what changes: {{\"fix\":[{{\"edit\":{number}, …}}]}}. \"op\":null leaves an edit out"
                 );
             }
         };
+        self.held.clear();
         self.show();
         let mut result = json!({"applied":applied});
-        self.describe(&mut result, renumbered);
-        if edits.iter().any(|e| e["op"] != "cue") {
-            self.listen_back(&mut result)?;
-        }
-        Ok((result, None))
+        self.describe(&mut result, &before);
+        self.listen_back(&mut result, &before)?;
+        Ok((result, vec![]))
     }
     /// Hands the draft to the studio, which lands it in the open song.
     fn show(&self) {
         let shown = &self.options.draft;
         *shown.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.draft.project.clone());
     }
-    /// Tells the client which IDs now hold.
-    fn describe(&self, result: &mut Value, renumbered: bool) {
+    /// Tells the client which IDs hold now, when that changed.
+    fn describe(&self, result: &mut Value, before: &Project) {
         let p = &self.draft.project;
-        if renumbered {
-            result["ids"] = json!("IDs changed. Use this outline from now on.");
-            result["outline"] = inspect::outline(p);
-        } else {
-            result["ids"] =
-                json!("Existing IDs unchanged, new IDs appended. Entries are [track,clip_count].");
-            let tracks = p.tracks.iter().enumerate();
-            result["tracks"] = tracks.map(|(i, t)| json!([i, t.clips.len()])).collect();
+        let mut ids = Ids::new(before);
+        ids.absorb(p);
+        let clips = |p: &Project| -> Vec<_> { p.tracks.iter().map(|t| t.clips.len()).collect() };
+        if !ids.current(p) {
+            result["renumbered"] = inspect::outline(p);
+        } else if clips(before) != clips(p) {
+            result["clips_per_track"] = json!(clips(p));
         }
     }
     fn can_edit(&self) -> Result<()> {
         ensure!(!self.request.ask, "This request is read only");
         Ok(())
     }
-    /// Applies a batch and returns what changed, and whether IDs were renumbered.
-    fn apply(&mut self, edits: &[Value]) -> Result<(Vec<String>, bool)> {
+    /// Applies a batch and returns what changed.
+    fn apply(&mut self, edits: &[Value]) -> Result<Vec<String>> {
         self.can_edit()?;
         ensure!(
             edits.len() + self.draft.edits <= MAX_EDITS,
@@ -343,15 +329,11 @@ impl Workspace<'_> {
         let log = &self.options.log;
         log.edits(edits, &p.changes, None, &self.draft.project);
         self.cache.changed();
-        // The batch's IDs held while it applied. The next one counts afresh.
-        let mut ids = Ids::new(&self.draft.project);
-        ids.absorb(&p.project);
-        let renumbered = !ids.current(&p.project);
         self.draft.project = p.project;
         self.draft.edits += edits.len();
         self.draft.points += points;
         self.draft.changes.extend(p.changes.iter().cloned());
-        Ok((p.changes, renumbered))
+        Ok(p.changes)
     }
     /// Runs a script against the draft, which keeps nothing if the script fails.
     fn script(&mut self, code: &str) -> Result<Reading> {
@@ -388,12 +370,10 @@ impl Workspace<'_> {
             self.show();
             result["edits"] = json!(applied.len());
             result["applied"] = applied.iter().take(24).cloned().collect();
-            let mut ids = Ids::new(&before.project);
-            ids.absorb(&self.draft.project);
-            self.describe(&mut result, !ids.current(&self.draft.project));
-            self.listen_back(&mut result)?;
+            self.describe(&mut result, &before.project);
+            self.listen_back(&mut result, &before.project)?;
         }
-        Ok((result, None))
+        Ok((result, vec![]))
     }
     /// Answers one request from a running script.
     fn answer(&mut self, ask: Ask) -> Result<Reply> {
@@ -402,7 +382,7 @@ impl Workspace<'_> {
         Ok(Reply::Json(match ask {
             Ask::Json(name, args) => match name.as_str() {
                 "song" => context::song(p),
-                "edit" => json!(self.apply(&items(&args, "edits")?)?.0),
+                "edit" => json!(self.apply(&items(&args, "edits")?)?),
                 "inspect" => self.read(&serde_json::from_value(args)?)?,
                 "bar" => json!(
                     p.meter
@@ -464,6 +444,9 @@ impl Workspace<'_> {
         )
     }
     fn read(&self, query: &Inspect) -> Result<Value> {
+        if let Inspect::Memory { name } = query {
+            return self.options.memory.read(name);
+        }
         if let Inspect::Attachment { id, offset } = query {
             return self
                 .request
@@ -484,25 +467,45 @@ impl Workspace<'_> {
             self.sampler.cancel,
         )
     }
-    /// Measures the passage that changed, or what follows the playhead after a mix edit.
-    fn listen_back(&mut self, result: &mut Value) -> Result<()> {
-        (self.stage)("Checking the draft");
+    /// Measures the passage this call changed. After a mix edit that is where the changed
+    /// tracks next play.
+    fn listen_back(&mut self, result: &mut Value, before: &Project) -> Result<()> {
         let (old, new) = (&self.request.project, &self.draft.project);
+        let heard = |p: &Project| Project {
+            cues: vec![].into(),
+            name: String::new(),
+            ..p.clone()
+        };
+        if heard(before) == heard(new) {
+            return Ok(());
+        }
+        (self.stage)("Checking the draft");
         let (mut start, mut end) = (f32::MAX, 0f32);
+        let (mut playing, mut mixed) = (f32::MAX, vec![]);
+        let from = self.request.beat;
         for (i, t) in new.tracks.iter().enumerate() {
-            let before = old.tracks.get(i).map_or(&[][..], |t| &t.clips);
+            let past = before.tracks.get(i);
+            let clips = past.map_or(&[][..], |t| &t.clips);
             for (j, c) in t.clips.iter().enumerate() {
-                if before.get(j) != Some(c) {
+                if clips.get(j) != Some(c) {
                     start = start.min(c.start);
                     end = end.max(c.end());
                 }
             }
+            if past != Some(t) {
+                if clips.len() == t.clips.len() {
+                    mixed.push(i);
+                }
+                let next = t.clips.iter().filter(|c| c.end() > from);
+                playing = next.map(|c| c.start.max(from)).fold(playing, f32::min);
+            }
         }
         if end <= start {
-            (start, end) = (self.request.beat, new.beats());
+            start = if playing < f32::MAX { playing } else { from };
+            end = new.beats();
         }
         let start = start.min(new.beats() - 1.).max(0.);
-        let span = (start, end.max(start + 4.));
+        let span = (start, measure::short(new, old, start, end.max(start + 4.)));
         let log = &self.options.log;
         let step = log.start("Checked the draft", Value::Null);
         let checked = self.cache.check(new, old, span, self.sampler.cancel);
@@ -515,6 +518,33 @@ impl Workspace<'_> {
         };
         log.finish(step, json!(fact), warn);
         result["check"] = json!(fact);
+        // What it would ask for next.
+        if (1..=8).contains(&mixed.len()) {
+            let query = json!({"get":"levels","tracks":mixed,"from":span.0,"to":span.1});
+            let mut levels = self.read(&serde_json::from_value(query)?)?;
+            let same = |i: &usize| {
+                old.tracks
+                    .get(*i)
+                    .is_some_and(|t| t.name == new.tracks[*i].name)
+            };
+            let known: Vec<_> = mixed.iter().copied().filter(same).collect();
+            let passage = |&i: &usize| measure::Passage {
+                original: true,
+                from: span.0,
+                to: span.1,
+                track: Some(i),
+            };
+            let passages: Vec<_> = known.iter().map(passage).collect();
+            let was = (self.cache).measure(new, old, &passages, self.sampler.cancel)?;
+            for row in levels["rows"].as_array_mut().into_iter().flatten() {
+                let track = row["track"].as_u64();
+                if let Some(at) = known.iter().position(|&i| Some(i as u64) == track) {
+                    row["lufs_before"] = json!(inspect::tenth(was[at].levels.lufs))
+                }
+            }
+            round(&mut levels);
+            result["levels"] = levels["rows"].take();
+        }
         if warn {
             result["attention"] = json!("Fix this, or keep it if it is intended.")
         }
@@ -522,10 +552,7 @@ impl Workspace<'_> {
         Ok(())
     }
     fn act(&mut self, list: Vec<Value>) -> Result<Reading> {
-        ensure!(
-            list.len() + self.actions.len() + self.reviews.len() <= 64,
-            "Too many actions"
-        );
+        ensure!(list.len() + self.actions.len() <= 64, "Too many actions");
         if let [a] = list.as_slice()
             && a["action"] == "alternative"
         {
@@ -544,9 +571,7 @@ impl Workspace<'_> {
                 _ => None,
             });
             ensure!(
-                names.clone().count() + self.reviews.len() < 4
-                    && !self.reviews.contains_key(name)
-                    && !names.any(|n| n == name),
+                names.clone().count() < 4 && !names.any(|n| n == name),
                 "Use up to four distinct alternatives"
             );
             ensure!(
@@ -573,7 +598,7 @@ impl Workspace<'_> {
             let log = &self.options.log;
             let step = log.start(&format!("Staged {name}"), a.clone());
             log.finish(step, result.clone(), false);
-            return Ok((result, None));
+            return Ok((result, vec![]));
         }
         let mut queued = vec![];
         let mut shown = None;
@@ -631,7 +656,7 @@ impl Workspace<'_> {
         if let Some(shown) = shown {
             result["shown"] = json!(shown);
         }
-        Ok((result, None))
+        Ok((result, vec![]))
     }
     /// Takes the musician somewhere, or starts a tour, and says what is on screen.
     fn guide(&mut self, go: Option<places::Show>, tour: Option<places::Tour>) -> Result<String> {
@@ -664,7 +689,7 @@ impl Workspace<'_> {
             Ok((question, answer)) => {
                 let row = json!({"question":question,"answer":answer});
                 log.finish(step, row.clone(), false);
-                Ok((row, None))
+                Ok((row, vec![]))
             }
             Err(e) => {
                 log.finish(step, json!({"error":e.to_string()}), true);
@@ -672,15 +697,28 @@ impl Workspace<'_> {
             }
         }
     }
-    fn note(&mut self, text: &str) -> Result<Reading> {
-        ensure!(text.len() <= 2048, "Notes exceed 2048 bytes");
-        self.options.log.text(text);
-        self.notes = Some(text.into());
-        Ok((json!({"saved":true}), None))
+    fn remember(&mut self, args: &Value) -> Result<Reading> {
+        let field = |key: &str| args[key].as_str().unwrap_or_default();
+        let about = serde_json::from_value(args["about"].clone())
+            .context("Say who it is about: song, musician or skill")?;
+        let saved = self
+            .options
+            .memory
+            .save(about, field("name"), field("text"))?;
+        let did = if field("text").is_empty() {
+            "Forgot"
+        } else {
+            "Remembered"
+        };
+        let log = &self.options.log;
+        let step = log.start(&format!("{did} {}", field("name")), args.clone());
+        log.finish(step, Value::Null, false);
+        Ok((saved, vec![]))
     }
     fn inspect(&mut self, list: &[Value]) -> Result<Reading> {
         ensure!(list.len() <= 32, "Use at most 32 queries per call");
-        let queries = list
+        // One that makes no sense must not cost the others their answers.
+        let queries: Vec<_> = list
             .iter()
             .map(|v| {
                 let mut v = v.clone();
@@ -689,14 +727,23 @@ impl Workspace<'_> {
                     .and_then(|m| m.remove("page"))
                     .and_then(|x| x.as_u64())
                     .unwrap_or(0) as usize;
-                Ok((serde_json::from_value::<Inspect>(v)?, page))
+                (serde_json::from_value::<Inspect>(v), page)
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect();
+        ensure!(
+            queries.iter().any(|(q, _)| q.is_ok()),
+            "{}",
+            queries
+                .iter()
+                .find_map(|(q, _)| Some(q.as_ref().err()?.to_string()))
+                .unwrap_or_default()
+        );
         // Render everything the queries share at once, so each answer below is only a lookup.
         let (draft, old) = (&self.draft.project, &self.request.project);
         let passages: Vec<_> = queries
             .iter()
-            .flat_map(|(q, _)| q.passages(draft, old))
+            .filter_map(|(q, _)| q.as_ref().ok())
+            .flat_map(|q| q.passages(draft, old))
             .collect();
         if queries.len() > 1 {
             (self.stage)("Measuring the draft");
@@ -705,20 +752,29 @@ impl Workspace<'_> {
                 .measure(draft, old, &passages, self.sampler.cancel);
         }
         let log = self.options.log.clone();
-        let (mut wav, mut results, mut size, mut truncated) = (None, vec![], 0, false);
+        let (mut wavs, mut results, mut size, mut truncated) = (vec![], vec![], 0, false);
+        // Mono, 16 bits at 24 kHz.
+        let full = |wavs: &[Vec<u8>]| {
+            wavs.iter().map(Vec::len).sum::<usize>() as f64 >= measure::HEARD_SECONDS * 48_000.
+        };
         for (args, (q, index)) in list.iter().zip(queries) {
             ensure!(!(self.sampler.cancel)(), "Cancelled");
+            let q = match q {
+                Ok(q) => q,
+                Err(e) => {
+                    results.push(json!({"error":e.to_string()}));
+                    continue;
+                }
+            };
             (self.stage)(q.stage());
             let step = log.start(&format!("{}{}", q.stage(), self.place(args)), args.clone());
             let value = if let Inspect::Audition { source, offset } = &q {
-                let listen = self.hears && self.options.listen && wav.is_none();
+                let listen = self.hears && self.options.listen && !full(&wavs);
                 self.sampler
                     .audition(&self.draft.project.samples, source, *offset, listen)
                     .map(|(mut v, bytes)| {
                         v["audio_attached"] = json!(bytes.is_some());
-                        if bytes.is_some() {
-                            wav = bytes;
-                        }
+                        wavs.extend(bytes);
                         v
                     })
             } else {
@@ -733,13 +789,13 @@ impl Workspace<'_> {
                     "This model has no audio input. Use the measurements"
                 } else if !self.options.listen {
                     "Listening is off in Settings. Use the measurements"
-                } else if wav.is_some() {
-                    "One excerpt per call"
+                } else if full(&wavs) {
+                    "This call has three minutes of audio already. Ask again on its own"
                 } else {
                     match q.audio(&self.draft.project, self.sampler.cancel) {
                         Ok(bytes) => {
-                            wav = Some(bytes);
-                            "Draft attached. If you cannot hear it, use the measurements"
+                            wavs.push(bytes);
+                            "Attached"
                         }
                         Err(e) => {
                             v = json!({"error":e.to_string()});
@@ -751,7 +807,7 @@ impl Workspace<'_> {
             }
             let v = page(v, index);
             // Raw file contents must not be copied into the saved work log.
-            let log_value = if matches!(q, Inspect::Attachment { .. } | Inspect::Reference { .. }) {
+            let log_value = if matches!(q, Inspect::Attachment { .. }) {
                 Value::Null
             } else {
                 v.clone()
@@ -768,7 +824,7 @@ impl Workspace<'_> {
         if truncated {
             result["truncated"] = json!("Repeat the remaining queries individually")
         }
-        Ok((result, wav))
+        Ok((result, wavs))
     }
     /// The track or bars a query names, for the work log.
     fn place(&self, args: &Value) -> String {
@@ -802,8 +858,13 @@ impl Workspace<'_> {
             .map(str::trim)
             .filter(|s| s.starts_with('{'))
             .unwrap_or(raw);
-        ensure!(!text.is_empty(), "Cue returned an empty reply");
         let mut message = text.to_string();
+        if text.is_empty() {
+            // Finished work must not be lost because the model forgot to describe it.
+            let worked = !self.draft.changes.is_empty() || !self.actions.is_empty();
+            ensure!(worked, "Cue returned an empty reply");
+            message = "Done. The changes are listed below.".into();
+        }
         if text.starts_with('{') {
             let v: Value = serde_json::from_str(text)
                 .context("Cue returned an invalid proposal. No edits applied")?;
@@ -814,20 +875,13 @@ impl Workspace<'_> {
             if v["actions"].is_array() {
                 self.act(items(&v, "actions")?)?;
             }
-            if let Some(notes) = v["notes"].as_str() {
-                self.note(notes)?;
-            }
             message = v["message"].as_str().unwrap_or_default().into();
         }
-        // Unmerged work stays available as versions of its own.
-        for (name, branch) in std::mem::take(&mut self.reviews) {
-            self.keep_branch(name, branch)?;
-        }
         (self.stage)("Checking response");
+        self.options.board.finish();
         Ok(Proposal {
             message: message.chars().take(16384).collect(),
             changes: self.draft.changes,
-            notes: self.notes,
             checks: self.check.into_iter().collect(),
             actions: self.actions,
             base: self.request.project.clone(),

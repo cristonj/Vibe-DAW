@@ -149,7 +149,6 @@ impl Song {
         let reply = Proposal {
             message: message.into(),
             changes: vec!["Changed".into()],
-            notes: None,
             checks: vec![],
             actions: vec![],
             base,
@@ -530,8 +529,14 @@ fn turn_checkpoint_survives_undo_eviction_and_serialization() {
 fn notes_survive_restart_and_actions_do_not() {
     let mut song = Song::new("Session");
     let tx = song.start("Select the bass");
+    song.producer
+        .notes()
+        .push(crate::producer::memory::Note::song(
+            "Plan",
+            "Check the bridge",
+        ));
     let p = Proposal::parse(
-        r#"{"message":"Ready","notes":"Check the bridge","actions":[{"action":"select","track":1}]}"#,
+        r#"{"message":"Ready","actions":[{"action":"select","track":1}]}"#,
         &song.project,
         false,
     )
@@ -539,14 +544,25 @@ fn notes_survive_restart_and_actions_do_not() {
     assert!(tx.send(Ok(Output::Reply(p))).is_ok());
     song.tick(false, true);
     assert_eq!(song.producer.take_commands().len(), 1);
-    let saved = serde_json::to_vec(&song.producer.archive().unwrap()).unwrap();
+    let mut saved = serde_json::to_value(song.producer.archive().unwrap()).unwrap();
     let mut restored = Producer::default();
     restored
-        .load_threads(serde_json::from_slice(&saved).unwrap())
+        .load_threads(serde_json::from_value(saved.clone()).unwrap())
         .unwrap();
-    assert_eq!(restored.producer_notes, "Check the bridge");
+    assert_eq!(restored.notes()[0].text, "Check the bridge");
     assert!(restored.take_commands().is_empty());
-    assert!(restored.fresh().producer_notes.is_empty());
+    // Every thread of the song knows it, and another song does not.
+    assert_eq!(restored.fresh().notes().len(), 1);
+    restored.clear_project();
+    assert!(restored.notes().is_empty());
+    // Notes that threads kept for themselves up to 0.12 come along.
+    saved["memory"] = serde_json::Value::Null;
+    saved.as_object_mut().unwrap().remove("memory");
+    saved["threads"][0]["producer_notes"] = "Lift the hook".into();
+    restored
+        .load_threads(serde_json::from_value(saved).unwrap())
+        .unwrap();
+    assert_eq!(restored.notes()[0].text, "Lift the hook");
 }
 
 #[test]

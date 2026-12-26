@@ -67,7 +67,9 @@ impl Ids {
         p.tracks
             .iter()
             .position(|t| t.id.0 == *raw)
-            .with_context(|| format!("Track {id} was deleted"))
+            .with_context(|| {
+                format!("Track {id} was deleted. The others keep their IDs until the call ends")
+            })
     }
     pub fn tracks(&self, p: &Project, ids: &[usize]) -> Result<Vec<usize>> {
         ensure!(!ids.is_empty(), "Name at least one track");
@@ -82,7 +84,10 @@ impl Ids {
             .clips
             .get(track)
             .and_then(|v| v.get(clip))
-            .with_context(|| format!("Track {track} has no clip {clip}"))?;
+            .with_context(|| {
+                let count = self.clips.get(track).map_or(0, Vec::len);
+                format!("Track {track} has no clip {clip}. It has {count}, counted from 0")
+            })?;
         let find = |i: usize| {
             let j = p.tracks[i].clips.iter().position(|c| c.id.0 == *raw)?;
             Some((i, j))

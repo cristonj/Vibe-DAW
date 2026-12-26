@@ -99,14 +99,16 @@ class PortalTest(TestCase):
         html = (brand.SITE / "index.html").read_text(encoding="utf-8")
         css = (brand.SITE / "style.css").read_text(encoding="utf-8")
         figures = re.findall(r'<figure class="([^"]+)">(.*?)</figure>', html, re.S)
-        self.assertGreater(len(figures), 20)
-        for name, body in figures:
+        self.assertGreater(len(figures), 15)
+        for name, _ in figures:
             with self.subTest(figure=name):
-                self.assertRegex(body, r"<figcaption>.+</figcaption>")
                 self.assertRegex(css, rf"[.]{name.split()[0]}\b[^{{}}]*{{--")
-        for stop in re.findall(r"<li data-mark=(.*?)</li>", html, re.S):
-            self.assertEqual(stop.count("<h3>"), 1)
-            self.assertIn("<figure", stop)
+        rows = re.findall(r"<li>(.*?)</li>", html, re.S)
+        for row in rows:
+            self.assertRegex(row, r"<h3>.+</h3><p>.+</p>")
+            self.assertIn("<figure", row)
+        captioned = [name for name, body in figures if "<figcaption>" in body]
+        self.assertEqual(len(captioned) + sum(row.count("<figure") for row in rows), len(figures))
 
     def test_local_files_are_checked_and_images_keep_their_shape(self):
         html = (brand.SITE / "index.html").read_text(encoding="utf-8")
@@ -133,9 +135,8 @@ class PortalTest(TestCase):
         css = (brand.SITE / "style.css").read_text(encoding="utf-8")
         html = (brand.SITE / "index.html").read_text(encoding="utf-8")
         for name in tour.NAMES:
-            with self.subTest(figure=name):
-                alt = re.search(rf'<img src="tour/{name}-\d+[.]webp"[^>]*alt="([^"]*)"', html)[1]
-                self.assertIn(tour.picture(name, css, alt), html, "Run python scripts/tour.py")
+            self.assertIn(f'<img src="tour/{name}-', html)
+        self.assertEqual(tour.retag(html, css), html, "Run python scripts/tour.py")
         self.assertEqual({p.name for p in (brand.SITE / "tour").iterdir()}, set(tour.files(css)))
 
 

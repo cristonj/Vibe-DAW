@@ -800,11 +800,7 @@ impl Op {
                 };
                 let t = &mut p.tracks[i];
                 ensure!(t.sound == Sound::Audio, "Recordings need an audio track");
-                ensure!(
-                    t.fits(start, length, None),
-                    "No open space on {} for this recording",
-                    t.name
-                );
+                room(t, &p.meter, start, length)?;
                 let mut c = Clip::new(&name, start, length);
                 c.sample = Some(index);
                 c.gain_db = gain_db.unwrap_or(0.);
@@ -985,6 +981,18 @@ impl Op {
                 set,
             } => {
                 let i = ids.track(p, track)?;
+                let (known, samples) = match samples {
+                    Recordings::Each(list) => (None, list),
+                    Recordings::Whole(source) => {
+                        let played = p.tracks[i].clips.iter().flat_map(|c| c.notes.iter());
+                        let (low, high) = played.fold((127, 0), |(low, high), n| {
+                            (n.pitch.min(low), n.pitch.max(high))
+                        });
+                        let (low, high) = if low <= high { (low, high) } else { (36, 84) };
+                        let (name, samples) = tools.instrument(&source, low, high)?;
+                        (Some(name), samples)
+                    }
+                };
                 if samples.is_empty() && set.is_null() {
                     p.tracks[i].sampler = None;
                     return Ok(format!("{} · Built-in voice", p.tracks[i].name));
@@ -994,8 +1002,17 @@ impl Op {
                         .iter()
                         .map(|(source, root)| Ok((source_index(p, tools, source)?, *root)))
                         .collect::<Result<Vec<_>>>()?;
-                    let name = if name.is_empty() { "Sampler" } else { &name };
+                    let name = match &name {
+                        name if name.is_empty() => known.as_deref().unwrap_or("Sampler"),
+                        name => name,
+                    };
                     edit::sampler(p, i, name, &list)?;
+                    // Recordings differ by 50 dB. One gain for all keeps a kit's balance.
+                    let boost = list.iter().map(|(s, _)| p.samples[*s].boost());
+                    let gain = (20. * boost.fold(16., f32::min).log10()).min(24.);
+                    for zone in p.tracks[i].sampler.iter_mut().flat_map(|s| &mut s.zones) {
+                        zone.gain_db = gain
+                    }
                 }
                 let t = &mut p.tracks[i];
                 let sampler = t.sampler.as_mut().context("This track has no sampler")?;

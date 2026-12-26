@@ -24,10 +24,13 @@ pub(super) struct Session {
     pub server: tools::Server,
     /// Models, choices and limits as the client last reported them.
     pub catalog: Value,
+    /// Sounds the model asked to hear, for a client that drops audio from tool results.
+    pub sounds: Option<Sounds>,
     kind: Kind,
     seen: Option<Seen>,
     used: Instant,
 }
+pub(super) type Sounds = Arc<Mutex<Vec<Vec<u8>>>>;
 struct Seen {
     conversation: Option<Conversation>,
     /// The song as the last message described it.
@@ -148,6 +151,7 @@ impl Session {
             id: id.into(),
             server,
             catalog,
+            sounds: None,
             kind,
             seen: None,
             used: Instant::now(),
@@ -289,6 +293,7 @@ impl Session {
         options.log = shared.log.clone();
         options.draft = shared.draft.clone();
         options.board = shared.board.clone();
+        let sounds = self.sounds.clone();
         let (desk, work) = mpsc::channel();
         self.server.attend(Some(desk.clone()));
         let proposal = thread::scope(|scope| {
@@ -302,7 +307,19 @@ impl Session {
                     match item {
                         tools::Work::Call { tool, args, reply } => {
                             signal(progress::Event::Reply);
-                            let answer = draft.call(&tool, &args);
+                            #[cfg(test)]
+                            tools::Call::begin(&tool, &args);
+                            let mut answer = draft.call(&tool, &args);
+                            #[cfg(test)]
+                            tools::Call::end(&answer);
+                            if let Some(sounds) = &sounds
+                                && !answer.wavs.is_empty()
+                            {
+                                lock(sounds).append(&mut answer.wavs);
+                                answer.text.push_str(
+                                    "\nThe sound comes in your next message. To hear it, end your turn now without replying.",
+                                );
+                            }
                             signal(progress::Event::Reply);
                             let _ = reply.send(answer);
                         }

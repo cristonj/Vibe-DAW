@@ -163,7 +163,6 @@ impl Studio {
                 // Phones paired with an older Vibe could leave the chat out.
                 if cmd["history"] == "skip" {
                     a.history_start = a.history.len();
-                    a.producer_notes.clear();
                 }
                 a.mode = Mode::Edit;
                 let draft = std::mem::replace(&mut a.prompt, text.into());

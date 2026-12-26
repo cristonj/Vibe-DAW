@@ -85,6 +85,23 @@ pub(super) fn decode(
     Ok(sample)
 }
 
+/// A library recording. The few that ring on for longer fade out in time.
+fn opening(bytes: Vec<u8>, cancel: &dyn Fn() -> bool) -> Result<Arc<Sample>> {
+    check(cancel)?;
+    let sample = Sample::decode(bytes, MAX_SECONDS * 192_000)?;
+    let most = MAX_SECONDS * sample.rate as usize;
+    if sample.frames.len() <= most {
+        return Ok(sample);
+    }
+    let mut frames = sample.frames[..most].to_vec();
+    let fade = sample.rate as usize;
+    for (i, frame) in frames.iter_mut().rev().take(fade).enumerate() {
+        *frame = frame.map(|x| x * i as f32 / fade as f32);
+    }
+    check(cancel)?;
+    Sample::from_frames(frames, sample.rate)
+}
+
 fn fetch(item: &Recording, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>> {
     ensure!(
         item.url.starts_with("https://raw.githubusercontent.com/"),
@@ -118,7 +135,7 @@ fn cached(
         && let Ok(bytes) = read(file, MAX_BYTES, cancel)
         && verified(&bytes, item)
     {
-        return decode(bytes, MAX_SECONDS, cancel);
+        return opening(bytes, cancel);
     }
     // A corrupt cache entry must not become a playable recording. Replace it
     // only after its pinned replacement passes both checks.
@@ -128,7 +145,7 @@ fn cached(
         verified(&bytes, item),
         "Recording failed its integrity check"
     );
-    let sample = decode(bytes.clone(), MAX_SECONDS, cancel)?;
+    let sample = opening(bytes.clone(), cancel)?;
     if let (Some(dir), Some(path)) = (root, path)
         && fs::create_dir_all(dir).is_ok()
     {
@@ -150,7 +167,7 @@ pub(crate) fn load(item: &Recording, cancel: &dyn Fn() -> bool) -> Result<Arc<Sa
             verified(GUITAR, item),
             "Built-in recording failed its integrity check"
         );
-        return decode(GUITAR.to_vec(), MAX_SECONDS, cancel);
+        return opening(GUITAR.to_vec(), cancel);
     }
     let dir = std::env::home_dir().map(|home| home.join(".vibe/samples"));
     cached(item, dir.as_deref(), cancel, || fetch(item, cancel))
