@@ -20,8 +20,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LATEST: &str = "https://api.github.com/repos/cristonj/Vibe-DAW/releases/latest";
-const DOWNLOADS: &str = "https://github.com/cristonj/Vibe-DAW/releases/download/";
+const LATEST: &str = "https://api.github.com/repos/cristonj/VibeDAW/releases/latest";
+/// Where packages come from, under the repository's name and the one it had before.
+const DOWNLOADS: [&str; 2] = [
+    "https://github.com/cristonj/VibeDAW/releases/download/",
+    "https://github.com/cristonj/Vibe-DAW/releases/download/",
+];
 /// The largest package Vibe will download. Releases are around 20 MB.
 const MAX_PACKAGE: u64 = 400 * 1024 * 1024;
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -406,7 +410,10 @@ impl Release {
             .find(|(asset, _)| asset == name)
             .map(|(_, url)| url.clone())
             .with_context(|| format!("The latest release has no {name}"))?;
-        ensure!(url.starts_with(DOWNLOADS), "Unexpected download location");
+        ensure!(
+            DOWNLOADS.iter().any(|place| url.starts_with(place)),
+            "Unexpected download location"
+        );
         Ok(url)
     }
 }
@@ -850,21 +857,29 @@ mod tests {
 
     #[test]
     fn releases_only_download_from_the_project() {
+        let asset = |name: &str, place: &str| (name.to_owned(), format!("{place}v9.0.0/{name}"));
         let release = Release {
             version: "9.0.0".into(),
             assets: vec![
-                (
-                    "Vibe-Windows-x64.msi".into(),
-                    format!("{DOWNLOADS}v9.0.0/Vibe-Windows-x64.msi"),
+                asset(
+                    "Vibe-Windows-x64.msi",
+                    "https://github.com/cristonj/VibeDAW/releases/download/",
                 ),
-                (
-                    "SHA256SUMS.txt".into(),
-                    "https://example.com/SHA256SUMS.txt".into(),
+                asset(
+                    "Vibe-Windows-x64.exe",
+                    "https://github.com/cristonj/Vibe-DAW/releases/download/",
+                ),
+                asset("SHA256SUMS.txt", "https://example.com/"),
+                asset(
+                    "Vibe-Linux-x64.deb",
+                    "https://github.com/someone/VibeDAW/releases/download/",
                 ),
             ],
         };
         assert!(release.url("Vibe-Windows-x64.msi").is_ok());
+        assert!(release.url("Vibe-Windows-x64.exe").is_ok());
         assert!(release.url("SHA256SUMS.txt").is_err());
+        assert!(release.url("Vibe-Linux-x64.deb").is_err());
         assert!(release.url("Vibe-macOS-universal.dmg").is_err());
     }
 
